@@ -23,43 +23,66 @@
                 Membro do CVS
             </div>
             
-            <!-- Progress Steps -->
-            <div class="flex justify-between mb-8">
-                <div class="flex flex-col items-center">
-                    <div id="step1-indicator" class="w-8 h-8 rounded-full bg-[#eee651] flex items-center justify-center text-[#333333] font-medium">1</div>
+            <!-- Progress Steps with connecting lines -->
+            <div class="flex items-center justify-between mb-8 relative">
+                <!-- Step 1 -->
+                <div class="flex flex-col items-center z-10">
+                    <div id="step1-indicator" class="w-8 h-8 rounded-full bg-[#eee651] flex items-center justify-center text-[#333333] font-medium transition-all duration-300">1</div>
                     <span class="text-xs mt-1 text-[#333333]">CPF</span>
                 </div>
-                <div class="flex flex-col items-center">
-                    <div id="step2-indicator" class="w-8 h-8 rounded-full bg-gray-200 flex items-center justify-center text-gray-500 font-medium">2</div>
+                
+                <!-- Connecting line 1-2 -->
+                <div class="h-1 bg-gray-200 flex-grow mx-2 relative">
+                    <div id="progress-1-2" class="h-1 bg-green-500 absolute left-0 top-0 w-0 transition-all duration-500"></div>
+                </div>
+                
+                <!-- Step 2 -->
+                <div class="flex flex-col items-center z-10">
+                    <div id="step2-indicator" class="w-8 h-8 rounded-full bg-gray-200 flex items-center justify-center text-gray-500 font-medium transition-all duration-300">2</div>
                     <span class="text-xs mt-1 text-gray-500">Dados</span>
                 </div>
-                <div class="flex flex-col items-center">
-                    <div id="step3-indicator" class="w-8 h-8 rounded-full bg-gray-200 flex items-center justify-center text-gray-500 font-medium">3</div>
+                
+                <!-- Connecting line 2-3 -->
+                <div class="h-1 bg-gray-200 flex-grow mx-2 relative">
+                    <div id="progress-2-3" class="h-1 bg-green-500 absolute left-0 top-0 w-0 transition-all duration-500"></div>
+                </div>
+                
+                <!-- Step 3 -->
+                <div class="flex flex-col items-center z-10">
+                    <div id="step3-indicator" class="w-8 h-8 rounded-full bg-gray-200 flex items-center justify-center text-gray-500 font-medium transition-all duration-300">3</div>
                     <span class="text-xs mt-1 text-gray-500">Senha</span>
                 </div>
             </div>
             
             <form id="registration-form" method="POST" action="{{ url_for('main.criar_conta') }}">
                 <!-- Step 1: CPF Input -->
-                <div id="step1" class="step-content">
+                <div id="step1" class="step-content transition-opacity duration-300 ease-in-out">
                     <div class="mt-4">
                         <label for="cpf" class="block text-[#333333] text-sm font-medium">CPF</label>
-                        <input type="text" id="cpf" name="cpf" 
-                               class="mt-2 block w-full px-4 py-3 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651]" 
-                               placeholder="000.000.000-00" required>
+                        <div class="relative mt-2">
+                            <input type="text" id="cpf" name="cpf" 
+                                class="block w-full px-4 py-3 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651]" 
+                                placeholder="000.000.000-00" required>
+                            <div id="cpf-status" class="hidden absolute right-3 top-1/2 transform -translate-y-1/2">
+                                <!-- Status icons will be inserted here via JS -->
+                            </div>
+                        </div>
                         <div id="cpf-message" class="mt-1 text-sm"></div>
                     </div>
                     
                     <div class="mt-8">
                         <button type="button" id="btn-step1" 
-                                class="w-full px-6 py-3 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg shadow-md transition-all duration-300">
-                            Próximo
+                                class="w-full px-6 py-3 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg shadow-md transition-all duration-300 flex items-center justify-center">
+                            <span>Próximo</span>
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 ml-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
+                            </svg>
                         </button>
                     </div>
                 </div>
                 
                 <!-- Step 2: Personal Information -->
-                <div id="step2" class="step-content hidden">
+                <div id="step2" class="step-content hidden transition-opacity duration-300 ease-in-out">
                     <!-- Full Name -->
                     <div class="mt-4">
                         <label for="full-name" class="block text-[#333333] text-sm font-medium">Nome Completo</label>
@@ -72,22 +95,30 @@
                         <label for="email" class="block text-[#333333] text-sm font-medium">E-mail</label>
                         <input type="email" id="email" name="email" 
                                class="mt-2 block w-full px-4 py-3 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651]" required>
+                        <div id="email-message" class="mt-1 text-sm"></div>
                     </div>
                     
+
                     <div class="mt-8 flex justify-between">
                         <button type="button" id="btn-back-step1" 
-                                class="px-6 py-3 text-sm font-medium text-[#333333] bg-gray-200 hover:bg-gray-300 rounded-lg shadow-md transition-all duration-300">
-                            Voltar
+                                class="px-6 py-3 text-sm font-medium text-[#333333] bg-gray-200 hover:bg-gray-300 rounded-lg shadow-md transition-all duration-300 flex items-center">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7" />
+                            </svg>
+                            <span>Voltar</span>
                         </button>
                         <button type="button" id="btn-step2" 
-                                class="px-6 py-3 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg shadow-md transition-all duration-300">
-                            Próximo
+                                class="px-6 py-3 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg shadow-md transition-all duration-300 flex items-center">
+                            <span>Próximo</span>
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 ml-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
+                            </svg>
                         </button>
                     </div>
                 </div>
                 
                 <!-- Step 3: Password -->
-                <div id="step3" class="step-content hidden">
+                <div id="step3" class="step-content hidden transition-opacity duration-300 ease-in-out">
                     <div class="mt-4">
                         <label for="password" class="block text-[#333333] text-sm font-medium">Senha</label>
                         <div class="relative">
@@ -105,15 +136,47 @@
                         </div>
                         
                         <!-- Password Requirements -->
-                        <div class="mt-2 text-xs text-gray-600">
-                            <p id="password-requirements">Use 8+ caracteres com letras (a-Z), números e símbolos</p>
+                        <div class="mt-3 text-xs space-y-1">
+                            <p class="font-medium text-gray-700">Requisitos de senha:</p>
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
+                                <div id="req-length" class="flex items-center text-gray-600">
+                                    <svg id="icon-length" xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                                    </svg>
+                                    <span>Mínimo 8 caracteres</span>
+                                </div>
+                                <div id="req-uppercase" class="flex items-center text-gray-600">
+                                    <svg id="icon-uppercase" xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                                    </svg>
+                                    <span>Letra maiúscula</span>
+                                </div>
+                                <div id="req-lowercase" class="flex items-center text-gray-600">
+                                    <svg id="icon-lowercase" xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                                    </svg>
+                                    <span>Letra minúscula</span>
+                                </div>
+                                <div id="req-number" class="flex items-center text-gray-600">
+                                    <svg id="icon-number" xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                                    </svg>
+                                    <span>Número</span>
+                                </div>
+                                <div id="req-special" class="flex items-center text-gray-600">
+                                    <svg id="icon-special" xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                                    </svg>
+                                    <span>Caractere especial</span>
+                                </div>
+                            </div>
                         </div>
                         
                         <!-- Password Strength Meter -->
                         <div class="mt-3">
                             <div class="flex items-center">
                                 <div class="w-full bg-gray-200 rounded-full h-2">
-                                    <div id="password-strength-meter" class="h-2 rounded-full bg-red-500" style="width: 0%"></div>
+                                    <div id="password-strength-meter" class="h-2 rounded-full bg-red-500 transition-all duration-300" style="width: 0%"></div>
                                 </div>
                                 <span id="strength-text" class="ml-2 text-xs text-red-500">Fraca</span>
                             </div>
@@ -135,15 +198,46 @@
                         <div id="password-match" class="mt-1 text-sm hidden text-red-500">As senhas não coincidem</div>
                     </div>
                     
+                    <!-- Terms and Conditions Checkbox (styled) -->
+                    <div class="mt-6">
+                        <div class="flex items-start">
+                            <div class="relative flex items-center h-5">
+                                <input id="terms" name="terms" type="checkbox" required
+                                       class="peer sr-only">
+                                <div class="w-5 h-5 border border-gray-300 rounded bg-white peer-checked:bg-[#eee651] peer-checked:border-[#eee651] transition-all duration-200 peer-focus:ring-2 peer-focus:ring-[#eee651] peer-focus:ring-offset-1"></div>
+                                <svg class="absolute left-0.5 top-0.5 w-4 h-4 text-[#333333] opacity-0 peer-checked:opacity-100 transition-opacity duration-200" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
+                                </svg>
+                            </div>
+                            <label for="terms" class="ml-2 text-xs text-[#333333]">
+                                Li e concordo com os <a href="#" class="text-[#333333] font-semibold hover:underline">Termos de Uso</a> e <a href="#" class="text-[#333333] font-semibold hover:underline">Política de Privacidade</a>.
+                            </label>
+                        </div>
+                    </div>
+                    
                     <div class="mt-8 flex justify-between">
                         <button type="button" id="btn-back-step2" 
-                                class="px-6 py-3 text-sm font-medium text-[#333333] bg-gray-200 hover:bg-gray-300 rounded-lg shadow-md transition-all duration-300">
-                            Voltar
+                                class="px-6 py-3 text-sm font-medium text-[#333333] bg-gray-200 hover:bg-gray-300 rounded-lg shadow-md transition-all duration-300 flex items-center">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7" />
+                            </svg>
+                            <span>Voltar</span>
                         </button>
                         <button type="submit" id="btn-create" 
-                                class="px-6 py-3 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg shadow-md transition-all duration-300">
-                            Criar Conta
+                                class="px-6 py-3 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg shadow-md transition-all duration-300 flex items-center">
+                            <span>Criar Conta</span>
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 ml-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
+                            </svg>
                         </button>
+                    </div>
+                </div>
+                
+                <!-- Loading indicator (hidden by default) -->
+                <div id="form-loading" class="hidden absolute inset-0 bg-white bg-opacity-80 flex items-center justify-center rounded-xl">
+                    <div class="text-center">
+                        <div class="inline-block animate-spin rounded-full h-12 w-12 border-b-2 border-[#eee651]"></div>
+                        <p class="mt-2 text-[#333333]">Processando...</p>
                     </div>
                 </div>
             </form>
@@ -158,16 +252,24 @@
         const cpfInput = document.getElementById('cpf');
         const fullNameInput = document.getElementById('full-name');
         const emailInput = document.getElementById('email');
+
         const passwordInput = document.getElementById('password');
         const confirmPasswordInput = document.getElementById('confirm-password');
         const passwordMatch = document.getElementById('password-match');
         const cvsBadge = document.getElementById('cvs-badge');
         const cpfMessage = document.getElementById('cpf-message');
+        const cpfStatus = document.getElementById('cpf-status');
+        const emailMessage = document.getElementById('email-message');
+        const formLoading = document.getElementById('form-loading');
         
         // Step indicators
         const step1Indicator = document.getElementById('step1-indicator');
         const step2Indicator = document.getElementById('step2-indicator');
         const step3Indicator = document.getElementById('step3-indicator');
+        
+        // Progress bars
+        const progress12 = document.getElementById('progress-1-2');
+        const progress23 = document.getElementById('progress-2-3');
         
         // Step content containers
         const step1 = document.getElementById('step1');
@@ -185,7 +287,19 @@
         const togglePassword = document.getElementById('toggle-password');
         const toggleConfirmPassword = document.getElementById('toggle-confirm-password');
         
-        // Format CPF input
+        // Password requirement elements
+        const reqLength = document.getElementById('req-length');
+        const iconLength = document.getElementById('icon-length');
+        const reqUppercase = document.getElementById('req-uppercase');
+        const iconUppercase = document.getElementById('icon-uppercase');
+        const reqLowercase = document.getElementById('req-lowercase');
+        const iconLowercase = document.getElementById('icon-lowercase');
+        const reqNumber = document.getElementById('req-number');
+        const iconNumber = document.getElementById('icon-number');
+        const reqSpecial = document.getElementById('req-special');
+        const iconSpecial = document.getElementById('icon-special');
+        
+        // Format CPF input with mask
         cpfInput.addEventListener('input', function() {
             let value = this.value.replace(/\D/g, '');
             if (value.length > 11) value = value.substring(0, 11);
@@ -199,16 +313,134 @@
             }
             
             this.value = value;
+            
+            // If CPF has 11 digits (complete), validate it automatically
+            if (value.replace(/\D/g, '').length === 11) {
+                validateCPF(value);
+            } else {
+                cpfMessage.textContent = '';
+                cpfMessage.className = 'mt-1 text-sm';
+                cpfStatus.innerHTML = '';
+                cpfStatus.classList.add('hidden');
+            }
         });
+        
+
+        
+        // Email validation
+        emailInput.addEventListener('blur', function() {
+            const email = this.value.trim();
+            const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+            
+            if (email && !emailRegex.test(email)) {
+                emailMessage.textContent = 'E-mail inválido';
+                emailMessage.className = 'mt-1 text-sm text-red-500';
+                return false;
+            } else {
+                emailMessage.textContent = '';
+                return true;
+            }
+        });
+        
+        // CPF validation function
+        function validateCPF(cpf) {
+            showLoading(cpfStatus, true);
+            
+            // Server-side validation simulation (setTimeout to simulate AJAX call)
+            setTimeout(() => {
+                // Using a simpler client-side validation for demonstration
+                const cleanCPF = cpf.replace(/\D/g, '');
+                
+                // This is a simplified validation - real validation would be done on the server
+                const isValid = cleanCPF.length === 11 && !(/^(\d)\1+$/.test(cleanCPF));
+                
+                if (isValid) {
+                    cpfMessage.textContent = 'CPF válido';
+                    cpfMessage.className = 'mt-1 text-sm text-green-500';
+                    cpfStatus.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-green-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" /></svg>';
+                    cpfStatus.classList.remove('hidden');
+                } else {
+                    cpfMessage.textContent = 'CPF inválido';
+                    cpfMessage.className = 'mt-1 text-sm text-red-500';
+                    cpfStatus.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" /></svg>';
+                    cpfStatus.classList.remove('hidden');
+                }
+                
+                showLoading(cpfStatus, false);
+                return isValid;
+            }, 800);
+        }
+        
+        // Function to show/hide loading spinner
+        function showLoading(element, isLoading) {
+            if (isLoading) {
+                element.innerHTML = '<svg class="animate-spin h-5 w-5 text-gray-500" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>';
+                element.classList.remove('hidden');
+            }
+        }
+        
+        // Function to update step indicators
+        function updateStepIndicators(currentStep) {
+            // Reset all indicators
+            [step1Indicator, step2Indicator, step3Indicator].forEach(indicator => {
+                indicator.className = 'w-8 h-8 rounded-full bg-gray-200 flex items-center justify-center text-gray-500 font-medium transition-all duration-300';
+            });
+            
+            // Reset progress bars
+            progress12.style.width = '0%';
+            progress23.style.width = '0%';
+            
+            // Update indicators based on current step
+            if (currentStep >= 1) {
+                step1Indicator.className = 'w-8 h-8 rounded-full bg-green-500 flex items-center justify-center text-white font-medium transition-all duration-300';
+            }
+            
+            if (currentStep >= 2) {
+                step2Indicator.className = 'w-8 h-8 rounded-full bg-[#eee651] flex items-center justify-center text-[#333333] font-medium transition-all duration-300';
+            } else if (currentStep === 3) {
+                step3Indicator.className = 'w-8 h-8 rounded-full bg-[#eee651] flex items-center justify-center text-[#333333] font-medium transition-all duration-300';
+            }
+        }
+        
+        // Function to show a specific step
+        function showStep(stepNumber) {
+            // Hide all steps
+            [step1, step2, step3].forEach(step => {
+                step.classList.add('hidden');
+                step.classList.remove('opacity-0');
+            });
+            
+            // Show the requested step
+            if (stepNumber === 1) {
+                step1.classList.remove('hidden');
+            } else if (stepNumber === 2) {
+                step2.classList.remove('hidden');
+            } else if (stepNumber === 3) {
+                step3.classList.remove('hidden');
+            }
+            
+            // Update step indicators
+            updateStepIndicators(stepNumber);
+            
+            // Smooth entrance animation
+            setTimeout(() => {
+                if (stepNumber === 1) step1.classList.add('opacity-100');
+                if (stepNumber === 2) step2.classList.add('opacity-100');
+                if (stepNumber === 3) step3.classList.add('opacity-100');
+            }, 50);
+        }
         
         // Step 1 to Step 2
         btnStep1.addEventListener('click', function() {
-            const cpf = cpfInput.value.trim();
-            if (cpf.length < 11) {
+            const cpf = cpfInput.value.trim().replace(/\D/g, '');
+            if (cpf.length !== 11) {
                 cpfMessage.textContent = 'Por favor, informe um CPF válido.';
                 cpfMessage.className = 'mt-1 text-sm text-red-500';
                 return;
             }
+            
+            // Show loading indicator
+            formLoading.classList.remove('hidden');
             
             // AJAX request to verify CPF
             fetch('{{ url_for("main.verificar_cpf") }}', {
@@ -221,6 +453,9 @@
             })
             .then(response => response.json())
             .then(data => {
+                // Hide loading indicator
+                formLoading.classList.add('hidden');
+                
                 if (!data.valid) {
                     cpfMessage.textContent = data.message || 'CPF inválido.';
                     cpfMessage.className = 'mt-1 text-sm text-red-500';
@@ -239,77 +474,63 @@
                     if (data.email) {
                         emailInput.value = data.email;
                     }
+                    
+
                 }
                 
                 // Move to step 2
-                step1.classList.add('hidden');
-                step2.classList.remove('hidden');
-                
-                // Update indicators
-                step1Indicator.classList.remove('bg-[#eee651]');
-                step1Indicator.classList.add('bg-green-500', 'text-white');
-                step2Indicator.classList.remove('bg-gray-200', 'text-gray-500');
-                step2Indicator.classList.add('bg-[#eee651]', 'text-[#333333]');
+                showStep(2);
             })
             .catch(error => {
                 console.error('Error:', error);
-                // In case of error, still allow to proceed
-                step1.classList.add('hidden');
-                step2.classList.remove('hidden');
+                // Hide loading indicator
+                formLoading.classList.add('hidden');
                 
-                // Update indicators
-                step1Indicator.classList.remove('bg-[#eee651]');
-                step1Indicator.classList.add('bg-green-500', 'text-white');
-                step2Indicator.classList.remove('bg-gray-200', 'text-gray-500');
-                step2Indicator.classList.add('bg-[#eee651]', 'text-[#333333]');
+                // In case of error, still allow to proceed
+                showStep(2);
             });
         });
         
         // Step 2 to Step 3
         btnStep2.addEventListener('click', function() {
+            let isValid = true;
+            
+            // Validate full name
             if (!fullNameInput.value.trim()) {
-                fullNameInput.focus();
-                return;
+                isValid = false;
+                fullNameInput.classList.add('border-red-500');
+                setTimeout(() => fullNameInput.classList.remove('border-red-500'), 3000);
             }
             
-            if (!emailInput.value.trim()) {
-                emailInput.focus();
+            // Validate email
+            const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+            if (!emailInput.value.trim() || !emailRegex.test(emailInput.value.trim())) {
+                isValid = false;
+                emailInput.classList.add('border-red-500');
+                emailMessage.textContent = 'E-mail inválido';
+                emailMessage.className = 'mt-1 text-sm text-red-500';
+                setTimeout(() => {
+                    emailInput.classList.remove('border-red-500');
+                    emailMessage.textContent = '';
+                }, 3000);
+            }
+            
+            if (!isValid) {
                 return;
             }
             
             // Move to step 3
-            step2.classList.add('hidden');
-            step3.classList.remove('hidden');
-            
-            // Update indicators
-            step2Indicator.classList.remove('bg-[#eee651]');
-            step2Indicator.classList.add('bg-green-500', 'text-white');
-            step3Indicator.classList.remove('bg-gray-200', 'text-gray-500');
-            step3Indicator.classList.add('bg-[#eee651]', 'text-[#333333]');
+            showStep(3);
         });
         
         // Back to Step 1
         btnBackStep1.addEventListener('click', function() {
-            step2.classList.add('hidden');
-            step1.classList.remove('hidden');
-            
-            // Update indicators
-            step2Indicator.classList.remove('bg-[#eee651]', 'bg-green-500', 'text-white');
-            step2Indicator.classList.add('bg-gray-200', 'text-gray-500');
-            step1Indicator.classList.remove('bg-green-500', 'text-white');
-            step1Indicator.classList.add('bg-[#eee651]', 'text-[#333333]');
+            showStep(1);
         });
         
         // Back to Step 2
         btnBackStep2.addEventListener('click', function() {
-            step3.classList.add('hidden');
-            step2.classList.remove('hidden');
-            
-            // Update indicators
-            step3Indicator.classList.remove('bg-[#eee651]', 'bg-green-500', 'text-white');
-            step3Indicator.classList.add('bg-gray-200', 'text-gray-500');
-            step2Indicator.classList.remove('bg-green-500', 'text-white');
-            step2Indicator.classList.add('bg-[#eee651]', 'text-[#333333]');
+            showStep(2);
         });
         
         // Toggle password visibility
@@ -330,52 +551,59 @@
                 '<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" /></svg>';
         });
         
-        // Password strength checker elements
-        const reqLength = document.getElementById('req-length');
-        const reqUppercase = document.getElementById('req-uppercase');
-        const reqLowercase = document.getElementById('req-lowercase');
-        const reqNumber = document.getElementById('req-number');
-        const reqSpecial = document.getElementById('req-special');
-        const strengthMeter = document.getElementById('password-strength-meter');
-        const strengthText = document.getElementById('strength-text');
-        
         // Check password strength
         function checkPasswordStrength(password) {
-            const passwordReq = document.getElementById('password-requirements');
-            
             let strength = 0;
             const maxStrength = 5;
+            
+            // Reset requirement indicators
+            [reqLength, reqUppercase, reqLowercase, reqNumber, reqSpecial].forEach(req => {
+                req.classList.remove('text-green-600');
+                req.classList.add('text-gray-600');
+            });
+            
+            [iconLength, iconUppercase, iconLowercase, iconNumber, iconSpecial].forEach(icon => {
+                icon.innerHTML = '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />';
+            });
             
             // Check length
             if (password.length >= 8) {
                 strength++;
+                reqLength.classList.remove('text-gray-600');
+                reqLength.classList.add('text-green-600');
+                iconLength.innerHTML = '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />';
             }
             
             // Check uppercase
             if (/[A-Z]/.test(password)) {
                 strength++;
+                reqUppercase.classList.remove('text-gray-600');
+                reqUppercase.classList.add('text-green-600');
+                iconUppercase.innerHTML = '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />';
             }
             
             // Check lowercase
             if (/[a-z]/.test(password)) {
                 strength++;
+                reqLowercase.classList.remove('text-gray-600');
+                reqLowercase.classList.add('text-green-600');
+                iconLowercase.innerHTML = '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />';
             }
             
             // Check numbers
             if (/[0-9]/.test(password)) {
                 strength++;
+                reqNumber.classList.remove('text-gray-600');
+                reqNumber.classList.add('text-green-600');
+                iconNumber.innerHTML = '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />';
             }
             
             // Check special characters
             if (/[!@#$%^&*(),.?":{}|<>]/.test(password)) {
                 strength++;
-            }
-            
-            // Update password requirements text color based on all criteria being met
-            if (strength === maxStrength) {
-                passwordReq.className = 'text-green-500';
-            } else {
-                passwordReq.className = 'text-gray-600';
+                reqSpecial.classList.remove('text-gray-600');
+                reqSpecial.classList.add('text-green-600');
+                iconSpecial.innerHTML = '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />';
             }
             
             // Calculate percentage
@@ -386,15 +614,15 @@
             
             // Update color and text
             if (strength < 2) {
-                strengthMeter.className = 'h-2 rounded-full bg-red-500';
+                strengthMeter.className = 'h-2 rounded-full bg-red-500 transition-all duration-300';
                 strengthText.className = 'ml-2 text-xs text-red-500';
                 strengthText.textContent = 'Fraca';
             } else if (strength < 4) {
-                strengthMeter.className = 'h-2 rounded-full bg-yellow-500';
+                strengthMeter.className = 'h-2 rounded-full bg-yellow-500 transition-all duration-300';
                 strengthText.className = 'ml-2 text-xs text-yellow-600';
                 strengthText.textContent = 'Média';
             } else {
-                strengthMeter.className = 'h-2 rounded-full bg-green-500';
+                strengthMeter.className = 'h-2 rounded-full bg-green-500 transition-all duration-300';
                 strengthText.className = 'ml-2 text-xs text-green-600';
                 strengthText.textContent = 'Forte';
             }
@@ -409,7 +637,7 @@
         
         // Validate passwords match
         function validatePasswords() {
-            if (passwordInput.value !== confirmPasswordInput.value) {
+            if (passwordInput.value !== confirmPasswordInput.value && confirmPasswordInput.value !== '') {
                 passwordMatch.classList.remove('hidden');
                 return false;
             } else {
@@ -423,22 +651,54 @@
         
         // Form submission validation
         form.addEventListener('submit', function(e) {
+            e.preventDefault();
+            
             // Check password strength
             const isStrong = checkPasswordStrength(passwordInput.value);
             
             // Check if passwords match
             const passwordsMatch = validatePasswords();
             
-            if (!isStrong || !passwordsMatch) {
-                e.preventDefault();
-                if (!isStrong) {
-                    alert('Sua senha não atende a todos os requisitos de segurança.');
-                }
+            // Check terms checkbox
+            const termsChecked = document.getElementById('terms').checked;
+            
+            if (!isStrong) {
+                alert('Sua senha não atende a todos os requisitos de segurança.');
                 return;
             }
             
-            // Server-side validation is also performed as a backup
+            if (!passwordsMatch) {
+                alert('As senhas não coincidem.');
+                return;
+            }
+            
+            if (!termsChecked) {
+                alert('Você precisa aceitar os termos e condições.');
+                return;
+            }
+            
+            // Show loading indicator
+            formLoading.classList.remove('hidden');
+            
+            // Simulate form submission (would actually submit in production)
+            setTimeout(() => {
+                // In a real application this would be replaced with actual form submission
+                this.submit();
+            }, 1000);
         });
     });
 </script>
-{% endblock %}
+{% endblock %}full bg-green-500 flex items-center justify-center text-white font-medium transition-all duration-300';
+                progress12.style.width = '100%';
+            }
+            
+            if (currentStep >= 3) {
+                step3Indicator.className = 'w-8 h-8 rounded-full bg-green-500 flex items-center justify-center text-white font-medium transition-all duration-300';
+                progress23.style.width = '100%';
+            }
+            
+            // Highlight current step
+            if (currentStep === 1) {
+                step1Indicator.className = 'w-8 h-8 rounded-full bg-[#eee651] flex items-center justify-center text-[#333333] font-medium transition-all duration-300';
+            } else if (currentStep === 2) {
+                step2Indicator.className = 'w-8 h-8 rounded-
