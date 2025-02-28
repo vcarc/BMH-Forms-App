@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="bg-gray-50 flex items-center justify-center py-4">
+    <div class="w-full max-w-2xl px-4 animate-fade-in animate__animated animate__fadeIn animate__delay-1s">
+        <div class="bg-white/80 backdrop-blur-lg rounded-lg shadow-xl border border-gray-200">
+            <div class="p-6 sm:p-12">
+                <!-- Progress Bar -->
+                <div class="mb-8">
+                    <div class="flex justify-between items-center mb-2">
+                        <span class="text-xs font-medium text-gray-600">
+                            Progresso
+                        </span>
+                        <span class="text-xs font-medium text-blue-600">
+                            {{ (question_number / total_questions * 100) | round(0) | int }}%
+                        </span>
+                    </div>
+                    <div class="w-full bg-gray-200 rounded-full h-1">
+                        <div class="bg-blue-500 h-1 rounded-full transition-all duration-500 ease-in-out"
+                             style="width: {{ (question_number / total_questions * 100) }}%">
+                        </div>
+                    </div>
+                </div>
+
+                <form method="POST" class="space-y-10">
+                    <!-- Question -->
+                    <div>
+                        <h2 class="text-xl sm:text-2xl font-light text-gray-800 text-center leading-relaxed mb-12 py-6 px-4 sm:px-6">
+                            {{ question }}
+                        </h2>
+                    
+                        <!-- Rating Scale -->
+                        <div class="space-y-6">
+                            <div class="grid grid-cols-5 gap-2 sm:gap-3 px-2 sm:px-10">
+                                {% for value in range(1, 6) %}
+                                <div class="flex flex-col items-center gap-3 relative group">
+                                    <input type="radio" 
+                                           id="rating{{ value }}" 
+                                           name="answer" 
+                                           value="{{ value }}"
+                                           class="peer appearance-none w-10 h-10 sm:w-12 sm:h-12 rounded-full border-2 border-gray-300 hover:border-blue-300 checked:border-blue-500 checked:bg-blue-500 transition-all duration-300 cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-100 transform hover:scale-110 animate__animated animate__pulse animate__delay-0.5s"
+                                           {% if current_answer == value %}checked{% endif %}>
+                                    <label for="rating{{ value }}" 
+                                           class="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 text-sm sm:text-base font-medium text-gray-500 peer-checked:text-white pointer-events-none transition-colors duration-300">
+                                        {{ value }}
+                                    </label>
+                                </div>
+                                {% endfor %}
+                            </div>
+                            
+                            <!-- Labels -->
+                            <div class="flex justify-between text-xs sm:text-sm text-gray-500 px-2 sm:px-6">
+                                <span class="font-light">Discordo Totalmente</span>
+                                <span class="font-light">Concordo Totalmente</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Navigation Buttons -->
+                    <div class="flex justify-between items-center pt-6">
+                        {% if prev_question %}
+                        <a href="{{ url_for('form1.question', question_id=prev_question) }}"
+                           class="px-4 sm:px-5 py-2.5 text-sm font-medium text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-md transition-all duration-300 focus:outline-none focus:ring-2 focus:ring-gray-200">
+                            Voltar
+                        </a>
+                        {% else %}
+                        <div></div>
+                        {% endif %}
+
+                        <button type="submit"
+                                class="px-4 sm:px-5 py-2.5 text-sm font-medium text-white bg-blue-500 hover:bg-blue-600 rounded-md transition-all duration-300 focus:outline-none focus:ring-2 focus:ring-blue-100 shadow-md shadow-blue-500/10">
+                            {% if question_number == total_questions %}
+                                Finalizar
+                            {% else %}
+                                Próxima Questão
+                            {% endif %}
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

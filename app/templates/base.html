@@ -4,42 +4,67 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Form Sender - {% block title %}{% endblock %}</title>
-    <!-- Using CDN for simplicity. In production, you might want to host these locally -->
+    <title>BMH - {% block title %}{% endblock %}</title>
     <script src="https://cdn.tailwindcss.com/3.4.15"></script>
+    <style>
+        body {
+            margin: 0;
+            height: 100vh;
+            background-color: #f9fafb;
+        }
+    </style>
 </head>
-<body class="bg-gray-50">
+<body class="bg-gray-50 flex flex-col min-h-screen">
+    <!-- Navigation -->
     <nav class="bg-white shadow-sm">
         <div class="max-w-7xl mx-auto px-4">
-            <div class="flex justify-between h-16">
-                <div class="flex items-center">
-                    <span class="text-xl font-semibold text-gray-900">Form Sender</span>
+            <div class="flex justify-between items-center" style="height: 100px;">
+                <div class="flex items-center space-x-4">
+                    <img src="{{ url_for('static', filename='images/logo_bmh.png') }}" class="h-16 w-auto">
+                    <span class="text-xl font-semibold text-[#333333]">Body Mind Health 360º</span>
                 </div>
                 {% if session.get('user_email') %}
-                <div class="flex items-center">
-                    <span class="mr-4 text-gray-600">{{ session.get('user_email') }}</span>
-                    <a href="{{ url_for('main.logout') }}" 
-                       class="inline-flex items-center px-3 py-2 border border-transparent text-sm leading-4 font-medium rounded-md text-gray-500 hover:text-gray-700">
-                        Logout
-                    </a>
-                </div>
+                    <div class="flex items-center">
+                        <span class="mr-4 text-gray-600">{{ session.get('user_email') }}</span>
+                        <a href="{{ url_for('main.logout') }}"
+                           class="inline-flex items-center px-3 py-2 border border-transparent text-sm leading-4 font-medium rounded-md text-gray-500 hover:text-gray-700">
+                            Logout
+                        </a>
+                    </div>
                 {% endif %}
             </div>
         </div>
     </nav>
 
-    <div class="max-w-7xl mx-auto px-4 py-8">
-        {% with messages = get_flashed_messages(with_categories=true) %}
-            {% if messages %}
-                {% for category, message in messages %}
-                    <div class="mb-4 p-4 rounded-md {% if category == 'error' %}bg-red-50 text-red-700{% else %}bg-green-50 text-green-700{% endif %}">
-                        {{ message }}
+    <!-- Flash Messages -->
+    {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+            {% for category, message in messages %}
+                <div class="max-w-7xl mx-auto px-4 mt-4">
+                    <div class="p-4 rounded-md 
+                        {{ 'bg-green-100 text-green-700' if category == 'success' else 
+                           'bg-yellow-100 text-yellow-700' if category == 'warning' else 
+                           'bg-red-100 text-red-700' }}">
+                        {{ message|safe }}
                     </div>
-                {% endfor %}
-            {% endif %}
-        {% endwith %}
-        
+                </div>
+            {% endfor %}
+        {% endif %}
+    {% endwith %}
+
+    <!-- Main Content -->
+    <main class="flex-grow">
         {% block content %}{% endblock %}
-    </div>
+    </main>
+
+    <!-- Footer -->
+    <footer class="bg-white shadow-sm text-[#333333] py-6 mt-12">
+        <div class="max-w-7xl mx-auto px-4 flex justify-between items-center">
+            <div class="flex items-center space-x-4">
+                <span class="text-sm font-regular">© BMH - Todos os direitos reservados. Body Mind Health 360º e Consultório Virtual Seguro (CVS) são marcas do grupo Casa dos Insights.</span>
+            </div>
+            <img src="{{ url_for('static', filename='images/logo_cvs.png') }}" class="h-auto w-40">
+        </div>
+    </footer>
 </body>
 </html>

@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="bg-gray-50 min-h-screen py-16 px-4">
+    <!-- Welcome Section -->
+    <div class="text-center mb-10 w-full max-w-2xl mx-auto">
+        <h1 class="text-4xl font-semibold text-gray-900">Bem-vindo ao BMH</h1>
+        <p class="text-gray-600 mt-4 text-sm sm:text-base">
+            Gerencie formulários e acompanhe o progresso do seus pacientes de maneira simples e eficiente.
+        </p>
+    </div>
+
+    <!-- Boxes Section -->
+    <div class="w-full max-w-4xl mx-auto px-6 py-8 grid grid-cols-1 md:grid-cols-2 gap-8">
+        <!-- Box 1: Enviar Formulários -->
+        <div class="bg-white/90 backdrop-blur-lg rounded-2xl shadow-xl border border-gray-200 p-8">
+            <h2 class="text-xl font-semibold text-gray-900">Envio de Formulários</h2>
+            <p class="text-gray-600 mt-4 text-sm sm:text-base mb-6">
+                Envie os formulários para os pacientes preencherem de forma prática e eficiente.
+            </p>
+            <a href="{{ url_for('main.send_forms') }}" 
+               class="block w-full px-6 py-3 text-lg font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg shadow-md transition-all duration-300">
+                Enviar Formulários
+            </a>
+        </div>
+
+        <!-- Box 2: Dashboard -->
+        <div class="bg-white/90 backdrop-blur-lg rounded-2xl shadow-xl border border-gray-200 p-8">
+            <h2 class="text-xl font-semibold text-gray-900">Dashboard</h2>
+            <p class="text-gray-600 mt-4 text-sm sm:text-base mb-6">
+                Acesse a análise completa dos formularios dos seus pacientes.
+            </p>
+            <a href="{{ url_for('main.dashboard') }}" 
+               class="block w-full px-6 py-3 text-lg font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg shadow-md transition-all duration-300">
+                Dashboard
+            </a>
+        </div>
+        
+        <!-- Admin Box (only visible to admins) -->
+        {% if session.get('is_admin') %}
+        <div class="md:col-span-2 bg-white/90 backdrop-blur-lg rounded-2xl shadow-xl border border-gray-200 p-8">
+            <h2 class="text-xl font-semibold text-gray-900">Gerenciamento da Base de Dados CVS</h2>
+            <p class="text-gray-600 mt-4 text-sm sm:text-base mb-6">
+                Acesse o painel de controle para gerenciar a base de dados dos membros CVS.
+            </p>
+            <a href="{{ url_for('main.admin_cvs_database') }}" 
+               class="block w-full px-6 py-3 text-lg font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-md transition-all duration-300">
+                Gerenciar Base de Dados CVS
+            </a>
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

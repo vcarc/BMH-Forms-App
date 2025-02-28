@@ -1,0 +1,25 @@
+<!-- templates/form1/complete.html -->
+{% extends "base.html" %}
+
+{% block content %}
+<div class="min-h-screen bg-gray-100 py-6 flex flex-col justify-center sm:py-12">
+    <div class="relative py-3 sm:max-w-xl sm:mx-auto">
+        <div class="relative px-4 py-10 bg-white shadow-lg sm:rounded-3xl sm:p-20">
+            <div class="max-w-md mx-auto">
+                <div class="text-center">
+                    <h2 class="text-2xl font-bold text-gray-900 mb-4">
+                        Obrigado por completar o questionário!
+                    </h2>
+                    <p class="text-gray-600 mb-8">
+                        Suas respostas foram registradas com sucesso.
+                    </p>
+                    <a href="{{ url_for('main.form_selection') }}"
+                       class="inline-flex items-center px-6 py-3 border border-transparent text-base font-medium rounded-md shadow-sm text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500">
+                        Voltar à Seleção de Formulários
+                    </a>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

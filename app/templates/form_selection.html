@@ -1,15 +1,15 @@
 <!-- templates/form_selection.html -->
 {% extends "base.html" %}
 
-{% block title %}Send Forms{% endblock %}
+{% block title %}Envio de Formulários{% endblock %}
 
 {% block content %}
 <div class="max-w-4xl mx-auto">
     <div class="bg-white shadow rounded-lg p-6">
-        <h2 class="text-2xl font-bold text-gray-900 mb-6">Send Forms</h2>
+        <h2 class="text-2xl font-bold text-gray-900 mb-6">Enviar Formulários</h2>
         <form method="POST" action="{{ url_for('main.form_selection') }}" class="space-y-6">
             <div>
-                <label class="block text-sm font-medium text-gray-700 mb-2">Select Forms</label>
+                <label class="block text-sm font-medium text-gray-700 mb-2">Selecione abaixo o(s) formulário(s) que você quer enviar por e-mail.</label>
                 <div class="space-y-2">
                     <label class="flex items-center">
                         <input type="checkbox" 
@@ -29,7 +29,7 @@
             </div>
 
             <div>
-                <label class="block text-sm font-medium text-gray-700 mb-2">Select Recipient</label>
+                <label class="block text-sm font-medium text-gray-700 mb-2">Selecione o paciente que receberá o(s) formulários(s)</label>
                 <select name="recipient_email" 
                         class="mt-1 block w-full pl-3 pr-10 py-2 text-base border-gray-300 focus:outline-none focus:ring-blue-500 focus:border-blue-500 rounded-md" 
                         required>

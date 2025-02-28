@@ -1,0 +1,444 @@
+{% extends "base.html" %}
+
+{% block title %}Criar Conta{% endblock %}
+
+{% block content %}
+<div class="py-16 px-4 flex-grow">
+    <!-- Welcome Section -->
+    <div class="text-center mb-10 w-full max-w-2xl mx-auto">
+        <h2 class="text-2xl font-semibold text-[#333333]">Crie sua conta</h2>
+        <p class="text-[#333333] mt-4 text-sm sm:text-base">
+            Por favor, siga os passos para criar sua conta.
+        </p>
+    </div>
+    
+    <!-- Registration Box -->
+    <div class="w-full max-w-lg mx-auto px-6 py-8 grid grid-cols-1 gap-8">
+        <div class="bg-white rounded-xl border border-gray-200 p-8 shadow-lg relative">
+            <!-- CVS Member Badge (hidden by default) -->
+            <div id="cvs-badge" class="hidden absolute top-4 right-4 bg-green-100 text-green-800 rounded-full px-3 py-1 text-xs flex items-center">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
+                </svg>
+                Membro do CVS
+            </div>
+            
+            <!-- Progress Steps -->
+            <div class="flex justify-between mb-8">
+                <div class="flex flex-col items-center">
+                    <div id="step1-indicator" class="w-8 h-8 rounded-full bg-[#eee651] flex items-center justify-center text-[#333333] font-medium">1</div>
+                    <span class="text-xs mt-1 text-[#333333]">CPF</span>
+                </div>
+                <div class="flex flex-col items-center">
+                    <div id="step2-indicator" class="w-8 h-8 rounded-full bg-gray-200 flex items-center justify-center text-gray-500 font-medium">2</div>
+                    <span class="text-xs mt-1 text-gray-500">Dados</span>
+                </div>
+                <div class="flex flex-col items-center">
+                    <div id="step3-indicator" class="w-8 h-8 rounded-full bg-gray-200 flex items-center justify-center text-gray-500 font-medium">3</div>
+                    <span class="text-xs mt-1 text-gray-500">Senha</span>
+                </div>
+            </div>
+            
+            <form id="registration-form" method="POST" action="{{ url_for('main.criar_conta') }}">
+                <!-- Step 1: CPF Input -->
+                <div id="step1" class="step-content">
+                    <div class="mt-4">
+                        <label for="cpf" class="block text-[#333333] text-sm font-medium">CPF</label>
+                        <input type="text" id="cpf" name="cpf" 
+                               class="mt-2 block w-full px-4 py-3 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651]" 
+                               placeholder="000.000.000-00" required>
+                        <div id="cpf-message" class="mt-1 text-sm"></div>
+                    </div>
+                    
+                    <div class="mt-8">
+                        <button type="button" id="btn-step1" 
+                                class="w-full px-6 py-3 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg shadow-md transition-all duration-300">
+                            Próximo
+                        </button>
+                    </div>
+                </div>
+                
+                <!-- Step 2: Personal Information -->
+                <div id="step2" class="step-content hidden">
+                    <!-- Full Name -->
+                    <div class="mt-4">
+                        <label for="full-name" class="block text-[#333333] text-sm font-medium">Nome Completo</label>
+                        <input type="text" id="full-name" name="full_name" 
+                               class="mt-2 block w-full px-4 py-3 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651]" required>
+                    </div>
+                    
+                    <!-- Email -->
+                    <div class="mt-6">
+                        <label for="email" class="block text-[#333333] text-sm font-medium">E-mail</label>
+                        <input type="email" id="email" name="email" 
+                               class="mt-2 block w-full px-4 py-3 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651]" required>
+                    </div>
+                    
+                    <div class="mt-8 flex justify-between">
+                        <button type="button" id="btn-back-step1" 
+                                class="px-6 py-3 text-sm font-medium text-[#333333] bg-gray-200 hover:bg-gray-300 rounded-lg shadow-md transition-all duration-300">
+                            Voltar
+                        </button>
+                        <button type="button" id="btn-step2" 
+                                class="px-6 py-3 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg shadow-md transition-all duration-300">
+                            Próximo
+                        </button>
+                    </div>
+                </div>
+                
+                <!-- Step 3: Password -->
+                <div id="step3" class="step-content hidden">
+                    <div class="mt-4">
+                        <label for="password" class="block text-[#333333] text-sm font-medium">Senha</label>
+                        <div class="relative">
+                            <input type="password" id="password" name="password" 
+                                   class="mt-2 block w-full px-4 py-3 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651]" 
+                                   required
+                                   pattern="^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[!@#$%^&*(),.?&quot;:{}|<>])[A-Za-z\d!@#$%^&*(),.?&quot;:{}|<>]{8,}$"
+                                   title="A senha deve ter pelo menos 8 caracteres, incluindo letras maiúsculas, minúsculas, números e caracteres especiais">
+                            <button type="button" id="toggle-password" class="absolute inset-y-0 right-0 pr-3 flex items-center mt-2 text-gray-500 focus:outline-none">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                                </svg>
+                            </button>
+                        </div>
+                        
+                        <!-- Password Requirements -->
+                        <div class="mt-2 text-xs text-gray-600">
+                            <p id="password-requirements">Use 8+ caracteres com letras (a-Z), números e símbolos</p>
+                        </div>
+                        
+                        <!-- Password Strength Meter -->
+                        <div class="mt-3">
+                            <div class="flex items-center">
+                                <div class="w-full bg-gray-200 rounded-full h-2">
+                                    <div id="password-strength-meter" class="h-2 rounded-full bg-red-500" style="width: 0%"></div>
+                                </div>
+                                <span id="strength-text" class="ml-2 text-xs text-red-500">Fraca</span>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div class="mt-6">
+                        <label for="confirm-password" class="block text-[#333333] text-sm font-medium">Confirmar Senha</label>
+                        <div class="relative">
+                            <input type="password" id="confirm-password" name="confirm_password" 
+                                   class="mt-2 block w-full px-4 py-3 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651]" required>
+                            <button type="button" id="toggle-confirm-password" class="absolute inset-y-0 right-0 pr-3 flex items-center mt-2 text-gray-500 focus:outline-none">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                                </svg>
+                            </button>
+                        </div>
+                        <div id="password-match" class="mt-1 text-sm hidden text-red-500">As senhas não coincidem</div>
+                    </div>
+                    
+                    <div class="mt-8 flex justify-between">
+                        <button type="button" id="btn-back-step2" 
+                                class="px-6 py-3 text-sm font-medium text-[#333333] bg-gray-200 hover:bg-gray-300 rounded-lg shadow-md transition-all duration-300">
+                            Voltar
+                        </button>
+                        <button type="submit" id="btn-create" 
+                                class="px-6 py-3 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg shadow-md transition-all duration-300">
+                            Criar Conta
+                        </button>
+                    </div>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script>
+    document.addEventListener('DOMContentLoaded', function() {
+        // Form elements
+        const form = document.getElementById('registration-form');
+        const cpfInput = document.getElementById('cpf');
+        const fullNameInput = document.getElementById('full-name');
+        const emailInput = document.getElementById('email');
+        const passwordInput = document.getElementById('password');
+        const confirmPasswordInput = document.getElementById('confirm-password');
+        const passwordMatch = document.getElementById('password-match');
+        const cvsBadge = document.getElementById('cvs-badge');
+        const cpfMessage = document.getElementById('cpf-message');
+        
+        // Step indicators
+        const step1Indicator = document.getElementById('step1-indicator');
+        const step2Indicator = document.getElementById('step2-indicator');
+        const step3Indicator = document.getElementById('step3-indicator');
+        
+        // Step content containers
+        const step1 = document.getElementById('step1');
+        const step2 = document.getElementById('step2');
+        const step3 = document.getElementById('step3');
+        
+        // Navigation buttons
+        const btnStep1 = document.getElementById('btn-step1');
+        const btnStep2 = document.getElementById('btn-step2');
+        const btnBackStep1 = document.getElementById('btn-back-step1');
+        const btnBackStep2 = document.getElementById('btn-back-step2');
+        const btnCreate = document.getElementById('btn-create');
+        
+        // Password visibility toggle buttons
+        const togglePassword = document.getElementById('toggle-password');
+        const toggleConfirmPassword = document.getElementById('toggle-confirm-password');
+        
+        // Format CPF input
+        cpfInput.addEventListener('input', function() {
+            let value = this.value.replace(/\D/g, '');
+            if (value.length > 11) value = value.substring(0, 11);
+            
+            if (value.length > 9) {
+                value = value.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4');
+            } else if (value.length > 6) {
+                value = value.replace(/^(\d{3})(\d{3})(\d{3})$/, '$1.$2.$3');
+            } else if (value.length > 3) {
+                value = value.replace(/^(\d{3})(\d{3})$/, '$1.$2');
+            }
+            
+            this.value = value;
+        });
+        
+        // Step 1 to Step 2
+        btnStep1.addEventListener('click', function() {
+            const cpf = cpfInput.value.trim();
+            if (cpf.length < 11) {
+                cpfMessage.textContent = 'Por favor, informe um CPF válido.';
+                cpfMessage.className = 'mt-1 text-sm text-red-500';
+                return;
+            }
+            
+            // AJAX request to verify CPF
+            fetch('{{ url_for("main.verificar_cpf") }}', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest'
+                },
+                body: JSON.stringify({ cpf: cpf })
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (!data.valid) {
+                    cpfMessage.textContent = data.message || 'CPF inválido.';
+                    cpfMessage.className = 'mt-1 text-sm text-red-500';
+                    return;
+                }
+                
+                // If it's a CVS member, show the badge and fill in the data
+                if (data.is_member) {
+                    cvsBadge.classList.remove('hidden');
+                    
+                    // Pre-fill the form with member data
+                    if (data.full_name) {
+                        fullNameInput.value = data.full_name;
+                    }
+                    
+                    if (data.email) {
+                        emailInput.value = data.email;
+                    }
+                }
+                
+                // Move to step 2
+                step1.classList.add('hidden');
+                step2.classList.remove('hidden');
+                
+                // Update indicators
+                step1Indicator.classList.remove('bg-[#eee651]');
+                step1Indicator.classList.add('bg-green-500', 'text-white');
+                step2Indicator.classList.remove('bg-gray-200', 'text-gray-500');
+                step2Indicator.classList.add('bg-[#eee651]', 'text-[#333333]');
+            })
+            .catch(error => {
+                console.error('Error:', error);
+                // In case of error, still allow to proceed
+                step1.classList.add('hidden');
+                step2.classList.remove('hidden');
+                
+                // Update indicators
+                step1Indicator.classList.remove('bg-[#eee651]');
+                step1Indicator.classList.add('bg-green-500', 'text-white');
+                step2Indicator.classList.remove('bg-gray-200', 'text-gray-500');
+                step2Indicator.classList.add('bg-[#eee651]', 'text-[#333333]');
+            });
+        });
+        
+        // Step 2 to Step 3
+        btnStep2.addEventListener('click', function() {
+            if (!fullNameInput.value.trim()) {
+                fullNameInput.focus();
+                return;
+            }
+            
+            if (!emailInput.value.trim()) {
+                emailInput.focus();
+                return;
+            }
+            
+            // Move to step 3
+            step2.classList.add('hidden');
+            step3.classList.remove('hidden');
+            
+            // Update indicators
+            step2Indicator.classList.remove('bg-[#eee651]');
+            step2Indicator.classList.add('bg-green-500', 'text-white');
+            step3Indicator.classList.remove('bg-gray-200', 'text-gray-500');
+            step3Indicator.classList.add('bg-[#eee651]', 'text-[#333333]');
+        });
+        
+        // Back to Step 1
+        btnBackStep1.addEventListener('click', function() {
+            step2.classList.add('hidden');
+            step1.classList.remove('hidden');
+            
+            // Update indicators
+            step2Indicator.classList.remove('bg-[#eee651]', 'bg-green-500', 'text-white');
+            step2Indicator.classList.add('bg-gray-200', 'text-gray-500');
+            step1Indicator.classList.remove('bg-green-500', 'text-white');
+            step1Indicator.classList.add('bg-[#eee651]', 'text-[#333333]');
+        });
+        
+        // Back to Step 2
+        btnBackStep2.addEventListener('click', function() {
+            step3.classList.add('hidden');
+            step2.classList.remove('hidden');
+            
+            // Update indicators
+            step3Indicator.classList.remove('bg-[#eee651]', 'bg-green-500', 'text-white');
+            step3Indicator.classList.add('bg-gray-200', 'text-gray-500');
+            step2Indicator.classList.remove('bg-green-500', 'text-white');
+            step2Indicator.classList.add('bg-[#eee651]', 'text-[#333333]');
+        });
+        
+        // Toggle password visibility
+        togglePassword.addEventListener('click', function() {
+            const type = passwordInput.getAttribute('type') === 'password' ? 'text' : 'password';
+            passwordInput.setAttribute('type', type);
+            this.innerHTML = type === 'password' ? 
+                '<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" /></svg>' : 
+                '<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" /></svg>';
+        });
+        
+        // Toggle confirm password visibility
+        toggleConfirmPassword.addEventListener('click', function() {
+            const type = confirmPasswordInput.getAttribute('type') === 'password' ? 'text' : 'password';
+            confirmPasswordInput.setAttribute('type', type);
+            this.innerHTML = type === 'password' ? 
+                '<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" /></svg>' : 
+                '<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" /></svg>';
+        });
+        
+        // Password strength checker elements
+        const reqLength = document.getElementById('req-length');
+        const reqUppercase = document.getElementById('req-uppercase');
+        const reqLowercase = document.getElementById('req-lowercase');
+        const reqNumber = document.getElementById('req-number');
+        const reqSpecial = document.getElementById('req-special');
+        const strengthMeter = document.getElementById('password-strength-meter');
+        const strengthText = document.getElementById('strength-text');
+        
+        // Check password strength
+        function checkPasswordStrength(password) {
+            const passwordReq = document.getElementById('password-requirements');
+            
+            let strength = 0;
+            const maxStrength = 5;
+            
+            // Check length
+            if (password.length >= 8) {
+                strength++;
+            }
+            
+            // Check uppercase
+            if (/[A-Z]/.test(password)) {
+                strength++;
+            }
+            
+            // Check lowercase
+            if (/[a-z]/.test(password)) {
+                strength++;
+            }
+            
+            // Check numbers
+            if (/[0-9]/.test(password)) {
+                strength++;
+            }
+            
+            // Check special characters
+            if (/[!@#$%^&*(),.?":{}|<>]/.test(password)) {
+                strength++;
+            }
+            
+            // Update password requirements text color based on all criteria being met
+            if (strength === maxStrength) {
+                passwordReq.className = 'text-green-500';
+            } else {
+                passwordReq.className = 'text-gray-600';
+            }
+            
+            // Calculate percentage
+            const percentage = (strength / maxStrength) * 100;
+            
+            // Update strength meter
+            strengthMeter.style.width = percentage + '%';
+            
+            // Update color and text
+            if (strength < 2) {
+                strengthMeter.className = 'h-2 rounded-full bg-red-500';
+                strengthText.className = 'ml-2 text-xs text-red-500';
+                strengthText.textContent = 'Fraca';
+            } else if (strength < 4) {
+                strengthMeter.className = 'h-2 rounded-full bg-yellow-500';
+                strengthText.className = 'ml-2 text-xs text-yellow-600';
+                strengthText.textContent = 'Média';
+            } else {
+                strengthMeter.className = 'h-2 rounded-full bg-green-500';
+                strengthText.className = 'ml-2 text-xs text-green-600';
+                strengthText.textContent = 'Forte';
+            }
+            
+            return strength === maxStrength;
+        }
+        
+        // Add password strength check on input
+        passwordInput.addEventListener('input', function() {
+            checkPasswordStrength(this.value);
+        });
+        
+        // Validate passwords match
+        function validatePasswords() {
+            if (passwordInput.value !== confirmPasswordInput.value) {
+                passwordMatch.classList.remove('hidden');
+                return false;
+            } else {
+                passwordMatch.classList.add('hidden');
+                return true;
+            }
+        }
+        
+        passwordInput.addEventListener('input', validatePasswords);
+        confirmPasswordInput.addEventListener('input', validatePasswords);
+        
+        // Form submission validation
+        form.addEventListener('submit', function(e) {
+            // Check password strength
+            const isStrong = checkPasswordStrength(passwordInput.value);
+            
+            // Check if passwords match
+            const passwordsMatch = validatePasswords();
+            
+            if (!isStrong || !passwordsMatch) {
+                e.preventDefault();
+                if (!isStrong) {
+                    alert('Sua senha não atende a todos os requisitos de segurança.');
+                }
+                return;
+            }
+            
+            // Server-side validation is also performed as a backup
+        });
+    });
+</script>
+{% endblock %}

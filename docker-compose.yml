@@ -4,11 +4,39 @@ services:
   web:
     build: .
     ports:
-      - "5001:5000"
+      - "5001:5000"  # Map host port 5001 to container port 5000
     volumes:
-      - .:/app
+      - .:/app  # Mount the current directory into the container
     env_file:
-      - .env
+      - .env  # Load environment variables from .env file
     environment:
-      - FLASK_APP=app
-      - FLASK_ENV=development
+      - FLASK_APP=app:create_app  # Specify the Flask entry point
+      - FLASK_ENV=development  # Set the Flask environment
+    depends_on:
+      db:
+        condition: service_healthy  # Wait for the db service to be healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5000/"]  # Optional: Ensure the web app is responsive
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  db:
+    image: mysql:8.0  # Use the official MySQL image
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}  # Root password for MySQL
+      MYSQL_DATABASE: bmh_db  # Name of the database
+      MYSQL_USER: ${DB_USER}  # Database user
+      MYSQL_PASSWORD: ${DB_PASSWORD}  # Password for the database user
+    ports:
+      - "3306:3306"  # Map host port 3306 to container port 3306
+    volumes:
+      - db_data:/var/lib/mysql  # Persistent storage for the database
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]  # Check if MySQL is responsive
+      interval: 5s
+      timeout: 2s
+      retries: 10
+
+volumes:
+  db_data:  # Define a named volume for database persistence
