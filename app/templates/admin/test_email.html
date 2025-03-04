@@ -1,0 +1,229 @@
+{% extends "base.html" %}
+
+{% block title %}Teste de Email{% endblock %}
+
+{% block content %}
+<div class="py-8 px-4 md:px-8 flex-grow">
+    <div class="max-w-4xl mx-auto">
+        <h1 class="text-2xl font-bold mb-6">Teste de Configuração de Email</h1>
+        
+        <div class="bg-white rounded-lg shadow-md p-6 mb-6">
+            <div class="flex items-center justify-between mb-4">
+                <h2 class="text-xl font-semibold">Configuração Atual</h2>
+                <button id="toggle-settings" class="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 font-medium rounded-md shadow-sm flex items-center">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mr-1" viewBox="0 0 20 20" fill="currentColor">
+                        <path fill-rule="evenodd" d="M11.49 3.17c-.38-1.56-2.6-1.56-2.98 0a1.532 1.532 0 01-2.286.948c-1.372-.836-2.942.734-2.106 2.106.54.886.061 2.042-.947 2.287-1.561.379-1.561 2.6 0 2.978a1.532 1.532 0 01.947 2.287c-.836 1.372.734 2.942 2.106 2.106a1.532 1.532 0 012.287.947c.379 1.561 2.6 1.561 2.978 0a1.533 1.533 0 012.287-.947c1.372.836 2.942-.734 2.106-2.106a1.533 1.533 0 01.947-2.287c1.561-.379 1.561-2.6 0-2.978a1.532 1.532 0 01-.947-2.287c.836-1.372-.734-2.942-2.106-2.106a1.532 1.532 0 01-2.287-.947zM10 13a3 3 0 100-6 3 3 0 000 6z" clip-rule="evenodd" />
+                    </svg>
+                    Editar Configurações
+                </button>
+            </div>
+            
+            <div id="current-settings" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                    <p class="font-medium">Servidor SMTP:</p>
+                    <p class="text-gray-700">{{ config.MAIL_SERVER }}</p>
+                </div>
+                <div>
+                    <p class="font-medium">Porta:</p>
+                    <p class="text-gray-700">{{ config.MAIL_PORT }}</p>
+                </div>
+                <div>
+                    <p class="font-medium">TLS Ativado:</p>
+                    <p class="text-gray-700">{{ 'Sim' if config.MAIL_USE_TLS else 'Não' }}</p>
+                </div>
+                <div>
+                    <p class="font-medium">Usuário Configurado:</p>
+                    <p class="text-gray-700">{{ 'Sim' if config.MAIL_USERNAME else 'Não' }}</p>
+                </div>
+                <div>
+                    <p class="font-medium">Senha Configurada:</p>
+                    <p class="text-gray-700">{{ 'Sim' if config.MAIL_PASSWORD else 'Não' }}</p>
+                </div>
+                <div>
+                    <p class="font-medium">Remetente Padrão:</p>
+                    <p class="text-gray-700">{{ config.MAIL_DEFAULT_SENDER }}</p>
+                </div>
+            </div>
+            
+            <!-- Custom Email Settings Form - Initially Hidden -->
+            <div id="custom-settings" class="hidden mt-6 pt-6 border-t border-gray-200">
+                <h3 class="text-lg font-semibold mb-4">Configurações Temporárias de Email</h3>
+                <p class="text-sm text-gray-500 mb-4">
+                    Configure um provedor de email alternativo para teste. Estas configurações não serão salvas permanentemente.
+                </p>
+                
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                        <label for="mail_server" class="block text-sm font-medium text-gray-700 mb-1">Servidor SMTP</label>
+                        <input type="text" id="mail_server" name="mail_server" value="{{ config.MAIL_SERVER }}"
+                               class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-[#eee651] focus:border-transparent">
+                    </div>
+                    <div>
+                        <label for="mail_port" class="block text-sm font-medium text-gray-700 mb-1">Porta</label>
+                        <input type="number" id="mail_port" name="mail_port" value="{{ config.MAIL_PORT }}"
+                               class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-[#eee651] focus:border-transparent">
+                    </div>
+                    <div>
+                        <label for="mail_use_tls" class="block text-sm font-medium text-gray-700 mb-1">TLS Ativado</label>
+                        <select id="mail_use_tls" name="mail_use_tls" 
+                                class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-[#eee651] focus:border-transparent">
+                            <option value="True" {% if config.MAIL_USE_TLS %}selected{% endif %}>Sim</option>
+                            <option value="False" {% if not config.MAIL_USE_TLS %}selected{% endif %}>Não</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="mail_username" class="block text-sm font-medium text-gray-700 mb-1">Usuário</label>
+                        <input type="text" id="mail_username" name="mail_username" value="{{ config.MAIL_USERNAME }}"
+                               class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-[#eee651] focus:border-transparent">
+                    </div>
+                    <div>
+                        <label for="mail_password" class="block text-sm font-medium text-gray-700 mb-1">Senha</label>
+                        <input type="password" id="mail_password" name="mail_password" value="••••••••"
+                               class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-[#eee651] focus:border-transparent">
+                    </div>
+                    <div>
+                        <label for="mail_sender" class="block text-sm font-medium text-gray-700 mb-1">Remetente</label>
+                        <input type="email" id="mail_sender" name="mail_sender" value="{{ config.MAIL_DEFAULT_SENDER }}"
+                               class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-[#eee651] focus:border-transparent">
+                    </div>
+                </div>
+                
+                <div class="mt-4 flex items-center">
+                    <button id="reset-defaults" type="button" class="text-gray-500 text-sm hover:text-gray-700 mr-auto">
+                        Restaurar Padrões
+                    </button>
+                    <button id="cancel-custom" type="button" class="px-4 py-2 mr-2 bg-gray-200 hover:bg-gray-300 text-gray-700 font-medium rounded-md">
+                        Cancelar
+                    </button>
+                    <button id="use-custom-settings" type="button" class="px-4 py-2 bg-[#eee651] hover:bg-[#e8da2d] text-[#333333] font-medium rounded-md shadow-sm">
+                        Usar Estas Configurações
+                    </button>
+                </div>
+            </div>
+        </div>
+        
+        <div class="bg-white rounded-lg shadow-md p-6">
+            <h2 class="text-xl font-semibold mb-4">Enviar Email de Teste</h2>
+            <form id="test-email-form" method="POST" action="{{ url_for('main.admin_test_email') }}">
+                <!-- Hidden fields for custom settings -->
+                <input type="hidden" id="use_custom" name="use_custom" value="false">
+                <input type="hidden" id="custom_mail_server" name="custom_mail_server" value="">
+                <input type="hidden" id="custom_mail_port" name="custom_mail_port" value="">
+                <input type="hidden" id="custom_mail_use_tls" name="custom_mail_use_tls" value="">
+                <input type="hidden" id="custom_mail_username" name="custom_mail_username" value="">
+                <input type="hidden" id="custom_mail_password" name="custom_mail_password" value="">
+                <input type="hidden" id="custom_mail_sender" name="custom_mail_sender" value="">
+                
+                <div class="mb-4">
+                    <label for="email" class="block text-sm font-medium text-gray-700 mb-1">Email de Destino</label>
+                    <input type="email" id="email" name="email" required 
+                           class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-[#eee651] focus:border-transparent">
+                </div>
+                
+                <div class="mb-4">
+                    <label for="teste_assunto" class="block text-sm font-medium text-gray-700 mb-1">Assunto (opcional)</label>
+                    <input type="text" id="teste_assunto" name="teste_assunto" placeholder="BMH - Teste de Email"
+                           class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-[#eee651] focus:border-transparent">
+                </div>
+                
+                <div id="settings-badge" class="hidden mb-4 p-3 bg-blue-50 border border-blue-200 rounded-md">
+                    <div class="flex items-center">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-blue-500 mr-2" viewBox="0 0 20 20" fill="currentColor">
+                            <path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clip-rule="evenodd" />
+                        </svg>
+                        <span class="text-blue-700 text-sm font-medium">Usando configurações personalizadas para este teste</span>
+                    </div>
+                </div>
+                
+                <div class="mt-4">
+                    <button type="submit" class="w-full px-4 py-3 bg-[#eee651] hover:bg-[#e8da2d] text-[#333333] font-medium rounded-md shadow-md transition-all duration-300">
+                        Enviar Email de Teste
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    const toggleBtn = document.getElementById('toggle-settings');
+    const currentSettings = document.getElementById('current-settings');
+    const customSettings = document.getElementById('custom-settings');
+    const resetBtn = document.getElementById('reset-defaults');
+    const cancelBtn = document.getElementById('cancel-custom');
+    const useCustomBtn = document.getElementById('use-custom-settings');
+    const settingsBadge = document.getElementById('settings-badge');
+    const testForm = document.getElementById('test-email-form');
+    
+    // Form fields
+    const useCustomInput = document.getElementById('use_custom');
+    const mailServerInput = document.getElementById('mail_server');
+    const mailPortInput = document.getElementById('mail_port');
+    const mailUseTlsInput = document.getElementById('mail_use_tls');
+    const mailUsernameInput = document.getElementById('mail_username');
+    const mailPasswordInput = document.getElementById('mail_password');
+    const mailSenderInput = document.getElementById('mail_sender');
+    
+    // Hidden fields
+    const customMailServerInput = document.getElementById('custom_mail_server');
+    const customMailPortInput = document.getElementById('custom_mail_port');
+    const customMailUseTlsInput = document.getElementById('custom_mail_use_tls');
+    const customMailUsernameInput = document.getElementById('custom_mail_username');
+    const customMailPasswordInput = document.getElementById('custom_mail_password');
+    const customMailSenderInput = document.getElementById('custom_mail_sender');
+    
+    // Default values
+    const defaultMailServer = '{{ config.MAIL_SERVER }}';
+    const defaultMailPort = '{{ config.MAIL_PORT }}';
+    const defaultMailUseTls = '{{ "True" if config.MAIL_USE_TLS else "False" }}';
+    const defaultMailUsername = '{{ config.MAIL_USERNAME }}';
+    const defaultMailSender = '{{ config.MAIL_DEFAULT_SENDER }}';
+    
+    // Toggle settings visibility
+    toggleBtn.addEventListener('click', function() {
+        currentSettings.classList.toggle('hidden');
+        customSettings.classList.toggle('hidden');
+    });
+    
+    // Reset defaults
+    resetBtn.addEventListener('click', function() {
+        mailServerInput.value = defaultMailServer;
+        mailPortInput.value = defaultMailPort;
+        mailUseTlsInput.value = defaultMailUseTls;
+        mailUsernameInput.value = defaultMailUsername;
+        mailPasswordInput.value = '••••••••';
+        mailSenderInput.value = defaultMailSender;
+    });
+    
+    // Cancel custom settings
+    cancelBtn.addEventListener('click', function() {
+        currentSettings.classList.remove('hidden');
+        customSettings.classList.add('hidden');
+        settingsBadge.classList.add('hidden');
+        useCustomInput.value = 'false';
+    });
+    
+    // Use custom settings
+    useCustomBtn.addEventListener('click', function() {
+        // Update hidden fields
+        customMailServerInput.value = mailServerInput.value;
+        customMailPortInput.value = mailPortInput.value;
+        customMailUseTlsInput.value = mailUseTlsInput.value;
+        customMailUsernameInput.value = mailUsernameInput.value;
+        customMailPasswordInput.value = mailPasswordInput.value !== '••••••••' ? mailPasswordInput.value : '';
+        customMailSenderInput.value = mailSenderInput.value;
+        
+        // Show settings in use badge
+        settingsBadge.classList.remove('hidden');
+        
+        // Toggle visibility
+        currentSettings.classList.remove('hidden');
+        customSettings.classList.add('hidden');
+        
+        // Set flag to use custom settings
+        useCustomInput.value = 'true';
+    });
+});
+</script>
+{% endblock %}

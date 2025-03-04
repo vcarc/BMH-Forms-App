@@ -19,13 +19,33 @@
     <nav class="bg-white shadow-sm">
         <div class="max-w-7xl mx-auto px-4">
             <div class="flex justify-between items-center" style="height: 100px;">
-                <div class="flex items-center space-x-4">
+                <a href="{{ url_for('main.home') }}" class="flex items-center space-x-4 hover:opacity-90 transition-opacity">
                     <img src="{{ url_for('static', filename='images/logo_bmh.png') }}" class="h-16 w-auto">
-                    <span class="text-xl font-semibold text-[#333333]">Body Mind Health 360º</span>
-                </div>
+                    <span class="text-xl font-semibold text-[#333333]">360BMH</span>
+                </a>
                 {% if session.get('user_email') %}
                     <div class="flex items-center">
-                        <span class="mr-4 text-gray-600">{{ session.get('user_email') }}</span>
+                        <span class="mr-4 text-gray-600">
+                            <span id="time-greeting">Olá, {{ format_first_name(session.get('full_name', '')) }}!</span>
+                        </span>
+                        <script>
+                            document.addEventListener('DOMContentLoaded', function() {
+                                const greetingElement = document.getElementById('time-greeting');
+                                const userName = "{{ format_first_name(session.get('full_name', '')) }}";
+                                const hour = new Date().getHours();
+                                let greeting = '';
+                                
+                                if (hour >= 6 && hour < 12) {
+                                    greeting = `Bom dia, ${userName}!`;
+                                } else if (hour >= 12 && hour < 18) {
+                                    greeting = `Boa tarde, ${userName}!`;
+                                } else {
+                                    greeting = `Boa noite, ${userName}!`;
+                                }
+                                
+                                greetingElement.textContent = greeting;
+                            });
+                        </script>
                         <a href="{{ url_for('main.logout') }}"
                            class="inline-flex items-center px-3 py-2 border border-transparent text-sm leading-4 font-medium rounded-md text-gray-500 hover:text-gray-700">
                             Logout
@@ -61,10 +81,12 @@
     <footer class="bg-white shadow-sm text-[#333333] py-6 mt-12">
         <div class="max-w-7xl mx-auto px-4 flex justify-between items-center">
             <div class="flex items-center space-x-4">
-                <span class="text-sm font-regular">© BMH - Todos os direitos reservados. Body Mind Health 360º e Consultório Virtual Seguro (CVS) são marcas do grupo Casa dos Insights.</span>
+                <span class="text-sm font-regular">© BMH - Todos os direitos reservados. Body Mind Health 360º e CVS são marcas do grupo Casa dos Insights.</span>
             </div>
             <img src="{{ url_for('static', filename='images/logo_cvs.png') }}" class="h-auto w-40">
         </div>
     </footer>
+    
+    {% block scripts %}{% endblock %}
 </body>
 </html>

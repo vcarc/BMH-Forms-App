@@ -25,6 +25,10 @@ def create_app():
     # Load config
     app.config.from_object(Config)
     
+    # Check for required email configuration
+    if not app.config.get('MAIL_USERNAME') or not app.config.get('MAIL_PASSWORD'):
+        logging.warning("Email credentials are missing. Password reset and account verification may not work properly.")
+    
     # Initialize extensions
     db.init_app(app)
     migrate.init_app(app, db)
@@ -63,6 +67,30 @@ def create_app():
     from app.commands import register_commands
     register_commands(app)
 
+    # Add custom template context processors
+    @app.context_processor
+    def utility_processor():
+        def get_greeting(name):
+            import datetime
+            hour = datetime.datetime.now().hour
+            if hour >= 6 and hour < 12:
+                return f"Bom dia, {name}!"
+            elif hour >= 12 and hour < 18:
+                return f"Boa tarde, {name}!"
+            else:
+                return f"Boa noite, {name}!"
+        
+        def format_first_name(full_name):
+            if not full_name:
+                return "Usuário"
+            first_name = full_name.split()[0]
+            return first_name[0].upper() + first_name[1:].lower() if first_name else "Usuário"
+            
+        return dict(
+            get_greeting=get_greeting,
+            format_first_name=format_first_name
+        )
+    
     # Create all database tables
     with app.app_context():
         # When using migrations, we don't call db.create_all()

@@ -16,7 +16,6 @@
         <!-- Login Box with white background -->
         <div class="bg-white rounded-xl border border-gray-200 p-8 shadow-lg">
             
-            
             <form method="POST" action="{{ url_for('main.login') }}">
                 <div class="mt-4">
                     <label for="email" class="block text-[#333333] text-sm font-medium">E-mail</label>
@@ -26,8 +25,24 @@
                            required>
                 </div>
                 <div class="mt-4">
-                    <label for="password" class="block text-[#333333] text-sm font-medium">Senha</label>
-                    <input type="password" id="password" name="password" class="mt-2 block w-full px-4 py-3 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651]" required>
+                    <div class="flex justify-between items-center">
+                        <label for="password" class="block text-[#333333] text-sm font-medium">Senha</label>
+                    
+                    </div>
+                    <div class="relative password-field-container">
+                        <input type="password" id="password" name="password" 
+                               class="mt-2 block w-full px-4 py-3 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651]" 
+                               required>
+                        <button type="button" class="password-toggle-btn absolute inset-y-0 right-0 pr-3 flex items-center text-gray-500 focus:outline-none">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                            </svg>
+                        </button>
+                    </div>
+                    <a href="{{ url_for('main.forgot_password') }}" class="block text-right text-[#333333] py-2 text-xs hover:underline">
+                        Esqueceu sua senha?
+                    </a>
                 </div>
                 <!-- Registration Link -->
                 <div class="mt-4 text-[#333333] text-sm font-medium">
@@ -45,4 +60,9 @@
         </div>
     </div>
 </div>
+{% endblock %}
+
+{% block scripts %}
+<!-- Include the password toggle JS -->
+<script src="{{ url_for('static', filename='js/password-toggle.js') }}"></script>
 {% endblock %}
