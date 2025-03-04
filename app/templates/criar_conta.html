@@ -5,23 +5,19 @@
 {% block content %}
 <div class="py-16 px-4 flex-grow">
     <!-- Welcome Section -->
-    <div class="text-center mb-10 w-full max-w-2xl mx-auto">
+    <div class="text-center mb-8 w-full max-w-2xl mx-auto">
         <h2 class="text-2xl font-semibold text-[#333333]">Crie sua conta</h2>
         <p class="text-[#333333] mt-4 text-sm sm:text-base">
             Por favor, siga os passos para criar sua conta.
         </p>
     </div>
+
+    
     
     <!-- Registration Box -->
     <div class="w-full max-w-lg mx-auto px-6 py-8 grid grid-cols-1 gap-8">
         <div class="bg-white rounded-xl border border-gray-200 p-8 shadow-lg relative">
-            <!-- CVS Member Badge (hidden by default) -->
-            <div id="cvs-badge" class="hidden absolute top-4 right-4 bg-green-100 text-green-800 rounded-full px-3 py-1 text-xs flex items-center">
-                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
-                </svg>
-                Membro do CVS
-            </div>
+            
             
             <!-- Progress Steps with connecting lines -->
             <div class="flex items-center justify-between mb-8 relative">
@@ -83,6 +79,17 @@
                 
                 <!-- Step 2: Personal Information -->
                 <div id="step2" class="step-content hidden transition-opacity duration-300 ease-in-out">
+                    <!-- CVS Member Badge (moved here between steps and name field) -->
+                    <div id="cvs-badge" class="hidden mb-5 mx-auto flex justify-center">
+                        <div class="bg-gradient-to-r from-[#eee651] to-[#e7da1d] text-[#333333] rounded-md px-3 py-2 text-sm font-medium text-[#333333] items-center shadow-md inline-flex  relative overflow-hidden">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-4 mr-2" viewBox="0 0 24 24" fill="none">
+                                <path d="M12 22C17.5228 22 22 17.5228 22 12C22 6.47715 17.5228 2 12 2C6.47715 2 2 6.47715 2 12C2 17.5228 6.47715 22 12 22Z" fill="#eee651" stroke="#333333" stroke-width="1.5"/>
+                                <path d="M8 12L10.5 14.5L16 9" stroke="#333333" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+                            </svg>
+                            Membro do CVS
+                        </div>
+                    </div>
+                
                     <!-- Full Name -->
                     <div class="mt-4">
                         <label for="full-name" class="block text-[#333333] text-sm font-medium">Nome Completo</label>
@@ -121,13 +128,13 @@
                 <div id="step3" class="step-content hidden transition-opacity duration-300 ease-in-out">
                     <div class="mt-4">
                         <label for="password" class="block text-[#333333] text-sm font-medium">Senha</label>
-                        <div class="relative">
+                        <div class="relative password-field-container">
                             <input type="password" id="password" name="password" 
                                    class="mt-2 block w-full px-4 py-3 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651]" 
                                    required
                                    pattern="^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[!@#$%^&*(),.?&quot;:{}|<>])[A-Za-z\d!@#$%^&*(),.?&quot;:{}|<>]{8,}$"
                                    title="A senha deve ter pelo menos 8 caracteres, incluindo letras maiúsculas, minúsculas, números e caracteres especiais">
-                            <button type="button" id="toggle-password" class="absolute inset-y-0 right-0 pr-3 flex items-center mt-2 text-gray-500 focus:outline-none">
+                             <button type="button" class="password-toggle-btn absolute inset-y-0 right-0 pr-3 flex items-center text-gray-500 focus:outline-none">
                                 <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
@@ -185,10 +192,10 @@
                     
                     <div class="mt-6">
                         <label for="confirm-password" class="block text-[#333333] text-sm font-medium">Confirmar Senha</label>
-                        <div class="relative">
+                        <div class="relative password-field-container">
                             <input type="password" id="confirm-password" name="confirm_password" 
                                    class="mt-2 block w-full px-4 py-3 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651]" required>
-                            <button type="button" id="toggle-confirm-password" class="absolute inset-y-0 right-0 pr-3 flex items-center mt-2 text-gray-500 focus:outline-none">
+                            <button type="button" class="password-toggle-btn absolute inset-y-0 right-0 pr-3 flex items-center text-gray-500 focus:outline-none">
                                 <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
@@ -203,17 +210,37 @@
                         <div class="flex items-start">
                             <div class="relative flex items-center h-5">
                                 <input id="terms" name="terms" type="checkbox" required
-                                       class="peer sr-only">
-                                <div class="w-5 h-5 border border-gray-300 rounded bg-white peer-checked:bg-[#eee651] peer-checked:border-[#eee651] transition-all duration-200 peer-focus:ring-2 peer-focus:ring-[#eee651] peer-focus:ring-offset-1"></div>
-                                <svg class="absolute left-0.5 top-0.5 w-4 h-4 text-[#333333] opacity-0 peer-checked:opacity-100 transition-opacity duration-200" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                       class="h-5 w-5 opacity-0 absolute cursor-pointer z-10">
+                                <div class="w-5 h-5 border border-gray-300 rounded bg-white transition-all duration-200 cursor-pointer"></div>
+                                <svg class="absolute left-0.5 top-0.5 w-4 h-4 text-[#333333] opacity-0 transition-opacity duration-200 pointer-events-none" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
                                 </svg>
                             </div>
-                            <label for="terms" class="ml-2 text-xs text-[#333333]">
+                            <label for="terms" class="ml-2 text-xs text-[#333333] cursor-pointer">
                                 Li e concordo com os <a href="#" class="text-[#333333] font-semibold hover:underline">Termos de Uso</a> e <a href="#" class="text-[#333333] font-semibold hover:underline">Política de Privacidade</a>.
                             </label>
                         </div>
                     </div>
+                    
+                    <script>
+                    document.addEventListener('DOMContentLoaded', function() {
+                        const termsCheckbox = document.getElementById('terms');
+                        const checkmarkSvg = termsCheckbox.nextElementSibling.nextElementSibling;
+                        const checkboxBackground = termsCheckbox.nextElementSibling;
+                        
+                        termsCheckbox.addEventListener('change', function() {
+                            if (this.checked) {
+                                checkmarkSvg.style.opacity = '1';
+                                checkboxBackground.style.backgroundColor = '#eee651';
+                                checkboxBackground.style.borderColor = '#eee651';
+                            } else {
+                                checkmarkSvg.style.opacity = '0';
+                                checkboxBackground.style.backgroundColor = 'white';
+                                checkboxBackground.style.borderColor = '#D1D5DB';
+                            }
+                        });
+                    });
+                    </script>
                     
                     <div class="mt-8 flex justify-between">
                         <button type="button" id="btn-back-step2" 
@@ -283,9 +310,7 @@
         const btnBackStep2 = document.getElementById('btn-back-step2');
         const btnCreate = document.getElementById('btn-create');
         
-        // Password visibility toggle buttons
-        const togglePassword = document.getElementById('toggle-password');
-        const toggleConfirmPassword = document.getElementById('toggle-confirm-password');
+        // Password visibility toggle is now handled by password-toggle.js
         
         // Password requirement elements
         const reqLength = document.getElementById('req-length');
@@ -314,9 +339,13 @@
             
             this.value = value;
             
-            // If CPF has 11 digits (complete), validate it automatically
+            // If CPF has 11 digits (complete), validate it automatically including checking for existing accounts
             if (value.replace(/\D/g, '').length === 11) {
+                // First do a basic validation
                 validateCPF(value);
+                
+                // Then check on the server for existing accounts and CVS membership
+                checkExistingAccount(value);
             } else {
                 cpfMessage.textContent = '';
                 cpfMessage.className = 'mt-1 text-sm';
@@ -342,40 +371,120 @@
             }
         });
         
-        // CPF validation function
+        // Basic client-side CPF format validation
         function validateCPF(cpf) {
+            // Using a simpler client-side validation
+            const cleanCPF = cpf.replace(/\D/g, '');
+            
+            // Basic validation - just check length and obvious invalid patterns
+            const isValid = cleanCPF.length === 11 && !(/^(\d)\1+$/.test(cleanCPF));
+            
+            if (isValid) {
+                cpfStatus.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-green-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" /></svg>';
+                cpfStatus.classList.remove('hidden');
+            } else {
+                cpfMessage.textContent = 'CPF inválido';
+                cpfMessage.className = 'mt-1 text-sm text-red-500';
+                cpfStatus.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" /></svg>';
+                cpfStatus.classList.remove('hidden');
+            }
+            
+            return isValid;
+        }
+        
+        // Server-side validation to check for existing accounts and CVS membership
+        function checkExistingAccount(cpf) {
             showLoading(cpfStatus, true);
             
-            // Server-side validation simulation (setTimeout to simulate AJAX call)
-            setTimeout(() => {
-                // Using a simpler client-side validation for demonstration
-                const cleanCPF = cpf.replace(/\D/g, '');
+            // AJAX request to verify CPF on the server
+            fetch('{{ url_for("main.verificar_cpf") }}', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest'
+                },
+                body: JSON.stringify({ cpf: cpf })
+            })
+            .then(response => {
+                if (!response.ok) {
+                    throw new Error('Network response was not ok');
+                }
+                return response.json();
+            })
+            .then(data => {
+                // Always clear the loading spinner first
+                cpfStatus.classList.remove('hidden');
                 
-                // This is a simplified validation - real validation would be done on the server
-                const isValid = cleanCPF.length === 11 && !(/^(\d)\1+$/.test(cleanCPF));
-                
-                if (isValid) {
-                    cpfMessage.textContent = 'CPF válido';
-                    cpfMessage.className = 'mt-1 text-sm text-green-500';
-                    cpfStatus.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-green-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" /></svg>';
-                    cpfStatus.classList.remove('hidden');
-                } else {
-                    cpfMessage.textContent = 'CPF inválido';
+                if (!data.valid) {
+                    cpfMessage.textContent = data.message || 'CPF inválido.';
                     cpfMessage.className = 'mt-1 text-sm text-red-500';
                     cpfStatus.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" /></svg>';
-                    cpfStatus.classList.remove('hidden');
+                    return;
                 }
                 
-                showLoading(cpfStatus, false);
-                return isValid;
-            }, 800);
+                // Check if user with this CPF already exists
+                if (data.user_exists) {
+                    // Set info icon
+                    cpfStatus.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-blue-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>';
+                    
+                    // Show a friendly message with login link
+                    cpfMessage.innerHTML = `
+                        <div class="bg-blue-50 border border-blue-200 rounded-md p-4 mt-2">
+                            <div class="flex">
+                                <div class="flex-shrink-0">
+                                    <svg class="h-5 w-5 text-blue-400" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">
+                                        <path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clip-rule="evenodd" />
+                                    </svg>
+                                </div>
+                                <div class="ml-3 flex-1">
+                                    <p class="text-sm text-blue-700">
+                                        Você já possui uma conta. 
+                                        <a href="{{ url_for('main.login') }}" class="font-medium underline text-blue-700 hover:text-blue-900">
+                                            Clique aqui para fazer login
+                                        </a>
+                                    </p>
+                                </div>
+                            </div>
+                        </div>
+                    `;
+                    btnStep1.disabled = true;
+                    btnStep1.classList.add('opacity-50', 'cursor-not-allowed');
+                    
+                } else {
+                    // Display validation success message
+                    cpfStatus.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-green-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" /></svg>';
+                    cpfMessage.textContent = 'CPF válido';
+                    cpfMessage.className = 'mt-1 text-sm text-green-500';
+                    btnStep1.disabled = false;
+                    btnStep1.classList.remove('opacity-50', 'cursor-not-allowed');
+                }
+                
+                return data;
+            })
+            .catch(error => {
+                console.error('Error:', error);
+                
+                // Clear the spinner and show error icon
+                cpfStatus.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>';
+                cpfStatus.classList.remove('hidden');
+                
+                // In case of error, show a generic message
+                cpfMessage.textContent = 'Erro ao validar CPF. Tente novamente.';
+                cpfMessage.className = 'mt-1 text-sm text-red-500';
+            });
         }
         
         // Function to show/hide loading spinner
         function showLoading(element, isLoading) {
             if (isLoading) {
+                // Show animated spinner
                 element.innerHTML = '<svg class="animate-spin h-5 w-5 text-gray-500" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>';
                 element.classList.remove('hidden');
+            } else {
+                // Hide spinner if loading is done but no content has been set
+                if (!element.innerHTML.trim()) {
+                    element.classList.add('hidden');
+                }
             }
         }
         
@@ -439,6 +548,11 @@
                 return;
             }
             
+            // Check if the button is disabled (user already exists)
+            if (this.disabled) {
+                return;
+            }
+            
             // Show loading indicator
             formLoading.classList.remove('hidden');
             
@@ -451,7 +565,12 @@
                 },
                 body: JSON.stringify({ cpf: cpf })
             })
-            .then(response => response.json())
+            .then(response => {
+                if (!response.ok) {
+                    throw new Error('Network response was not ok');
+                }
+                return response.json();
+            })
             .then(data => {
                 // Hide loading indicator
                 formLoading.classList.add('hidden');
@@ -462,20 +581,33 @@
                     return;
                 }
                 
+                // Check if user with this CPF already exists
+                if (data.user_exists) {
+                    // User already exists, don't proceed - we already show the message
+                    return;
+                }
+                
                 // If it's a CVS member, show the badge and fill in the data
                 if (data.is_member) {
+                    // Show the CVS Member badge in its new position
                     cvsBadge.classList.remove('hidden');
                     
-                    // Pre-fill the form with member data
+                    // Pre-fill the full name field and make it read-only if filled
                     if (data.full_name) {
                         fullNameInput.value = data.full_name;
+                        fullNameInput.readOnly = true;
+                        fullNameInput.classList.add('bg-gray-50');
                     }
                     
-                    if (data.email) {
-                        emailInput.value = data.email;
-                    }
+                    // Update the email field placeholder
+                    emailInput.placeholder = "Insira seu e-mail do CVS";
                     
-
+                    // Store CVS member status in a hidden field for later reference
+                    const cvsMemberInput = document.createElement('input');
+                    cvsMemberInput.type = 'hidden';
+                    cvsMemberInput.name = 'is_cvs_member';
+                    cvsMemberInput.value = 'true';
+                    form.appendChild(cvsMemberInput);
                 }
                 
                 // Move to step 2
@@ -486,8 +618,13 @@
                 // Hide loading indicator
                 formLoading.classList.add('hidden');
                 
-                // In case of error, still allow to proceed
-                showStep(2);
+                // In case of error, show a message
+                cpfMessage.textContent = 'Erro ao validar CPF. Tente novamente.';
+                cpfMessage.className = 'mt-1 text-sm text-red-500';
+                
+                // Show error icon in status
+                cpfStatus.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>';
+                cpfStatus.classList.remove('hidden');
             });
         });
         
@@ -533,23 +670,7 @@
             showStep(2);
         });
         
-        // Toggle password visibility
-        togglePassword.addEventListener('click', function() {
-            const type = passwordInput.getAttribute('type') === 'password' ? 'text' : 'password';
-            passwordInput.setAttribute('type', type);
-            this.innerHTML = type === 'password' ? 
-                '<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" /></svg>' : 
-                '<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" /></svg>';
-        });
-        
-        // Toggle confirm password visibility
-        toggleConfirmPassword.addEventListener('click', function() {
-            const type = confirmPasswordInput.getAttribute('type') === 'password' ? 'text' : 'password';
-            confirmPasswordInput.setAttribute('type', type);
-            this.innerHTML = type === 'password' ? 
-                '<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" /></svg>' : 
-                '<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" /></svg>';
-        });
+        // Password toggle functionality is now handled by password-toggle.js
         
         // Check password strength
         function checkPasswordStrength(password) {
@@ -688,17 +809,9 @@
         });
     });
 </script>
-{% endblock %}full bg-green-500 flex items-center justify-center text-white font-medium transition-all duration-300';
-                progress12.style.width = '100%';
-            }
-            
-            if (currentStep >= 3) {
-                step3Indicator.className = 'w-8 h-8 rounded-full bg-green-500 flex items-center justify-center text-white font-medium transition-all duration-300';
-                progress23.style.width = '100%';
-            }
-            
-            // Highlight current step
-            if (currentStep === 1) {
-                step1Indicator.className = 'w-8 h-8 rounded-full bg-[#eee651] flex items-center justify-center text-[#333333] font-medium transition-all duration-300';
-            } else if (currentStep === 2) {
-                step2Indicator.className = 'w-8 h-8 rounded-
+{% endblock %}
+
+{% block scripts %}
+<!-- Include the password toggle JS -->
+<script src="{{ url_for('static', filename='js/password-toggle.js') }}"></script>
+{% endblock %}

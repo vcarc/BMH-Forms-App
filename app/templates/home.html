@@ -35,17 +35,27 @@
             </a>
         </div>
         
-        <!-- Admin Box (only visible to admins) -->
+        <!-- Admin Boxes (only visible to admins) -->
         {% if session.get('is_admin') %}
         <div class="md:col-span-2 bg-white/90 backdrop-blur-lg rounded-2xl shadow-xl border border-gray-200 p-8">
-            <h2 class="text-xl font-semibold text-gray-900">Gerenciamento da Base de Dados CVS</h2>
+            <h2 class="text-xl font-semibold text-gray-900">Ferramentas de Administração</h2>
             <p class="text-gray-600 mt-4 text-sm sm:text-base mb-6">
-                Acesse o painel de controle para gerenciar a base de dados dos membros CVS.
+                Acesse o painel de controle para funções administrativas.
             </p>
-            <a href="{{ url_for('main.admin_cvs_database') }}" 
-               class="block w-full px-6 py-3 text-lg font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-md transition-all duration-300">
-                Gerenciar Base de Dados CVS
-            </a>
+            
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <!-- CVS Database Management Button -->
+                <a href="{{ url_for('main.admin_cvs_database') }}" 
+                   class="block w-full px-6 py-3 text-lg font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg shadow-md transition-all duration-300">
+                    Gerenciar Base de Dados CVS
+                </a>
+                
+                <!-- Email Test Button -->
+                <a href="{{ url_for('main.admin_test_email') }}" 
+                   class="block w-full px-6 py-3 text-lg font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg shadow-md transition-all duration-300">
+                    Testar Envio de Email
+                </a>
+            </div>
         </div>
         {% endif %}
     </div>

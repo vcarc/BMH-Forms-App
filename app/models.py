@@ -27,9 +27,9 @@ class User(db.Model):
 
 class CVSMember(db.Model):
     id = db.Column(db.Integer, primary_key=True)
+    id_dav = db.Column(db.String(50), nullable=True)  # To store the ID DAV from the CSV
     cpf = db.Column(db.String(14), unique=True, nullable=False)
     full_name = db.Column(db.String(150), nullable=False)
-    email = db.Column(db.String(120), nullable=False)
     last_updated = db.Column(db.DateTime, default=datetime.utcnow)
     imported = db.Column(db.Boolean, default=True)
     
