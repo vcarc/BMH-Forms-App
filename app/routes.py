@@ -8,7 +8,7 @@ import secrets
 import re
 from botocore.exceptions import ClientError
 from config import Config
-from app.models import User, CVSMember
+from app.models import User, CVSMember, Patient
 from app import db
 # No longer importing from sheets_import
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -545,58 +545,383 @@ def home():
 
 @main.route('/envio-de-forms', methods=['GET', 'POST'])
 def send_forms():
-    if 'user_email' not in session:
+    if 'user_email' not in session or 'user_id' not in session:
         return redirect(url_for('main.login'))
+    
+    user_id = session['user_id']
+    user_email = session['user_email']
+    professional_name = session.get('full_name', '')
 
     if request.method == 'POST':
+        # Get form submission type
+        form_type = request.form.get('form_type', 'existing_patient')
         selected_forms = request.form.getlist('forms')
-        recipient_email = request.form.get('recipient_email')
+        
+        # Handle both types of patient email sources
+        if form_type == 'existing_patient':
+            recipient_email = request.form.get('recipient_email')
+            # Find patient name in existing patients
+            patient = Patient.query.filter_by(email=recipient_email, professional_id=user_id).first()
+            patient_name = patient.name if patient else ''
+        else:  # new_patient
+            recipient_email = request.form.get('patient_email')
+            patient_name = request.form.get('patient_name', '')
 
         if not selected_forms or not recipient_email:
-            flash('Por favor, selecione pelo menos um formulário e um destinatário.', 'error')
-            return render_template('send_forms.html')
+            flash('Por favor, selecione pelo menos um formulário e informe um e-mail válido.', 'error')
+            return redirect(url_for('main.send_forms'))
 
-        form_links = [f"https://your-form-domain.com/form/{form_id}" for form_id in selected_forms]
+        # For new patients, create a Patient record
+        if form_type == 'new_patient':
+            try:
+                # Check if patient already exists with this email
+                existing_patient = Patient.query.filter_by(email=recipient_email).first()
+                
+                if not existing_patient:
+                    # Create new patient record
+                    new_patient = Patient(
+                        name=patient_name,
+                        email=recipient_email,
+                        professional_id=user_id
+                    )
+                    
+                    db.session.add(new_patient)
+                    db.session.commit()
+                elif existing_patient.professional_id != user_id:
+                    # This email is already associated with another professional
+                    flash('Este e-mail já está associado a outro profissional.', 'error')
+                    return redirect(url_for('main.send_forms'))
+            except Exception as e:
+                db.session.rollback()
+                flash(f'Erro ao registrar paciente: {str(e)}', 'error')
+                return redirect(url_for('main.send_forms'))
+
+        # Generate actual form URLs based on your application structure
+        base_url = request.host_url.rstrip('/')
+        form_links = []
+        
+        # Create unique links for this professional and patient
+        for form_id in selected_forms:
+            # Generate a unique token for this patient-professional pair
+            import secrets
+            patient_token = secrets.token_urlsafe(16)
+            
+            # Store token mapping in database
+            try:
+                # Get or create the patient record
+                patient = Patient.query.filter_by(email=recipient_email, professional_id=user_id).first()
+                if patient:
+                    # Update the patient with a form token
+                    patient.form_token = patient_token
+                    db.session.commit()
+                    
+                    # Generate unique link with token instead of email
+                    form_link = f"{base_url}/{form_id}?prof={user_id}&token={patient_token}"
+                    form_links.append(form_link)
+            except Exception as e:
+                print(f"Error creating form link: {str(e)}")
+                # Fallback to simple link without patient info
+                form_link = f"{base_url}/{form_id}?prof={user_id}"
+                form_links.append(form_link)
 
         try:
-            ses_client = boto3.client('ses',
-                aws_access_key_id=Config.AWS_ACCESS_KEY,
-                aws_secret_access_key=Config.AWS_SECRET_KEY,
-                region_name=Config.AWS_REGION
-            )
-
-            email_body = "Bom dia,\n\nComplete os formulários a seguir:\n\n"
-            email_body += "\n".join(form_links)
-
-            response = ses_client.send_email(
-                Source=session['user_email'],
-                Destination={'ToAddresses': [recipient_email]},
-                Message={
-                    'Subject': {'Data': 'Formulários para preenchimento', 'Charset': 'UTF-8'},
-                    'Body': {'Text': {'Data': email_body, 'Charset': 'UTF-8'}}
-                }
-            )
+            # Get patient's first name for personalized greeting
+            patient_first_name = patient_name.split()[0] if patient_name else "Paciente"
+            
+            # Check if email is configured
+            if not is_email_configured():
+                flash('Configuração de e-mail incompleta. Entre em contato com o administrador.', 'error')
+                return redirect(url_for('main.send_forms'))
+                
+            import smtplib
+            from email.mime.text import MIMEText
+            from email.mime.multipart import MIMEMultipart
+            import logging
+            
+            # Create the email content with properly formatted From header
+            from email.utils import formataddr
+            msg = MIMEMultipart()
+            msg['From'] = formataddr(("360BMH", Config.MAIL_DEFAULT_SENDER))
+            msg['To'] = recipient_email
+            msg['Subject'] = 'Formulários para preenchimento - BMH'
+            
+            # Prepare HTML content for the email
+            html_content = f"""
+            <html>
+            <body style="font-family: Arial, sans-serif; color: #333333; line-height: 1.5;">
+                <div style="">
+                    <h2 style="color: #333333;">Formulários para preenchimento</h2>
+                    <p>Olá {patient_first_name},</p>
+                    <p>Você recebeu formulários para preenchimento da sua avaliação.</p>
+                    <p>Por favor, acesse os links abaixo para completar cada formulário:</p>
+                    <div style="margin-top: 20px;">
+            """
+            
+            # Add each form link as a button
+            for i, link in enumerate(form_links, 1):
+                if len(selected_forms) == 1:
+                    form_name = "Escala de Estágios de Mudança"
+                else:
+                    form_name = f"Formulário {i}"
+                html_content += f"""
+                    <div style="margin-bottom: 15px;">
+                        <a href="{link}" style="display: inline-block; background-color: #eee651; color: #333333; padding: 12px 24px; text-decoration: none; border-radius: 4px; font-weight: bold;">
+                            {form_name}
+                        </a>
+                    </div>
+                """
+            
+            # Complete the HTML email
+            html_content += f"""
+                    </div>
+                    <p>Obrigado pela sua participação!</p>
+                    <hr style="border: none; border-top: 1px solid #eee;">
+                    <p style="font-size: 12px; color: #666;">
+                        Atenciosamente,<br>
+                        {professional_name}
+                    </p>
+                </div>
+            </body>
+            </html>
+            """
+            
+            # Only use HTML email
+            msg.attach(MIMEText(html_content, 'html'))
+            
+            # Connect to the SMTP server
+            print(f"Connecting to SMTP server: {Config.MAIL_SERVER}:{Config.MAIL_PORT}")
+            server = smtplib.SMTP(Config.MAIL_SERVER, Config.MAIL_PORT)
+            server.starttls()  # Enable security
+            
+            # Login with credentials
+            print(f"Attempting SMTP login with username: {Config.MAIL_USERNAME}")
+            server.login(Config.MAIL_USERNAME, Config.MAIL_PASSWORD)
+            
+            # Send the email
+            print(f"Sending email to {recipient_email}")
+            server.send_message(msg)
+            server.quit()
+            
+            print(f"Email sent successfully to {recipient_email}")
             flash('E-mail enviado com sucesso!', 'success')
-        except ClientError as e:
+                
+        except Exception as e:
             flash(f'Erro ao enviar e-mail: {str(e)}', 'error')
+            print(f"Error sending email: {str(e)}")
 
+    # Get list of existing patients for this professional
+    people = []
     try:
-        response = requests.get(
-            f"{Config.API_BASE_URL}/people",
-            headers={'Authorization': f'Bearer {Config.API_KEY}'}
-        )
-        people = response.json() if response.status_code == 200 else []
-    except requests.exceptions.RequestException:
-        people = []
-        flash('Erro ao buscar lista de pacientes.', 'error')
+        # Get patients from database
+        patients = Patient.query.filter_by(professional_id=user_id).all()
+        
+        for patient in patients:
+            people.append({
+                "name": patient.name,
+                "email": patient.email
+            })
+            
+    except Exception as e:
+        flash(f'Erro ao buscar lista de pacientes: {str(e)}', 'error')
 
-    return render_template('send_forms.html', people=people)
+    return render_template('form_selection.html', people=people)
 
 @main.route('/dashboard')
 def dashboard():
-    if 'user_email' not in session:
+    if 'user_email' not in session or 'user_id' not in session:
         return redirect(url_for('main.login'))
-    return render_template('dashboard.html')
+    
+    user_id = session['user_id']
+    user = User.query.get(user_id)
+    
+    if not user:
+        flash('Usuário não encontrado.', 'error')
+        return redirect(url_for('main.login'))
+    
+    # Get filter parameters
+    patient_id = request.args.get('patient_id')
+    form_name = request.args.get('form_name')
+    date_range = request.args.get('date_range', 'all')
+    
+    # Get form results based on filters
+    from app.forms.utils import get_user_form_results
+    
+    # Get results - query as a professional (forms sent by this user)
+    success, results, error = get_user_form_results(user_id, form_name, is_professional=True)
+    
+    if not success:
+        flash(f'Erro ao buscar resultados: {error}', 'error')
+        results = []
+    
+    # Get real patients list from database
+    patients = Patient.query.filter_by(professional_id=user_id).all()
+    patients_dict = {str(patient.id): patient for patient in patients}
+    patients_by_email = {patient.email: patient for patient in patients}
+    
+    # Apply additional filters
+    filtered_results = []
+    for result in results:
+        # Apply date filter
+        include_by_date = True
+        if date_range != 'all':
+            created_date = result['created_at']
+            now = datetime.utcnow()
+            
+            if date_range == 'today':
+                include_by_date = created_date.date() == now.date()
+            elif date_range == 'week':
+                include_by_date = created_date >= (now - timedelta(days=7))
+            elif date_range == 'month':
+                include_by_date = created_date >= (now - timedelta(days=30))
+        
+        # If passes all filters, add to filtered results
+        if include_by_date:
+            # For form1, recalculate scores with the latest algorithm
+            if result['form_name'] == 'form1' and result['form_data']:
+                try:
+                    # Import scoring module for form1
+                    from app.forms.form1.scoring import process_responses
+                    
+                    # Recalculate scores with the latest algorithm
+                    latest_result_data = process_responses(result['form_data'])
+                    result['score_data'] = latest_result_data['scores']
+                except Exception as e:
+                    print(f"Error recalculating scores: {str(e)}")
+                    # Fallback to stored scores if recalculation fails
+                    if result['result_data'] and 'scores' in result['result_data']:
+                        result['score_data'] = result['result_data']['scores']
+            elif result['form_name'] == 'form1' and result['result_data'] and 'scores' in result['result_data']:
+                # Fallback if no form_data is available
+                result['score_data'] = result['result_data']['scores']
+            
+            # Add form display name
+            if result['form_name'] == 'form1':
+                result['form_display_name'] = 'Escala de Estágios de Mudança'
+            else:
+                result['form_display_name'] = result['form_name'].capitalize()
+                
+            # Find patient based on user_identifier (which should be the patient's email)
+            patient = patients_by_email.get(result['user_identifier'])
+            
+            # Set patient name from the found patient record
+            # This should always succeed with our token system
+            result['patient_name'] = patient.name if patient else result['user_identifier']
+            
+            filtered_results.append(result)
+    
+    # Format patient list for dropdown
+    patient_list = [{'id': str(p.id), 'name': p.name} for p in patients]
+    
+    # Get form types (for filter dropdown)
+    form_types = [
+        {'name': 'form1', 'display_name': 'Escala de Estágios de Mudança'}
+    ]
+    
+    return render_template(
+        'dashboard.html',
+        results=filtered_results,
+        patients=patient_list,
+        form_types=form_types,
+        selected_patient_id=patient_id,
+        selected_form_name=form_name,
+        date_range=date_range
+    )
+    
+@main.route('/view-result/<int:result_id>')
+def view_result(result_id):
+    if 'user_email' not in session or 'user_id' not in session:
+        return redirect(url_for('main.login'))
+    
+    user_id = session['user_id']
+    user = User.query.get(user_id)
+    
+    if not user:
+        flash('Usuário não encontrado.', 'error')
+        return redirect(url_for('main.login'))
+    
+    # Get the form result
+    from app.forms.utils import get_form_result
+    success, result, error = get_form_result(result_id)
+    
+    if not success:
+        flash(f'Erro ao recuperar resultado: {error}', 'error')
+        return redirect(url_for('main.dashboard'))
+    
+    # Check if user is authorized to view this result
+    if str(user_id) != result['professional_id'] and not user.is_admin:
+        flash('Você não tem permissão para acessar este resultado', 'error')
+        return redirect(url_for('main.dashboard'))
+    
+    # Find the patient associated with this result
+    patient = Patient.query.filter_by(email=result['user_identifier']).first()
+    
+    # With our token system, this should always succeed
+    patient_name = patient.name if patient else result['user_identifier']
+    
+    # Get form display name
+    if result['form_name'] == 'form1':
+        form_display_name = 'Escala de Estágios de Mudança'
+        
+        # Import questions and scoring module for form1
+        from app.forms.form1.questions import QUESTIONS
+        from app.forms.form1.scoring import QUESTION_MAPPING, OMIT_QUESTIONS, process_responses
+        
+        # Instead of using stored results, recalculate them with the latest scoring algorithm
+        form_data = result['form_data']
+        
+        # Dynamic recalculation with the latest scoring algorithm
+        latest_result_data = process_responses(form_data)
+        
+        # Use the latest calculated results
+        score_data = latest_result_data['scores']
+        bar_chart_data = latest_result_data['bar_chart']
+        radar_chart_data = latest_result_data['radar_chart']
+        
+        # Render template with URICA-specific data
+        return render_template(
+            'view_result.html',
+            result=result,
+            patient_name=patient_name,
+            form_display_name=form_display_name,
+            questions=QUESTIONS,
+            score_data=score_data,
+            bar_chart_data=bar_chart_data,
+            radar_chart_data=radar_chart_data,
+            form_data=result['form_data'],
+            subscale_mapping=QUESTION_MAPPING,
+            omit_questions=OMIT_QUESTIONS
+        )
+    else:
+        # For other forms (future implementation)
+        form_display_name = result.form_name.capitalize()
+        
+        # Generic view for non-URICA forms
+        return render_template(
+            'view_result.html',
+            result=result,
+            patient_name=patient_name,
+            form_display_name=form_display_name,
+            form_data=result.form_data,
+            questions=[] # This would need to be populated based on the form type
+        )
+
+@main.route('/delete-result/<int:result_id>', methods=['POST'])
+def delete_result(result_id):
+    if 'user_email' not in session or 'user_id' not in session:
+        return redirect(url_for('main.login'))
+    
+    user_id = session['user_id']
+    
+    # Import the function to delete a form result
+    from app.forms.utils import delete_form_result
+    success, error = delete_form_result(result_id, user_id)
+    
+    if success:
+        flash('O resultado foi excluído com sucesso.', 'success')
+    else:
+        flash(f'Erro ao excluir resultado: {error}', 'error')
+    
+    return redirect(url_for('main.dashboard'))
 
 @main.route('/criar-conta', methods=['GET', 'POST'])
 def criar_conta():
