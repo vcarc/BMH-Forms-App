@@ -25,6 +25,18 @@ class User(db.Model):
     def __repr__(self):
         return f'<User {self.email}>'
 
+class FormResult(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    user_identifier = db.Column(db.String(128), nullable=False)
+    form_name = db.Column(db.String(64), nullable=False)
+    form_data = db.Column(db.Text, nullable=True)
+    result_data = db.Column(db.Text, nullable=True)
+    professional_id = db.Column(db.String(128), nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    
+    def __repr__(self):
+        return f'<FormResult {self.id}: {self.form_name} for {self.user_identifier}>'
+
 class CVSMember(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     id_dav = db.Column(db.String(50), nullable=True)  # To store the ID DAV from the CSV
@@ -46,6 +58,9 @@ class Form(db.Model):
 class Patient(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(100), nullable=False)
+    email = db.Column(db.String(120), nullable=True)
+    professional_id = db.Column(db.String(128), nullable=True)
+    form_token = db.Column(db.String(100), nullable=True)
     
     def __repr__(self):
         return f'<Patient {self.name}>'
