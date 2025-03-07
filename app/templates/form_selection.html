@@ -4,47 +4,141 @@
 {% block title %}Envio de Formulários{% endblock %}
 
 {% block content %}
-<div class="max-w-4xl mx-auto">
-    <div class="bg-white shadow rounded-lg p-6">
-        <h2 class="text-2xl font-bold text-gray-900 mb-6">Enviar Formulários</h2>
-        <form method="POST" action="{{ url_for('main.form_selection') }}" class="space-y-6">
-            <div>
-                <label class="block text-sm font-medium text-gray-700 mb-2">Selecione abaixo o(s) formulário(s) que você quer enviar por e-mail.</label>
-                <div class="space-y-2">
-                    <label class="flex items-center">
-                        <input type="checkbox" 
-                               name="forms" 
-                               value="form1" 
-                               class="rounded border-gray-300 text-blue-600 mr-2">
-                        Formulário de Cadastro
-                    </label>
-                    <label class="flex items-center">
-                        <input type="checkbox" 
-                               name="forms" 
-                               value="form2" 
-                               class="rounded border-gray-300 text-blue-600 mr-2">
-                        Avaliação de Desempenho
-                    </label>
+<div class="py-16 px-4 flex-grow">
+    <!-- Welcome Section -->
+    <div class="text-center mb-10 w-full max-w-2xl mx-auto">
+        <h2 class="text-2xl font-semibold text-[#333333]">Envio de Formulários</h2>
+        <p class="text-[#333333] mt-4 text-sm sm:text-base">
+            Envie formulários para seus pacientes preencherem. Você pode enviar para pacientes existentes ou adicionar novos pacientes.
+        </p>
+    </div>
+
+    <!-- Form Selection Content -->
+    <div class="w-full max-w-4xl mx-auto">
+        <div class="bg-white rounded-xl border border-gray-200 shadow-lg p-6">
+            <!-- Form Type Tabs -->
+            <div class="mb-6 border-b border-gray-200">
+                <ul class="flex flex-wrap -mb-px" role="tablist">
+                    <li class="mr-2">
+                        <button id="existing-patient-tab" class="inline-block py-2 px-4 font-medium text-[#333333] border-b-2 border-[#eee651] rounded-t-lg active" 
+                                onclick="toggleFormType('existing-patient')" type="button" role="tab" aria-selected="true">
+                            Paciente Existente
+                        </button>
+                    </li>
+                    <li class="mr-2">
+                        <button id="new-patient-tab" class="inline-block py-2 px-4 font-medium text-gray-500 hover:text-[#333333] border-b-2 border-transparent hover:border-gray-300 rounded-t-lg" 
+                                onclick="toggleFormType('new-patient')" type="button" role="tab" aria-selected="false">
+                            Novo Paciente
+                        </button>
+                    </li>
+                </ul>
+            </div>
+            
+            <!-- Existing Patient Form -->
+            <form id="existing-patient-form" method="POST" action="{{ url_for('main.send_forms') }}" class="space-y-6">
+                <input type="hidden" name="form_type" value="existing_patient">
+                
+                <div>
+                    <label class="block text-sm font-medium text-[#333333] mb-2">Selecione o paciente que receberá o(s) formulário(s)</label>
+                    <select name="recipient_email" 
+                            class="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651]"
+                            required>
+                        <option value="">Selecione um paciente</option>
+                        {% for person in people %}
+                            <option value="{{ person.email }}">{{ person.name }} ({{ person.email }})</option>
+                        {% endfor %}
+                    </select>
                 </div>
-            </div>
-
-            <div>
-                <label class="block text-sm font-medium text-gray-700 mb-2">Selecione o paciente que receberá o(s) formulários(s)</label>
-                <select name="recipient_email" 
-                        class="mt-1 block w-full pl-3 pr-10 py-2 text-base border-gray-300 focus:outline-none focus:ring-blue-500 focus:border-blue-500 rounded-md" 
-                        required>
-                    <option value="">Select a person</option>
-                    {% for person in people %}
-                        <option value="{{ person.email }}">{{ person.name }} ({{ person.email }})</option>
-                    {% endfor %}
-                </select>
-            </div>
-
-            <button type="submit" 
-                    class="inline-flex justify-center py-2 px-4 border border-transparent shadow-sm text-sm font-medium rounded-md text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500">
-                Enviar
-            </button>
-        </form>
+                
+                <div>
+                    <label class="block text-sm font-medium text-[#333333] mb-2">Selecione o(s) formulário(s) que deseja enviar</label>
+                    <div class="space-y-2">
+                        <label class="flex items-center">
+                            <input type="checkbox" 
+                                   name="forms" 
+                                   value="form1" 
+                                   class="rounded border-gray-300 text-[#eee651] mr-2">
+                            <span class="text-[#333333]">Escala de Estágios de Mudança</span>
+                        </label>
+                    </div>
+                </div>
+                
+                <button type="submit" 
+                        class="w-full sm:w-auto px-4 py-2 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg shadow-sm transition-all duration-300">
+                    Enviar Formulários
+                </button>
+            </form>
+            
+            <!-- New Patient Form -->
+            <form id="new-patient-form" method="POST" action="{{ url_for('main.send_forms') }}" class="hidden space-y-6">
+                <input type="hidden" name="form_type" value="new_patient">
+                
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                        <label class="block text-sm font-medium text-[#333333] mb-2">Nome Completo do Paciente</label>
+                        <input type="text" 
+                               name="patient_name" 
+                               class="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651]" 
+                               required
+                               placeholder="Ex: João Silva Oliveira">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-[#333333] mb-2">E-mail do Paciente</label>
+                        <input type="email" 
+                               name="patient_email" 
+                               class="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651]" 
+                               pattern="[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$"
+                               placeholder="exemplo@email.com"
+                               title="Por favor, insira um endereço de e-mail válido (exemplo@email.com)"
+                               required>
+                    </div>
+                </div>
+                
+                <div>
+                    <label class="block text-sm font-medium text-[#333333] mb-2">Selecione o(s) formulário(s) que deseja enviar</label>
+                    <div class="space-y-2">
+                        <label class="flex items-center">
+                            <input type="checkbox" 
+                                   name="forms" 
+                                   value="form1" 
+                                   class="rounded border-gray-300 text-[#eee651] mr-2">
+                            <span class="text-[#333333]">Escala de Estágios de Mudança</span>
+                        </label>
+                    </div>
+                </div>
+                
+                <button type="submit" 
+                        class="w-full sm:w-auto px-4 py-2 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg shadow-sm transition-all duration-300">
+                    Cadastrar e Enviar Formulários
+                </button>
+            </form>
+        </div>
     </div>
 </div>
+
+<!-- JavaScript for Form Switching -->
+<script>
+    function toggleFormType(formType) {
+        // Update active tab highlighting
+        if (formType === 'existing-patient') {
+            document.getElementById('existing-patient-tab').classList.add('border-[#eee651]', 'text-[#333333]');
+            document.getElementById('existing-patient-tab').classList.remove('border-transparent', 'text-gray-500');
+            document.getElementById('new-patient-tab').classList.remove('border-[#eee651]', 'text-[#333333]');
+            document.getElementById('new-patient-tab').classList.add('border-transparent', 'text-gray-500');
+            
+            // Show/hide forms
+            document.getElementById('existing-patient-form').classList.remove('hidden');
+            document.getElementById('new-patient-form').classList.add('hidden');
+        } else {
+            document.getElementById('new-patient-tab').classList.add('border-[#eee651]', 'text-[#333333]');
+            document.getElementById('new-patient-tab').classList.remove('border-transparent', 'text-gray-500');
+            document.getElementById('existing-patient-tab').classList.remove('border-[#eee651]', 'text-[#333333]');
+            document.getElementById('existing-patient-tab').classList.add('border-transparent', 'text-gray-500');
+            
+            // Show/hide forms
+            document.getElementById('new-patient-form').classList.remove('hidden');
+            document.getElementById('existing-patient-form').classList.add('hidden');
+        }
+    }
+</script>
 {% endblock %}
