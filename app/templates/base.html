@@ -34,8 +34,8 @@
                 
                 <!-- Desktop Menu -->
                 <div class="hidden md:flex items-center space-x-6">
-                    <a href="{{ url_for('main.home') }}" class="text-[#333333] border-b-2 {% if request.endpoint == 'main.home' %}border-[#eee651]{% else %}border-transparent {% endif %} transition-all duration-200 font-medium">Home</a>
                     {% if session.get('user_email') %}
+                        <a href="{{ url_for('main.home') }}" class="text-[#333333] border-b-2 {% if request.endpoint == 'main.home' %}border-[#eee651]{% else %}border-transparent {% endif %} transition-all duration-200 font-medium">Home</a>
                         <a href="{{ url_for('main.dashboard') }}" class="text-[#333333] hover:text-[#333333] border-b-2 {% if request.endpoint == 'main.dashboard' %}border-[#eee651]{% else %}border-transparent hover:border-[#eee651]{% endif %} transition-all duration-200 font-medium">Dashboard</a>
                         <a href="{{ url_for('main.send_forms') }}" class="text-[#333333] hover:text-[#333333] border-b-2 {% if request.endpoint == 'main.send_forms' %}border-[#eee651]{% else %}border-transparent hover:border-[#eee651]{% endif %} transition-all duration-200 font-medium">Formulários</a>
                         {% if session.get('is_admin') %}
@@ -88,8 +88,8 @@
         <!-- Mobile menu, show/hide based on menu state -->
         <div class="hidden md:hidden bg-white border-t border-gray-200" id="mobile-menu">
             <div class="px-2 pt-2 pb-3 space-y-1">
-                <a href="{{ url_for('main.home') }}" class="block px-3 py-2 rounded-lg text-base font-medium text-[#333333] hover:bg-[#f9f7c9]">Home</a>
                 {% if session.get('user_email') %}
+                    <a href="{{ url_for('main.home') }}" class="block px-3 py-2 rounded-lg text-base font-medium text-[#333333] hover:bg-[#f9f7c9]">Home</a>
                     <a href="{{ url_for('main.dashboard') }}" class="block px-3 py-2 rounded-lg text-base font-medium text-[#333333] hover:bg-[#f9f7c9]">Dashboard</a>
                     <a href="{{ url_for('main.send_forms') }}" class="block px-3 py-2 rounded-lg text-base font-medium text-[#333333] hover:bg-[#f9f7c9]">Formulários</a>
                     {% if session.get('is_admin') %}
