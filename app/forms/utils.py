@@ -30,7 +30,7 @@ def save_response(user_identifier, answers, form_name, professional_id=None):
                 form_name=form_name,
                 question_id=int(question_id),
                 answer=str(answer),
-                professional_id=professional_id  # Store the professional who sent the form
+                professional_id=professional_id  # Include professional_id in the response
             )
             db.session.add(response)
 
@@ -55,8 +55,11 @@ def validate_answers(answers, total_questions):
         tuple: (is_valid, error_message) where is_valid is a boolean indicating if the validation passed,
                and error_message is a string describing any validation errors.
     """
-    if len(answers) != total_questions:
-        return False, 'Por favor, responda todas as perguntas.'
+    # Check if all questions are answered by verifying each question ID is present
+    for question_id in range(1, total_questions + 1):
+        if str(question_id) not in answers:
+            return False, f'Por favor, responda a pergunta {question_id}.'
+    
     return True, ''
 
 

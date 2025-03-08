@@ -7,6 +7,35 @@ def create_form_blueprint(form_name, questions_module):
     @form_bp.route('/')
     def intro():
         """Display the introduction page for the form."""
+        # Check for token and prof parameters
+        token = request.args.get('token')
+        prof_id = request.args.get('prof')
+        
+        # Only allow access if a token and professional ID are provided
+        if not (token and prof_id):
+            flash('Acesso não autorizado. Este questionário só pode ser acessado através de um link enviado por um profissional.', 'error')
+            return redirect(url_for('main.home'))
+        
+        # Check if a user is logged in
+        if 'user_id' in session:
+            logged_in_user_id = str(session['user_id'])
+            # If the logged-in user is the professional who sent the form, don't allow access
+            if logged_in_user_id == prof_id:
+                flash('Você não pode responder a um formulário que você mesmo enviou. Este link deve ser usado pelo paciente.', 'error')
+                return redirect(url_for('main.dashboard'))
+        
+        # Store the professional ID in the session for this form
+        session_key = f'{form_name}_professional_id'
+        session[session_key] = prof_id
+        print(f"Stored professional ID in session: {prof_id} with key {session_key}")
+        
+        # Verify that the token belongs to a valid patient assigned to this professional
+        from app.models import Patient
+        patient = Patient.query.filter_by(form_token=token, professional_id=prof_id).first()
+        if not patient:
+            flash('Link inválido. Por favor, use o link enviado pelo seu profissional.', 'error')
+            return redirect(url_for('main.home'))
+        
         return render_template(
             f'{form_name}/intro.html',
             title=questions_module.TITLE_TEXT,
@@ -18,10 +47,41 @@ def create_form_blueprint(form_name, questions_module):
         """Handle individual questions for the form."""
         total_questions = len(questions_module.QUESTIONS)
 
+        # Check for token and prof parameters
+        token = request.args.get('token')
+        prof_id = request.args.get('prof')
+        
+        # Get stored professional ID from session
+        session_key = f'{form_name}_professional_id'
+        stored_prof_id = session.get(session_key)
+        
+        # Only allow access if we have a valid professional ID (either from URL or session)
+        if not (token and (prof_id or stored_prof_id)):
+            flash('Acesso não autorizado. Este questionário só pode ser acessado através de um link enviado por um profissional.', 'error')
+            return redirect(url_for('main.home'))
+            
+        # Use prof_id from URL or session
+        professional_id = prof_id or stored_prof_id
+        
+        # Check if a user is logged in
+        if 'user_id' in session:
+            logged_in_user_id = str(session['user_id'])
+            # If the logged-in user is the professional who sent the form, don't allow access
+            if logged_in_user_id == professional_id:
+                flash('Você não pode responder a um formulário que você mesmo enviou. Este link deve ser usado pelo paciente.', 'error')
+                return redirect(url_for('main.dashboard'))
+        
+        # Verify that the token belongs to a valid patient assigned to this professional
+        from app.models import Patient
+        patient = Patient.query.filter_by(form_token=token, professional_id=professional_id).first()
+        if not patient:
+            flash('Link inválido. Por favor, use o link enviado pelo seu profissional.', 'error')
+            return redirect(url_for('main.home'))
+
         # Validate question_id
         if question_id < 1 or question_id > total_questions:
             flash('Invalid question ID.', 'error')
-            return redirect(url_for(f'{form_name}.intro'))
+            return redirect(url_for(f'{form_name}.intro', prof=professional_id, token=token))
 
         # Initialize answers in session if not exists
         if f'{form_name}_answers' not in session:
@@ -38,12 +98,28 @@ def create_form_blueprint(form_name, questions_module):
             # Store the answer in the session
             session[f'{form_name}_answers'][str(question_id)] = int(answer)
 
+            # Get prof and token from form if submitted
+            prof_id = request.form.get('prof')
+            token = request.form.get('token')
+            
+            # Prepare redirect parameters
+            redirect_params = {'question_id': question_id + 1}
+            if prof_id:
+                redirect_params['prof'] = prof_id
+            if token:
+                redirect_params['token'] = token
+            
             # If last question, go to completion
             if question_id == total_questions:
-                return redirect(url_for(f'{form_name}.complete'))
+                complete_params = {}
+                if prof_id:
+                    complete_params['prof'] = prof_id
+                if token:
+                    complete_params['token'] = token
+                return redirect(url_for(f'{form_name}.complete', **complete_params))
 
-            # Go to the next question
-            return redirect(url_for(f'{form_name}.question', question_id=question_id + 1))
+            # Go to the next question with parameters
+            return redirect(url_for(f'{form_name}.question', **redirect_params))
 
         # For GET request, show the current question
         current_answers = session.get(f'{form_name}_answers', {})
@@ -59,30 +135,117 @@ def create_form_blueprint(form_name, questions_module):
     @form_bp.route('/complete', methods=['GET'])
     def complete():
         """Handle form completion for the form."""
+        # Define total_questions for use in the template and redirect
+        total_questions = len(questions_module.QUESTIONS)
+        
+        # Check for token and prof parameters
+        token = request.args.get('token')
+        prof_id = request.args.get('prof')
+        
+        # Get stored professional ID from session
+        session_key = f'{form_name}_professional_id'
+        stored_prof_id = session.get(session_key)
+        
+        # Only allow access if we have a valid professional ID (either from URL or session)
+        if not (token and (prof_id or stored_prof_id)):
+            flash('Acesso não autorizado. Este questionário só pode ser acessado através de um link enviado por um profissional.', 'error')
+            return redirect(url_for('main.home'))
+            
+        # Use prof_id from URL or session
+        professional_id = prof_id or stored_prof_id
+        
+        # Check if a user is logged in
+        if 'user_id' in session:
+            logged_in_user_id = str(session['user_id'])
+            # If the logged-in user is the professional who sent the form, don't allow access
+            if logged_in_user_id == professional_id:
+                flash('Você não pode responder a um formulário que você mesmo enviou. Este link deve ser usado pelo paciente.', 'error')
+                return redirect(url_for('main.dashboard'))
+        
+        # Verify that the token belongs to a valid patient assigned to this professional
+        from app.models import Patient
+        patient = Patient.query.filter_by(form_token=token, professional_id=professional_id).first()
+        if not patient:
+            flash('Link inválido. Por favor, use o link enviado pelo seu profissional.', 'error')
+            return redirect(url_for('main.home'))
+        
         if f'{form_name}_answers' not in session:
             flash('Nenhum questionário foi preenchido.', 'error')
-            return redirect(url_for(f'{form_name}.intro'))
+            return redirect(url_for(f'{form_name}.intro', prof=professional_id, token=token))
 
         answers = session.get(f'{form_name}_answers', {})
 
         # Validate all questions are answered
-        is_valid, error_message = validate_answers(answers, len(questions_module.QUESTIONS))
+        is_valid, error_message = validate_answers(answers, total_questions)
         if not is_valid:
             flash(error_message, 'error')
             return redirect(url_for(f'{form_name}.question', question_id=1))
 
-        # Save responses to the database
-        user_identifier = session.get('user_email', 'anonymous_user')
-        success, error = save_response(user_identifier, answers, form_name)  # Pass form_name to save_response
+        # Try to save responses to the database
+        # Get token from URL if available
+        token = request.args.get('token')
+        form_prof_key = f'{form_name}_professional_id'
+        professional_id = session.get(form_prof_key) or request.args.get('prof') or session.get('user_id')
+
+        # If we have a token, use it to look up the patient
+        from app.models import Patient
+        user_identifier = None
+        if token and professional_id:
+            patient = Patient.query.filter_by(form_token=token, professional_id=professional_id).first()
+            if patient and patient.email:
+                user_identifier = patient.email
+                print(f"Found patient with email: {user_identifier} using token")
+            elif patient and patient.name:
+                user_identifier = patient.name
+                print(f"Found patient with name: {user_identifier} using token")
+        
+        # No fallback - we must identify the user
+        if not user_identifier:
+            # Return error if we can't identify the user
+            flash('Não foi possível identificar o paciente. Por favor, use o link enviado por email.', 'error')
+            return redirect(url_for(f'{form_name}.intro'))
+            
+        print(f"Professional ID for user response: {professional_id} (from session key: {form_prof_key})")
+        success, error = save_response(user_identifier, answers, form_name, professional_id)  # Pass professional_id to save_response
 
         if not success:
             flash(f'Erro ao salvar respostas: {error}', 'error')
-            return redirect(url_for(f'{form_name}.question', question_id=len(answers)))
+            # When saving fails, keep answers in session and redirect to the last question
+            return redirect(url_for(f'{form_name}.question', question_id=total_questions))
+            
+        # Process responses through scoring module and save form result
+        try:
+            # Import the scoring module dynamically based on form name
+            if form_name == 'form1':
+                from app.forms.form1.scoring import process_responses
+                from app.forms.utils import save_form_result
+                
+                # Process responses to get visualization data and scores
+                result_data = process_responses(answers)
+                
+                # Save to FormResult table with the processed data
+                # Use the same user_identifier we already determined above
+                print(f"Professional ID for form result: {professional_id}")
+                save_success, result_id, save_error = save_form_result(
+                    user_identifier=user_identifier,
+                    form_name=form_name,
+                    form_data=answers,
+                    result_data=result_data,
+                    professional_id=professional_id
+                )
+                
+                if not save_success:
+                    print(f"Error saving form result: {save_error}")
+                    # We don't flash error here since the responses were already saved successfully
+        except Exception as e:
+            # Log error but continue - individual responses were already saved
+            print(f"Error processing form results: {str(e)}")
 
-        # Clear form answers from session after saving
+        # Only clear form answers and professional ID from session AFTER successful saving
         session.pop(f'{form_name}_answers', None)
-
+        session.pop(f'{form_name}_professional_id', None)  # Clear the professional ID from session
+        
         # Show completion page
-        return render_template(f'{form_name}/complete.html')
+        return render_template(f'{form_name}/complete.html', total_questions=total_questions)
 
     return form_bp
