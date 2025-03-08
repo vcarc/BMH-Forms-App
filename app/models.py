@@ -71,6 +71,7 @@ class UserResponse(db.Model):
     form_name = db.Column(db.String(64), nullable=False)
     question_id = db.Column(db.Integer, nullable=False)
     answer = db.Column(db.String(128), nullable=False)
+    professional_id = db.Column(db.String(128), nullable=True)
 
     def __repr__(self):
         return f'<UserResponse {self.user_identifier} - {self.form_name} - Q{self.question_id}>'

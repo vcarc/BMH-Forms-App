@@ -4,8 +4,8 @@
     <div class="max-w-6xl mx-auto">
         <!-- Header Section -->
         <div class="text-center mb-8">
-            <h1 class="text-3xl font-semibold text-gray-900">Gerenciamento da Base de Dados CVS</h1>
-            <p class="text-gray-600 mt-2">Gerencie os membros do CVS e mantenha a base de dados atualizada.</p>
+            <h1 class="text-3xl font-semibold text-gray-900">Gerenciamento da Base de Dados</h1>
+            <p class="text-gray-600 mt-2">Gerencie todos os membros e mantenha a base de dados atualizada</p>
         </div>
         
         <!-- Import Results Section (Displayed only after an import) -->
@@ -47,12 +47,275 @@
         </div>
         {% endif %}
         
-        <!-- Actions Section -->
+        <!-- Members Table Section (MOVED BEFORE ACTIONS SECTION) -->
         <div class="bg-white rounded-xl shadow-md p-6 mb-8">
-            <h2 class="text-xl font-semibold text-gray-900 mb-4">Atualizar Base de Dados</h2>
+            <div class="flex justify-between items-center mb-4">
+                <div class="flex items-center">
+                    <h2 class="text-xl font-semibold text-gray-900">Usuários ({{ total_count }})</h2>
+                    
+                    <div class="flex ml-4 space-x-2">
+                        <button type="button" 
+                                class="px-3 py-1 bg-green-600 text-white text-sm rounded hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500"
+                                id="add-member-btn">
+                            Adicionar Usuário
+                        </button>
+                        
+                        {% if total_count > 0 %}
+                        <form action="{{ url_for('main.admin_delete_all_members') }}" method="POST" id="delete-all-form">
+                            <button type="button" 
+                                    class="px-3 py-1 bg-red-600 text-white text-sm rounded hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
+                                    id="delete-all-btn">
+                                Excluir Todos
+                            </button>
+                        </form>
+                        {% endif %}
+                    </div>
+                </div>
+                
+                <!-- Search Box -->
+                <div class="relative">
+                    <input type="text" id="memberSearch" placeholder="Buscar por nome ou CPF" 
+                           class="w-64 px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500">
+                    <div class="absolute inset-y-0 right-0 flex items-center pr-3 pointer-events-none">
+                        <svg class="h-5 w-5 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+                        </svg>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- Add Member Form (Hidden by default) -->
+            <div id="add-member-form-container" class="mb-6 bg-gray-50 p-4 rounded-lg hidden">
+                <h3 class="text-lg font-medium text-gray-900 mb-3">Adicionar Novo Usuário</h3>
+                
+                <div class="mb-4">
+                    <div class="flex items-center">
+                        <label class="inline-flex items-center">
+                            <input type="checkbox" name="is_cvs_member" id="is_cvs_member" class="h-4 w-4 text-green-600">
+                            <span class="ml-2 text-sm text-gray-700">É um membro do CVS?</span>
+                        </label>
+                    </div>
+                </div>
+                
+                <form id="add-user-form" action="{{ url_for('main.admin_add_member') }}" method="POST" class="space-y-4">
+                    <input type="hidden" name="member_type" value="non_registered">
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div>
+                            <label for="full_name" class="block text-sm font-medium text-gray-700 mb-1">Nome Completo</label>
+                            <input type="text" name="full_name" id="full_name" required
+                                   class="block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500">
+                        </div>
+                        <div>
+                            <label for="cpf" class="block text-sm font-medium text-gray-700 mb-1">CPF</label>
+                            <input type="text" name="cpf" id="cpf" required placeholder="000.000.000-00"
+                                   class="block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500">
+                        </div>
+                        <div>
+                            <label for="email" class="block text-sm font-medium text-gray-700 mb-1">Email (opcional)</label>
+                            <input type="email" name="email" id="email"
+                                   class="block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500">
+                        </div>
+                        
+                        <!-- CVS specific fields - shown conditionally with JavaScript -->
+                        <div id="cvs_fields" class="hidden">
+                            <label for="id_dav" class="block text-sm font-medium text-gray-700 mb-1">ID DAV</label>
+                            <input type="text" name="id_dav" id="id_dav"
+                                   class="block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500">
+                        </div>
+                    </div>
+                    <div>
+                        <button type="submit" class="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500">
+                            Adicionar Usuário
+                        </button>
+                        <button type="button" id="cancel-add-user" class="ml-3 px-4 py-2 bg-gray-200 text-gray-800 rounded-md hover:bg-gray-300 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-gray-500">
+                            Cancelar
+                        </button>
+                    </div>
+                </form>
+            </div>
+            
+            <!-- Member Type Tabs -->
+            <div class="mb-6 border-b border-gray-200">
+                <ul class="flex flex-wrap -mb-px" role="tablist">
+                    <li class="mr-2">
+                        <button id="all-members-tab" class="inline-block py-2 px-4 font-medium text-gray-900 border-b-2 border-blue-600 rounded-t-lg active" 
+                                onclick="toggleMemberType('all-members')" type="button" role="tab" aria-selected="true">
+                            Todos os Usuários ({{ total_count }})
+                        </button>
+                    </li>
+                    <li class="mr-2">
+                        <button id="cvs-members-tab" class="inline-block py-2 px-4 font-medium text-gray-500 hover:text-gray-700 border-b-2 border-transparent hover:border-gray-300 rounded-t-lg" 
+                                onclick="toggleMemberType('cvs-members')" type="button" role="tab" aria-selected="false">
+                            Membros CVS ({{ cvs_members_count }})
+                        </button>
+                    </li>
+                    <li class="mr-2">
+                        <button id="non-cvs-members-tab" class="inline-block py-2 px-4 font-medium text-gray-500 hover:text-gray-700 border-b-2 border-transparent hover:border-gray-300 rounded-t-lg" 
+                                onclick="toggleMemberType('non-cvs-members')" type="button" role="tab" aria-selected="false">
+                            Membros BMH ({{ registered_users_count }})
+                        </button>
+                    </li>
+                </ul>
+            </div>
+            
+            <!-- All Members Table -->
+            <div id="all-members-table" class="member-table-container">
+                <div class="overflow-x-auto">
+                    <table class="min-w-full divide-y divide-gray-200">
+                        <thead class="bg-gray-50">
+                            <tr>
+                                <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">ID DAV</th>
+                                <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Nome</th>
+                                <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">CPF</th>
+                                <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Email</th>
+                                <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status CVS</th>
+                                <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Ações</th>
+                            </tr>
+                        </thead>
+                        <tbody class="bg-white divide-y divide-gray-200" id="allMembersTableBody">
+                            {% if all_members %}
+                                {% for member in all_members %}
+                                <tr class="member-row all-member" data-cvs="{{ 'true' if member.id_dav else 'false' }}">
+                                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{{ member.id_dav or '-' }}</td>
+                                    <td class="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">{{ member.full_name }}</td>
+                                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{{ member.cpf }}</td>
+                                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{{ member.email if member.email is defined else '-' }}</td>
+                                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                                        {% if member.is_registered|default(false) %}
+                                            <span class="px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-blue-100 text-blue-800">Membro BMH</span>
+                                        {% else %}
+                                            <span class="px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-gray-100 text-gray-800">Não Registrado</span>
+                                        {% endif %}
+                                        
+                                        {% if member.id_dav %}
+                                            <span class="ml-1 px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-green-100 text-green-800">Membro CVS</span>
+                                        {% endif %}
+                                        
+                                        {% if member.is_admin|default(false) %}
+                                            <span class="ml-1 px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-purple-100 text-purple-800">Admin</span>
+                                        {% endif %}
+                                    </td>
+                                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 space-x-2">
+                                        <button type="button" class="text-blue-600 hover:text-blue-900 edit-member-btn"
+                                                data-id="{{ member.id }}"
+                                                data-name="{{ member.full_name }}"
+                                                data-cpf="{{ member.cpf }}"
+                                                data-email="{{ member.email if member.email is defined else '' }}"
+                                                data-id-dav="{{ member.id_dav or '' }}">
+                                            Editar
+                                        </button>
+                                        <form action="{{ url_for('main.admin_delete_member', member_id=member.id|string) }}" method="POST" onsubmit="return confirm('Tem certeza que deseja excluir este usuário?');" class="inline">
+                                            <button type="submit" class="text-red-600 hover:text-red-900">Excluir</button>
+                                        </form>
+                                    </td>
+                                </tr>
+                                {% endfor %}
+                            {% else %}
+                                <tr>
+                                    <td colspan="6" class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 text-center">
+                                        Nenhum membro encontrado. Importe dados utilizando o formulário abaixo.
+                                    </td>
+                                </tr>
+                            {% endif %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            
+            <!-- CVS Members Table -->
+            <div id="cvs-members-table" class="member-table-container hidden">
+                <div class="overflow-x-auto">
+                    <table class="min-w-full divide-y divide-gray-200">
+                        <thead class="bg-gray-50">
+                            <tr>
+                                <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">ID DAV</th>
+                                <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Nome</th>
+                                <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">CPF</th>
+                                <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Ações</th>
+                            </tr>
+                        </thead>
+                        <tbody class="bg-white divide-y divide-gray-200" id="cvsMembersTableBody">
+                            {% if cvs_members %}
+                                {% for member in cvs_members %}
+                                    <tr class="member-row cvs-member">
+                                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{{ member.id_dav }}</td>
+                                        <td class="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">{{ member.full_name }}</td>
+                                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{{ member.cpf }}</td>
+                                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 space-x-2">
+                                            <button type="button" class="text-blue-600 hover:text-blue-900 edit-member-btn" 
+                                                    data-id="{{ member.id }}"
+                                                    data-name="{{ member.full_name }}"
+                                                    data-cpf="{{ member.cpf }}"
+                                                    data-email="{{ member.email if member.email is defined else '' }}"
+                                                    data-id-dav="{{ member.id_dav or '' }}">
+                                                Editar
+                                            </button>
+                                            <form action="{{ url_for('main.admin_delete_member', member_id=member.id) }}" method="POST" onsubmit="return confirm('Tem certeza que deseja excluir este membro?');" class="inline">
+                                                <button type="submit" class="text-red-600 hover:text-red-900">Excluir</button>
+                                            </form>
+                                        </td>
+                                    </tr>
+                                {% endfor %}
+                            {% else %}
+                                <tr>
+                                    <td colspan="4" class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 text-center">
+                                        Nenhum membro CVS encontrado. Importe dados utilizando o formulário abaixo.
+                                    </td>
+                                </tr>
+                            {% endif %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            
+            <!-- Registered BMH Members Table -->
+            <div id="non-cvs-members-table" class="member-table-container hidden">
+                <div class="overflow-x-auto">
+                    <table class="min-w-full divide-y divide-gray-200">
+                        <thead class="bg-gray-50">
+                            <tr>
+                                <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Nome</th>
+                                <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">CPF</th>
+                                <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Email</th>
+                                <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Tipo</th>
+                            </tr>
+                        </thead>
+                        <tbody class="bg-white divide-y divide-gray-200" id="nonCvsMembersTableBody">
+                            {% if registered_users %}
+                                {% for member in registered_users %}
+                                    <tr class="member-row non-cvs-member">
+                                        <td class="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">{{ member.full_name }}</td>
+                                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{{ member.cpf }}</td>
+                                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{{ member.email if member.email is defined else '-' }}</td>
+                                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                                            <span class="px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-blue-100 text-blue-800">Membro BMH</span>
+                                            {% if member.is_admin|default(false) %}
+                                                <span class="ml-1 px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-purple-100 text-purple-800">Admin</span>
+                                            {% endif %}
+                                        </td>
+                                    </tr>
+                                {% endfor %}
+                            {% else %}
+                                <tr>
+                                    <td colspan="4" class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 text-center">
+                                        Nenhum membro BMH encontrado.
+                                    </td>
+                                </tr>
+                            {% endif %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+        
+        <!-- Actions Section (MOVED AFTER MEMBERS TABLE) -->
+        <div class="bg-white rounded-xl shadow-md p-6 mb-8">
+            <h2 class="text-xl font-semibold text-gray-900 mb-4">Atualizar Base de Dados do CVS</h2>
+            
             
             <!-- CSV Upload Form -->
-            <div class="mb-6">
+            <div class="mb-6 border-b border-gray-200 pb-6">
+                <h3 class="text-lg font-medium text-gray-900 mb-3">Importar Dados via CSV/Excel</h3>
                 <form action="{{ url_for('main.admin_upload_csv') }}" method="POST" enctype="multipart/form-data" class="space-y-4">
                     <div>
                         <label for="csv_file" class="block text-sm font-medium text-gray-700 mb-1">
@@ -91,70 +354,6 @@
                     <li>Membros existentes são identificados pelo CPF e nunca serão atualizados.</li>
                 </ol>
             </div>
-        </div>
-        
-        <!-- Members Table Section -->
-        <div class="bg-white rounded-xl shadow-md p-6">
-            <div class="flex justify-between items-center mb-4">
-                <div class="flex items-center">
-                    <h2 class="text-xl font-semibold text-gray-900">Membros do CVS ({{ total_count }})</h2>
-                    
-                    {% if total_count > 0 %}
-                    <form action="{{ url_for('main.admin_delete_all_members') }}" method="POST" class="ml-4" id="delete-all-form">
-                        <button type="button" 
-                                class="px-3 py-1 bg-red-600 text-white text-sm rounded hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
-                                id="delete-all-btn">
-                            Excluir Todos
-                        </button>
-                    </form>
-                    {% endif %}
-                </div>
-                
-                <!-- Search Box -->
-                <div class="relative">
-                    <input type="text" id="memberSearch" placeholder="Buscar por nome ou CPF" 
-                           class="w-64 px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500">
-                    <div class="absolute inset-y-0 right-0 flex items-center pr-3 pointer-events-none">
-                        <svg class="h-5 w-5 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-                        </svg>
-                    </div>
-                </div>
-            </div>
-            
-            <!-- Table -->
-            <div class="overflow-x-auto">
-                <table class="min-w-full divide-y divide-gray-200">
-                    <thead class="bg-gray-50">
-                        <tr>
-                            <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">ID DAV</th>
-                            <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Nome</th>
-                            <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">CPF</th>
-                            <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Ações</th>
-                        </tr>
-                    </thead>
-                    <tbody class="bg-white divide-y divide-gray-200" id="membersTableBody">
-                        {% for member in members %}
-                        <tr class="member-row">
-                            <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{{ member.id_dav or '-' }}</td>
-                            <td class="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">{{ member.full_name }}</td>
-                            <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{{ member.cpf }}</td>
-                            <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                                <form action="{{ url_for('main.admin_delete_member', member_id=member.id) }}" method="POST" onsubmit="return confirm('Tem certeza que deseja excluir este membro?');" class="inline">
-                                    <button type="submit" class="text-red-600 hover:text-red-900">Excluir</button>
-                                </form>
-                            </td>
-                        </tr>
-                        {% else %}
-                        <tr>
-                            <td colspan="4" class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 text-center">
-                                Nenhum membro encontrado. Importe dados utilizando o formulário acima.
-                            </td>
-                        </tr>
-                        {% endfor %}
-                    </tbody>
-                </table>
-            </div>
             
             <!-- Return to Home -->
             <div class="mt-6 text-center">
@@ -172,7 +371,7 @@
         <div class="mb-4">
             <h3 class="text-xl font-semibold text-gray-900">Confirmar Exclusão</h3>
             <p class="text-sm text-gray-600 mt-2">
-                Você tem certeza que deseja excluir <span class="font-bold">todos os {{ total_count }} membros</span> da base de dados? Esta ação não pode ser desfeita.
+                Você tem certeza que deseja excluir <span class="font-bold">todos os {{ total_count }} usuários</span> da base de dados? Esta ação não pode ser desfeita.
             </p>
         </div>
         <div class="flex justify-end space-x-3">
@@ -183,6 +382,56 @@
                 Excluir Todos
             </button>
         </div>
+    </div>
+</div>
+
+<!-- Edit Member Modal -->
+<div id="edit-member-modal" class="fixed inset-0 bg-gray-500 bg-opacity-75 flex items-center justify-center z-50 hidden">
+    <div class="bg-white rounded-lg max-w-xl w-full p-6">
+        <div class="mb-4">
+            <h3 class="text-xl font-semibold text-gray-900">Editar Usuário</h3>
+            <div class="mt-2 p-2 bg-yellow-50 border border-yellow-300 rounded-md">
+                <p class="text-sm text-yellow-800">
+                    <span class="font-bold">Atenção:</span> Ao salvar, os dados atuais do usuário serão substituídos pelos novos dados informados.
+                </p>
+            </div>
+        </div>
+        
+        <form id="edit-member-form" action="{{ url_for('main.admin_edit_member') }}" method="POST" class="space-y-4">
+            <input type="hidden" id="edit_member_id" name="member_id">
+            
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                    <label for="edit_full_name" class="block text-sm font-medium text-gray-700 mb-1">Nome Completo</label>
+                    <input type="text" name="full_name" id="edit_full_name" required
+                           class="block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500">
+                </div>
+                <div>
+                    <label for="edit_cpf" class="block text-sm font-medium text-gray-700 mb-1">CPF</label>
+                    <input type="text" name="cpf" id="edit_cpf" required placeholder="000.000.000-00"
+                           class="block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500">
+                </div>
+                <div>
+                    <label for="edit_email" class="block text-sm font-medium text-gray-700 mb-1">Email (opcional)</label>
+                    <input type="email" name="email" id="edit_email"
+                           class="block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500">
+                </div>
+                <div>
+                    <label for="edit_id_dav" class="block text-sm font-medium text-gray-700 mb-1">ID DAV (opcional)</label>
+                    <input type="text" name="id_dav" id="edit_id_dav"
+                           class="block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500">
+                </div>
+            </div>
+            
+            <div class="flex justify-end space-x-3 mt-6">
+                <button type="button" id="cancel-edit" class="px-4 py-2 bg-gray-200 text-gray-800 rounded hover:bg-gray-300">
+                    Cancelar
+                </button>
+                <button type="submit" class="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700">
+                    Salvar Alterações
+                </button>
+            </div>
+        </form>
     </div>
 </div>
 
@@ -197,17 +446,65 @@ document.addEventListener('DOMContentLoaded', function() {
         const searchTerm = searchInput.value.toLowerCase();
         
         rows.forEach(row => {
-            const idDav = row.children[0].textContent.toLowerCase();
-            const name = row.children[1].textContent.toLowerCase();
-            const cpf = row.children[2].textContent.toLowerCase();
+            // Get columns based on the row's table (different tables have different column structures)
+            let textContent = Array.from(row.children).map(cell => cell.textContent.toLowerCase()).join(' ');
             
-            if (idDav.includes(searchTerm) || name.includes(searchTerm) || cpf.includes(searchTerm)) {
+            if (textContent.includes(searchTerm)) {
                 row.style.display = '';
             } else {
                 row.style.display = 'none';
             }
         });
     });
+    
+    // Add Member functionality
+    const addMemberBtn = document.getElementById('add-member-btn');
+    const addMemberFormContainer = document.getElementById('add-member-form-container');
+    const cancelAddUserBtn = document.getElementById('cancel-add-user');
+    const isCvsMemberCheckbox = document.getElementById('is_cvs_member');
+    const cvsFields = document.getElementById('cvs_fields');
+    
+    // Toggle add member form visibility
+    if (addMemberBtn) {
+        addMemberBtn.addEventListener('click', function() {
+            addMemberFormContainer.classList.toggle('hidden');
+        });
+    }
+    
+    // Cancel add user button
+    if (cancelAddUserBtn) {
+        cancelAddUserBtn.addEventListener('click', function() {
+            addMemberFormContainer.classList.add('hidden');
+        });
+    }
+    
+    // Toggle CVS fields based on checkbox
+    if (isCvsMemberCheckbox) {
+        isCvsMemberCheckbox.addEventListener('change', function() {
+            if (this.checked) {
+                cvsFields.classList.remove('hidden');
+                document.getElementById('id_dav').setAttribute('required', 'required');
+                // Update the form to indicate this is a CVS member
+                const form = document.getElementById('add-user-form');
+                // Create a hidden input if it doesn't exist
+                if (!form.querySelector('input[name="is_cvs_member"]')) {
+                    const hiddenInput = document.createElement('input');
+                    hiddenInput.type = 'hidden';
+                    hiddenInput.name = 'is_cvs_member';
+                    hiddenInput.value = 'true';
+                    form.appendChild(hiddenInput);
+                }
+            } else {
+                cvsFields.classList.add('hidden');
+                document.getElementById('id_dav').removeAttribute('required');
+                // Remove the hidden input if it exists
+                const hiddenInput = document.querySelector('input[name="is_cvs_member"]');
+                if (hiddenInput) {
+                    hiddenInput.remove();
+                }
+            }
+        });
+    }
     
     // Delete All functionality
     const deleteAllBtn = document.getElementById('delete-all-btn');
@@ -234,12 +531,78 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     }
     
-    // Close modal if clicking outside of it
+    // Edit Member functionality
+    const editMemberBtns = document.querySelectorAll('.edit-member-btn');
+    const editMemberModal = document.getElementById('edit-member-modal');
+    const editMemberForm = document.getElementById('edit-member-form');
+    const cancelEditBtn = document.getElementById('cancel-edit');
+    
+    // Edit member button click handlers
+    editMemberBtns.forEach(btn => {
+        btn.addEventListener('click', function() {
+            // Populate form with member data from data attributes
+            document.getElementById('edit_member_id').value = this.dataset.id;
+            document.getElementById('edit_full_name').value = this.dataset.name;
+            document.getElementById('edit_cpf').value = this.dataset.cpf;
+            document.getElementById('edit_email').value = this.dataset.email || '';
+            document.getElementById('edit_id_dav').value = this.dataset.idDav || '';
+            
+            // Show the modal
+            editMemberModal.classList.remove('hidden');
+        });
+    });
+    
+    // Cancel edit button handler
+    if (cancelEditBtn) {
+        cancelEditBtn.addEventListener('click', function() {
+            editMemberModal.classList.add('hidden');
+        });
+    }
+    
+    // Close modals if clicking outside of them
     window.addEventListener('click', function(event) {
         if (event.target === deleteAllModal) {
             deleteAllModal.classList.add('hidden');
         }
+        if (event.target === editMemberModal) {
+            editMemberModal.classList.add('hidden');
+        }
     });
 });
+
+// Function to toggle between member types (tabs)
+function toggleMemberType(memberType) {
+    // Hide all tables
+    document.querySelectorAll('.member-table-container').forEach(container => {
+        container.classList.add('hidden');
+    });
+    
+    // Reset all tab styles
+    document.querySelectorAll('ul[role="tablist"] button').forEach(button => {
+        button.classList.remove('text-gray-900', 'border-blue-600');
+        button.classList.add('text-gray-500', 'border-transparent');
+    });
+    
+    // Show selected table and set selected tab style
+    if (memberType === 'all-members') {
+        document.getElementById('all-members-table').classList.remove('hidden');
+        document.getElementById('all-members-tab').classList.remove('text-gray-500', 'border-transparent');
+        document.getElementById('all-members-tab').classList.add('text-gray-900', 'border-blue-600');
+    } else if (memberType === 'cvs-members') {
+        document.getElementById('cvs-members-table').classList.remove('hidden');
+        document.getElementById('cvs-members-tab').classList.remove('text-gray-500', 'border-transparent');
+        document.getElementById('cvs-members-tab').classList.add('text-gray-900', 'border-blue-600');
+    } else if (memberType === 'non-cvs-members') {
+        document.getElementById('non-cvs-members-table').classList.remove('hidden');
+        document.getElementById('non-cvs-members-tab').classList.remove('text-gray-500', 'border-transparent');
+        document.getElementById('non-cvs-members-tab').classList.add('text-gray-900', 'border-blue-600');
+    }
+    
+    // Reset search filter when switching tabs
+    document.getElementById('memberSearch').value = '';
+    document.querySelectorAll('.member-row').forEach(row => {
+        row.style.display = '';
+    });
+}
 </script>
 {% endblock %}
