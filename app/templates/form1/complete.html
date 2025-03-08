@@ -2,24 +2,90 @@
 {% extends "base.html" %}
 
 {% block content %}
-<div class="min-h-screen bg-gray-100 py-6 flex flex-col justify-center sm:py-12">
+<div class="min-h-screen bg-gray-50 py-6 flex flex-col justify-center sm:py-12">
     <div class="relative py-3 sm:max-w-xl sm:mx-auto">
-        <div class="relative px-4 py-10 bg-white shadow-lg sm:rounded-3xl sm:p-20">
+        <div class="relative px-4 py-10 bg-white/80 backdrop-blur-lg shadow-xl border border-gray-200 sm:rounded-2xl sm:p-20">
             <div class="max-w-md mx-auto">
                 <div class="text-center">
-                    <h2 class="text-2xl font-bold text-gray-900 mb-4">
-                        Obrigado por completar o questionário!
+                    <!-- Animated Checkmark - only animations that run once -->
+                    <div class="flex justify-center mb-6">
+                        <div class="w-24 h-24 bg-[#eee651] rounded-full flex items-center justify-center animate-bounceIn">
+                            <svg class="w-16 h-16 text-[#333333] animate-checkmark" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M5 13l4 4L19 7"></path>
+                            </svg>
+                        </div>
+                    </div>
+                    
+                    <h2 class="text-2xl font-bold text-[#333333] mb-4">
+                        Você completou o formulário!
                     </h2>
                     <p class="text-gray-600 mb-8">
-                        Suas respostas foram registradas com sucesso.
+                        Suas respostas foram registradas com sucesso. Obrigado pela sua participação.
                     </p>
-                    <a href="{{ url_for('main.form_selection') }}"
-                       class="inline-flex items-center px-6 py-3 border border-transparent text-base font-medium rounded-md shadow-sm text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500">
-                        Voltar à Seleção de Formulários
+                    <a href="{{ url_for('main.home') }}"
+                       class="inline-flex items-center px-6 py-3 border border-transparent text-base font-medium rounded-lg shadow-sm text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] focus:outline-none focus:ring-2 focus:ring-[#f9f7c9]">
+                        Voltar para Home
                     </a>
                 </div>
             </div>
         </div>
     </div>
 </div>
+{% endblock %}
+
+{% block scripts %}
+<style>
+    /* Custom animations that run only once */
+    @keyframes bounceIn {
+        0%, 20%, 40%, 60%, 80%, 100% {
+            animation-timing-function: cubic-bezier(0.215, 0.610, 0.355, 1.000);
+        }
+        0% {
+            opacity: 0;
+            transform: scale3d(0.3, 0.3, 0.3);
+        }
+        20% {
+            transform: scale3d(1.1, 1.1, 1.1);
+        }
+        40% {
+            transform: scale3d(0.9, 0.9, 0.9);
+        }
+        60% {
+            opacity: 1;
+            transform: scale3d(1.03, 1.03, 1.03);
+        }
+        80% {
+            transform: scale3d(0.97, 0.97, 0.97);
+        }
+        100% {
+            opacity: 1;
+            transform: scale3d(1, 1, 1);
+        }
+    }
+    
+    @keyframes checkmark {
+        0% {
+            opacity: 0;
+            transform: scale(0);
+        }
+        50% {
+            opacity: 1;
+            transform: scale(1.2);
+        }
+        100% {
+            opacity: 1;
+            transform: scale(1);
+        }
+    }
+    
+    .animate-bounceIn {
+        animation: bounceIn 1s forwards;
+    }
+    
+    .animate-checkmark {
+        animation: checkmark 0.5s 0.6s forwards;
+        opacity: 0;
+        transform: scale(0);
+    }
+</style>
 {% endblock %}
