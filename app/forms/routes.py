@@ -36,6 +36,9 @@ def create_form_blueprint(form_name, questions_module):
             flash('Link inválido. Por favor, use o link enviado pelo seu profissional.', 'error')
             return redirect(url_for('main.home'))
         
+        # When reopening the link, always start at the intro page
+        # but keep any previous answers in session for reference
+        
         return render_template(
             f'{form_name}/intro.html',
             title=questions_module.TITLE_TEXT,
@@ -93,7 +96,18 @@ def create_form_blueprint(form_name, questions_module):
             # Validate the answer
             if not answer:
                 flash('Por favor, selecione uma resposta.', 'error')
-                return redirect(url_for(f'{form_name}.question', question_id=question_id))
+                # Get prof and token from form if submitted
+                prof_id = request.form.get('prof')
+                token = request.form.get('token')
+                
+                # Prepare redirect parameters with token and prof_id
+                redirect_params = {'question_id': question_id}
+                if prof_id:
+                    redirect_params['prof'] = prof_id
+                if token:
+                    redirect_params['token'] = token
+                    
+                return redirect(url_for(f'{form_name}.question', **redirect_params))
 
             # Store the answer in the session
             session[f'{form_name}_answers'][str(question_id)] = int(answer)
@@ -241,11 +255,14 @@ def create_form_blueprint(form_name, questions_module):
             # Log error but continue - individual responses were already saved
             print(f"Error processing form results: {str(e)}")
 
-        # Only clear form answers and professional ID from session AFTER successful saving
+        # Clear form answers and professional ID from session after successful form completion
         session.pop(f'{form_name}_answers', None)
         session.pop(f'{form_name}_professional_id', None)  # Clear the professional ID from session
         
+        # Extract first name from patient's full name
+        first_name = patient.name.split()[0] if patient.name else ""
+        
         # Show completion page
-        return render_template(f'{form_name}/complete.html', total_questions=total_questions)
+        return render_template(f'{form_name}/complete.html', total_questions=total_questions, patient_name=first_name)
 
     return form_bp
