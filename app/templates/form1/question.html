@@ -1,10 +1,12 @@
 {% extends "base.html" %}
 
+{% block title %}Escala de Estágios de Mudança{% endblock %}
+
 {% block content %}
-<div class="bg-gray-50 flex items-center justify-center py-4">
-    <div class="w-full max-w-2xl px-4">
-        <div class="bg-white/80 backdrop-blur-lg rounded-lg shadow-xl border border-gray-200">
-            <div class="p-6 sm:p-12">
+<div class="py-16 px-4 flex-grow">
+    <div class="w-full max-w-xl mx-auto">
+        <div class="bg-white/80 backdrop-blur-lg rounded-xl border border-gray-200 shadow-lg">
+            <div class="p-6 sm:p-10">
                 <!-- Progress Bar -->
                 <div class="mb-8">
                     <div class="flex justify-between items-center mb-2">
@@ -19,33 +21,35 @@
                             {% endif %}
                         </span>
                     </div>
-                    <div class="w-full bg-gray-200 rounded-full h-1">
-                        <div class="bg-[#eee651] h-1 rounded-full"
+                    <div class="w-full bg-gray-200 rounded-full h-1.5">
+                        <div class="bg-[#eee651] h-1.5 rounded-full"
                              style="width: {% if question_number == total_questions %}99%{% else %}{{ ((question_number - 1) / total_questions * 100) }}%{% endif %}">
                         </div>
                     </div>
                 </div>
 
-                <form method="POST" class="space-y-10">
-                    <!-- Question -->
-                    <div>
-                        <h2 class="text-xl sm:text-2xl font-light text-[#333333] text-center leading-relaxed mb-12 py-6 px-4 sm:px-6">
-                            {{ question }}
-                        </h2>
+                <form method="POST" class="space-y-6">
+                    <!-- Question Box with Fixed Height -->
+                    <div class="question-container">
+                        <div class="min-h-[120px] flex items-center justify-center mb-6">
+                            <h2 class="text-base sm:text-lg font-normal text-[#333333] text-center px-4 sm:px-6">
+                                {{ question }}
+                            </h2>
+                        </div>
                     
                         <!-- Rating Scale -->
-                        <div class="space-y-6">
-                            <div class="grid grid-cols-5 gap-2 sm:gap-3 px-2 sm:px-10">
+                        <div class="space-y-4">
+                            <div class="grid grid-cols-5 gap-2 sm:gap-3 px-2 sm:px-6">
                                 {% for value in range(1, 6) %}
-                                <div class="flex flex-col items-center gap-3 relative group">
+                                <div class="flex flex-col items-center relative group">
                                     <input type="radio" 
                                            id="rating{{ value }}" 
                                            name="answer" 
                                            value="{{ value }}"
-                                           class="peer appearance-none w-10 h-10 sm:w-12 sm:h-12 rounded-full border-2 border-gray-300 hover:border-[#eee651] checked:border-[#eee651] checked:bg-[#eee651] transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#f9f7c9] hover:scale-105"
+                                           class="peer appearance-none w-10 h-10 sm:w-12 sm:h-12 rounded-full border border-gray-300 hover:border-[#eee651] checked:border-[#eee651] checked:bg-[#eee651] transition-all duration-200 cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#f9f7c9]"
                                            {% if current_answer == value %}checked{% endif %}>
                                     <label for="rating{{ value }}" 
-                                           class="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 text-sm sm:text-base font-medium text-gray-500 peer-checked:text-[#333333] pointer-events-none transition-colors">
+                                           class="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 text-sm font-medium text-gray-500 peer-checked:text-[#333333] pointer-events-none transition-colors">
                                         {{ value }}
                                     </label>
                                 </div>
@@ -53,27 +57,39 @@
                             </div>
                             
                             <!-- Labels -->
-                            <div class="flex justify-between text-xs sm:text-sm text-[#333333] px-2 sm:px-6">
-                                <span class="font-light">Discordo Totalmente</span>
-                                <span class="font-light">Concordo Totalmente</span>
+                            <div class="flex justify-between text-xs text-[#333333] px-2 sm:px-4">
+                                <span class="font-normal">Discordo Totalmente</span>
+                                <span class="font-normal">Concordo Totalmente</span>
                             </div>
                         </div>
                     </div>
 
                     <!-- Navigation Buttons -->
-                    <div class="flex justify-between items-center pt-6">
+                    <div class="flex justify-between items-center pt-10">
                         {% set prof_id = request.args.get('prof') %}
                         {% set token = request.args.get('token') %}
                         
                         {% if prev_question %}
                             {% if prof_id and token %}
                             <a href="{{ url_for('form1.question', question_id=prev_question, prof=prof_id, token=token) }}"
-                               class="px-4 sm:px-5 py-2.5 text-sm font-medium text-[#333333] bg-gray-100 hover:bg-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-gray-200">
+                               class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-gray-100 hover:bg-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-gray-200 transition-colors">
                                 Voltar
                             </a>
                             {% else %}
                             <a href="{{ url_for('form1.question', question_id=prev_question) }}"
-                               class="px-4 sm:px-5 py-2.5 text-sm font-medium text-[#333333] bg-gray-100 hover:bg-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-gray-200">
+                               class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-gray-100 hover:bg-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-gray-200 transition-colors">
+                                Voltar
+                            </a>
+                            {% endif %}
+                        {% elif question_number == 1 %}
+                            {% if prof_id and token %}
+                            <a href="{{ url_for('form1.intro', prof=prof_id, token=token) }}"
+                               class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-gray-100 hover:bg-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-gray-200 transition-colors">
+                                Voltar
+                            </a>
+                            {% else %}
+                            <a href="{{ url_for('form1.intro') }}"
+                               class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-gray-100 hover:bg-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-gray-200 transition-colors">
                                 Voltar
                             </a>
                             {% endif %}
@@ -87,7 +103,7 @@
                         {% endif %}
 
                         <button type="submit"
-                                class="px-4 sm:px-5 py-2.5 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#f9f7c9] shadow-md">
+                                class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg focus:outline-none focus:ring-1 focus:ring-[#f9f7c9] shadow-sm transition-colors">
                             {% if question_number == total_questions %}
                                 Finalizar
                             {% else %}
@@ -100,4 +116,17 @@
         </div>
     </div>
 </div>
+
+<style>
+    /* Optional: Add subtle animation for better user experience */
+    .peer:checked + label {
+        transition: all 0.2s ease;
+    }
+    
+    /* Ensuring consistent height for question container */
+    .question-container {
+        display: flex;
+        flex-direction: column;
+    }
+</style>
 {% endblock %}

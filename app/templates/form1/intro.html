@@ -1,49 +1,62 @@
-<!-- Form1 Intro -->
 {% extends "base.html" %}
 
-{% block content %}
-<div class="bg-gray-50 flex items-center justify-center py-4">
-    <div class="w-full max-w-2xl px-4">
-        <div class="bg-white/80 backdrop-blur-lg rounded-lg shadow-xl border border-gray-200">
-            <div class="p-6 sm:p-12 relative">
-                <!-- Decorative Lines -->
-                <div class="absolute left-0 top-0 w-20 h-20 border-t-2 border-l-2 border-[#eee651] rounded-tl-lg"></div>
-                <div class="absolute right-0 bottom-0 w-20 h-20 border-b-2 border-r-2 border-[#eee651] rounded-br-lg"></div>
-                
-                <div class="max-w-md mx-auto">
-                    <div class="space-y-12">
-                        <div class="text-center">
-                            <h1 class="text-2xl sm:text-3xl font-light text-[#333333] mb-3">
-                                {{ title }}
-                            </h1>
-                            <div class="w-20 h-1 bg-[#eee651] mx-auto rounded-full"></div>
-                        </div>
+{% block title %}Escala de Estágios de Mudança{% endblock %}
 
-                        <p class="text-base text-[#333333] leading-relaxed text-center">
+{% block content %}
+<div class="py-16 px-4 flex-grow">
+    <div class="w-full max-w-xl mx-auto">
+        <div class="bg-white/80 backdrop-blur-lg rounded-xl border border-gray-200 shadow-lg">
+            <div class="p-10 sm:p-14">
+
+                <div class="space-y-6">
+                    <!-- Title and accent line -->
+                    <div class="text-center">
+                        <h1 class="text-xl sm:text-xl font-normal text-[#333333] mb-3 space-x-10">
+                            {{ title }}
+                        </h1>
+                        <div class="w-20 h-0.5 bg-[#eee651] mx-auto rounded-full"></div>
+                    </div>
+
+                    <!-- Description Box with Fixed Height (similar to question box) -->
+                    <div class="min-h-[180px] flex items-center justify-center mb-8">
+                        <p class="text-sm sm:text-base font-normal text-[#333333] text-center px-4 sm:px-6">
                             {{ description }}
                         </p>
+                    </div>
+                    
+                    <!-- Time to complete -->
+                    <div class="flex justify-center">
+                        <span class="text-sm text-gray-500">5 minutos para completar</span>
+                    </div>
 
-                        <div class="flex flex-col items-center space-y-4">
-                            {% set prof_id = request.args.get('prof') %}
-                            {% set token = request.args.get('token') %}
-                            {% if prof_id and token %}
-                                <a href="{{ url_for('form1.question', question_id=1, prof=prof_id, token=token) }}"
-                                   class="group px-8 py-3 text-base font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#f9f7c9] shadow-md">
-                            {% else %}
-                                <a href="{{ url_for('form1.question', question_id=1) }}"
-                                   class="group px-8 py-3 text-base font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#f9f7c9] shadow-md">
-                            {% endif %}
-                                <span class="flex items-center space-x-2">
-                                    <span>Iniciar Questionário</span>
-                                    <span class="group-hover:translate-x-1">→</span>
-                                </span>
+                    <!-- Start Button (matching the navigation style) -->
+                    <div class="flex justify-center items-center">
+                        {% set prof_id = request.args.get('prof') %}
+                        {% set token = request.args.get('token') %}
+                        
+                        {% if prof_id and token %}
+                            <a href="{{ url_for('form1.question', question_id=1, prof=prof_id, token=token) }}"
+                               class="px-6 py-2.5 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg focus:outline-none focus:ring-1 focus:ring-[#f9f7c9] shadow-sm transition-colors">
+                                Iniciar Questionário <span class="ml-1 group-hover:translate-x-1">→</span>
                             </a>
-                            <span class="text-sm text-gray-500">5 minutos para completar</span>
-                        </div>
+                        {% else %}
+                            <a href="{{ url_for('form1.question', question_id=1) }}"
+                               class="px-6 py-2.5 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg focus:outline-none focus:ring-1 focus:ring-[#f9f7c9] shadow-sm transition-colors">
+                                Iniciar Questionário <span class="ml-1 group-hover:translate-x-1">→</span>
+                            </a>
+                        {% endif %}
                     </div>
                 </div>
             </div>
         </div>
     </div>
 </div>
+
+<style>
+    /* Optional: Animation for arrow on hover */
+    a:hover span {
+        transition: transform 0.2s ease;
+        transform: translateX(3px);
+    }
+</style>
 {% endblock %}
