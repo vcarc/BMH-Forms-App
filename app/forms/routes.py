@@ -50,22 +50,31 @@ def create_form_blueprint(form_name, questions_module):
         """Handle individual questions for the form."""
         total_questions = len(questions_module.QUESTIONS)
 
-        # Check for token and prof parameters
-        token = request.args.get('token')
-        prof_id = request.args.get('prof')
+        # Check for token and prof parameters from multiple sources
+        token = request.args.get('token') or request.form.get('token')
+        prof_id = request.args.get('prof') or request.form.get('prof')
         
         # Get stored professional ID from session
         session_key = f'{form_name}_professional_id'
         stored_prof_id = session.get(session_key)
         
-        # Only allow access if we have a valid professional ID (either from URL or session)
+        # Log parameters for debugging
+        print(f"Question route: token={token}, prof_id={prof_id}, stored_prof_id={stored_prof_id}")
+        
+        # Only allow access if we have a valid professional ID (either from URL, form or session)
         if not (token and (prof_id or stored_prof_id)):
+            print("Access unauthorized: Missing token or professional ID")
             flash('Acesso não autorizado. Este questionário só pode ser acessado através de um link enviado por um profissional.', 'error')
             return redirect(url_for('main.home'))
             
-        # Use prof_id from URL or session
+        # Use prof_id from URL, form or session
         professional_id = prof_id or stored_prof_id
         
+        # Store these values in session for future use
+        if professional_id and professional_id != stored_prof_id:
+            session[session_key] = professional_id
+            print(f"Updated professional_id in session: {professional_id}")
+            
         # Check if a user is logged in
         if 'user_id' in session:
             logged_in_user_id = str(session['user_id'])
@@ -78,6 +87,7 @@ def create_form_blueprint(form_name, questions_module):
         from app.models import Patient
         patient = Patient.query.filter_by(form_token=token, professional_id=professional_id).first()
         if not patient:
+            print(f"Invalid link: No patient found with token={token} and professional_id={professional_id}")
             flash('Link inválido. Por favor, use o link enviado pelo seu profissional.', 'error')
             return redirect(url_for('main.home'))
 
@@ -91,7 +101,9 @@ def create_form_blueprint(form_name, questions_module):
             session[f'{form_name}_answers'] = {}
 
         if request.method == 'POST':
+            print(f"Processing POST for question {question_id} of {total_questions}")
             answer = request.form.get('answer')
+            print(f"Answer received: {answer}")
 
             # Validate the answer
             if not answer:
@@ -111,26 +123,61 @@ def create_form_blueprint(form_name, questions_module):
 
             # Store the answer in the session
             session[f'{form_name}_answers'][str(question_id)] = int(answer)
+            print(f"Answer stored in session: {session[f'{form_name}_answers']}")
 
             # Get prof and token from form if submitted
             prof_id = request.form.get('prof')
             token = request.form.get('token')
             
-            # Prepare redirect parameters
+            # If last question, go to completion
+            if question_id == total_questions:
+                print(f"Last question ({question_id}) - preparing to redirect to completion page")
+                complete_params = {}
+                
+                # Ensure we have token and prof_id
+                if token:
+                    complete_params['token'] = token
+                    print(f"Using token from form: {token}")
+                elif request.args.get('token'):
+                    complete_params['token'] = request.args.get('token')
+                    print(f"Using token from args: {request.args.get('token')}")
+                
+                if prof_id:
+                    complete_params['prof'] = prof_id
+                    print(f"Using prof_id from form: {prof_id}")
+                elif professional_id:
+                    complete_params['prof'] = professional_id
+                    print(f"Using professional_id: {professional_id}")
+                
+                print(f"Redirecting to complete page with params: {complete_params}")
+                # Save token and prof_id in session as backup
+                session['last_form_token'] = complete_params.get('token')
+                session['last_prof_id'] = complete_params.get('prof')
+                
+                # Debug critical values before redirecting
+                print(f"CRITICAL DEBUG - Before complete redirect:")
+                print(f"Token: {complete_params.get('token')}")
+                print(f"Prof ID: {complete_params.get('prof')}")
+                print(f"Prof ID from session: {session.get(f'{form_name}_professional_id')}")
+                print(f"Form answers in session: {session.get(f'{form_name}_answers')}")
+                
+                # Ensure we have BOTH token and prof_id before redirecting
+                if not (complete_params.get('token') and complete_params.get('prof')):
+                    print("WARNING: Missing token or prof_id for complete redirect!")
+                    # Try to get them from session if missing from complete_params
+                    if not complete_params.get('token') and session.get('last_form_token'):
+                        complete_params['token'] = session.get('last_form_token')
+                    if not complete_params.get('prof') and session.get(f'{form_name}_professional_id'):
+                        complete_params['prof'] = session.get(f'{form_name}_professional_id')
+                
+                return redirect(url_for(f'{form_name}.complete', **complete_params))
+                
+            # Prepare redirect parameters for next question
             redirect_params = {'question_id': question_id + 1}
             if prof_id:
                 redirect_params['prof'] = prof_id
             if token:
                 redirect_params['token'] = token
-            
-            # If last question, go to completion
-            if question_id == total_questions:
-                complete_params = {}
-                if prof_id:
-                    complete_params['prof'] = prof_id
-                if token:
-                    complete_params['token'] = token
-                return redirect(url_for(f'{form_name}.complete', **complete_params))
 
             # Go to the next question with parameters
             return redirect(url_for(f'{form_name}.question', **redirect_params))
@@ -146,27 +193,46 @@ def create_form_blueprint(form_name, questions_module):
             prev_question=question_id - 1 if question_id > 1 else None
         )
 
-    @form_bp.route('/complete', methods=['GET'])
+    @form_bp.route('/complete', methods=['GET', 'POST'])
     def complete():
         """Handle form completion for the form."""
         # Define total_questions for use in the template and redirect
         total_questions = len(questions_module.QUESTIONS)
         
-        # Check for token and prof parameters
-        token = request.args.get('token')
-        prof_id = request.args.get('prof')
+        # CRITICAL DEBUG INFO
+        print("============== COMPLETE ROUTE DEBUG ===============")
+        print(f"Request method: {request.method}")
+        print(f"Request args: {request.args}")
+        print(f"Request form data: {request.form}")
+        print(f"Session keys: {list(session.keys())}")
         
-        # Get stored professional ID from session
+        # Check for token and prof parameters from ALL possible sources
+        token = request.args.get('token') or request.form.get('token')
+        prof_id = request.args.get('prof') or request.form.get('prof')
+        
+        # Get stored values from session
         session_key = f'{form_name}_professional_id'
         stored_prof_id = session.get(session_key)
+        last_token = session.get('last_form_token')
+        last_prof_id = session.get('last_prof_id')
+        
+        print(f"Complete route: token={token}, prof_id={prof_id}")
+        print(f"Session data: stored_prof_id={stored_prof_id}, last_token={last_token}, last_prof_id={last_prof_id}")
+        
+        # Use all available sources for token and prof_id
+        token = token or last_token
+        prof_id = prof_id or last_prof_id or stored_prof_id
+        
+        print(f"FINAL token={token}, prof_id={prof_id}")
         
         # Only allow access if we have a valid professional ID (either from URL or session)
-        if not (token and (prof_id or stored_prof_id)):
+        if not (token and prof_id):
+            print("Access unauthorized in complete route: Missing token or professional ID")
             flash('Acesso não autorizado. Este questionário só pode ser acessado através de um link enviado por um profissional.', 'error')
             return redirect(url_for('main.home'))
             
-        # Use prof_id from URL or session
-        professional_id = prof_id or stored_prof_id
+        # Use prof_id from all available sources
+        professional_id = prof_id
         
         # Check if a user is logged in
         if 'user_id' in session:
