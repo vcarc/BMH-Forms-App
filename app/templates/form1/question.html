@@ -13,7 +13,7 @@
                         <span class="text-xs font-medium text-[#333333]">
                             Progresso
                         </span>
-                        <span class="text-xs font-medium text-[#333333]">
+                        <span class="text-xs font-medium text-[#333333]" id="progress-percentage">
                             {% if question_number == total_questions %}
                                 99%
                             {% else %}
@@ -22,17 +22,50 @@
                         </span>
                     </div>
                     <div class="w-full bg-gray-200 rounded-full h-1.5">
-                        <div class="bg-[#eee651] h-1.5 rounded-full"
+                        <div id="progress-bar" class="bg-[#eee651] h-1.5 rounded-full"
                              style="width: {% if question_number == total_questions %}99%{% else %}{{ ((question_number - 1) / total_questions * 100) }}%{% endif %}">
                         </div>
                     </div>
                 </div>
 
-                <form method="POST" class="space-y-6">
+                <!-- Flash Messages -->
+                <div id="flash-messages">
+                    {% with messages = get_flashed_messages(with_categories=true) %}
+                        {% if messages %}
+                            {% for category, message in messages %}
+                                <div class="mb-4 px-4 py-3 rounded-lg text-sm {% if category == 'error' %}bg-red-100 text-red-700{% else %}bg-blue-100 text-blue-700{% endif %}">
+                                    {{ message }}
+                                </div>
+                            {% endfor %}
+                        {% endif %}
+                    {% endwith %}
+                </div>
+
+                {% set prof_id = request.args.get('prof') %}
+                {% set token = request.args.get('token') %}
+                
+                <form method="POST" id="question-form" class="space-y-6" action="{{ request.url }}">
+                    <input type="hidden" id="total-questions" value="{{ total_questions }}">
+                    <input type="hidden" id="current-question" value="{{ question_number }}">
+                    <input type="hidden" id="is-last-question" value="{{ 'true' if question_number == total_questions else 'false' }}">
+                    
+                    <!-- Add hidden fields for token and prof_id from all possible sources -->
+                    {% if prof_id %}
+                    <input type="hidden" name="prof" value="{{ prof_id }}">
+                    {% elif request.args.get('prof') %}
+                    <input type="hidden" name="prof" value="{{ request.args.get('prof') }}">
+                    {% endif %}
+                    
+                    {% if token %}
+                    <input type="hidden" name="token" value="{{ token }}">
+                    {% elif request.args.get('token') %}
+                    <input type="hidden" name="token" value="{{ request.args.get('token') }}">
+                    {% endif %}
+                    
                     <!-- Question Box with Fixed Height -->
                     <div class="question-container">
                         <div class="min-h-[120px] flex items-center justify-center mb-6">
-                            <h2 class="text-base sm:text-lg font-normal text-[#333333] text-center px-4 sm:px-6">
+                            <h2 id="question-text" class="text-base sm:text-lg font-normal text-[#333333] text-center px-4 sm:px-6">
                                 {{ question }}
                             </h2>
                         </div>
@@ -46,7 +79,7 @@
                                            id="rating{{ value }}" 
                                            name="answer" 
                                            value="{{ value }}"
-                                           class="peer appearance-none w-10 h-10 sm:w-12 sm:h-12 rounded-full border border-gray-300 hover:border-[#eee651] checked:border-[#eee651] checked:bg-[#eee651] transition-all duration-200 cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#f9f7c9]"
+                                           class="answer-radio peer appearance-none w-10 h-10 sm:w-12 sm:h-12 rounded-full border border-gray-300 hover:border-[#eee651] checked:border-[#eee651] checked:bg-[#eee651] transition-all duration-200 cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#f9f7c9]"
                                            {% if current_answer == value %}checked{% endif %}>
                                     <label for="rating{{ value }}" 
                                            class="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 text-sm font-medium text-gray-500 peer-checked:text-[#333333] pointer-events-none transition-colors">
@@ -66,43 +99,42 @@
 
                     <!-- Navigation Buttons -->
                     <div class="flex justify-between items-center pt-10">
-                        {% set prof_id = request.args.get('prof') %}
-                        {% set token = request.args.get('token') %}
-                        
-                        {% if prev_question %}
-                            {% if prof_id and token %}
-                            <a href="{{ url_for('form1.question', question_id=prev_question, prof=prof_id, token=token) }}"
-                               class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-gray-100 hover:bg-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-gray-200 transition-colors">
-                                Voltar
-                            </a>
+                        <div id="back-button-container">
+                            {% if prev_question %}
+                                {% if prof_id and token %}
+                                <a href="{{ url_for('form1.question', question_id=prev_question, prof=prof_id, token=token) }}"
+                                   id="back-button"
+                                   class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-gray-100 hover:bg-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-gray-200 transition-colors">
+                                    Voltar
+                                </a>
+                                {% else %}
+                                <a href="{{ url_for('form1.question', question_id=prev_question) }}"
+                                   id="back-button"
+                                   class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-gray-100 hover:bg-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-gray-200 transition-colors">
+                                    Voltar
+                                </a>
+                                {% endif %}
+                            {% elif question_number == 1 %}
+                                {% if prof_id and token %}
+                                <a href="{{ url_for('form1.intro', prof=prof_id, token=token) }}"
+                                   id="back-button"
+                                   class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-gray-100 hover:bg-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-gray-200 transition-colors">
+                                    Voltar
+                                </a>
+                                {% else %}
+                                <a href="{{ url_for('form1.intro') }}"
+                                   id="back-button"
+                                   class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-gray-100 hover:bg-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-gray-200 transition-colors">
+                                    Voltar
+                                </a>
+                                {% endif %}
                             {% else %}
-                            <a href="{{ url_for('form1.question', question_id=prev_question) }}"
-                               class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-gray-100 hover:bg-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-gray-200 transition-colors">
-                                Voltar
-                            </a>
+                                <div></div>
                             {% endif %}
-                        {% elif question_number == 1 %}
-                            {% if prof_id and token %}
-                            <a href="{{ url_for('form1.intro', prof=prof_id, token=token) }}"
-                               class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-gray-100 hover:bg-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-gray-200 transition-colors">
-                                Voltar
-                            </a>
-                            {% else %}
-                            <a href="{{ url_for('form1.intro') }}"
-                               class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-gray-100 hover:bg-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-gray-200 transition-colors">
-                                Voltar
-                            </a>
-                            {% endif %}
-                        {% else %}
-                        <div></div>
-                        {% endif %}
-
-                        {% if prof_id and token %}
-                        <input type="hidden" name="prof" value="{{ prof_id }}">
-                        <input type="hidden" name="token" value="{{ token }}">
-                        {% endif %}
+                        </div>
 
                         <button type="submit"
+                                id="next-button"
                                 class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg focus:outline-none focus:ring-1 focus:ring-[#f9f7c9] shadow-sm transition-colors">
                             {% if question_number == total_questions %}
                                 Finalizar
@@ -117,6 +149,423 @@
     </div>
 </div>
 
+<script>
+    document.addEventListener('DOMContentLoaded', function() {
+        const form = document.getElementById('question-form');
+        const backButton = document.getElementById('back-button');
+        const totalQuestions = parseInt(document.getElementById('total-questions').value);
+        let currentQuestion = parseInt(document.getElementById('current-question').value);
+        const isLastQuestion = document.getElementById('is-last-question').value === 'true';
+        
+        // Add error message container to the DOM immediately
+        const formOuterContainer = document.querySelector('.py-16.px-4.flex-grow');
+        const formContainer = document.querySelector('.max-w-xl');
+        
+        // Create the error container with absolute positioning
+        const errorContainer = document.createElement('div');
+        errorContainer.id = 'error-message-container';
+        errorContainer.style.position = 'absolute';
+        errorContainer.style.width = 'calc(100% - 2rem)'; // Account for the padding
+        errorContainer.style.maxWidth = '36rem'; // match the form's max-width
+        errorContainer.style.margin = 'margin: 0 auto';
+        errorContainer.style.transform = 'translate(-50%, -55px)';
+        errorContainer.style.zIndex = '50';
+        errorContainer.style.left = '50%';
+       
+        
+        // Insert error container before the form
+        formOuterContainer.insertBefore(errorContainer, formContainer);
+        
+        // Function to show error messages
+        function showErrorMessage(message) {
+            // Clear any existing messages
+            errorContainer.innerHTML = '';
+            
+            // Create the error message element
+            const errorDiv = document.createElement('div');
+            errorDiv.className = 'w-full px-4 py-3 rounded-lg text-sm bg-red-100 text-red-700 border border-red-200 shadow-md';
+            errorDiv.textContent = message;
+            errorDiv.style.animation = 'fadeIn 0.3s ease-out forwards';
+            
+            // Add the error message to the container
+            errorContainer.appendChild(errorDiv);
+            
+            // Add animation keyframes if they don't exist
+            if (!document.getElementById('error-animation-style')) {
+                const animStyle = document.createElement('style');
+                animStyle.id = 'error-animation-style';
+                animStyle.textContent = `
+                    @keyframes fadeIn {
+                        from { opacity: 0; transform: translateY(-10px); }
+                        to { opacity: 1; transform: translateY(0); }
+                    }
+                `;
+                document.head.appendChild(animStyle);
+            }
+        }
+        
+        // Function to clear error messages
+        function clearErrorMessages() {
+            errorContainer.innerHTML = '';
+        }
+        
+        // Ensure the form has the token and prof params in the action URL
+        if (form) {
+            // Get token and prof from URL parameters
+            const urlParams = new URLSearchParams(window.location.search);
+            const tokenParam = urlParams.get('token');
+            const profParam = urlParams.get('prof');
+            
+            // Ensure these parameters are in the form action URL
+            if (tokenParam || profParam) {
+                const formAction = new URL(form.action);
+                const formActionParams = new URLSearchParams(formAction.search);
+                
+                if (tokenParam && !formActionParams.has('token')) {
+                    formActionParams.append('token', tokenParam);
+                }
+                
+                if (profParam && !formActionParams.has('prof')) {
+                    formActionParams.append('prof', profParam);
+                }
+                
+                formAction.search = formActionParams.toString();
+                form.action = formAction.toString();
+            }
+        }
+        
+        // Handle form submission
+        if (form) {
+            form.addEventListener('submit', function(e) {
+                // ALWAYS check if this is the last question first
+                if (isLastQuestion || currentQuestion == totalQuestions) {
+                    console.log("Last question detected - using standard form submission");
+                    
+                    // Check if an option is selected
+                    const selectedOption = form.querySelector('input[name="answer"]:checked');
+                    if (!selectedOption) {
+                        console.log("No option selected");
+                        e.preventDefault();
+                        showErrorMessage("Por favor, selecione uma opção antes de continuar.");
+                        return false;
+                    }
+                    
+                    // Ensure token and prof are in the form data for POST
+                    const urlParams = new URLSearchParams(window.location.search);
+                    const tokenParam = urlParams.get('token');
+                    const profParam = urlParams.get('prof');
+                    
+                    let tokenInput = form.querySelector('input[name="token"]');
+                    let profInput = form.querySelector('input[name="prof"]');
+                    
+                    // Create inputs if they don't exist
+                    if (tokenParam && !tokenInput) {
+                        tokenInput = document.createElement('input');
+                        tokenInput.type = 'hidden';
+                        tokenInput.name = 'token';
+                        tokenInput.value = tokenParam;
+                        form.appendChild(tokenInput);
+                    }
+                    
+                    if (profParam && !profInput) {
+                        profInput = document.createElement('input');
+                        profInput.type = 'hidden';
+                        profInput.name = 'prof';
+                        profInput.value = profParam;
+                        form.appendChild(profInput);
+                    }
+                    
+                    console.log("Form action: " + form.action);
+                    console.log("Token value: " + (tokenInput ? tokenInput.value : "Not found"));
+                    console.log("Prof value: " + (profInput ? profInput.value : "Not found"));
+                    
+                    // Let the form submit normally without AJAX for the last question
+                    clearErrorMessages(); // Clear any error messages before submitting
+                    return true;
+                }
+                
+                // For all other questions, handle with AJAX
+                e.preventDefault();
+                console.log("Handling form submission with AJAX");
+                
+                // Check if an option is selected
+                const selectedOption = form.querySelector('input[name="answer"]:checked');
+                if (!selectedOption) {
+                    console.log("No option selected, showing error");
+                    showErrorMessage("Por favor, selecione uma opção antes de continuar.");
+                    return false;
+                }
+                
+                // Clear error messages when proceeding
+                clearErrorMessages();
+                
+                // Fade out question
+                const questionText = document.getElementById('question-text');
+                questionText.style.opacity = 0;
+                
+                // Get form data
+                const formData = new FormData(form);
+                const params = new URLSearchParams();
+                
+                // Convert FormData to URLSearchParams
+                for (const [key, value] of formData.entries()) {
+                    params.append(key, value);
+                }
+                
+                // Submit current answer via AJAX
+                fetch(form.action, {
+                    method: 'POST',
+                    body: params,
+                    headers: {
+                        'Content-Type': 'application/x-www-form-urlencoded'
+                    }
+                })
+                .then(response => {
+                    if (!response.ok) {
+                        throw new Error('Network response was not ok');
+                    }
+                    
+                    // Calculate next question URL
+                    const nextQuestionId = currentQuestion + 1;
+                    
+                    // Preserve query parameters
+                    const urlParams = new URLSearchParams(window.location.search);
+                    const queryParams = {};
+                    
+                    // Keep token and prof parameters
+                    if (urlParams.has('token')) {
+                        queryParams.token = urlParams.get('token');
+                    }
+                    if (urlParams.has('prof')) {
+                        queryParams.prof = urlParams.get('prof');
+                    }
+                    
+                    // Create the next URL with query parameters
+                    const urlPath = window.location.pathname;
+                    const nextUrl = urlPath.replace(/\/(\d+)$/, '/' + nextQuestionId) + 
+                                    '?' + new URLSearchParams(queryParams).toString();
+                    
+                    // Fetch next question
+                    return fetch(nextUrl);
+                })
+                .then(response => {
+                    if (!response.ok) {
+                        throw new Error('Failed to fetch next question');
+                    }
+                    return response.text();
+                })
+                .then(html => {
+                    // Parse the HTML
+                    const parser = new DOMParser();
+                    const doc = parser.parseFromString(html, 'text/html');
+                    
+                    // Get next question text
+                    const nextQuestionText = doc.querySelector('#question-text').textContent;
+                    
+                    // Update question text
+                    questionText.textContent = nextQuestionText;
+                    questionText.style.opacity = 1;
+                    
+                    // Update current question variable
+                    const nextQuestionId = currentQuestion + 1;
+                    currentQuestion = nextQuestionId;
+                    
+                    // Update current question hidden field
+                    document.getElementById('current-question').value = nextQuestionId;
+                    
+                    // Update is-last-question field
+                    document.getElementById('is-last-question').value = (nextQuestionId === totalQuestions) ? 'true' : 'false';
+                    
+                    // Update progress bar
+                    const progressBar = document.getElementById('progress-bar');
+                    const progressPercentage = document.getElementById('progress-percentage');
+                    const newPercentage = Math.floor(((nextQuestionId - 1) / totalQuestions) * 100);
+                    progressBar.style.width = newPercentage + '%';
+                    progressPercentage.textContent = newPercentage + '%';
+                    
+                    // Keep the token and prof parameters in the form action
+                    const urlParams = new URLSearchParams(window.location.search);
+                    const queryParams = {};
+                    
+                    if (urlParams.has('token')) {
+                        queryParams.token = urlParams.get('token');
+                    }
+                    if (urlParams.has('prof')) {
+                        queryParams.prof = urlParams.get('prof');
+                    }
+                    
+                    // Update form action
+                    const urlPath = window.location.pathname;
+                    const nextUrl = urlPath.replace(/\/(\d+)$/, '/' + nextQuestionId) + 
+                                    '?' + new URLSearchParams(queryParams).toString();
+                    form.action = nextUrl;
+                    
+                    // Clear radio selection
+                    document.querySelectorAll('.answer-radio').forEach(radio => {
+                        radio.checked = false;
+                    });
+                    
+                    // Update next button text
+                    const nextButton = document.getElementById('next-button');
+                    nextButton.textContent = (nextQuestionId === totalQuestions) ? 'Finalizar' : 'Próxima Questão';
+                    
+                    // Update back button
+                    const nextBackContainer = doc.querySelector('#back-button-container');
+                    const currentBackContainer = document.getElementById('back-button-container');
+                    if (nextBackContainer && currentBackContainer) {
+                        currentBackContainer.innerHTML = nextBackContainer.innerHTML;
+                        
+                        // Re-attach event listener to new back button
+                        const newBackButton = document.getElementById('back-button');
+                        if (newBackButton) {
+                            newBackButton.addEventListener('click', handleBackButtonClick);
+                        }
+                    }
+                    
+                    // Clear flash messages
+                    const flashMessages = document.getElementById('flash-messages');
+                    if (flashMessages) {
+                        flashMessages.innerHTML = '';
+                    }
+                    
+                    // Clear error messages
+                    clearErrorMessages();
+                    
+                    // Update URL without reloading
+                    history.pushState(null, '', nextUrl);
+                })
+                .catch(error => {
+                    console.error('Error:', error);
+                    // Show error message
+                    showErrorMessage("Ocorreu um erro ao processar sua resposta. Por favor, tente novamente.");
+                    
+                    // Restore question opacity
+                    questionText.style.opacity = 1;
+                });
+            });
+        }
+        
+        // Handle back button clicks
+        if (backButton) {
+            backButton.addEventListener('click', handleBackButtonClick);
+        }
+        
+        function handleBackButtonClick(e) {
+            e.preventDefault();
+            
+            // Clear any error messages
+            clearErrorMessages();
+            
+            const backUrl = this.href;
+            const questionText = document.getElementById('question-text');
+            
+            // Fade out current question
+            questionText.style.opacity = 0;
+            
+            // For first question going back to intro, just navigate directly
+            if (currentQuestion === 1) {
+                window.location.href = backUrl;
+                return;
+            }
+            
+            // For other questions, use fetch to transition smoothly
+            fetch(backUrl)
+                .then(response => {
+                    if (!response.ok) {
+                        throw new Error('Failed to fetch previous question');
+                    }
+                    return response.text();
+                })
+                .then(html => {
+                    // Parse the HTML
+                    const parser = new DOMParser();
+                    const doc = parser.parseFromString(html, 'text/html');
+                    
+                    // Get previous question text
+                    const prevQuestionText = doc.querySelector('#question-text').textContent;
+                    
+                    // Update question text
+                    questionText.textContent = prevQuestionText;
+                    questionText.style.opacity = 1;
+                    
+                    // Get previous question number
+                    const prevQuestionId = parseInt(doc.querySelector('#current-question').value);
+                    
+                    // Update current question variable
+                    currentQuestion = prevQuestionId;
+                    
+                    // Update current question hidden field
+                    document.getElementById('current-question').value = prevQuestionId;
+                    
+                    // Update is-last-question field
+                    document.getElementById('is-last-question').value = (prevQuestionId === totalQuestions) ? 'true' : 'false';
+                    
+                    // Update progress bar
+                    const progressBar = document.getElementById('progress-bar');
+                    const progressPercentage = document.getElementById('progress-percentage');
+                    const newPercentage = Math.floor(((prevQuestionId - 1) / totalQuestions) * 100);
+                    progressBar.style.width = newPercentage + '%';
+                    progressPercentage.textContent = newPercentage + '%';
+                    
+                    // Keep the token and prof parameters in the form action
+                    const urlParams = new URLSearchParams(window.location.search);
+                    
+                    // Update form action
+                    form.action = backUrl;
+                    
+                    // Clear radio selections
+                    document.querySelectorAll('.answer-radio').forEach(radio => {
+                        radio.checked = false;
+                    });
+                    
+                    // Restore previous selection if any
+                    const prevAnswer = doc.querySelector('.answer-radio:checked');
+                    if (prevAnswer) {
+                        const value = prevAnswer.value;
+                        const radioToCheck = document.querySelector(`.answer-radio[value="${value}"]`);
+                        if (radioToCheck) {
+                            radioToCheck.checked = true;
+                        }
+                    }
+                    
+                    // Update next button text
+                    const nextButton = document.getElementById('next-button');
+                    nextButton.textContent = (prevQuestionId === totalQuestions) ? 'Finalizar' : 'Próxima Questão';
+                    
+                    // Update back button
+                    const prevBackContainer = doc.querySelector('#back-button-container');
+                    const currentBackContainer = document.getElementById('back-button-container');
+                    if (prevBackContainer && currentBackContainer) {
+                        currentBackContainer.innerHTML = prevBackContainer.innerHTML;
+                        
+                        // Re-attach event listener to new back button
+                        const newBackButton = document.getElementById('back-button');
+                        if (newBackButton) {
+                            newBackButton.addEventListener('click', handleBackButtonClick);
+                        }
+                    }
+                    
+                    // Clear flash messages
+                    const flashMessages = document.getElementById('flash-messages');
+                    if (flashMessages) {
+                        flashMessages.innerHTML = '';
+                    }
+                    
+                    // Update URL without reloading
+                    history.pushState(null, '', backUrl);
+                })
+                .catch(error => {
+                    console.error('Error:', error);
+                    // Show error message
+                    showErrorMessage("Ocorreu um erro ao voltar para a questão anterior. Por favor, tente novamente.");
+                    
+                    // Restore question opacity
+                    questionText.style.opacity = 1;
+                });
+        }
+    });
+    </script>
+
 <style>
     /* Optional: Add subtle animation for better user experience */
     .peer:checked + label {
@@ -127,6 +576,11 @@
     .question-container {
         display: flex;
         flex-direction: column;
+    }
+    
+    /* Smooth transition for question text changes */
+    #question-text {
+        transition: opacity 0.3s ease;
     }
 </style>
 {% endblock %}
