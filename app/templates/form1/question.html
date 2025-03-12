@@ -176,6 +176,68 @@
         // Insert error container before the form
         formOuterContainer.insertBefore(errorContainer, formContainer);
         
+        // Get form unique identifier from URL parameters to make localStorage keys unique per form session
+        const urlParams = new URLSearchParams(window.location.search);
+        const tokenParam = urlParams.get('token');
+        const profParam = urlParams.get('prof');
+        const formSessionId = `form1_${tokenParam || ''}${profParam || ''}`;
+        
+        // Load all stored answers from localStorage
+        function loadStoredAnswers() {
+            try {
+                const storedAnswers = localStorage.getItem(`${formSessionId}_answers`);
+                if (storedAnswers) {
+                    return JSON.parse(storedAnswers);
+                }
+            } catch (error) {
+                console.error('Error loading answers from localStorage:', error);
+            }
+            return {};
+        }
+        
+        // Save answers to localStorage
+        function saveAnswerToStorage(questionId, answer) {
+            try {
+                const storedAnswers = loadStoredAnswers();
+                storedAnswers[questionId] = answer;
+                localStorage.setItem(`${formSessionId}_answers`, JSON.stringify(storedAnswers));
+                console.log(`Answer for question ${questionId} saved to localStorage`);
+            } catch (error) {
+                console.error('Error saving answer to localStorage:', error);
+            }
+        }
+        
+        // Apply stored answer to current question if it exists
+        function applyStoredAnswer() {
+            try {
+                const storedAnswers = loadStoredAnswers();
+                const currentQuestionAnswer = storedAnswers[currentQuestion];
+                
+                if (currentQuestionAnswer) {
+                    console.log(`Found stored answer for question ${currentQuestion}: ${currentQuestionAnswer}`);
+                    const radioToCheck = document.querySelector(`.answer-radio[value="${currentQuestionAnswer}"]`);
+                    if (radioToCheck) {
+                        radioToCheck.checked = true;
+                    }
+                }
+            } catch (error) {
+                console.error('Error applying stored answer:', error);
+            }
+        }
+        
+        // Check for and apply any stored answer for the current question
+        applyStoredAnswer();
+        
+        // Add event listeners to all radio buttons to save answers immediately when selected
+        document.querySelectorAll('.answer-radio').forEach(radio => {
+            radio.addEventListener('change', function(e) {
+                if (this.checked) {
+                    const value = this.value;
+                    saveAnswerToStorage(currentQuestion, value);
+                }
+            });
+        });
+        
         // Function to show error messages
         function showErrorMessage(message) {
             // Clear any existing messages
@@ -211,11 +273,6 @@
         
         // Ensure the form has the token and prof params in the action URL
         if (form) {
-            // Get token and prof from URL parameters
-            const urlParams = new URLSearchParams(window.location.search);
-            const tokenParam = urlParams.get('token');
-            const profParam = urlParams.get('prof');
-            
             // Ensure these parameters are in the form action URL
             if (tokenParam || profParam) {
                 const formAction = new URL(form.action);
@@ -250,11 +307,12 @@
                         return false;
                     }
                     
-                    // Ensure token and prof are in the form data for POST
-                    const urlParams = new URLSearchParams(window.location.search);
-                    const tokenParam = urlParams.get('token');
-                    const profParam = urlParams.get('prof');
+                    // Save the answer to localStorage
+                    if (selectedOption) {
+                        saveAnswerToStorage(currentQuestion, selectedOption.value);
+                    }
                     
+                    // Ensure token and prof are in the form data for POST
                     let tokenInput = form.querySelector('input[name="token"]');
                     let profInput = form.querySelector('input[name="prof"]');
                     
@@ -296,6 +354,11 @@
                     return false;
                 }
                 
+                // Save the answer to localStorage
+                if (selectedOption) {
+                    saveAnswerToStorage(currentQuestion, selectedOption.value);
+                }
+                
                 // Clear error messages when proceeding
                 clearErrorMessages();
                 
@@ -329,15 +392,14 @@
                     const nextQuestionId = currentQuestion + 1;
                     
                     // Preserve query parameters
-                    const urlParams = new URLSearchParams(window.location.search);
                     const queryParams = {};
                     
                     // Keep token and prof parameters
-                    if (urlParams.has('token')) {
-                        queryParams.token = urlParams.get('token');
+                    if (tokenParam) {
+                        queryParams.token = tokenParam;
                     }
-                    if (urlParams.has('prof')) {
-                        queryParams.prof = urlParams.get('prof');
+                    if (profParam) {
+                        queryParams.prof = profParam;
                     }
                     
                     // Create the next URL with query parameters
@@ -384,14 +446,13 @@
                     progressPercentage.textContent = newPercentage + '%';
                     
                     // Keep the token and prof parameters in the form action
-                    const urlParams = new URLSearchParams(window.location.search);
                     const queryParams = {};
                     
-                    if (urlParams.has('token')) {
-                        queryParams.token = urlParams.get('token');
+                    if (tokenParam) {
+                        queryParams.token = tokenParam;
                     }
-                    if (urlParams.has('prof')) {
-                        queryParams.prof = urlParams.get('prof');
+                    if (profParam) {
+                        queryParams.prof = profParam;
                     }
                     
                     // Update form action
@@ -404,6 +465,15 @@
                     document.querySelectorAll('.answer-radio').forEach(radio => {
                         radio.checked = false;
                     });
+                    
+                    // Check if there's a stored answer for the next question
+                    const storedAnswers = loadStoredAnswers();
+                    if (storedAnswers[nextQuestionId]) {
+                        const radioToCheck = document.querySelector(`.answer-radio[value="${storedAnswers[nextQuestionId]}"]`);
+                        if (radioToCheck) {
+                            radioToCheck.checked = true;
+                        }
+                    }
                     
                     // Update next button text
                     const nextButton = document.getElementById('next-button');
@@ -433,6 +503,16 @@
                     
                     // Update URL without reloading
                     history.pushState(null, '', nextUrl);
+                    
+                    // Re-attach listeners to radio buttons for the new page
+                    document.querySelectorAll('.answer-radio').forEach(radio => {
+                        radio.addEventListener('change', function(e) {
+                            if (this.checked) {
+                                const value = this.value;
+                                saveAnswerToStorage(nextQuestionId, value);
+                            }
+                        });
+                    });
                 })
                 .catch(error => {
                     console.error('Error:', error);
@@ -507,9 +587,6 @@
                     progressBar.style.width = newPercentage + '%';
                     progressPercentage.textContent = newPercentage + '%';
                     
-                    // Keep the token and prof parameters in the form action
-                    const urlParams = new URLSearchParams(window.location.search);
-                    
                     // Update form action
                     form.action = backUrl;
                     
@@ -518,13 +595,24 @@
                         radio.checked = false;
                     });
                     
-                    // Restore previous selection if any
-                    const prevAnswer = doc.querySelector('.answer-radio:checked');
-                    if (prevAnswer) {
-                        const value = prevAnswer.value;
-                        const radioToCheck = document.querySelector(`.answer-radio[value="${value}"]`);
+                    // Check if there's a stored answer for the previous question
+                    const storedAnswers = loadStoredAnswers();
+                    if (storedAnswers[prevQuestionId]) {
+                        const radioToCheck = document.querySelector(`.answer-radio[value="${storedAnswers[prevQuestionId]}"]`);
                         if (radioToCheck) {
                             radioToCheck.checked = true;
+                        }
+                    } else {
+                        // Fallback to server response if no stored answer
+                        const prevAnswer = doc.querySelector('.answer-radio:checked');
+                        if (prevAnswer) {
+                            const value = prevAnswer.value;
+                            const radioToCheck = document.querySelector(`.answer-radio[value="${value}"]`);
+                            if (radioToCheck) {
+                                radioToCheck.checked = true;
+                                // Save to localStorage
+                                saveAnswerToStorage(prevQuestionId, value);
+                            }
                         }
                     }
                     
@@ -553,6 +641,16 @@
                     
                     // Update URL without reloading
                     history.pushState(null, '', backUrl);
+                    
+                    // Re-attach listeners to radio buttons for the new page
+                    document.querySelectorAll('.answer-radio').forEach(radio => {
+                        radio.addEventListener('change', function(e) {
+                            if (this.checked) {
+                                const value = this.value;
+                                saveAnswerToStorage(prevQuestionId, value);
+                            }
+                        });
+                    });
                 })
                 .catch(error => {
                     console.error('Error:', error);

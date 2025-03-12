@@ -44,6 +44,25 @@
 {% endblock %}
 
 {% block scripts %}
+<script>
+    document.addEventListener('DOMContentLoaded', function() {
+        // Get URL parameters to identify which form session's data to clear
+        const urlParams = new URLSearchParams(window.location.search);
+        const tokenParam = urlParams.get('token');
+        const profParam = urlParams.get('prof');
+        const formSessionId = `form1_${tokenParam || ''}${profParam || ''}`;
+        
+        // Clear the localStorage data for this form session
+        try {
+            // Remove the specific form answers from localStorage
+            localStorage.removeItem(`${formSessionId}_answers`);
+            console.log('Form data cleared from localStorage successfully');
+        } catch (error) {
+            console.error('Error clearing form data from localStorage:', error);
+        }
+    });
+</script>
+
 <style>
     /* Checkmark animation styles */
     .checkmark-wrapper {
