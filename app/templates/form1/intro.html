@@ -36,11 +36,13 @@
                         
                         {% if prof_id and token %}
                             <a href="{{ url_for('form1.question', question_id=1, prof=prof_id, token=token) }}"
+                               id="start-button"
                                class="px-6 py-2.5 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg focus:outline-none focus:ring-1 focus:ring-[#f9f7c9] shadow-sm transition-colors">
                                 Iniciar Questionário <span class="ml-1 group-hover:translate-x-1">→</span>
                             </a>
                         {% else %}
                             <a href="{{ url_for('form1.question', question_id=1) }}"
+                               id="start-button"
                                class="px-6 py-2.5 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg focus:outline-none focus:ring-1 focus:ring-[#f9f7c9] shadow-sm transition-colors">
                                 Iniciar Questionário <span class="ml-1 group-hover:translate-x-1">→</span>
                             </a>
@@ -51,6 +53,34 @@
         </div>
     </div>
 </div>
+
+<script>
+    document.addEventListener('DOMContentLoaded', function() {
+        // Get URL parameters to create a unique session ID for this form
+        const urlParams = new URLSearchParams(window.location.search);
+        const tokenParam = urlParams.get('token');
+        const profParam = urlParams.get('prof');
+        const formSessionId = `form1_${tokenParam || ''}${profParam || ''}`;
+        
+        // We don't display saved progress information on the intro page
+        
+        // Add click handler to the start button to prepare localStorage
+        const startButton = document.getElementById('start-button');
+        if (startButton) {
+            startButton.addEventListener('click', function() {
+                // Initialize localStorage if it doesn't exist
+                try {
+                    if (!localStorage.getItem(`${formSessionId}_answers`)) {
+                        localStorage.setItem(`${formSessionId}_answers`, JSON.stringify({}));
+                        console.log('Form localStorage initialized');
+                    }
+                } catch (error) {
+                    console.error('Error initializing form localStorage:', error);
+                }
+            });
+        }
+    });
+</script>
 
 <style>
     /* Optional: Animation for arrow on hover */
