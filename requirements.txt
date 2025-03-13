@@ -15,3 +15,7 @@ click
 flask-migrate
 gspread==6.0.2
 plotly
+kaleido
+# PDF generation
+pdfkit==1.0.0
+WeasyPrint==64.1
