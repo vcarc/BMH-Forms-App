@@ -1525,6 +1525,342 @@ def admin_delete_all_members():
         
     return redirect(url_for('main.admin_cvs_database'))
 
+@main.route('/download-result-pdf/<int:result_id>')
+def download_result_pdf(result_id):
+    """Generate and download a PDF version of the form result"""
+    if 'user_email' not in session or 'user_id' not in session:
+        return redirect(url_for('main.login'))
+    
+    user_id = session['user_id']
+    user = User.query.get(user_id)
+    
+    if not user:
+        flash('Usuário não encontrado.', 'error')
+        return redirect(url_for('main.login'))
+    
+    # Get the form result
+    from app.forms.utils import get_form_result
+    success, result, error = get_form_result(result_id)
+    
+    if not success:
+        flash(f'Erro ao recuperar resultado: {error}', 'error')
+        return redirect(url_for('main.dashboard'))
+    
+    # Check if user is authorized to view this result
+    if str(user_id) != result['professional_id'] and not user.is_admin:
+        flash('Você não tem permissão para acessar este resultado', 'error')
+        return redirect(url_for('main.dashboard'))
+    
+    # Find the patient associated with this result
+    patient = Patient.query.filter_by(email=result['user_identifier']).first()
+    
+    # With our token system, this should always succeed
+    patient_name = patient.name if patient else result['user_identifier']
+    
+    # Get form display name
+    if result['form_name'] == 'form1':
+        form_display_name = 'Escala de Estágios de Mudança'
+        
+        # Import questions and scoring module for form1
+        from app.forms.form1.questions import QUESTIONS
+        from app.forms.form1.scoring import QUESTION_MAPPING, OMIT_QUESTIONS, process_responses
+        
+        # Instead of using stored results, recalculate them with the latest scoring algorithm
+        form_data = result['form_data']
+        
+        # Dynamic recalculation with the latest scoring algorithm
+        latest_result_data = process_responses(form_data)
+        
+        # Use the latest calculated results
+        score_data = latest_result_data['scores']
+        bar_chart_data = latest_result_data['bar_chart']
+        radar_chart_data = latest_result_data['radar_chart']
+        
+        # Use view_result_pdf template for PDF generation
+        # Get professional name from User model
+        professional = User.query.get(result['professional_id']) if result['professional_id'] else None
+        professional_name = professional.full_name if professional else "Não especificado"
+        
+        html = render_template(
+            'view_result_pdf.html',
+            result=result,
+            patient_name=patient_name,
+            professional_name=professional_name,
+            form_display_name=form_display_name,
+            questions=QUESTIONS,
+            score_data=score_data,
+            bar_chart_data=bar_chart_data,
+            radar_chart_data=radar_chart_data,
+            form_data=result['form_data'],
+            subscale_mapping=QUESTION_MAPPING,
+            omit_questions=OMIT_QUESTIONS,
+            pdf_download=True
+        )
+    else:
+        # For other forms (future implementation)
+        form_display_name = result.form_name.capitalize()
+        
+        # Get professional name from User model
+        professional = User.query.get(result.professional_id) if result.professional_id else None
+        professional_name = professional.full_name if professional else "Não especificado"
+        
+        # Generic view for non-URICA forms - use PDF template
+        html = render_template(
+            'view_result_pdf.html',
+            result=result,
+            patient_name=patient_name,
+            professional_name=professional_name,
+            form_display_name=form_display_name,
+            form_data=result.form_data,
+            questions=[],  # This would need to be populated based on the form type
+            pdf_download=True
+        )
+    
+    # Try different PDF generation libraries
+    import io
+    from flask import make_response
+    
+    # First try WeasyPrint (best quality but has more dependencies)
+    try:
+        from weasyprint import HTML
+        
+        print("Using WeasyPrint for PDF generation")
+        
+        # Generate static chart images for PDF
+        if result['form_name'] == 'form1' and score_data:
+            try:
+                # Set up image generation for charts
+                import plotly.graph_objects as go
+                import os
+                from urllib.parse import urljoin
+                
+                # Create static directory if it doesn't exist
+                os.makedirs('app/static/tmp', exist_ok=True)
+                
+                # Generate bar chart image
+                bar_chart_data = json.loads(bar_chart_data)
+                bar_fig = go.Figure()
+                
+                # Add background colored regions for stages - similar to the original chart
+                bar_fig.add_shape(
+                    type="rect", x0=0, x1=8, y0=-0.5, y1=1.5,
+                    fillcolor="rgba(254, 226, 226, 0.5)", line=dict(width=0), layer="below"
+                )
+                bar_fig.add_shape(
+                    type="rect", x0=8, x1=11, y0=-0.5, y1=1.5,
+                    fillcolor="rgba(254, 249, 195, 0.5)", line=dict(width=0), layer="below"
+                )
+                bar_fig.add_shape(
+                    type="rect", x0=11, x1=14, y0=-0.5, y1=1.5,
+                    fillcolor="rgba(219, 234, 254, 0.5)", line=dict(width=0), layer="below"
+                )
+                
+                # Add the bar for readiness score
+                bar_fig.add_trace(go.Bar(
+                    x=[score_data['readiness_score']],
+                    y=["Prontidão"],
+                    orientation='h',
+                    marker=dict(color='royalblue'),
+                    width=0.6,
+                ))
+                
+                # Add stage indicators - vertical lines
+                bar_fig.add_shape(type="line", x0=8, y0=-0.5, x1=8, y1=1.5, line=dict(color="gray", width=1, dash="dash"))
+                bar_fig.add_shape(type="line", x0=11, y0=-0.5, x1=11, y1=1.5, line=dict(color="gray", width=1, dash="dash"))
+                bar_fig.add_shape(type="line", x0=14, y0=-0.5, x1=14, y1=1.5, line=dict(color="gray", width=1, dash="dash"))
+                
+                # Update layout for bar chart
+                bar_fig.update_layout(
+                    title="Pontuação de Prontidão",
+                    xaxis=dict(range=[0, 14], dtick=1),
+                    yaxis=dict(title=""),
+                    height=300, width=650,
+                    margin=dict(l=50, r=50, t=80, b=50),
+                    paper_bgcolor='white',
+                    plot_bgcolor='white',
+                )
+                
+                # Save bar chart image
+                bar_img_filename = f'bar_chart_{result_id}.png'
+                bar_img_path = f'app/static/tmp/{bar_img_filename}'
+                bar_fig.write_image(bar_img_path, width=650, height=300, scale=2)
+                
+                # Generate radar chart
+                radar_fig = go.Figure()
+                
+                # Define categories for the radar chart
+                categories = ["Pré-Contemplação", "Contemplação", "Ação", "Manutenção"]
+                values = [
+                    score_data["subscale_means"]["precontemplation"],
+                    score_data["subscale_means"]["contemplation"],
+                    score_data["subscale_means"]["action"],
+                    score_data["subscale_means"]["maintenance"]
+                ]
+                
+                # Add radar chart trace
+                radar_fig.add_trace(go.Scatterpolar(
+                    r=values,
+                    theta=categories,
+                    fill='toself',
+                    name='Subscale Scores',
+                    line_color='royalblue'
+                ))
+                
+                # Update layout for radar chart
+                radar_fig.update_layout(
+                    title="Pontuações por Sub-escala",
+                    polar=dict(
+                        radialaxis=dict(
+                            visible=True,
+                            range=[0, 5]
+                        ),
+                    ),
+                    showlegend=False,
+                    height=400, width=550,
+                    margin=dict(l=80, r=80, t=50, b=50),
+                    paper_bgcolor='white',
+                )
+                
+                # Add annotations for better label positioning
+                radar_fig.add_annotation(text="Pré-Contemplação", x=0.5, y=1.09, showarrow=False, xref="paper", yref="paper")
+                radar_fig.add_annotation(text="Contemplação", x=0.89, y=0.5, showarrow=False, xref="paper", yref="paper")
+                radar_fig.add_annotation(text="Ação", x=0.5, y=-0.088, showarrow=False, xref="paper", yref="paper")
+                radar_fig.add_annotation(text="Manutenção", x=0.135, y=0.5, showarrow=False, xref="paper", yref="paper")
+                
+                # Hide the original axis labels
+                radar_fig.update_polars(angularaxis_showticklabels=False)
+                
+                # Save radar chart image
+                radar_img_filename = f'radar_chart_{result_id}.png'
+                radar_img_path = f'app/static/tmp/{radar_img_filename}'
+                radar_fig.write_image(radar_img_path, width=550, height=400, scale=2)
+                
+                # Create absolute paths for images (for WeasyPrint)
+                bar_chart_url = os.path.abspath(bar_img_path)
+                radar_chart_url = os.path.abspath(radar_img_path)
+                
+                # Render template with chart images
+                html = render_template(
+                    'view_result_pdf.html',
+                    result=result,
+                    patient_name=patient_name,
+                    professional_name=professional_name,
+                    form_display_name=form_display_name,
+                    questions=QUESTIONS,
+                    score_data=score_data,
+                    form_data=result['form_data'],
+                    subscale_mapping=QUESTION_MAPPING,
+                    omit_questions=OMIT_QUESTIONS,
+                    pdf_download=True,
+                    bar_chart_img=bar_chart_url,
+                    radar_chart_img=radar_chart_url
+                )
+                
+                print(f"Successfully generated chart images: {bar_chart_url}, {radar_chart_url}")
+            except Exception as e:
+                print(f"Error generating chart images: {str(e)}")
+                # Fallback to text-based representation
+                html = render_template(
+                    'view_result_pdf.html',
+                    result=result,
+                    patient_name=patient_name,
+                    professional_name=professional_name,
+                    form_display_name=form_display_name,
+                    questions=QUESTIONS,
+                    score_data=score_data,
+                    form_data=result['form_data'],
+                    subscale_mapping=QUESTION_MAPPING,
+                    omit_questions=OMIT_QUESTIONS,
+                    pdf_download=True
+                )
+                print(f"Using text-based data representation instead of charts due to error: {str(e)}")
+        
+        # Enhanced options for WeasyPrint
+        from weasyprint.text.fonts import FontConfiguration
+        font_config = FontConfiguration()
+        
+        # Generate PDF in memory with improved options
+        pdf_file = io.BytesIO()
+        HTML(string=html).write_pdf(
+            pdf_file,
+            font_config=font_config,
+            # Give JS time to run (charts to render)
+            presentational_hints=True
+        )
+        pdf_file.seek(0)
+        
+        # Create response
+        response = make_response(pdf_file.getvalue())
+        response.headers['Content-Type'] = 'application/pdf'
+        response.headers['Content-Disposition'] = f'attachment; filename="resultado_{result_id}_{patient_name}.pdf"'
+        
+        # Clean up any temporary images
+        try:
+            if 'bar_img_path' in locals() and os.path.exists(bar_img_path):
+                os.remove(bar_img_path)
+            if 'radar_img_path' in locals() and os.path.exists(radar_img_path):
+                os.remove(radar_img_path)
+        except Exception as e:
+            print(f"Error cleaning up temp files: {str(e)}")
+        
+        return response
+    except ImportError:
+        print("WeasyPrint not available, trying pdfkit")
+        # If WeasyPrint fails, try pdfkit (requires wkhtmltopdf)
+        try:
+            import pdfkit
+            import tempfile
+            
+            # Save HTML to temp file
+            with tempfile.NamedTemporaryFile(suffix='.html', delete=False) as temp_html:
+                temp_html.write(html.encode('utf-8'))
+                temp_html_path = temp_html.name
+            
+            # Create temp PDF file
+            with tempfile.NamedTemporaryFile(suffix='.pdf', delete=False) as temp_pdf:
+                temp_pdf_path = temp_pdf.name
+            
+            # Enhanced configuration for pdfkit to render JavaScript
+            options = {
+                'page-size': 'A4',
+                'encoding': 'UTF-8',
+                'no-outline': None,
+                'quiet': '',
+                'javascript-delay': 1000,  # Wait 1 second for JS to execute
+                'enable-javascript': True,
+                'enable-local-file-access': True,
+                'print-media-type': True,
+                'enable-plugins': True
+            }
+            
+            # Generate PDF
+            pdfkit.from_file(temp_html_path, temp_pdf_path, options=options)
+            
+            # Read PDF file
+            with open(temp_pdf_path, 'rb') as pdf_file:
+                pdf_data = pdf_file.read()
+            
+            # Clean up temp files
+            import os
+            os.unlink(temp_html_path)
+            os.unlink(temp_pdf_path)
+            
+            # Create response
+            response = make_response(pdf_data)
+            response.headers['Content-Type'] = 'application/pdf'
+            response.headers['Content-Disposition'] = f'attachment; filename="resultado_{result_id}_{patient_name}.pdf"'
+            
+            return response
+        except Exception as e:
+            print(f"PDF generation error (pdfkit): {str(e)}")
+            # User-friendly error message
+            flash('Não foi possível gerar o PDF. Por favor, tente novamente mais tarde ou entre em contato com o suporte.', 'error')
+            return redirect(url_for('main.view_result', result_id=result_id))
+    except Exception as e:
+        print(f"PDF generation error (WeasyPrint): {str(e)}")
+        flash('Não foi possível gerar o PDF. Por favor, tente novamente mais tarde ou entre em contato com o suporte.', 'error')
+        return redirect(url_for('main.view_result', result_id=result_id))
+
 @main.route('/admin/add-member', methods=['POST'])
 @admin_required
 def admin_add_member():
