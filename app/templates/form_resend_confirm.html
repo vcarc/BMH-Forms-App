@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+
+{% block title %}Confirmação de Reenvio{% endblock %}
+
+{% block content %}
+<div class="py-16 px-4 flex-grow">
+    <div class="text-center mb-8 w-full max-w-2xl mx-auto">
+        <h2 class="text-2xl font-semibold text-[#333333]">Confirmação de Reenvio</h2>
+    </div>
+    
+    <div class="w-full max-w-lg mx-auto">
+        <div class="bg-white rounded-xl border border-gray-200 shadow-lg p-6">
+            <div class="flex items-center mb-4 bg-yellow-50 border-l-4 border-yellow-400 p-4 rounded">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-yellow-500 mr-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                </svg>
+                <p class="text-sm">
+                    {% if form_word == "formulário" %}
+                        Este formulário já foi enviado para <strong>{{ patient_name }}</strong> em <strong>{{ last_sent }}</strong>.
+                    {% else %}
+                        Estes formulários já foram enviados para <strong>{{ patient_name }}</strong> em <strong>{{ last_sent }}</strong>.
+                    {% endif %}
+                </p>
+            </div>
+            
+            <p class="text-gray-700 mb-6">Tem certeza de que deseja reenviar?</p>
+            
+            <div class="flex justify-between">
+                <a href="{{ url_for('main.send_forms') }}" 
+                   class="px-4 py-2 border border-gray-300 text-sm font-medium rounded-lg text-[#333333] bg-white hover:bg-gray-50 transition-all duration-200">
+                    Cancelar
+                </a>
+                
+                <form method="POST" action="{{ url_for('main.send_forms') }}">
+                    <!-- Hidden fields with form data from session -->
+                    <input type="hidden" name="recipient_email" value="{{ recipient_email }}">
+                    {% for form in session.pending_forms.selected_forms %}
+                        <input type="hidden" name="forms" value="{{ form }}">
+                    {% endfor %}
+                    <input type="hidden" name="form_type" value="{{ session.pending_forms.form_type }}">
+                    {% if session.pending_forms.form_type == 'new_patient' %}
+                        <input type="hidden" name="patient_name" value="{{ session.pending_forms.patient_name }}">
+                    {% endif %}
+                    <input type="hidden" name="force_resend" value="true">
+                    
+                    <button type="submit" 
+                            class="px-4 py-2 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg shadow-sm transition-all duration-300">
+                        Reenviar {% if form_word == "formulário" %}Formulário{% else %}Formulários{% endif %}
+                    </button>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
