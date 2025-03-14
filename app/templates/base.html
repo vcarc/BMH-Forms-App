@@ -31,7 +31,7 @@
                     <img src="{{ url_for('static', filename='images/logo_bmh.png') }}" class="h-16 w-auto">
                     <div class="flex flex-col">
                         <span class="text-xl font-semibold text-[#333333]">360BMH</span>
-                        {% if self.title() and (session.get('user_email') or request.endpoint in ['form1.intro', 'form1.question', 'form1.complete']) %}
+                        {% if self.title() and (session.get('user_email') or request.endpoint in ['form1.intro', 'form1.question', 'form1.complete', 'form2.intro', 'form2.question', 'form2.complete']) %}
                         <span class="text-sm font-medium text-[#333333]">{{ self.title() }}</span>
                         {% endif %}
                     </div>

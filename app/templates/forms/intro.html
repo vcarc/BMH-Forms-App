@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 
-{% block title %}Escala de Estágios de Mudança{% endblock %}
+{% block title %}{{ title }}{% endblock %}
 
 {% block content %}
 <div class="py-16 px-4 flex-grow">
@@ -14,7 +14,7 @@
                         <h1 class="text-xl sm:text-xl font-normal text-[#333333] mb-3 space-x-10">
                             {{ title }}
                         </h1>
-                        <div class="w-20 h-0.5 bg-[#eee651] mx-auto rounded-full"></div>
+                        <div class="w-20 h-0.5 bg-[{{ primary_color|default('#eee651') }}] mx-auto rounded-full"></div>
                     </div>
 
                     <!-- Description Box with Fixed Height (similar to question box) -->
@@ -26,7 +26,7 @@
                     
                     <!-- Time to complete -->
                     <div class="flex justify-center">
-                        <span class="text-sm text-gray-500">5 minutos para completar</span>
+                        <span class="text-sm text-gray-500">{{ completion_time|default('5 minutos para completar') }}</span>
                     </div>
 
                     <!-- Start Button (matching the navigation style) -->
@@ -35,15 +35,15 @@
                         {% set token = request.args.get('token') %}
                         
                         {% if prof_id and token %}
-                            <a href="{{ url_for('form1.question', question_id=1, prof=prof_id, token=token) }}"
+                            <a href="{{ url_for(form_name + '.question', question_id=1, prof=prof_id, token=token) }}"
                                id="start-button"
-                               class="px-6 py-2.5 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg focus:outline-none focus:ring-1 focus:ring-[#f9f7c9] shadow-sm transition-colors">
+                               class="px-6 py-2.5 text-sm font-medium text-[#333333] bg-[{{ primary_color|default('#eee651') }}] hover:bg-[{{ hover_color|default('#e8da2d') }}] rounded-lg focus:outline-none focus:ring-1 focus:ring-[{{ focus_color|default('#f9f7c9') }}] shadow-sm transition-colors">
                                 Iniciar Questionário <span class="ml-1 group-hover:translate-x-1">→</span>
                             </a>
                         {% else %}
-                            <a href="{{ url_for('form1.question', question_id=1) }}"
+                            <a href="{{ url_for(form_name + '.question', question_id=1) }}"
                                id="start-button"
-                               class="px-6 py-2.5 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg focus:outline-none focus:ring-1 focus:ring-[#f9f7c9] shadow-sm transition-colors">
+                               class="px-6 py-2.5 text-sm font-medium text-[#333333] bg-[{{ primary_color|default('#eee651') }}] hover:bg-[{{ hover_color|default('#e8da2d') }}] rounded-lg focus:outline-none focus:ring-1 focus:ring-[{{ focus_color|default('#f9f7c9') }}] shadow-sm transition-colors">
                                 Iniciar Questionário <span class="ml-1 group-hover:translate-x-1">→</span>
                             </a>
                         {% endif %}
@@ -60,7 +60,7 @@
         const urlParams = new URLSearchParams(window.location.search);
         const tokenParam = urlParams.get('token');
         const profParam = urlParams.get('prof');
-        const formSessionId = `form1_${tokenParam || ''}${profParam || ''}`;
+        const formSessionId = `{{ form_name }}_${tokenParam || ''}${profParam || ''}`;
         
         // We don't display saved progress information on the intro page
         

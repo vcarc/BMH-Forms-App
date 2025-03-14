@@ -40,26 +40,38 @@
                 
                 <div>
                     <label class="block text-sm font-medium text-[#333333] mb-2">Selecione o paciente que receberá o(s) formulário(s)</label>
-                    <select name="recipient_email" 
-                            class="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651]"
-                            required>
-                        <option value="">Selecione um paciente</option>
-                        {% for person in people %}
-                            <option value="{{ person.email }}">{{ person.name }} ({{ person.email }})</option>
-                        {% endfor %}
-                    </select>
+                    <div class="relative">
+                        <input type="text" id="patient-search" 
+                               class="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651]"
+                               placeholder="Digite para pesquisar pacientes..." autocomplete="off">
+                        <select id="patient-select" name="recipient_email" 
+                                class="hidden"
+                                required>
+                            <option value="">Selecione um paciente</option>
+                            {% for person in people %}
+                                <option value="{{ person.email }}" data-name="{{ person.name.lower() }}">{{ person.name }} ({{ person.email }})</option>
+                            {% endfor %}
+                        </select>
+                        <div id="patient-dropdown" class="hidden absolute z-10 w-full bg-white border border-gray-300 rounded-lg mt-1 shadow-lg max-h-60 overflow-y-auto">
+                            <!-- Patient options will be populated here by JavaScript -->
+                        </div>
+                    </div>
                 </div>
                 
                 <div>
                     <label class="block text-sm font-medium text-[#333333] mb-2">Selecione o(s) formulário(s) que deseja enviar</label>
-                    <div class="space-y-2">
-                        <label class="flex items-center">
-                            <input type="checkbox" 
-                                   name="forms" 
-                                   value="form1" 
-                                   class="rounded border-gray-300 text-[#eee651] mr-2">
-                            <span class="text-[#333333]">Escala de Estágios de Mudança</span>
-                        </label>
+                    <div class="relative">
+                        <div id="existing-dropdown-container" class="w-full h-[38px] px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651] flex items-center gap-2 cursor-pointer overflow-hidden whitespace-nowrap">
+                            <span id="existing-placeholder" class="text-gray-500">Selecione formulário(s)</span>
+                        </div>
+                        <div id="existing-dropdown-options" class="hidden absolute z-10 w-full bg-white border border-gray-300 rounded-lg mt-1 shadow-lg max-h-60 overflow-y-auto">
+                            <div class="p-2 text-sm hover:bg-gray-100 cursor-pointer h-[38px] flex items-center" data-value="form1" data-name="Escala de Estágios de Mudança">Escala de Estágios de Mudança</div>
+                            <div class="p-2 text-sm hover:bg-gray-100 cursor-pointer h-[38px] flex items-center" data-value="form2" data-name="Roda da Saúde">Roda da Saúde</div>
+                            <div class="p-2 text-sm text-center border-t border-gray-200 bg-gray-50 hover:bg-gray-100 cursor-pointer h-[38px] flex items-center justify-center font-medium text-[#333333]" id="existing-add-all">Adicionar Todos</div>
+                        </div>
+                        <div id="existing-selected-forms" class="hidden">
+                            <!-- This will store the selected forms as hidden inputs -->
+                        </div>
                     </div>
                 </div>
                 
@@ -96,14 +108,18 @@
                 
                 <div>
                     <label class="block text-sm font-medium text-[#333333] mb-2">Selecione o(s) formulário(s) que deseja enviar</label>
-                    <div class="space-y-2">
-                        <label class="flex items-center">
-                            <input type="checkbox" 
-                                   name="forms" 
-                                   value="form1" 
-                                   class="rounded border-gray-300 text-[#eee651] mr-2">
-                            <span class="text-[#333333]">Escala de Estágios de Mudança</span>
-                        </label>
+                    <div class="relative">
+                        <div id="new-dropdown-container" class="w-full h-[38px] px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651] flex items-center gap-2 cursor-pointer overflow-hidden whitespace-nowrap">
+                            <span id="new-placeholder" class="text-gray-500">Selecione formulário(s)</span>
+                        </div>
+                        <div id="new-dropdown-options" class="hidden absolute z-10 w-full bg-white border border-gray-300 rounded-lg mt-1 shadow-lg max-h-60 overflow-y-auto">
+                            <div class="p-2 text-sm hover:bg-gray-100 cursor-pointer h-[38px] flex items-center" data-value="form1" data-name="Escala de Estágios de Mudança">Escala de Estágios de Mudança</div>
+                            <div class="p-2 text-sm hover:bg-gray-100 cursor-pointer h-[38px] flex items-center" data-value="form2" data-name="Roda da Saúde">Roda da Saúde</div>
+                            <div class="p-2 text-sm text-center border-t border-gray-200 bg-gray-50 hover:bg-gray-100 cursor-pointer h-[38px] flex items-center justify-center font-medium text-[#333333]" id="new-add-all">Adicionar Todos</div>
+                        </div>
+                        <div id="new-selected-forms" class="hidden">
+                            <!-- This will store the selected forms as hidden inputs -->
+                        </div>
                     </div>
                 </div>
                 
@@ -140,5 +156,244 @@
             document.getElementById('existing-patient-form').classList.add('hidden');
         }
     }
+
+    // Multi-select dropdown functionality for both forms
+    function initMultiSelectDropdown(prefix) {
+        const container = document.getElementById(`${prefix}-dropdown-container`);
+        const options = document.getElementById(`${prefix}-dropdown-options`);
+        const placeholder = document.getElementById(`${prefix}-placeholder`);
+        const selectedForms = document.getElementById(`${prefix}-selected-forms`);
+        const addAllBtn = document.getElementById(`${prefix}-add-all`);
+        
+        // Toggle dropdown
+        container.addEventListener('click', function(e) {
+            options.classList.toggle('hidden');
+            e.stopPropagation();
+        });
+        
+        // Close dropdown when clicking outside
+        document.addEventListener('click', function() {
+            options.classList.add('hidden');
+        });
+        
+        // Select option
+        options.querySelectorAll('div:not(:last-child)').forEach(option => {
+            option.addEventListener('click', function(e) {
+                e.stopPropagation();
+                
+                const value = this.getAttribute('data-value');
+                const name = this.getAttribute('data-name');
+                
+                // Check if already selected
+                const existingInput = selectedForms.querySelector(`input[value="${value}"]`);
+                
+                if (!existingInput) {
+                    // Create badge for selected item
+                    const badge = document.createElement('div');
+                    badge.className = 'bg-gray-100 px-2 rounded-md flex items-center text-sm h-[25px]';
+                    badge.innerHTML = `
+                        ${name}
+                        <button type="button" class="ml-1 text-gray-500 hover:text-gray-700" data-value="${value}">×</button>
+                    `;
+                    
+                    // Create hidden input for form submission
+                    const input = document.createElement('input');
+                    input.type = 'hidden';
+                    input.name = 'forms';
+                    input.value = value;
+                    
+                    // Add to container and hidden inputs
+                    if (placeholder.parentNode === container) {
+                        container.removeChild(placeholder);
+                    }
+                    container.appendChild(badge);
+                    selectedForms.appendChild(input);
+                    
+                    // Keep height consistent at 38px
+                    container.style.height = '38px';
+                    container.style.overflow = 'hidden text';
+                    container.style.whiteSpace = 'nowrap';
+                    
+                    // Add remove event listener
+                    badge.querySelector('button').addEventListener('click', function(e) {
+                        e.stopPropagation();
+                        const value = this.getAttribute('data-value');
+                        
+                        // Remove badge and input
+                        badge.remove();
+                        selectedForms.querySelector(`input[value="${value}"]`).remove();
+                        
+                        // Restore placeholder if no items selected
+                        if (container.children.length === 0) {
+                            container.appendChild(placeholder);
+                            // Reset styles
+                            container.style.height = '38px';
+                            container.style.overflow = 'hidden';
+                            container.style.whiteSpace = 'nowrap';
+                        }
+                    });
+                }
+            });
+        });
+        
+        // Add all button
+        addAllBtn.addEventListener('click', function(e) {
+            e.stopPropagation();
+            
+            // Clear current selections
+            while (container.firstChild) {
+                container.removeChild(container.firstChild);
+            }
+            while (selectedForms.firstChild) {
+                selectedForms.removeChild(selectedForms.firstChild);
+            }
+            
+            // Add all options
+            options.querySelectorAll('div:not(:last-child)').forEach(option => {
+                const value = option.getAttribute('data-value');
+                const name = option.getAttribute('data-name');
+                
+                // Create badge
+                const badge = document.createElement('div');
+                badge.className = 'bg-gray-100 px-2 rounded-md flex items-center text-sm h-[25px]';
+                badge.innerHTML = `
+                    ${name}
+                    <button type="button" class="ml-1 text-gray-500 hover:text-gray-700" data-value="${value}">×</button>
+                `;
+                
+                // Create hidden input
+                const input = document.createElement('input');
+                input.type = 'hidden';
+                input.name = 'forms';
+                input.value = value;
+                
+                // Add to container and hidden inputs
+                container.appendChild(badge);
+                selectedForms.appendChild(input);
+                
+                // Keep height consistent at 38px
+                container.style.height = '38px';
+                container.style.overflow = 'hidden text';
+                container.style.whiteSpace = 'nowrap';
+                
+                // Add remove event listener
+                badge.querySelector('button').addEventListener('click', function(e) {
+                    e.stopPropagation();
+                    const value = this.getAttribute('data-value');
+                    
+                    // Remove badge and input
+                    badge.remove();
+                    selectedForms.querySelector(`input[value="${value}"]`).remove();
+                    
+                    // Restore placeholder if no items selected
+                    if (container.children.length === 0) {
+                        container.appendChild(placeholder);
+                        // Reset styles
+                        container.style.height = '38px';
+                        container.style.overflow = 'hidden';
+                        container.style.whiteSpace = 'nowrap';
+                    }
+                });
+            });
+            
+            // Hide dropdown after adding all
+            options.classList.add('hidden');
+        });
+    }
+    
+    // Patient searchable dropdown functionality
+    function initPatientSearchDropdown() {
+        const searchInput = document.getElementById('patient-search');
+        const patientSelect = document.getElementById('patient-select');
+        const patientDropdown = document.getElementById('patient-dropdown');
+        let selectedPatient = null;
+        
+        // Create initial dropdown options
+        function populateDropdown(filter = '') {
+            patientDropdown.innerHTML = '';
+            let matchFound = false;
+            
+            Array.from(patientSelect.options).forEach(option => {
+                if (option.value === '') return; // Skip the placeholder option
+                
+                const patientName = option.text.toLowerCase();
+                const patientEmail = option.value.toLowerCase();
+                
+                // Check if the patient name or email contains the filter text
+                if (filter === '' || patientName.includes(filter) || patientEmail.includes(filter)) {
+                    matchFound = true;
+                    const div = document.createElement('div');
+                    div.className = 'p-2 text-sm hover:bg-gray-100 cursor-pointer h-[38px] flex items-center';
+                    div.textContent = option.text;
+                    div.setAttribute('data-value', option.value);
+                    
+                    div.addEventListener('click', (e) => {
+                        e.stopPropagation();
+                        selectPatient(option.value, option.text);
+                        patientDropdown.classList.add('hidden');
+                    });
+                    
+                    patientDropdown.appendChild(div);
+                }
+            });
+            
+            // Show "No results found" if no matches
+            if (!matchFound && filter !== '') {
+                const div = document.createElement('div');
+                div.className = 'p-2 text-sm text-gray-500 text-center';
+                div.textContent = 'Nenhum paciente encontrado';
+                patientDropdown.appendChild(div);
+            }
+        }
+        
+        // Select a patient
+        function selectPatient(value, text) {
+            patientSelect.value = value;
+            searchInput.value = text;
+            selectedPatient = { value, text };
+        }
+        
+        // Show dropdown when focusing on the search input
+        searchInput.addEventListener('focus', () => {
+            populateDropdown(searchInput.value.toLowerCase());
+            patientDropdown.classList.remove('hidden');
+        });
+        
+        // Filter options as user types
+        searchInput.addEventListener('input', () => {
+            const filter = searchInput.value.toLowerCase();
+            populateDropdown(filter);
+            patientDropdown.classList.remove('hidden');
+            selectedPatient = null;
+        });
+        
+        // Handle clicking outside to close the dropdown
+        document.addEventListener('click', (e) => {
+            if (e.target !== searchInput && e.target !== patientDropdown) {
+                patientDropdown.classList.add('hidden');
+                
+                // Reset to selected value or clear if nothing selected
+                if (selectedPatient) {
+                    searchInput.value = selectedPatient.text;
+                } else if (patientSelect.value) {
+                    const selectedOption = patientSelect.options[patientSelect.selectedIndex];
+                    searchInput.value = selectedOption.text;
+                    selectedPatient = { value: selectedOption.value, text: selectedOption.text };
+                } else {
+                    searchInput.value = '';
+                }
+            }
+        });
+        
+        // Initialize with empty filter
+        populateDropdown();
+    }
+
+    // Initialize dropdowns when DOM is loaded
+    document.addEventListener('DOMContentLoaded', function() {
+        initMultiSelectDropdown('existing');
+        initMultiSelectDropdown('new');
+        initPatientSearchDropdown();
+    });
 </script>
 {% endblock %}

@@ -603,57 +603,98 @@ def send_forms():
         # Check if the user is forcing a resend
         force_resend = request.form.get('force_resend') == 'true'
         
+        # Check if any of the selected forms have been previously sent to this patient
         if patient and patient.last_form_sent is not None and not force_resend:
-            # Format the date nicely for display
-            formatted_date = patient.last_form_sent.strftime('%d/%m/%Y às %H:%M')
+            # Get previous form results for this patient
+            from app.models import FormResult
+            previously_sent_forms = FormResult.query.filter_by(
+                user_identifier=recipient_email,
+                professional_id=str(user_id)
+            ).with_entities(FormResult.form_name).distinct().all()
             
-            # Use more specific language about the forms
-            form_word = "formulário" if len(selected_forms) == 1 else "formulários"
+            # Extract form names into a list
+            previously_sent_form_names = [form[0] for form in previously_sent_forms]
             
-            # Store the submission data in the session for the confirmation form
-            session['pending_forms'] = {
-                'recipient_email': recipient_email,
-                'selected_forms': selected_forms,
-                'form_type': form_type,
-                'patient_name': patient_name if form_type == 'new_patient' else '',
-                'last_sent': formatted_date
-            }
+            # Check if any of the currently selected forms were previously sent
+            common_forms = [form for form in selected_forms if form in previously_sent_form_names]
             
-            return render_template(
-                'form_resend_confirm.html', 
-                form_word=form_word,
-                patient_name=patient.name,
-                last_sent=formatted_date,
-                recipient_email=recipient_email
-            )
+            if common_forms:
+                # Format the date nicely for display
+                formatted_date = patient.last_form_sent.strftime('%d/%m/%Y às %H:%M')
+                
+                # Use more specific language about the forms
+                form_word = "formulário" if len(common_forms) == 1 else "formulários"
+                
+                # Store the submission data in the session for the confirmation form
+                session['pending_forms'] = {
+                    'recipient_email': recipient_email,
+                    'selected_forms': selected_forms,
+                    'form_type': form_type,
+                    'patient_name': patient_name if form_type == 'new_patient' else '',
+                    'last_sent': formatted_date
+                }
+                
+                return render_template(
+                    'form_resend_confirm.html', 
+                    form_word=form_word,
+                    patient_name=patient.name,
+                    last_sent=formatted_date,
+                    recipient_email=recipient_email
+                )
 
         # Generate actual form URLs based on your application structure
         base_url = request.host_url.rstrip('/')
         form_links = []
         
-        # Create unique links for this professional and patient
-        for form_id in selected_forms:
-            # Generate a unique token for this patient-professional pair
-            import secrets
-            patient_token = secrets.token_urlsafe(16)
-            
-            # Store token mapping in database
-            try:
-                # Get or create the patient record
-                patient = Patient.query.filter_by(email=recipient_email, professional_id=user_id).first()
-                if patient:
-                    # Update the patient with a form token
-                    patient.form_token = patient_token
-                    db.session.commit()
+        # Create a single token for all forms in the sequence
+        import secrets
+        patient_token = secrets.token_urlsafe(16)
+        
+        # Store token mapping in database
+        try:
+            # Get or create the patient record
+            patient = Patient.query.filter_by(email=recipient_email, professional_id=user_id).first()
+            if patient:
+                # Update the patient with a form token
+                patient.form_token = patient_token
+                db.session.commit()
+                
+                # If multiple forms are selected, only create one link to the first form
+                if len(selected_forms) > 1:
+                    # The first form in the list will be the starting point
+                    first_form_id = selected_forms[0]
                     
-                    # Generate unique link with token instead of email
+                    # Store the form sequence in the session
+                    # This will be used by the form's intro route to determine the sequence
+                    # We'll also store this in the database if possible
+                    from datetime import datetime
+                    
+                    # Store the sequence as a property of the patient
+                    try:
+                        # Create additional property for form_sequence if possible
+                        # Use existing session object, don't import it again
+                        session['form_sequence'] = selected_forms
+                        session['current_form_index'] = 0  # Start with the first form
+                        session['selected_forms'] = selected_forms  # Keep track of which forms were selected
+                        print(f"Stored form sequence in session: {selected_forms}")
+                    except Exception as e:
+                        print(f"Error storing form sequence: {str(e)}")
+                    
+                    # Generate unique link with token
+                    form_link = f"{base_url}/{first_form_id}?prof={user_id}&token={patient_token}"
+                    form_links.append(form_link)
+                    print(f"Created link for form sequence starting with {first_form_id}: {form_link}")
+                else:
+                    # Single form case - create a direct link
+                    form_id = selected_forms[0]
                     form_link = f"{base_url}/{form_id}?prof={user_id}&token={patient_token}"
                     form_links.append(form_link)
-            except Exception as e:
-                print(f"Error creating form link: {str(e)}")
-                # Fallback to simple link without patient info
-                form_link = f"{base_url}/{form_id}?prof={user_id}"
-                form_links.append(form_link)
+                    print(f"Created link for single form {form_id}: {form_link}")
+        except Exception as e:
+            print(f"Error creating form link: {str(e)}")
+            # Fallback to simple link without patient info
+            form_link = f"{base_url}/{selected_forms[0]}?prof={user_id}"
+            form_links.append(form_link)
 
         try:
             # Get patient's first name for personalized greeting
@@ -690,17 +731,45 @@ def send_forms():
             
             # Add each form link as a button
             for i, link in enumerate(form_links, 1):
-                if len(selected_forms) == 1:
-                    form_name = "Escala de Estágios de Mudança"
+                # If multiple forms were selected, but we're only showing one link
+                if len(selected_forms) > 1 and len(form_links) == 1:
+                    # Display all the forms that will be available in sequence
+                    form_names = []
+                    for form_id in selected_forms:
+                        if form_id == 'form1':
+                            form_names.append("Escala de Estágios de Mudança")
+                        elif form_id == 'form2':
+                            form_names.append("Roda da Saúde")
+                        else:
+                            form_names.append(f"Formulário {form_id}")
+                    
+                    forms_text = ", ".join(form_names)
+                    html_content += f"""
+                    <div style="margin-bottom: 15px;">
+                        <a href="{link}" style="display: inline-block; background-color: #eee651; color: #333333; padding: 12px 24px; text-decoration: none; border-radius: 4px; font-weight: bold;">
+                            Responder aos formulários
+                        </a>
+                    </div>
+                    <div style="font-size: 14px; color: #555555; margin-top: 8px; margin-bottom: 20px;">
+                        Os seguintes formulários serão apresentados em sequência: {forms_text}
+                    </div>
+                    """
+                    break  # Only show one button for the sequence
                 else:
-                    form_name = f"Formulário {i}"
-                html_content += f"""
+                    # For single form cases, show as before
+                    if selected_forms[i-1] == 'form1':
+                        form_name = "Escala de Estágios de Mudança"
+                    elif selected_forms[i-1] == 'form2':
+                        form_name = "Roda da Saúde"
+                    else:
+                        form_name = f"Formulário {i}"
+                    html_content += f"""
                     <div style="margin-bottom: 15px;">
                         <a href="{link}" style="display: inline-block; background-color: #eee651; color: #333333; padding: 12px 24px; text-decoration: none; border-radius: 4px; font-weight: bold;">
                             {form_name}
                         </a>
                     </div>
-                """
+                    """
             
             # Complete the HTML email
             html_content += f"""
@@ -842,6 +911,8 @@ def dashboard():
             # Add form display name
             if result['form_name'] == 'form1':
                 result['form_display_name'] = 'Escala de Estágios de Mudança'
+            elif result['form_name'] == 'form2':
+                result['form_display_name'] = 'Roda da Saúde'
             else:
                 result['form_display_name'] = result['form_name'].capitalize()
                 
@@ -859,7 +930,8 @@ def dashboard():
     
     # Get form types (for filter dropdown)
     form_types = [
-        {'name': 'form1', 'display_name': 'Escala de Estágios de Mudança'}
+        {'name': 'form1', 'display_name': 'Escala de Estágios de Mudança'},
+        {'name': 'form2', 'display_name': 'Roda da Saúde'}
     ]
     
     return render_template(
@@ -926,6 +998,12 @@ def view_result(result_id):
         # Import questions and scoring module for form1
         from app.forms.form1.questions import QUESTIONS
         from app.forms.form1.scoring import QUESTION_MAPPING, OMIT_QUESTIONS, process_responses
+    elif result['form_name'] == 'form2':
+        form_display_name = 'Roda da Saúde'
+        
+        # Import questions and scoring module for form2
+        from app.forms.form2.questions import QUESTIONS
+        from app.forms.form2.scoring import QUESTION_MAPPING, process_responses
         
         # Instead of using stored results, recalculate them with the latest scoring algorithm
         form_data = result['form_data']
@@ -1003,6 +1081,12 @@ def shared_result(token):
         # Import questions and scoring module for form1
         from app.forms.form1.questions import QUESTIONS
         from app.forms.form1.scoring import QUESTION_MAPPING, OMIT_QUESTIONS, process_responses
+    elif result['form_name'] == 'form2':
+        form_display_name = 'Roda da Saúde'
+        
+        # Import questions and scoring module for form2
+        from app.forms.form2.questions import QUESTIONS
+        from app.forms.form2.scoring import QUESTION_MAPPING, process_responses
         
         # Instead of using stored results, recalculate them with the latest scoring algorithm
         form_data = result['form_data']
@@ -2107,6 +2191,12 @@ def download_result_pdf(result_id):
         # Import questions and scoring module for form1
         from app.forms.form1.questions import QUESTIONS
         from app.forms.form1.scoring import QUESTION_MAPPING, OMIT_QUESTIONS, process_responses
+    elif result['form_name'] == 'form2':
+        form_display_name = 'Roda da Saúde'
+        
+        # Import questions and scoring module for form2
+        from app.forms.form2.questions import QUESTIONS
+        from app.forms.form2.scoring import QUESTION_MAPPING, process_responses
         
         # Instead of using stored results, recalculate them with the latest scoring algorithm
         form_data = result['form_data']

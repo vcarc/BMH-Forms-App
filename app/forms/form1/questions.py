@@ -1,13 +1,22 @@
 # app/forms/form1/questions.py
 
+# Form content
 TITLE_TEXT = """
 Escala de Estágios de Mudança
 """
 
 INTRODUCTION_TEXT = """
 Bem-vindo(a) à Escala de Estágios de Mudança.\n 
-Este questionário ajudará a avaliar sua disposição atual para mudança.\n
-Por favor, responda todas as questões com sinceridade, escolhendo em uma escala de 1 a 5, onde 1 significa "Discordo Totalmente" e 5 significa "Concordo Totalmente".
+
+
+Para cada afirmação, avalie o quanto você concorda ou discorda baseando-se em como se sente agora sobre iniciar algo novo, como a terapia ou enfrentar desafios na vida.
+Quando ler "problema", entenda como o motivo que o levou a buscar ajuda profissional. "Aqui" e "este lugar" referem-se à sua relação com o processo.
+
+Por favor, responda todas as questões com sinceridade, escolhendo em uma escala de 1 a 5, onde 1 significa "Discordo Totalmente" e 5 significa "Concordo Totalmente"
+
+
+
+
 """
 
 QUESTIONS = [
@@ -44,6 +53,15 @@ QUESTIONS = [
     "Prefiro conviver com meus defeitos a tentar mudá-los.",
     "Depois de tudo que fiz para tentar mudar meu problema, de vez em quando ele volta para me assombrar."
 ]
+
+# Form styling
+PRIMARY_COLOR = "#eee651"
+HOVER_COLOR = "#e8da2d"
+FOCUS_COLOR = "#f9f7c9"
+COMPLETION_TIME = "5 minutos para completar"
+SCALE_LEFT = "Discordo Totalmente"
+SCALE_RIGHT = "Concordo Totalmente"
+THANK_YOU_MESSAGE = "O formulário foi completado com sucesso. Obrigado(a) pela sua participação."
 
 def get_questions():
     return QUESTIONS

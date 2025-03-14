@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 
-{% block title %}Escala de Estágios de Mudança{% endblock %}
+{% block title %}{{ title }}{% endblock %}
 
 {% block content %}
 <div class="py-16 px-4 flex-grow">
@@ -22,7 +22,7 @@
                         </span>
                     </div>
                     <div class="w-full bg-gray-200 rounded-full h-1.5">
-                        <div id="progress-bar" class="bg-[#eee651] h-1.5 rounded-full"
+                        <div id="progress-bar" class="bg-[{{ primary_color|default('#eee651') }}] h-1.5 rounded-full"
                              style="width: {% if question_number == total_questions %}99%{% else %}{{ ((question_number - 1) / total_questions * 100) }}%{% endif %}">
                         </div>
                     </div>
@@ -79,7 +79,7 @@
                                            id="rating{{ value }}" 
                                            name="answer" 
                                            value="{{ value }}"
-                                           class="answer-radio peer appearance-none w-10 h-10 sm:w-12 sm:h-12 rounded-full border border-gray-300 hover:border-[#eee651] checked:border-[#eee651] checked:bg-[#eee651] transition-all duration-200 cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#f9f7c9]"
+                                           class="answer-radio peer appearance-none w-10 h-10 sm:w-12 sm:h-12 rounded-full border border-gray-300 hover:border-[{{ primary_color|default('#eee651') }}] checked:border-[{{ primary_color|default('#eee651') }}] checked:bg-[{{ primary_color|default('#eee651') }}] transition-all duration-200 cursor-pointer focus:outline-none focus:ring-2 focus:ring-[{{ focus_color|default('#f9f7c9') }}]"
                                            {% if current_answer == value %}checked{% endif %}>
                                     <label for="rating{{ value }}" 
                                            class="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 text-sm font-medium text-gray-500 peer-checked:text-[#333333] pointer-events-none transition-colors">
@@ -91,8 +91,8 @@
                             
                             <!-- Labels -->
                             <div class="flex justify-between text-xs text-[#333333] px-2 sm:px-4">
-                                <span class="font-normal">Discordo Totalmente</span>
-                                <span class="font-normal">Concordo Totalmente</span>
+                                <span class="font-normal">{{ scale_left|default('Discordo Totalmente') }}</span>
+                                <span class="font-normal">{{ scale_right|default('Concordo Totalmente') }}</span>
                             </div>
                         </div>
                     </div>
@@ -102,13 +102,13 @@
                         <div id="back-button-container">
                             {% if prev_question %}
                                 {% if prof_id and token %}
-                                <a href="{{ url_for('form1.question', question_id=prev_question, prof=prof_id, token=token) }}"
+                                <a href="{{ url_for(form_name + '.question', question_id=prev_question, prof=prof_id, token=token) }}"
                                    id="back-button"
                                    class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-gray-100 hover:bg-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-gray-200 transition-colors">
                                     Voltar
                                 </a>
                                 {% else %}
-                                <a href="{{ url_for('form1.question', question_id=prev_question) }}"
+                                <a href="{{ url_for(form_name + '.question', question_id=prev_question) }}"
                                    id="back-button"
                                    class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-gray-100 hover:bg-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-gray-200 transition-colors">
                                     Voltar
@@ -116,13 +116,13 @@
                                 {% endif %}
                             {% elif question_number == 1 %}
                                 {% if prof_id and token %}
-                                <a href="{{ url_for('form1.intro', prof=prof_id, token=token) }}"
+                                <a href="{{ url_for(form_name + '.intro', prof=prof_id, token=token) }}"
                                    id="back-button"
                                    class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-gray-100 hover:bg-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-gray-200 transition-colors">
                                     Voltar
                                 </a>
                                 {% else %}
-                                <a href="{{ url_for('form1.intro') }}"
+                                <a href="{{ url_for(form_name + '.intro') }}"
                                    id="back-button"
                                    class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-gray-100 hover:bg-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-gray-200 transition-colors">
                                     Voltar
@@ -135,7 +135,7 @@
 
                         <button type="submit"
                                 id="next-button"
-                                class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg focus:outline-none focus:ring-1 focus:ring-[#f9f7c9] shadow-sm transition-colors">
+                                class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-[{{ primary_color|default('#eee651') }}] hover:bg-[{{ hover_color|default('#e8da2d') }}] rounded-lg focus:outline-none focus:ring-1 focus:ring-[{{ focus_color|default('#f9f7c9') }}] shadow-sm transition-colors">
                             {% if question_number == total_questions %}
                                 Finalizar
                             {% else %}
@@ -180,7 +180,7 @@
         const urlParams = new URLSearchParams(window.location.search);
         const tokenParam = urlParams.get('token');
         const profParam = urlParams.get('prof');
-        const formSessionId = `form1_${tokenParam || ''}${profParam || ''}`;
+        const formSessionId = `{{ form_name }}_${tokenParam || ''}${profParam || ''}`;
         
         // Load all stored answers from localStorage
         function loadStoredAnswers() {
