@@ -33,6 +33,8 @@ class FormResult(db.Model):
     result_data = db.Column(db.Text, nullable=True)
     professional_id = db.Column(db.String(128), nullable=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    share_token = db.Column(db.String(100), nullable=True, unique=True)
+    last_email_sent = db.Column(db.DateTime, nullable=True)
     
     def __repr__(self):
         return f'<FormResult {self.id}: {self.form_name} for {self.user_identifier}>'
@@ -61,6 +63,7 @@ class Patient(db.Model):
     email = db.Column(db.String(120), nullable=True)
     professional_id = db.Column(db.String(128), nullable=True)
     form_token = db.Column(db.String(100), nullable=True)
+    last_form_sent = db.Column(db.DateTime, nullable=True)
     
     def __repr__(self):
         return f'<Patient {self.name}>'

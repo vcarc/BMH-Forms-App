@@ -8,8 +8,9 @@ import secrets
 import re
 from botocore.exceptions import ClientError
 from config import Config
-from app.models import User, CVSMember, Patient
+from app.models import User, CVSMember, Patient, FormResult
 from app import db
+from urllib.parse import urljoin
 # No longer importing from sheets_import
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
@@ -543,7 +544,7 @@ def home():
         return redirect(url_for('main.login'))
     return render_template('home.html')
 
-@main.route('/envio-de-forms', methods=['GET', 'POST'])
+@main.route('/send-forms', methods=['GET', 'POST'])
 def send_forms():
     if 'user_email' not in session or 'user_id' not in session:
         return redirect(url_for('main.login'))
@@ -591,6 +592,40 @@ def send_forms():
                 db.session.rollback()
                 flash(f'Erro ao registrar paciente: {str(e)}', 'error')
                 return redirect(url_for('main.send_forms'))
+                
+        # Check if selected forms were previously sent to this patient
+        from datetime import datetime
+        current_time = datetime.utcnow()
+        
+        # Get the patient record
+        patient = Patient.query.filter_by(email=recipient_email, professional_id=user_id).first()
+        
+        # Check if the user is forcing a resend
+        force_resend = request.form.get('force_resend') == 'true'
+        
+        if patient and patient.last_form_sent is not None and not force_resend:
+            # Format the date nicely for display
+            formatted_date = patient.last_form_sent.strftime('%d/%m/%Y às %H:%M')
+            
+            # Use more specific language about the forms
+            form_word = "formulário" if len(selected_forms) == 1 else "formulários"
+            
+            # Store the submission data in the session for the confirmation form
+            session['pending_forms'] = {
+                'recipient_email': recipient_email,
+                'selected_forms': selected_forms,
+                'form_type': form_type,
+                'patient_name': patient_name if form_type == 'new_patient' else '',
+                'last_sent': formatted_date
+            }
+            
+            return render_template(
+                'form_resend_confirm.html', 
+                form_word=form_word,
+                patient_name=patient.name,
+                last_sent=formatted_date,
+                recipient_email=recipient_email
+            )
 
         # Generate actual form URLs based on your application structure
         base_url = request.host_url.rstrip('/')
@@ -699,7 +734,21 @@ def send_forms():
             server.quit()
             
             print(f"Email sent successfully to {recipient_email}")
-            flash('E-mail enviado com sucesso!', 'success')
+            
+            # Update the last_form_sent timestamp
+            if patient:
+                patient.last_form_sent = datetime.utcnow()
+                db.session.commit()
+                print(f"Form sent, cooldown set until: {patient.last_form_sent + timedelta(minutes=3)}")
+            
+            # Use more specific language about the forms
+            form_word = "formulário" if len(selected_forms) == 1 else "formulários"
+            form_article = "O" if len(selected_forms) == 1 else "Os"
+            
+            if force_resend:
+                flash(f'{form_article} {form_word} foi/foram reenviado(s) com sucesso!', 'success')
+            else:
+                flash(f'{form_article} {form_word} foi/foram enviado(s) com sucesso!', 'success')
                 
         except Exception as e:
             flash(f'Erro ao enviar e-mail: {str(e)}', 'error')
@@ -823,6 +872,11 @@ def dashboard():
         date_range=date_range
     )
     
+# Function to generate a secure token for sharing
+def generate_share_token():
+    """Generate a unique token for sharing results"""
+    return secrets.token_urlsafe(24)
+
 @main.route('/view-result/<int:result_id>')
 def view_result(result_id):
     if 'user_email' not in session or 'user_id' not in session:
@@ -847,6 +901,94 @@ def view_result(result_id):
     if str(user_id) != result['professional_id'] and not user.is_admin:
         flash('Você não tem permissão para acessar este resultado', 'error')
         return redirect(url_for('main.dashboard'))
+    
+    # Find the patient associated with this result
+    patient = Patient.query.filter_by(email=result['user_identifier']).first()
+    
+    # With our token system, this should always succeed
+    patient_name = patient.name if patient else result['user_identifier']
+    patient_email = patient.email if patient else result['user_identifier'] if '@' in result['user_identifier'] else None
+    
+    # Get or create share token
+    form_result = FormResult.query.get(result_id)
+    share_url = None
+    if not form_result.share_token:
+        form_result.share_token = generate_share_token()
+        db.session.commit()
+    
+    # Generate the share URL
+    share_url = url_for('main.shared_result', token=form_result.share_token, _external=True)
+    
+    # Get form display name
+    if result['form_name'] == 'form1':
+        form_display_name = 'Escala de Estágios de Mudança'
+        
+        # Import questions and scoring module for form1
+        from app.forms.form1.questions import QUESTIONS
+        from app.forms.form1.scoring import QUESTION_MAPPING, OMIT_QUESTIONS, process_responses
+        
+        # Instead of using stored results, recalculate them with the latest scoring algorithm
+        form_data = result['form_data']
+        
+        # Dynamic recalculation with the latest scoring algorithm
+        latest_result_data = process_responses(form_data)
+        
+        # Use the latest calculated results
+        score_data = latest_result_data['scores']
+        bar_chart_data = latest_result_data['bar_chart']
+        radar_chart_data = latest_result_data['radar_chart']
+        
+        # Render template with URICA-specific data
+        return render_template(
+            'view_result.html',
+            result=result,
+            patient_name=patient_name,
+            patient_email=patient_email,
+            form_display_name=form_display_name,
+            questions=QUESTIONS,
+            score_data=score_data,
+            bar_chart_data=bar_chart_data,
+            radar_chart_data=radar_chart_data,
+            form_data=result['form_data'],
+            subscale_mapping=QUESTION_MAPPING,
+            omit_questions=OMIT_QUESTIONS,
+            share_url=share_url
+        )
+    else:
+        # For other forms (future implementation)
+        form_display_name = result.form_name.capitalize()
+        
+        # Generic view for non-URICA forms
+        return render_template(
+            'view_result.html',
+            result=result,
+            patient_name=patient_name,
+            patient_email=patient_email,
+            form_display_name=form_display_name,
+            form_data=result.form_data,
+            questions=[], # This would need to be populated based on the form type
+            share_url=share_url
+        )
+
+@main.route('/shared-result/<token>')
+def shared_result(token):
+    """View a result using a share token (no login required)"""
+    # Find the form result by share token
+    form_result = FormResult.query.filter_by(share_token=token).first()
+    
+    if not form_result:
+        flash('Link inválido ou expirado.', 'error')
+        return redirect(url_for('main.login'))
+    
+    result_id = form_result.id
+    
+    # Get the form result data
+    from app.forms.utils import get_form_result
+    success, result, error = get_form_result(result_id)
+    
+    if not success:
+        flash(f'Erro ao recuperar resultado: {error}', 'error')
+        return redirect(url_for('main.login'))
     
     # Find the patient associated with this result
     patient = Patient.query.filter_by(email=result['user_identifier']).first()
@@ -885,7 +1027,8 @@ def view_result(result_id):
             radar_chart_data=radar_chart_data,
             form_data=result['form_data'],
             subscale_mapping=QUESTION_MAPPING,
-            omit_questions=OMIT_QUESTIONS
+            omit_questions=OMIT_QUESTIONS,
+            is_shared_view=True
         )
     else:
         # For other forms (future implementation)
@@ -898,8 +1041,398 @@ def view_result(result_id):
             patient_name=patient_name,
             form_display_name=form_display_name,
             form_data=result.form_data,
-            questions=[] # This would need to be populated based on the form type
+            questions=[], # This would need to be populated based on the form type
+            is_shared_view=True
         )
+
+@main.route('/send-result-email', methods=['POST'])
+def send_result_email():
+    """Send result link via email to patient"""
+    if 'user_email' not in session or 'user_id' not in session:
+        return jsonify({'success': False, 'error': 'Não autenticado'}), 401
+    
+    user_id = session['user_id']
+    user = User.query.get(user_id)
+    
+    if not user:
+        return jsonify({'success': False, 'error': 'Usuário não encontrado'}), 404
+    
+    data = request.json
+    result_id = data.get('result_id')
+    email = data.get('email')
+    message = data.get('message', '')
+    attach_pdf = data.get('attach_pdf', False)
+    
+    if not result_id or not email:
+        return jsonify({'success': False, 'error': 'Parâmetros inválidos'}), 400
+    
+    # Find the form result
+    form_result = FormResult.query.get(result_id)
+    
+    if not form_result:
+        return jsonify({'success': False, 'error': 'Resultado não encontrado'}), 404
+    
+    # Check if user is authorized
+    if str(user_id) != form_result.professional_id and not user.is_admin:
+        return jsonify({'success': False, 'error': 'Não autorizado'}), 403
+    
+    # Check if this email was sent recently (within the last 3 minutes)
+    from datetime import datetime, timedelta
+    current_time = datetime.utcnow()
+    
+    # Check if a recent email was sent (within the last 3 minutes)
+    try:
+        if form_result.last_email_sent is not None:
+            time_difference = current_time - form_result.last_email_sent
+            # If email was sent less than 3 minutes ago
+            if time_difference < timedelta(minutes=3):
+                seconds_remaining = 180 - time_difference.seconds
+                print(f"Cooldown active: {seconds_remaining} seconds remaining")
+                return jsonify({
+                    'success': False, 
+                    'error': 'Email já enviado recentemente. Aguarde o tempo indicado para enviar novamente.',
+                    'cooldown': True,
+                    'seconds_remaining': seconds_remaining
+                }), 429  # 429 Too Many Requests
+            else:
+                print(f"Cooldown expired: {time_difference.seconds} seconds passed")
+    except Exception as e:
+        print(f"Error checking cooldown: {e}")
+        # If there's an error, let the email be sent
+    
+    # Get patient information and form result data
+    from app.forms.utils import get_form_result
+    success, result, error = get_form_result(result_id)
+    
+    if not success:
+        return jsonify({'success': False, 'error': f'Erro ao recuperar resultado: {error}'}), 500
+    
+    # If we need to regenerate the token for this link
+    if not form_result.share_token:
+        form_result.share_token = generate_share_token()
+        db.session.commit()
+    
+    # Generate the share URL
+    share_url = url_for('main.shared_result', token=form_result.share_token, _external=True)
+    
+    try:
+        # Send email with result link
+        import smtplib
+        from email.mime.text import MIMEText
+        from email.mime.multipart import MIMEMultipart
+        from flask import current_app
+        from email.utils import formataddr
+        import json
+        
+        # Create message
+        msg = MIMEMultipart()
+        msg['From'] = formataddr(("360BMH", current_app.config['MAIL_DEFAULT_SENDER']))
+        msg['To'] = email
+        msg['Subject'] = f'Resultado do Formulário: {result["form_name"]}'
+        
+        # Find the patient associated with this result
+        patient = Patient.query.filter_by(email=result['user_identifier']).first()
+        patient_name = patient.name if patient else result['user_identifier']
+        
+        # If form1, get the form display name
+        if result['form_name'] == 'form1':
+            form_display_name = 'Escala de Estágios de Mudança'
+        else:
+            form_display_name = result['form_name'].capitalize()
+        
+        # Build email HTML content to match send_forms style
+        html_content = f"""
+        <html>
+        <body style="font-family: Arial, sans-serif; color: #333333; line-height: 1.5;">
+            <div style="">
+                <h2 style="color: #333333;">Resultados do Formulário</h2>
+                <p>Olá,</p>
+                <p>O profissional {user.full_name} está compartilhando os resultados de seu formulário com você.</p>
+                
+                <p>Clique no botão abaixo para visualizar seus resultados:</p>
+                
+                <div style="margin-bottom: 15px;">
+                    <a href="{share_url}" style="display: inline-block; background-color: #eee651; color: #333333; padding: 12px 24px; text-decoration: none; border-radius: 4px; font-weight: bold;">
+                        Ver Resultados
+                    </a>
+                </div>
+                
+                <p>Se o botão não funcionar, copie e cole este link no seu navegador:</p>
+                <p>{share_url}</p>
+                
+                <hr style="border: none; border-top: 1px solid #eee;">
+                <p style="font-size: 12px; color: #666;">
+                    Atenciosamente,<br>
+                    {user.full_name}
+                </p>
+            </div>
+        </body>
+        </html>
+        """
+        
+        msg.attach(MIMEText(html_content, 'html'))
+        
+        # Generate and attach PDF if requested
+        if attach_pdf:
+            try:
+                # Get professional name from User model
+                professional = User.query.get(result['professional_id']) if result['professional_id'] else None
+                professional_name = professional.full_name if professional else "Não especificado"
+                
+                # Generate PDF content based on form type
+                if result['form_name'] == 'form1':
+                    # Import questions and scoring module for form1
+                    from app.forms.form1.questions import QUESTIONS
+                    from app.forms.form1.scoring import QUESTION_MAPPING, OMIT_QUESTIONS, process_responses
+                    
+                    # Dynamic recalculation with the latest scoring algorithm
+                    form_data = result['form_data']
+                    latest_result_data = process_responses(form_data)
+                    
+                    # Use the latest calculated results
+                    score_data = latest_result_data['scores']
+                    bar_chart_data = latest_result_data['bar_chart']
+                    radar_chart_data = latest_result_data['radar_chart']
+                    
+                    # Generate the PDF
+                    from weasyprint import HTML
+                    import io
+                    from email.mime.application import MIMEApplication
+                    import plotly.graph_objects as go
+                    import os
+                    from weasyprint.text.fonts import FontConfiguration
+                    
+                    # Create static directory if it doesn't exist
+                    os.makedirs('app/static/tmp', exist_ok=True)
+                    
+                    # Generate bar chart image
+                    bar_chart_data = json.loads(bar_chart_data)
+                    bar_fig = go.Figure()
+                    
+                    # Add background colored regions for stages
+                    bar_fig.add_shape(
+                        type="rect", x0=0, x1=8, y0=-0.5, y1=1.5,
+                        fillcolor="rgba(254, 226, 226, 0.5)", line=dict(width=0), layer="below"
+                    )
+                    bar_fig.add_shape(
+                        type="rect", x0=8, x1=11, y0=-0.5, y1=1.5,
+                        fillcolor="rgba(254, 249, 195, 0.5)", line=dict(width=0), layer="below"
+                    )
+                    bar_fig.add_shape(
+                        type="rect", x0=11, x1=14, y0=-0.5, y1=1.5,
+                        fillcolor="rgba(219, 234, 254, 0.5)", line=dict(width=0), layer="below"
+                    )
+                    
+                    # Add the bar for readiness score
+                    bar_fig.add_trace(go.Bar(
+                        x=[score_data['readiness_score']],
+                        y=["Prontidão"],
+                        orientation='h',
+                        marker=dict(color='royalblue'),
+                        width=0.6,
+                    ))
+                    
+                    # Add stage indicators - vertical lines
+                    bar_fig.add_shape(type="line", x0=8, y0=-0.5, x1=8, y1=1.5, line=dict(color="gray", width=1, dash="dash"))
+                    bar_fig.add_shape(type="line", x0=11, y0=-0.5, x1=11, y1=1.5, line=dict(color="gray", width=1, dash="dash"))
+                    bar_fig.add_shape(type="line", x0=14, y0=-0.5, x1=14, y1=1.5, line=dict(color="gray", width=1, dash="dash"))
+                    
+                    # Update layout for bar chart
+                    bar_fig.update_layout(
+                        title="Pontuação de Prontidão",
+                        xaxis=dict(range=[0, 14], dtick=1),
+                        yaxis=dict(title=""),
+                        height=300, width=650,
+                        margin=dict(l=50, r=50, t=80, b=50),
+                        paper_bgcolor='white',
+                        plot_bgcolor='white',
+                    )
+                    
+                    # Save bar chart image
+                    bar_img_filename = f'bar_chart_{result_id}.png'
+                    bar_img_path = f'app/static/tmp/{bar_img_filename}'
+                    bar_fig.write_image(bar_img_path, width=650, height=300, scale=2)
+                    
+                    # Generate radar chart
+                    radar_fig = go.Figure()
+                    
+                    # Define categories for the radar chart
+                    categories = ["Pré-Contemplação", "Contemplação", "Ação", "Manutenção"]
+                    values = [
+                        score_data["subscale_means"]["precontemplation"],
+                        score_data["subscale_means"]["contemplation"],
+                        score_data["subscale_means"]["action"],
+                        score_data["subscale_means"]["maintenance"]
+                    ]
+                    
+                    # Add radar chart trace
+                    radar_fig.add_trace(go.Scatterpolar(
+                        r=values,
+                        theta=categories,
+                        fill='toself',
+                        name='Subscale Scores',
+                        line_color='royalblue'
+                    ))
+                    
+                    # Update layout for radar chart
+                    radar_fig.update_layout(
+                        title="Pontuações por Sub-escala",
+                        polar=dict(
+                            radialaxis=dict(
+                                visible=True,
+                                range=[0, 5]
+                            ),
+                        ),
+                        showlegend=False,
+                        height=400, width=550,
+                        margin=dict(l=80, r=80, t=50, b=50),
+                        paper_bgcolor='white',
+                    )
+                    
+                    # Add annotations for better label positioning
+                    radar_fig.add_annotation(text="Pré-Contemplação", x=0.5, y=1.09, showarrow=False, xref="paper", yref="paper")
+                    radar_fig.add_annotation(text="Contemplação", x=0.89, y=0.5, showarrow=False, xref="paper", yref="paper")
+                    radar_fig.add_annotation(text="Ação", x=0.5, y=-0.088, showarrow=False, xref="paper", yref="paper")
+                    radar_fig.add_annotation(text="Manutenção", x=0.135, y=0.5, showarrow=False, xref="paper", yref="paper")
+                    
+                    # Hide the original axis labels
+                    radar_fig.update_polars(angularaxis_showticklabels=False)
+                    
+                    # Save radar chart image
+                    radar_img_filename = f'radar_chart_{result_id}.png'
+                    radar_img_path = f'app/static/tmp/{radar_img_filename}'
+                    radar_fig.write_image(radar_img_path, width=550, height=400, scale=2)
+                    
+                    # Create absolute paths for images (for WeasyPrint)
+                    bar_chart_url = os.path.abspath(bar_img_path)
+                    radar_chart_url = os.path.abspath(radar_img_path)
+                    
+                    # Render PDF template with chart images
+                    html = render_template(
+                        'view_result_pdf.html',
+                        result=result,
+                        patient_name=patient_name,
+                        professional_name=professional_name,
+                        form_display_name=form_display_name,
+                        questions=QUESTIONS,
+                        score_data=score_data,
+                        form_data=result['form_data'],
+                        subscale_mapping=QUESTION_MAPPING,
+                        omit_questions=OMIT_QUESTIONS,
+                        pdf_download=True,
+                        bar_chart_img=bar_chart_url,
+                        radar_chart_img=radar_chart_url
+                    )
+                else:
+                    # Generic view for non-URICA forms
+                    html = render_template(
+                        'view_result_pdf.html',
+                        result=result,
+                        patient_name=patient_name,
+                        professional_name=professional_name,
+                        form_display_name=form_display_name,
+                        form_data=result['form_data'],
+                        questions=[],  # This would need to be populated based on the form type
+                        pdf_download=True
+                    )
+                
+                # Enhanced options for WeasyPrint
+                font_config = FontConfiguration()
+                
+                # Generate PDF in memory
+                pdf_buffer = io.BytesIO()
+                HTML(string=html).write_pdf(
+                    pdf_buffer,
+                    font_config=font_config,
+                    presentational_hints=True
+                )
+                pdf_buffer.seek(0)
+                
+                # Attach PDF to email
+                pdf_attachment = MIMEApplication(pdf_buffer.getvalue(), _subtype="pdf")
+                pdf_attachment.add_header('Content-Disposition', 'attachment', 
+                                        filename=f"resultado_{form_display_name}_{patient_name}.pdf")
+                msg.attach(pdf_attachment)
+                
+                # Clean up temp files
+                if 'bar_img_path' in locals() and os.path.exists(bar_img_path):
+                    os.remove(bar_img_path)
+                if 'radar_img_path' in locals() and os.path.exists(radar_img_path):
+                    os.remove(radar_img_path)
+                
+                print(f"PDF successfully generated and attached to email")
+                
+            except Exception as e:
+                print(f"Error generating and attaching PDF: {str(e)}")
+                # Continue sending the email even if PDF attachment fails
+        
+        # Connect to SMTP server and send
+        with smtplib.SMTP(current_app.config['MAIL_SERVER'], current_app.config['MAIL_PORT']) as server:
+            if current_app.config['MAIL_USE_TLS']:
+                server.starttls()
+            
+            # Login if credentials are provided
+            if current_app.config['MAIL_USERNAME'] and current_app.config['MAIL_PASSWORD']:
+                server.login(current_app.config['MAIL_USERNAME'], current_app.config['MAIL_PASSWORD'])
+            
+            server.send_message(msg)
+        
+        # Update patient email if it was empty before
+        from app.forms.utils import get_form_result
+        success, result, error = get_form_result(result_id)
+        if success:
+            patient = Patient.query.filter_by(email=result['user_identifier']).first()
+            if patient and not patient.email:
+                patient.email = email
+                
+        # Update the last_email_sent timestamp
+        try:
+            form_result.last_email_sent = datetime.utcnow()
+            print(f"Email sent, cooldown set until: {form_result.last_email_sent + timedelta(minutes=3)}")
+        except Exception as e:
+            print(f"Error setting last_email_sent: {e}")
+        db.session.commit()
+        
+        return jsonify({'success': True})
+    
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@main.route('/regenerate-share-token/<int:result_id>', methods=['POST'])
+def regenerate_share_token(result_id):
+    """Regenerate a share token for a result (requires login)"""
+    if 'user_email' not in session or 'user_id' not in session:
+        return jsonify({'success': False, 'error': 'Not authenticated'}), 401
+    
+    user_id = session['user_id']
+    user = User.query.get(user_id)
+    
+    if not user:
+        return jsonify({'success': False, 'error': 'User not found'}), 404
+    
+    # Find the form result
+    form_result = FormResult.query.get(result_id)
+    
+    if not form_result:
+        return jsonify({'success': False, 'error': 'Result not found'}), 404
+    
+    # Check if user is authorized
+    if str(user_id) != form_result.professional_id and not user.is_admin:
+        return jsonify({'success': False, 'error': 'Not authorized'}), 403
+    
+    # Generate a new token
+    form_result.share_token = generate_share_token()
+    db.session.commit()
+    
+    # Generate the new share URL
+    share_url = url_for('main.shared_result', token=form_result.share_token, _external=True)
+    
+    return jsonify({
+        'success': True, 
+        'share_url': share_url
+    })
 
 @main.route('/delete-result/<int:result_id>', methods=['POST'])
 def delete_result(result_id):
@@ -1312,7 +1845,7 @@ def admin_test_email():
     return render_template('admin/test_email.html', config=Config)
 
 # Admin routes for CVS database management
-@main.route('/admin/cvs-database', methods=['GET'])
+@main.route('/admin/database-manager', methods=['GET'])
 @admin_required
 def admin_cvs_database():
     # Get a list of all CVS members for display
@@ -1528,16 +2061,6 @@ def admin_delete_all_members():
 @main.route('/download-result-pdf/<int:result_id>')
 def download_result_pdf(result_id):
     """Generate and download a PDF version of the form result"""
-    if 'user_email' not in session or 'user_id' not in session:
-        return redirect(url_for('main.login'))
-    
-    user_id = session['user_id']
-    user = User.query.get(user_id)
-    
-    if not user:
-        flash('Usuário não encontrado.', 'error')
-        return redirect(url_for('main.login'))
-    
     # Get the form result
     from app.forms.utils import get_form_result
     success, result, error = get_form_result(result_id)
@@ -1546,10 +2069,22 @@ def download_result_pdf(result_id):
         flash(f'Erro ao recuperar resultado: {error}', 'error')
         return redirect(url_for('main.dashboard'))
     
-    # Check if user is authorized to view this result
-    if str(user_id) != result['professional_id'] and not user.is_admin:
-        flash('Você não tem permissão para acessar este resultado', 'error')
-        return redirect(url_for('main.dashboard'))
+    # Check if the result has a share token (for shared links)
+    form_result = FormResult.query.get(result_id)
+    
+    # For authenticated users, check authorization
+    if 'user_email' in session and 'user_id' in session:
+        user_id = session['user_id']
+        user = User.query.get(user_id)
+        
+        if not user:
+            flash('Usuário não encontrado.', 'error')
+            return redirect(url_for('main.login'))
+        
+        # Check if user is authorized to view this result
+        if str(user_id) != result['professional_id'] and not user.is_admin and not form_result.share_token:
+            flash('Você não tem permissão para acessar este resultado', 'error')
+            return redirect(url_for('main.dashboard'))
     
     # Find the patient associated with this result
     patient = Patient.query.filter_by(email=result['user_identifier']).first()
