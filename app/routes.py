@@ -163,7 +163,7 @@ def update_cvs_members(file_path=None, df=None):
 # Function to validate CPF format and check if exists in database
 def validate_cpf(cpf):
     """
-    Validate CPF format and check if it exists in the CVSMember database.
+    Validate CPF format and check if it exists in our database.
     Also check if a user already exists with this CPF.
     """
     # Clean and format CPF
@@ -182,12 +182,12 @@ def validate_cpf(cpf):
     # Check if exists in CVSMember database
     member = CVSMember.query.filter_by(cpf=formatted_cpf).first()
     
-    # Response object with existing account status
+    # Create result object
     result = {
         'valid': True,
-        'is_member': bool(member),
         'cpf': formatted_cpf,
-        'user_exists': bool(existing_user)
+        'user_exists': bool(existing_user),
+        'is_member': bool(member)
     }
     
     # Add CVS member details if available
@@ -1492,6 +1492,15 @@ def criar_conta():
         clean_cpf = ''.join(filter(str.isdigit, cpf))
         formatted_cpf = f"{clean_cpf[:3]}.{clean_cpf[3:6]}.{clean_cpf[6:9]}-{clean_cpf[9:]}"
         
+        # Check if CPF exists in CVSMember database (pre-registered members)
+        member = CVSMember.query.filter_by(cpf=formatted_cpf).first()
+        if not member:
+            flash('CPF não encontrado em nossa base. Apenas usuários previamente cadastrados podem criar conta.', 'error')
+            return redirect(url_for('main.criar_conta'))
+            
+        # Get validation results for other checks
+        cpf_validation = validate_cpf(formatted_cpf)
+        
         # Check if user already exists
         existing_user = User.query.filter_by(cpf=formatted_cpf).first()
         if existing_user:
@@ -1504,15 +1513,14 @@ def criar_conta():
             flash('Um usuário com este email já existe.', 'error')
             return redirect(url_for('main.criar_conta'))
         
-        # Check if it's a CVS member
-        cvs_check = validate_cpf(formatted_cpf)
-        is_cvs_member = cvs_check.get('is_member', False)
+        # Get CVS member status
+        is_cvs_member = cpf_validation.get('is_member', False)
         
         # Create new user
         new_user = User(
             cpf=formatted_cpf,
             email=email,
-            full_name=full_name or cvs_check.get('full_name', ''),
+            full_name=full_name or cpf_validation.get('full_name', ''),
             is_cvs_member=is_cvs_member
         )
         
@@ -1535,7 +1543,7 @@ def criar_conta():
             session['pending_registration'] = {
                 'cpf': formatted_cpf,
                 'email': email,
-                'full_name': full_name or cvs_check.get('full_name', ''),
+                'full_name': full_name or cpf_validation.get('full_name', ''),
                 'is_cvs_member': is_cvs_member
             }
             

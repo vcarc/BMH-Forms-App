@@ -450,6 +450,29 @@
                     btnStep1.disabled = true;
                     btnStep1.classList.add('opacity-50', 'cursor-not-allowed');
                     
+                } else if (!data.is_member) {
+                    // Not allowed to register - CPF not in our database
+                    cpfStatus.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" /></svg>';
+                    
+                    // Show error message
+                    cpfMessage.innerHTML = `
+                        <div class="bg-red-50 border border-red-200 rounded-md p-4 mt-2">
+                            <div class="flex">
+                                <div class="flex-shrink-0">
+                                    <svg class="h-5 w-5 text-red-400" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">
+                                        <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clip-rule="evenodd" />
+                                    </svg>
+                                </div>
+                                <div class="ml-3 flex-1">
+                                    <p class="text-sm text-red-700">
+                                        CPF não encontrado em nossa base. Apenas usuários previamente cadastrados podem criar conta.
+                                    </p>
+                                </div>
+                            </div>
+                        </div>
+                    `;
+                    btnStep1.disabled = true;
+                    btnStep1.classList.add('opacity-50', 'cursor-not-allowed');
                 } else {
                     // Display validation success message
                     cpfStatus.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-green-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" /></svg>';
@@ -584,6 +607,28 @@
                 // Check if user with this CPF already exists
                 if (data.user_exists) {
                     // User already exists, don't proceed - we already show the message
+                    return;
+                }
+                
+                // Check if CPF is in our database (exists as CVS member)
+                if (!data.is_member) {
+                    // Not allowed to register - show error message
+                    cpfMessage.innerHTML = `
+                        <div class="bg-red-50 border border-red-200 rounded-md p-4 mt-2">
+                            <div class="flex">
+                                <div class="flex-shrink-0">
+                                    <svg class="h-5 w-5 text-red-400" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">
+                                        <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clip-rule="evenodd" />
+                                    </svg>
+                                </div>
+                                <div class="ml-3 flex-1">
+                                    <p class="text-sm text-red-700">
+                                        CPF não encontrado em nossa base. Apenas usuários previamente cadastrados podem criar conta.
+                                    </p>
+                                </div>
+                            </div>
+                        </div>
+                    `;
                     return;
                 }
                 
