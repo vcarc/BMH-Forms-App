@@ -64,6 +64,9 @@ class Patient(db.Model):
     professional_id = db.Column(db.String(128), nullable=True)
     form_token = db.Column(db.String(100), nullable=True)
     last_form_sent = db.Column(db.DateTime, nullable=True)
+    forms_in_progress = db.Column(db.Text, nullable=True)  # JSON list of forms in progress
+    forms_completed = db.Column(db.Text, nullable=True)    # JSON list of completed forms
+    all_forms_completed = db.Column(db.Boolean, default=False)  # Flag for when all forms are completed
     
     def __repr__(self):
         return f'<Patient {self.name}>'
