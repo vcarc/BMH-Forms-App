@@ -4,7 +4,7 @@ FROM python:3.9-slim
 # Set the working directory inside the container
 WORKDIR /app
 
-# Install system dependencies for WeasyPrint and wkhtmltopdf
+# Install system dependencies for WeasyPrint, wkhtmltopdf, and plotly/kaleido
 RUN apt-get update && apt-get install -y \
     build-essential \
     libcairo2 \
@@ -15,6 +15,9 @@ RUN apt-get update && apt-get install -y \
     shared-mime-info \
     wkhtmltopdf \
     fonts-liberation \
+    # Additional dependencies for plotly/kaleido
+    wget \
+    unzip \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
@@ -23,6 +26,12 @@ COPY requirements.txt .
 
 # Install dependencies from the requirements.txt file
 RUN pip install --no-cache-dir -r requirements.txt
+
+# Ensure plotly and kaleido are properly installed
+RUN pip install --no-cache-dir plotly==5.14.1 kaleido==0.2.1
+
+# Create directory for temporary chart images
+RUN mkdir -p /app/app/static/tmp && chmod 777 /app/app/static/tmp
 
 # Copy the rest of the application code into the container
 COPY . .

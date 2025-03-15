@@ -1380,11 +1380,11 @@ def send_result_email():
                     
                     # Update layout for bar chart
                     bar_fig.update_layout(
-                        title="Pontuação de Prontidão",
+                        # Remove title
                         xaxis=dict(range=[0, 14], dtick=1),
                         yaxis=dict(title=""),
                         height=300, width=650,
-                        margin=dict(l=50, r=50, t=80, b=50),
+                        margin=dict(l=50, r=50, t=50, b=50),
                         paper_bgcolor='white',
                         plot_bgcolor='white',
                     )
@@ -1392,7 +1392,12 @@ def send_result_email():
                     # Save bar chart image
                     bar_img_filename = f'bar_chart_{result_id}.png'
                     bar_img_path = f'app/static/tmp/{bar_img_filename}'
-                    bar_fig.write_image(bar_img_path, width=650, height=300, scale=2)
+                    
+                    # Always use data URLs for WeasyPrint compatibility
+                    import base64
+                    bar_img_bytes = bar_fig.to_image(format="png", width=650, height=300, scale=2)
+                    bar_chart_url = f"data:image/png;base64,{base64.b64encode(bar_img_bytes).decode('utf-8')}"
+                    print("Bar chart encoded as data URL")
                     
                     # Generate radar chart
                     radar_fig = go.Figure()
@@ -1417,7 +1422,7 @@ def send_result_email():
                     
                     # Update layout for radar chart
                     radar_fig.update_layout(
-                        title="Pontuações por Sub-escala",
+                        # Remove title
                         polar=dict(
                             radialaxis=dict(
                                 visible=True,
@@ -1439,14 +1444,10 @@ def send_result_email():
                     # Hide the original axis labels
                     radar_fig.update_polars(angularaxis_showticklabels=False)
                     
-                    # Save radar chart image
-                    radar_img_filename = f'radar_chart_{result_id}.png'
-                    radar_img_path = f'app/static/tmp/{radar_img_filename}'
-                    radar_fig.write_image(radar_img_path, width=550, height=400, scale=2)
-                    
-                    # Create absolute paths for images (for WeasyPrint)
-                    bar_chart_url = os.path.abspath(bar_img_path)
-                    radar_chart_url = os.path.abspath(radar_img_path)
+                    # Save radar chart image - always use data URLs
+                    radar_img_bytes = radar_fig.to_image(format="png", width=550, height=400, scale=2)
+                    radar_chart_url = f"data:image/png;base64,{base64.b64encode(radar_img_bytes).decode('utf-8')}"
+                    print("Radar chart encoded as data URL")
                     
                     # Render PDF template with chart images
                     html = render_template(
@@ -2350,11 +2351,11 @@ def download_result_pdf(result_id):
                 
                 # Update layout for bar chart
                 bar_fig.update_layout(
-                    title="Pontuação de Prontidão",
+                    # Remove title
                     xaxis=dict(range=[0, 14], dtick=1),
                     yaxis=dict(title=""),
                     height=300, width=650,
-                    margin=dict(l=50, r=50, t=80, b=50),
+                    margin=dict(l=50, r=50, t=50, b=50),
                     paper_bgcolor='white',
                     plot_bgcolor='white',
                 )
@@ -2362,7 +2363,12 @@ def download_result_pdf(result_id):
                 # Save bar chart image
                 bar_img_filename = f'bar_chart_{result_id}.png'
                 bar_img_path = f'app/static/tmp/{bar_img_filename}'
-                bar_fig.write_image(bar_img_path, width=650, height=300, scale=2)
+                
+                # Always use data URLs for WeasyPrint compatibility
+                import base64
+                bar_img_bytes = bar_fig.to_image(format="png", width=650, height=300, scale=2)
+                bar_chart_url = f"data:image/png;base64,{base64.b64encode(bar_img_bytes).decode('utf-8')}"
+                print("Bar chart encoded as data URL")
                 
                 # Generate radar chart
                 radar_fig = go.Figure()
@@ -2387,7 +2393,7 @@ def download_result_pdf(result_id):
                 
                 # Update layout for radar chart
                 radar_fig.update_layout(
-                    title="Pontuações por Sub-escala",
+                    # Remove title
                     polar=dict(
                         radialaxis=dict(
                             visible=True,
@@ -2409,14 +2415,10 @@ def download_result_pdf(result_id):
                 # Hide the original axis labels
                 radar_fig.update_polars(angularaxis_showticklabels=False)
                 
-                # Save radar chart image
-                radar_img_filename = f'radar_chart_{result_id}.png'
-                radar_img_path = f'app/static/tmp/{radar_img_filename}'
-                radar_fig.write_image(radar_img_path, width=550, height=400, scale=2)
-                
-                # Create absolute paths for images (for WeasyPrint)
-                bar_chart_url = os.path.abspath(bar_img_path)
-                radar_chart_url = os.path.abspath(radar_img_path)
+                # Save radar chart image - always use data URLs
+                radar_img_bytes = radar_fig.to_image(format="png", width=550, height=400, scale=2)
+                radar_chart_url = f"data:image/png;base64,{base64.b64encode(radar_img_bytes).decode('utf-8')}"
+                print("Radar chart encoded as data URL")
                 
                 # Render template with chart images
                 html = render_template(
@@ -2426,7 +2428,7 @@ def download_result_pdf(result_id):
                     radar_chart_img=radar_chart_url
                 )
                 
-                print(f"Successfully generated chart images: {bar_chart_url}, {radar_chart_url}")
+                print(f"Successfully generated chart images as data URLs")
             except Exception as e:
                 print(f"Error generating chart images: {str(e)}")
                 # Keep using the HTML without chart images
