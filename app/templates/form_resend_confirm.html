@@ -31,7 +31,7 @@
                     Cancelar
                 </a>
                 
-                <form method="POST" action="{{ url_for('main.send_forms') }}">
+                <form id="resendForm" method="POST" action="{{ url_for('main.send_forms') }}">
                     <!-- Hidden fields with form data from session -->
                     <input type="hidden" name="recipient_email" value="{{ recipient_email }}">
                     {% for form in session.pending_forms.selected_forms %}
@@ -42,12 +42,34 @@
                         <input type="hidden" name="patient_name" value="{{ session.pending_forms.patient_name }}">
                     {% endif %}
                     <input type="hidden" name="force_resend" value="true">
+                    <!-- Add unique submission token -->
+                    <input type="hidden" name="submission_token" value="{{ session.get('submission_token', '') }}">
                     
-                    <button type="submit" 
+                    <button id="resendButton" type="submit" 
                             class="px-4 py-2 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg shadow-sm transition-all duration-300">
                         Reenviar {% if form_word == "formulário" %}Formulário{% else %}Formulários{% endif %}
                     </button>
                 </form>
+                
+                <script>
+                    // Prevent multiple form submissions
+                    document.getElementById('resendForm').addEventListener('submit', function(e) {
+                        // Disable the button immediately
+                        const button = document.getElementById('resendButton');
+                        if (button.disabled) {
+                            e.preventDefault();
+                            return false;
+                        }
+                        
+                        // Disable the button and change its appearance
+                        button.disabled = true;
+                        button.innerHTML = 'Enviando...';
+                        button.classList.add('opacity-70', 'cursor-not-allowed');
+                        
+                        // Allow the form to submit
+                        return true;
+                    });
+                </script>
             </div>
         </div>
     </div>

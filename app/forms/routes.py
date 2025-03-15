@@ -25,6 +25,8 @@ def create_form_blueprint(form_name, questions_module):
         token = request.args.get('token')
         prof_id = request.args.get('prof')
         
+        print(f"Accessing intro route for {form_name} with token={token}, prof_id={prof_id}")
+        
         # Only allow access if a token and professional ID are provided
         if not (token and prof_id):
             flash('Acesso não autorizado. Este questionário só pode ser acessado através de um link enviado por um profissional.', 'error')
@@ -51,35 +53,6 @@ def create_form_blueprint(form_name, questions_module):
             flash('Link inválido. Por favor, use o link enviado pelo seu profissional.', 'error')
             return redirect(url_for('main.home'))
 
-        # Check if patient has already completed this form
-        if patient.forms_completed:
-            completed_forms = json.loads(patient.forms_completed)
-            # First check if they've completed all forms
-            if patient.all_forms_completed:
-                flash('Você já completou todos os formulários necessários. Obrigado!', 'info')
-                return redirect(url_for('main.home'))
-            # Then check if they've already completed this specific form
-            elif form_name in completed_forms:
-                required_forms = get_required_forms_for_patient(patient)
-                # Get names of remaining forms
-                remaining_forms = [f for f in required_forms if f not in completed_forms]
-                
-                if remaining_forms:
-                    next_form = remaining_forms[0]
-                    if next_form == 'form1':
-                        next_form_name = 'Escala de Estágios de Mudança'
-                    elif next_form == 'form2':
-                        next_form_name = 'Roda da Saúde'
-                    else:
-                        next_form_name = next_form.capitalize()
-                        
-                    flash(f'Você já completou este formulário. Por favor, preencha o formulário {next_form_name}.', 'info')
-                    return redirect(url_for(f'{next_form}.intro', prof=prof_id, token=token))
-                else:
-                    # This shouldn't happen, but just in case
-                    flash('Você já completou todos os formulários necessários. Obrigado!', 'info')
-                    return redirect(url_for('main.home'))
-        
         # Initialize the in-progress forms for this patient if not already set
         if not patient.forms_in_progress:
             required_forms = get_required_forms_for_patient(patient)
@@ -95,39 +68,21 @@ def create_form_blueprint(form_name, questions_module):
             db.session.add(patient)
             db.session.commit()
         
-        # When reopening the link, always start at the intro page
-        # but keep any previous answers in session for reference
-        
         # Check if form_sequence doesn't exist but needs to be created for this patient
-        # This is for backwards compatibility with previously sent forms
         if 'form_sequence' not in session:
-            # Since this is the intro page, we assume this form should be at the beginning of the sequence
-            # Check if this is the first form2 and form1 was selected too (sent by professional)
-            # or if this is the first form1 and form2 was selected too
-            if form_name == 'form1' and 'form2' in session.get('selected_forms', []):
-                session['form_sequence'] = ['form1', 'form2']
-                session['current_form_index'] = 0
-                print(f"Created new sequence: ['form1', 'form2'] with current index 0")
-            elif form_name == 'form2' and 'form1' in session.get('selected_forms', []):
-                session['form_sequence'] = ['form2', 'form1']
-                session['current_form_index'] = 0
-                print(f"Created new sequence: ['form2', 'form1'] with current index 0")
-            elif form_name == 'form1':
-                # Default sequence if no other info is available
-                session['form_sequence'] = ['form1', 'form2']
-                session['current_form_index'] = 0
-                print(f"Created default sequence: ['form1', 'form2'] with current index 0")
-            elif form_name == 'form2':
-                # Default sequence if no other info is available
-                session['form_sequence'] = ['form2', 'form1']
-                session['current_form_index'] = 0
-                print(f"Created default sequence: ['form2', 'form1'] with current index 0")
-        else:
-            # If sequence exists, make sure current form is reflected in current_form_index
-            form_sequence = session.get('form_sequence', [])
-            if form_name in form_sequence:
-                session['current_form_index'] = form_sequence.index(form_name)
-                print(f"Updated current_form_index to {session['current_form_index']} for {form_name} in {form_sequence}")
+            # Get required forms for this patient
+            required_forms = get_required_forms_for_patient(patient)
+            
+            # Use the default sequence
+            session['form_sequence'] = required_forms
+            session['current_form_index'] = 0
+            print(f"Created new sequence with default order: {session['form_sequence']}")
+
+        # If sequence exists, make sure current form is reflected in current_form_index
+        form_sequence = session.get('form_sequence', [])
+        if form_name in form_sequence:
+            session['current_form_index'] = form_sequence.index(form_name)
+            print(f"Updated current_form_index to {session['current_form_index']} for {form_name} in {form_sequence}")
         
         # Debug current sequence state
         print(f"Current form sequence state: {session.get('form_sequence')}, index: {session.get('current_form_index')}")
@@ -199,6 +154,16 @@ def create_form_blueprint(form_name, questions_module):
             print(f"Invalid link: No patient found with token={token} and professional_id={professional_id}")
             flash('Link inválido. Por favor, use o link enviado pelo seu profissional.', 'error')
             return redirect(url_for('main.home'))
+            
+        # Check if this is a new token (a new form link)
+        if 'last_token' in session and session['last_token'] != token:
+            # This is a new token (new form link) - reset everything
+            print(f"New token detected in question route. Redirecting to intro page to reset form state.")
+            # Redirect to intro page where the reset logic will happen
+            return redirect(url_for(f'{form_name}.intro', prof=professional_id, token=token))
+        elif 'last_token' not in session:
+            # First time seeing any token, store it
+            session['last_token'] = token
 
         # Validate question_id
         if question_id < 1 or question_id > total_questions:
@@ -375,6 +340,16 @@ def create_form_blueprint(form_name, questions_module):
         if not patient:
             flash('Link inválido. Por favor, use o link enviado pelo seu profissional.', 'error')
             return redirect(url_for('main.home'))
+            
+        # Check if this is a new token (a new form link)
+        if 'last_token' in session and session['last_token'] != token:
+            # This is a new token (new form link) - reset everything
+            print(f"New token detected in complete route. Redirecting to intro page to reset form state.")
+            # Redirect to intro page where the reset logic will happen
+            return redirect(url_for(f'{form_name}.intro', prof=professional_id, token=token))
+        elif 'last_token' not in session:
+            # First time seeing any token, store it
+            session['last_token'] = token
         
         if f'{form_name}_answers' not in session:
             flash('Nenhum questionário foi preenchido.', 'error')
@@ -387,6 +362,25 @@ def create_form_blueprint(form_name, questions_module):
         if not is_valid:
             flash(error_message, 'error')
             return redirect(url_for(f'{form_name}.question', question_id=1))
+
+        # Comprehensive debug for progress indicator
+        print("\n\n======== COMPREHENSIVE DEBUG FOR PROGRESS INDICATOR ========")
+        print(f"Current form being completed: {form_name}")
+
+        # 1. First, check the DB state of patient forms
+        import json
+        if patient.forms_in_progress:
+            try:
+                forms_in_db = json.loads(patient.forms_in_progress)
+                print(f"DB forms_in_progress: {forms_in_db}")
+            except:
+                print("Error parsing patient.forms_in_progress")
+        else:
+            print("No forms_in_progress found in DB")
+
+        # 2. Check the session state
+        print(f"Session form_sequence: {session.get('form_sequence', 'None')}")
+        print(f"Session current_form_index: {session.get('current_form_index', 'None')}")
 
         # Try to save responses to the database
         # Get token from URL if available
@@ -449,13 +443,6 @@ def create_form_blueprint(form_name, questions_module):
             # Log error but continue - individual responses were already saved
             print(f"Error processing form results: {str(e)}")
 
-        # Clear form answers and professional ID from session after successful form completion
-        session.pop(f'{form_name}_answers', None)
-        session.pop(f'{form_name}_professional_id', None)  # Clear the professional ID from session
-        
-        # Extract first name from patient's full name
-        first_name = patient.name.split()[0] if patient.name else ""
-        
         # Check if there are more forms to complete in sequence
         # We will store the sequence of forms in session
         form_sequence = session.get('form_sequence', [])
@@ -488,35 +475,55 @@ def create_form_blueprint(form_name, questions_module):
             print(f"Next form in sequence: {next_form} at index {current_form_index}, URL: {next_form_url}")
         else:
             # No more forms in sequence, or no sequence defined
-            # Clear the sequence data since we're done
-            session.pop('form_sequence', None)
-            session.pop('current_form_index', None)
             print("No more forms in sequence or no sequence defined")
-        
-        # Calculate progress for the progress indicator
-        form_sequence = session.get('form_sequence', [])
-        current_form_index = session.get('current_form_index', 0)
-        total_forms = len(form_sequence) if form_sequence else 1
-        
-        # Fix the progress counter - it should be current_form_index + 1
-        # But we need to check that we're using the correct index
-        if form_name in form_sequence:
-            # Override current_form_index with the actual position of this form in the sequence
-            real_index = form_sequence.index(form_name)
-            current_form_number = real_index + 1
-            print(f"Corrected form index - form {form_name} is at position {real_index} in {form_sequence}")
+
+        # 3. Direct approach for progress calculation
+        # Define the expected order of forms (this is the canonical order)
+        expected_form_order = ['form1', 'form2']  # Add more forms if needed
+
+        # Determine current form number based on position in expected order
+        if form_name in expected_form_order:
+            current_form_number = expected_form_order.index(form_name) + 1
         else:
-            current_form_number = current_form_index + 1
-        
-        # Calculate progress percentage and create progress text
-        progress_percent = (current_form_number / total_forms) * 100
+            # Fallback for forms not in the expected order
+            current_form_number = 1
+            
+        # Total forms is the length of expected order
+        total_forms = len(expected_form_order)
+
+        # FORCE the correct values based on form name for the specific case of form1/form2
+        if form_name == 'form1':
+            current_form_number = 1
+            total_forms = 2
+        elif form_name == 'form2': 
+            current_form_number = 2
+            total_forms = 2
+
+        # Calculate text and visual indicators
         progress_text = f"{current_form_number}/{total_forms}"
-        
-        # Calculate the stroke-dashoffset value for the progress circle
-        # Circle circumference is 166, so we calculate how much to show
-        # For example, if we're at 50% progress, stroke-dashoffset should be 166/2 = 83
+        progress_percent = (current_form_number / total_forms) * 100
         circle_circumference = 166
         stroke_dashoffset = circle_circumference - (circle_circumference * (current_form_number / total_forms))
+
+        print(f"FINAL PROGRESS VALUES: form={form_name}, number={current_form_number}, total={total_forms}")
+        print(f"Progress text will show: {progress_text}")
+        print(f"Circle offset: {stroke_dashoffset}")
+        print("=============================================================\n\n")
+
+        # Clear form answers and professional ID from session after successful form completion
+        session.pop(f'{form_name}_answers', None)
+        
+        # Make sure we have the token stored in session for comparison with future form links
+        if token and 'last_token' not in session:
+            session['last_token'] = token
+        
+        # Extract first name from patient's full name
+        first_name = patient.name.split()[0] if patient.name else ""
+        
+        # Now we can clear the sequence data if there's no next form
+        if not next_form:
+            session.pop('form_sequence', None)
+            session.pop('current_form_index', None)
         
         # Get form styling attributes from questions_module if available
         form_attributes = {
