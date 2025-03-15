@@ -18,15 +18,15 @@
         <div class="bg-white rounded-xl border border-gray-200 shadow-lg p-6">
             <!-- Form Type Tabs -->
             <div class="mb-6 border-b border-gray-200">
-                <ul class="flex flex-wrap -mb-px" role="tablist">
-                    <li class="mr-2">
-                        <button id="existing-patient-tab" class="inline-block py-2 px-4 font-medium text-[#333333] border-b-2 border-[#eee651] rounded-t-lg active" 
+                <ul class="flex flex-wrap -mb-px w-full" role="tablist">
+                    <li class="w-1/2 text-center">
+                        <button id="existing-patient-tab" class="inline-block py-2 px-2 font-medium text-[#333333] border-b-2 border-[#eee651] rounded-t-lg active w-full" 
                                 onclick="toggleFormType('existing-patient')" type="button" role="tab" aria-selected="true">
                             Paciente Existente
                         </button>
                     </li>
-                    <li class="mr-2">
-                        <button id="new-patient-tab" class="inline-block py-2 px-4 font-medium text-gray-500 hover:text-[#333333] border-b-2 border-transparent hover:border-gray-300 rounded-t-lg" 
+                    <li class="w-1/2 text-center">
+                        <button id="new-patient-tab" class="inline-block py-2 px-4 font-medium text-gray-500 hover:text-[#333333] border-b-2 border-transparent hover:border-gray-300 rounded-t-lg w-full" 
                                 onclick="toggleFormType('new-patient')" type="button" role="tab" aria-selected="false">
                             Novo Paciente
                         </button>
@@ -76,7 +76,7 @@
                 </div>
                 
                 <button type="submit" 
-                        class="w-full sm:w-auto px-4 py-2 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg shadow-sm transition-all duration-300">
+                        class="w-full sm:w-auto px-2 py-2 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg shadow-sm transition-all duration-300">
                     Enviar Formulários
                 </button>
             </form>

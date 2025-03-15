@@ -10,7 +10,6 @@
                 <div class="text-center">
                     <!-- Animated progress indicator -->
                     <div class="flex justify-center mb-6 pt-6">
-                        {% if next_form %}
                         <!-- Dynamic progress animation -->
                         <div class="progress-wrapper">
                             <svg class="progress-circle" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 52 52">
@@ -20,18 +19,9 @@
                                 <circle class="progress-circle__progress" cx="26" cy="26" r="25" fill="none" 
                                        style="stroke-dashoffset: {{ stroke_dashoffset }}; animation: progress-stroke-{{ current_form_number }}-{{ total_forms }} 1s cubic-bezier(0.65, 0, 0.45, 1) forwards;" />
                                 <!-- Progress indicator -->
-                                <text x="26" y="32" text-anchor="middle" class="progress-text">{{ progress_text }}</text>
+                                <text x="26" y="31" text-anchor="middle" class="progress-text">{{ progress_text }}</text>
                             </svg>
                         </div>
-                        {% else %}
-                        <!-- Complete checkmark animation -->
-                        <div class="checkmark-wrapper">
-                            <svg class="checkmark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 52 52">
-                                <circle class="checkmark__circle" cx="26" cy="26" r="25" fill="none"/>
-                                <path class="checkmark__check" fill="none" d="M14.1 27.2l7.1 7.2 16.7-16.8"/>
-                            </svg>
-                        </div>
-                        {% endif %}
                     </div>
                     
                     <!-- Content with similar spacing to the question template -->
@@ -45,7 +35,7 @@
                             Clique no botão abaixo para prosseguir para a próxima avaliação.
                         </p>
                         {% else %}
-                        <p class="font-normal text-[#333333] fade-in">
+                        <p class="font-normal text-[#333333] fade-in text-center">
                             {{ thank_you_message|default('O formulário foi completado com sucesso. Obrigado(a) pela sua participação.') }}
                         </p>
                         {% endif %}
@@ -93,47 +83,6 @@
 </script>
 
 <style>
-    /* Checkmark animation styles */
-    .checkmark-wrapper {
-        width: 100px;
-        height: 100px;
-        display: flex;
-        justify-content: center;
-        align-items: center;
-    }
-    
-    .checkmark {
-        width: 70px;
-        height: 70px;
-        border-radius: 50%;
-        display: block;
-        stroke-width: 3;
-        stroke-miterlimit: 10;
-        background: transparent;
-        animation: scale 0.3s ease-in-out 0.9s both;
-    }
-    
-    .checkmark__circle {
-        stroke-dasharray: 166;
-        stroke-dashoffset: 166;
-        stroke-width: 3;
-        stroke-miterlimit: 10;
-        stroke: {{ primary_color|default('#eee651') }};
-        fill: {{ primary_color|default('#eee651') }};
-        animation: stroke 0.6s cubic-bezier(0.65, 0, 0.45, 1) forwards, fill-circle 0.4s ease-in-out 0.4s forwards;
-    }
-    
-    .checkmark__check {
-        transform-origin: 50% 50%;
-        stroke-dasharray: 48;
-        stroke-dashoffset: 48;
-        stroke: #333333;
-        stroke-width: 3;
-        stroke-linecap: round;
-        stroke-linejoin: round;
-        animation: stroke 0.3s cubic-bezier(0.65, 0, 0.45, 1) 0.8s forwards;
-    }
-    
     /* Progress circle styles */
     .progress-wrapper {
         width: 100px;
@@ -165,14 +114,12 @@
     
     .progress-circle__progress {
         stroke-dasharray: 166;
-        /* stroke-dashoffset is controlled inline with the dynamic value */
         stroke-width: 3;
         stroke-miterlimit: 10;
-        stroke: {{ primary_color|default('#eee651') }};
+        stroke: #eee651;
         fill: transparent;
         transform-origin: center;
         transform: rotate(-90deg);
-        /* animation is applied inline */
     }
     
     .progress-text {
@@ -183,7 +130,7 @@
         animation: fade-in 0.5s ease-in-out 0.7s forwards;
     }
     
-    /* Dynamically generate keyframe animations for all potential progress states */
+    /* Progress animations */
     @keyframes progress-stroke-1-2 {
         0% { stroke-dashoffset: 166; }
         100% { stroke-dashoffset: 83; }
@@ -209,21 +156,7 @@
         100% { stroke-dashoffset: 0; }
     }
     
-    @keyframes stroke {
-        100% {
-            stroke-dashoffset: 0;
-        }
-    }
-    
-    @keyframes fill-circle {
-        0% {
-            fill-opacity: 0;
-        }
-        100% {
-            fill-opacity: 1;
-        }
-    }
-    
+    /* Animation effects */
     @keyframes scale {
         0%, 100% {
             transform: none;
@@ -233,36 +166,18 @@
         }
     }
     
-    @keyframes fill {
-        100% {
-            box-shadow: inset 0px 0px 0px 30px {{ primary_color|default('#eee651') }};
-        }
+    @keyframes fade-in {
+        0% { opacity: 0; }
+        100% { opacity: 1; }
     }
-    /* Fade-in animations */
+    
+    /* Fade-in animations for content */
     .fade-in {
         opacity: 0;
         animation: fadeIn 0.6s forwards;
     }
     
-    @keyframes fadeIn {
-        0% {
-            opacity: 0;
-        }
-        100% {
-            opacity: 1;
-        }
-    }
-    
-    @keyframes fade-in {
-        0% {
-            opacity: 0;
-        }
-        100% {
-            opacity: 1;
-        }
-    }
-    
-    /* Apply different animation delays */
+    /* Animation delays */
     h2.fade-in {
         animation-delay: 1.2s;
     }
@@ -273,6 +188,11 @@
     
     div.fade-in {
         animation-delay: 1.6s;
+    }
+    
+    @keyframes fadeIn {
+        0% { opacity: 0; }
+        100% { opacity: 1; }
     }
 </style>
 {% endblock %}

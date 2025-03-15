@@ -79,6 +79,8 @@ def save_form_result(user_identifier, form_name, form_data, result_data, profess
         tuple: (success, result_id, error_message) where success is a boolean indicating if the save was successful,
                result_id is the ID of the saved result (if successful), and error_message is a string describing any errors.
     """
+    # Debug info at the start of the function
+    print(f"save_form_result called for form_name={form_name}, token={token}, professional_id={professional_id}")
     try:
         # Update the patient's forms_in_progress and forms_completed fields if token is provided
         if token and professional_id:
@@ -108,6 +110,9 @@ def save_form_result(user_identifier, form_name, form_data, result_data, profess
                 # If all required forms are completed, flag the patient as done
                 if set(completed_forms) >= set(required_forms):
                     patient.all_forms_completed = True
+                    print(f"All forms completed for patient {patient.id} - marking as complete")
+                else:
+                    print(f"Patient {patient.id} has completed forms: {completed_forms}, required: {required_forms}")
                 
                 # Save the patient record
                 db.session.add(patient)

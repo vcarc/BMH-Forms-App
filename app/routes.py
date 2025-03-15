@@ -655,9 +655,15 @@ def send_forms():
             # Get or create the patient record
             patient = Patient.query.filter_by(email=recipient_email, professional_id=user_id).first()
             if patient:
+                # Reset patient's form state completely when sending new forms
+                patient.forms_completed = None
+                patient.forms_in_progress = None
+                patient.all_forms_completed = False
+                
                 # Update the patient with a form token
                 patient.form_token = patient_token
                 db.session.commit()
+                print(f"Reset form state for patient {patient.id} with new token {patient_token}")
                 
                 # If multiple forms are selected, only create one link to the first form
                 if len(selected_forms) > 1:
@@ -991,13 +997,39 @@ def view_result(result_id):
     # Generate the share URL
     share_url = url_for('main.shared_result', token=form_result.share_token, _external=True)
     
-    # Get form display name
+    # Get form display name and process form-specific data
     if result['form_name'] == 'form1':
         form_display_name = 'Escala de Estágios de Mudança'
         
         # Import questions and scoring module for form1
         from app.forms.form1.questions import QUESTIONS
         from app.forms.form1.scoring import QUESTION_MAPPING, OMIT_QUESTIONS, process_responses
+        
+        # Dynamic recalculation with the latest scoring algorithm
+        form_data = result['form_data']
+        latest_result_data = process_responses(form_data)
+        
+        # Use the latest calculated results
+        score_data = latest_result_data['scores']
+        bar_chart_data = latest_result_data['bar_chart']
+        radar_chart_data = latest_result_data['radar_chart']
+        
+        # Render template with URICA-specific data
+        return render_template(
+            'view_result.html',
+            result=result,
+            patient_name=patient_name,
+            patient_email=patient_email,
+            form_display_name=form_display_name,
+            questions=QUESTIONS,
+            score_data=score_data,
+            bar_chart_data=bar_chart_data,
+            radar_chart_data=radar_chart_data,
+            form_data=result['form_data'],
+            subscale_mapping=QUESTION_MAPPING,
+            omit_questions=OMIT_QUESTIONS,
+            share_url=share_url
+        )
     elif result['form_name'] == 'form2':
         form_display_name = 'Roda da Saúde'
         
@@ -1081,6 +1113,31 @@ def shared_result(token):
         # Import questions and scoring module for form1
         from app.forms.form1.questions import QUESTIONS
         from app.forms.form1.scoring import QUESTION_MAPPING, OMIT_QUESTIONS, process_responses
+        
+        # Dynamic recalculation with the latest scoring algorithm
+        form_data = result['form_data']
+        latest_result_data = process_responses(form_data)
+        
+        # Use the latest calculated results
+        score_data = latest_result_data['scores']
+        bar_chart_data = latest_result_data['bar_chart']
+        radar_chart_data = latest_result_data['radar_chart']
+        
+        # Render template with form1-specific data
+        return render_template(
+            'view_result.html',
+            result=result,
+            patient_name=patient_name,
+            form_display_name=form_display_name,
+            questions=QUESTIONS,
+            score_data=score_data,
+            bar_chart_data=bar_chart_data,
+            radar_chart_data=radar_chart_data,
+            form_data=result['form_data'],
+            subscale_mapping=QUESTION_MAPPING,
+            omit_questions=OMIT_QUESTIONS,
+            is_shared_view=True
+        )
     elif result['form_name'] == 'form2':
         form_display_name = 'Roda da Saúde'
         
@@ -1099,7 +1156,7 @@ def shared_result(token):
         bar_chart_data = latest_result_data['bar_chart']
         radar_chart_data = latest_result_data['radar_chart']
         
-        # Render template with URICA-specific data
+        # Render template with form2-specific data
         return render_template(
             'view_result.html',
             result=result,
@@ -1116,16 +1173,16 @@ def shared_result(token):
         )
     else:
         # For other forms (future implementation)
-        form_display_name = result.form_name.capitalize()
+        form_display_name = result['form_name'].capitalize()
         
-        # Generic view for non-URICA forms
+        # Generic view for non-specific forms
         return render_template(
             'view_result.html',
             result=result,
             patient_name=patient_name,
             form_display_name=form_display_name,
-            form_data=result.form_data,
-            questions=[], # This would need to be populated based on the form type
+            form_data=result['form_data'],
+            questions=[],  # This would need to be populated based on the form type
             is_shared_view=True
         )
 
@@ -2184,70 +2241,58 @@ def download_result_pdf(result_id):
     # With our token system, this should always succeed
     patient_name = patient.name if patient else result['user_identifier']
     
-    # Get form display name
+    # Get professional name for all form types
+    professional = User.query.get(result['professional_id']) if result['professional_id'] else None
+    professional_name = professional.full_name if professional else "Não especificado"
+    
+    # Common template variables for all form types
+    template_vars = {
+        'result': result,
+        'patient_name': patient_name,
+        'professional_name': professional_name,
+        'form_data': result['form_data'],
+        'pdf_download': True
+    }
+    
+    # Form-specific handling
     if result['form_name'] == 'form1':
-        form_display_name = 'Escala de Estágios de Mudança'
+        template_vars['form_display_name'] = 'Escala de Estágios de Mudança'
         
         # Import questions and scoring module for form1
         from app.forms.form1.questions import QUESTIONS
         from app.forms.form1.scoring import QUESTION_MAPPING, OMIT_QUESTIONS, process_responses
-    elif result['form_name'] == 'form2':
-        form_display_name = 'Roda da Saúde'
-        
-        # Import questions and scoring module for form2
-        from app.forms.form2.questions import QUESTIONS
-        from app.forms.form2.scoring import QUESTION_MAPPING, process_responses
-        
-        # Instead of using stored results, recalculate them with the latest scoring algorithm
-        form_data = result['form_data']
         
         # Dynamic recalculation with the latest scoring algorithm
-        latest_result_data = process_responses(form_data)
+        if result['form_data']:
+            try:
+                latest_result_data = process_responses(result['form_data'])
+                
+                # Add form1-specific variables
+                template_vars['questions'] = QUESTIONS
+                template_vars['score_data'] = latest_result_data['scores']
+                template_vars['subscale_mapping'] = QUESTION_MAPPING
+                template_vars['omit_questions'] = OMIT_QUESTIONS
+                
+                # Store chart data for later image generation
+                bar_chart_data_json = latest_result_data['bar_chart']
+                radar_chart_data_json = latest_result_data['radar_chart']
+            except Exception as e:
+                print(f"Error processing form1 data: {str(e)}")
+    
+    elif result['form_name'] == 'form2':
+        template_vars['form_display_name'] = 'Roda da Saúde'
         
-        # Use the latest calculated results
-        score_data = latest_result_data['scores']
-        bar_chart_data = latest_result_data['bar_chart']
-        radar_chart_data = latest_result_data['radar_chart']
-        
-        # Use view_result_pdf template for PDF generation
-        # Get professional name from User model
-        professional = User.query.get(result['professional_id']) if result['professional_id'] else None
-        professional_name = professional.full_name if professional else "Não especificado"
-        
-        html = render_template(
-            'view_result_pdf.html',
-            result=result,
-            patient_name=patient_name,
-            professional_name=professional_name,
-            form_display_name=form_display_name,
-            questions=QUESTIONS,
-            score_data=score_data,
-            bar_chart_data=bar_chart_data,
-            radar_chart_data=radar_chart_data,
-            form_data=result['form_data'],
-            subscale_mapping=QUESTION_MAPPING,
-            omit_questions=OMIT_QUESTIONS,
-            pdf_download=True
-        )
+        # Import questions for form2
+        from app.forms.form2.questions import QUESTIONS
+        template_vars['questions'] = QUESTIONS
+    
     else:
         # For other forms (future implementation)
-        form_display_name = result.form_name.capitalize()
-        
-        # Get professional name from User model
-        professional = User.query.get(result.professional_id) if result.professional_id else None
-        professional_name = professional.full_name if professional else "Não especificado"
-        
-        # Generic view for non-URICA forms - use PDF template
-        html = render_template(
-            'view_result_pdf.html',
-            result=result,
-            patient_name=patient_name,
-            professional_name=professional_name,
-            form_display_name=form_display_name,
-            form_data=result.form_data,
-            questions=[],  # This would need to be populated based on the form type
-            pdf_download=True
-        )
+        template_vars['form_display_name'] = result['form_name'].capitalize()
+        template_vars['questions'] = []  # This would need to be populated based on the form type
+    
+    # Render the template with appropriate variables
+    html = render_template('view_result_pdf.html', **template_vars)
     
     # Try different PDF generation libraries
     import io
@@ -2256,25 +2301,26 @@ def download_result_pdf(result_id):
     # First try WeasyPrint (best quality but has more dependencies)
     try:
         from weasyprint import HTML
+        from weasyprint.text.fonts import FontConfiguration
         
         print("Using WeasyPrint for PDF generation")
         
-        # Generate static chart images for PDF
-        if result['form_name'] == 'form1' and score_data:
+        # Generate chart images for form1 if needed
+        if result['form_name'] == 'form1' and 'bar_chart_data_json' in locals():
             try:
                 # Set up image generation for charts
                 import plotly.graph_objects as go
                 import os
-                from urllib.parse import urljoin
+                import json
                 
                 # Create static directory if it doesn't exist
                 os.makedirs('app/static/tmp', exist_ok=True)
                 
                 # Generate bar chart image
-                bar_chart_data = json.loads(bar_chart_data)
+                bar_chart_data = json.loads(bar_chart_data_json)
                 bar_fig = go.Figure()
                 
-                # Add background colored regions for stages - similar to the original chart
+                # Add background colored regions for stages
                 bar_fig.add_shape(
                     type="rect", x0=0, x1=8, y0=-0.5, y1=1.5,
                     fillcolor="rgba(254, 226, 226, 0.5)", line=dict(width=0), layer="below"
@@ -2290,7 +2336,7 @@ def download_result_pdf(result_id):
                 
                 # Add the bar for readiness score
                 bar_fig.add_trace(go.Bar(
-                    x=[score_data['readiness_score']],
+                    x=[template_vars['score_data']['readiness_score']],
                     y=["Prontidão"],
                     orientation='h',
                     marker=dict(color='royalblue'),
@@ -2324,10 +2370,10 @@ def download_result_pdf(result_id):
                 # Define categories for the radar chart
                 categories = ["Pré-Contemplação", "Contemplação", "Ação", "Manutenção"]
                 values = [
-                    score_data["subscale_means"]["precontemplation"],
-                    score_data["subscale_means"]["contemplation"],
-                    score_data["subscale_means"]["action"],
-                    score_data["subscale_means"]["maintenance"]
+                    template_vars['score_data']["subscale_means"]["precontemplation"],
+                    template_vars['score_data']["subscale_means"]["contemplation"],
+                    template_vars['score_data']["subscale_means"]["action"],
+                    template_vars['score_data']["subscale_means"]["maintenance"]
                 ]
                 
                 # Add radar chart trace
@@ -2375,16 +2421,7 @@ def download_result_pdf(result_id):
                 # Render template with chart images
                 html = render_template(
                     'view_result_pdf.html',
-                    result=result,
-                    patient_name=patient_name,
-                    professional_name=professional_name,
-                    form_display_name=form_display_name,
-                    questions=QUESTIONS,
-                    score_data=score_data,
-                    form_data=result['form_data'],
-                    subscale_mapping=QUESTION_MAPPING,
-                    omit_questions=OMIT_QUESTIONS,
-                    pdf_download=True,
+                    **template_vars,
                     bar_chart_img=bar_chart_url,
                     radar_chart_img=radar_chart_url
                 )
@@ -2392,24 +2429,9 @@ def download_result_pdf(result_id):
                 print(f"Successfully generated chart images: {bar_chart_url}, {radar_chart_url}")
             except Exception as e:
                 print(f"Error generating chart images: {str(e)}")
-                # Fallback to text-based representation
-                html = render_template(
-                    'view_result_pdf.html',
-                    result=result,
-                    patient_name=patient_name,
-                    professional_name=professional_name,
-                    form_display_name=form_display_name,
-                    questions=QUESTIONS,
-                    score_data=score_data,
-                    form_data=result['form_data'],
-                    subscale_mapping=QUESTION_MAPPING,
-                    omit_questions=OMIT_QUESTIONS,
-                    pdf_download=True
-                )
-                print(f"Using text-based data representation instead of charts due to error: {str(e)}")
+                # Keep using the HTML without chart images
         
         # Enhanced options for WeasyPrint
-        from weasyprint.text.fonts import FontConfiguration
         font_config = FontConfiguration()
         
         # Generate PDF in memory with improved options
@@ -2417,7 +2439,6 @@ def download_result_pdf(result_id):
         HTML(string=html).write_pdf(
             pdf_file,
             font_config=font_config,
-            # Give JS time to run (charts to render)
             presentational_hints=True
         )
         pdf_file.seek(0)
@@ -2493,7 +2514,6 @@ def download_result_pdf(result_id):
         print(f"PDF generation error (WeasyPrint): {str(e)}")
         flash('Não foi possível gerar o PDF. Por favor, tente novamente mais tarde ou entre em contato com o suporte.', 'error')
         return redirect(url_for('main.view_result', result_id=result_id))
-
 @main.route('/admin/add-member', methods=['POST'])
 @admin_required
 def admin_add_member():
