@@ -17,10 +17,124 @@ def get_required_forms_for_patient(patient):
 
 def create_form_blueprint(form_name, questions_module):
     form_bp = Blueprint(form_name, __name__, url_prefix=f'/{form_name}')
+    
+    @form_bp.route('/view-result/<int:result_id>')
+    def view_result(result_id):
+        """View detailed results for a completed form."""
+        from flask import session, redirect, url_for, flash, render_template
+        
+        # Check if user is logged in - shared views now use their own route with token
+        if 'user_email' not in session or 'user_id' not in session:
+            flash('Por favor, faça login para acessar este resultado.', 'error')
+            return redirect(url_for('main.login'))
+            
+        # Verify that the logged-in user has permission to view this result
+        user_id = session.get('user_id')
+        
+        # Get the form result
+        from app.forms.utils import get_form_result
+        success, result, error = get_form_result(result_id)
+        
+        if not success:
+            flash(f'Erro ao recuperar resultado: {error}', 'error')
+            return redirect(url_for('main.dashboard'))
+            
+        # Check if user has permission to view this result (their own or admin)
+        is_admin = session.get('is_admin', False)
+        if not is_admin and str(user_id) != result.get('professional_id'):
+            flash('Você não tem permissão para acessar este resultado.', 'error')
+            return redirect(url_for('main.dashboard'))
+            
+        # Get the patient information
+        from app.models import Patient
+        patient = Patient.query.filter_by(email=result['user_identifier']).first()
+        
+        # Set patient name
+        patient_name = patient.name if patient else result['user_identifier']
+        
+        # Get form-specific template variables based on form name
+        # Set form display name based on form type
+        if form_name == 'form1':
+            form_display_name = 'Escala de Estágios de Mudança'
+        elif form_name == 'form2':
+            form_display_name = 'Roda da Saúde'
+        else:
+            form_display_name = form_name.capitalize()
+            
+        template_vars = {
+            'result': result,
+            'patient_name': patient_name,
+            'form_name': form_name,
+            'form_display_name': form_display_name,
+            'form_data': result['form_data'] if result['form_data'] else {}
+        }
+        
+        # Handle form-specific processing
+        if form_name == 'form1':
+            # Import scoring module and questions for URICA
+            from app.forms.form1.questions import QUESTIONS
+            from app.forms.form1.scoring import QUESTION_MAPPING, OMIT_QUESTIONS, process_responses
+            
+            # Recalculate scores with the latest algorithm
+            if result['form_data']:
+                latest_result_data = process_responses(result['form_data'])
+                score_data = latest_result_data['scores']
+                
+                # Add form1-specific variables including chart data
+                template_vars.update({
+                    'questions': QUESTIONS,
+                    'score_data': score_data,
+                    'subscale_mapping': QUESTION_MAPPING,
+                    'omit_questions': OMIT_QUESTIONS,
+                    'bar_chart_data': latest_result_data.get('bar_chart', '{}'),
+                    'radar_chart_data': latest_result_data.get('radar_chart', '{}')
+                })
+                
+        elif form_name == 'form2':
+            # Import questions for Roda da Saúde
+            from app.forms.form2.questions import QUESTIONS
+            template_vars['questions'] = QUESTIONS
+            
+        # Add or generate share URL if user has permission (professional or admin)
+        from app.models import FormResult
+        import secrets
+        
+        form_result = FormResult.query.get(result_id)
+        if form_result:
+            # Check if current user is the professional or an admin
+            is_professional = str(user_id) == result.get('professional_id')
+            is_admin = session.get('is_admin', False)
+            
+            # If user has permission, ensure a share token exists
+            if is_professional or is_admin:
+                # Generate a token if one doesn't exist
+                if not form_result.share_token:
+                    form_result.share_token = secrets.token_urlsafe(24)
+                    db.session.add(form_result)
+                    db.session.commit()
+                
+                # Add share URL to template variables
+                from flask import url_for
+                share_url = url_for('main.shared_result', token=form_result.share_token, _external=True)
+                template_vars['share_url'] = share_url
+
+        # Get patient email if available
+        if patient:
+            template_vars['patient_email'] = patient.email
+            
+        # Determine if this is a shared view
+        is_shared_view = session.get('is_shared_view', False)
+        if is_shared_view:
+            session.pop('is_shared_view', None)  # Clear it after using
+            template_vars['is_shared_view'] = True
+        
+        # Return the form-specific result template
+        return render_template(f'{form_name}/view_result.html', **template_vars)
 
     @form_bp.route('/')
+    @form_bp.route('/continue')
     def intro():
-        """Display the introduction page for the form."""
+        """Display the introduction page for the form or redirect to the last question."""
         # Check for token and prof parameters
         token = request.args.get('token')
         prof_id = request.args.get('prof')
@@ -53,16 +167,65 @@ def create_form_blueprint(form_name, questions_module):
             flash('Link inválido. Por favor, use o link enviado pelo seu profissional.', 'error')
             return redirect(url_for('main.home'))
 
+        # Check if this form was already completed by the patient
+        completed_forms = json.loads(patient.forms_completed) if patient.forms_completed else []
+        required_forms = get_required_forms_for_patient(patient)
+        
+        # If form is already completed, check if it's part of an incomplete sequence
+        if form_name in completed_forms:
+            print(f"Form {form_name} was already completed by patient {patient.id}. Checking sequence state.")
+            
+            # Check if this form is part of a multi-form sequence
+            if len(required_forms) > 1 and form_name in required_forms:
+                form_idx = required_forms.index(form_name)
+                
+                # If there are more forms after this one
+                if form_idx < len(required_forms) - 1:
+                    next_form = required_forms[form_idx + 1]
+                    
+                    # Check if next form is not completed yet
+                    if next_form not in completed_forms:
+                        # Create/update the form sequence in session
+                        session['form_sequence'] = required_forms
+                        session['current_form_index'] = form_idx
+                        
+                        # Check if the next form already has some progress
+                        next_form_answers_key = f'{next_form}_answers'
+                        if next_form_answers_key in session and session[next_form_answers_key]:
+                            next_form_answers = session[next_form_answers_key]
+                            # Find the highest question answered to continue where user left off
+                            highest_question = 0
+                            for question_id in next_form_answers.keys():
+                                try:
+                                    q_id = int(question_id)
+                                    if q_id > highest_question:
+                                        highest_question = q_id
+                                except ValueError:
+                                    continue
+                            
+                            if highest_question > 0:
+                                # If user has started the next form, redirect there
+                                print(f"Found existing progress for {next_form}. Redirecting to question {highest_question}")
+                                return redirect(url_for(f'{next_form}.question', question_id=highest_question, prof=prof_id, token=token))
+                        
+                        # If no progress on next form, redirect to completion page to continue sequence
+                        print(f"Form {form_name} is complete but part of an incomplete sequence. Redirecting to completion page.")
+                        return redirect(url_for(f'{form_name}.complete', prof=prof_id, token=token))
+            
+            # If not part of a sequence or no more forms to complete, show "already completed" message
+            print(f"Form {form_name} is complete and not part of an incomplete sequence.")
+            flash(f'Você já completou este formulário anteriormente. Não é possível refazê-lo.', 'info')
+            return redirect(url_for('main.home'))
+
         # Initialize the in-progress forms for this patient if not already set
         if not patient.forms_in_progress:
-            required_forms = get_required_forms_for_patient(patient)
             patient.forms_in_progress = json.dumps(required_forms)
             db.session.add(patient)
             db.session.commit()
         
         # Add this form to in-progress if it's not already there
         in_progress = json.loads(patient.forms_in_progress) if patient.forms_in_progress else []
-        if form_name not in in_progress:
+        if form_name not in in_progress and form_name not in completed_forms:
             in_progress.append(form_name)
             patient.forms_in_progress = json.dumps(in_progress)
             db.session.add(patient)
@@ -70,22 +233,59 @@ def create_form_blueprint(form_name, questions_module):
         
         # Check if form_sequence doesn't exist but needs to be created for this patient
         if 'form_sequence' not in session:
-            # Get required forms for this patient
-            required_forms = get_required_forms_for_patient(patient)
-            
-            # Use the default sequence
-            session['form_sequence'] = required_forms
-            session['current_form_index'] = 0
-            print(f"Created new sequence with default order: {session['form_sequence']}")
+            # Check if this patient has specific forms to complete or just a single form
+            if token and prof_id:
+                # Check if the current form is in the required forms
+                if form_name in required_forms:
+                    # Use the full sequence
+                    session['form_sequence'] = required_forms
+                else:
+                    # If not in required forms, this form was sent individually
+                    session['form_sequence'] = [form_name]
+                
+                session['current_form_index'] = required_forms.index(form_name) if form_name in required_forms else 0
+                print(f"Created new sequence with order: {session['form_sequence']}, index: {session['current_form_index']}")
+            else:
+                # Default to just this form if we can't determine what's required
+                session['form_sequence'] = [form_name]
+                session['current_form_index'] = 0
+                print(f"Created single-form sequence for {form_name}")
 
         # If sequence exists, make sure current form is reflected in current_form_index
         form_sequence = session.get('form_sequence', [])
         if form_name in form_sequence:
             session['current_form_index'] = form_sequence.index(form_name)
             print(f"Updated current_form_index to {session['current_form_index']} for {form_name} in {form_sequence}")
+        else:
+            # If form not in sequence (unusual case), add it
+            form_sequence.append(form_name)
+            session['form_sequence'] = form_sequence
+            session['current_form_index'] = len(form_sequence) - 1
+            print(f"Added {form_name} to sequence as it was missing")
         
         # Debug current sequence state
         print(f"Current form sequence state: {session.get('form_sequence')}, index: {session.get('current_form_index')}")
+
+        # Check if user has started this form already (answers exist in localStorage)
+        # This is done client-side since localStorage isn't accessible server-side
+        # But we can check if form answers exist in session as a fallback
+        if f'{form_name}_answers' in session and session[f'{form_name}_answers']:
+            # Find the highest question number answered
+            highest_question = 0
+            for question_id in session[f'{form_name}_answers'].keys():
+                try:
+                    q_id = int(question_id)
+                    if q_id > highest_question:
+                        highest_question = q_id
+                except ValueError:
+                    continue
+            
+            if highest_question > 0:
+                # If user has started the form, redirect to the last answered question
+                # Instead of going to the next unanswered question
+                next_question = highest_question
+                print(f"Found existing progress for {form_name}. Redirecting to question {next_question}")
+                return redirect(url_for(f'{form_name}.question', question_id=next_question, prof=prof_id, token=token))
         
         # Get form styling attributes from questions_module if available
         form_attributes = {
@@ -104,6 +304,7 @@ def create_form_blueprint(form_name, questions_module):
         if hasattr(questions_module, 'COMPLETION_TIME'):
             form_attributes['completion_time'] = questions_module.COMPLETION_TIME
         
+        # If no existing progress, show the intro page
         return render_template(
             'forms/intro.html',
             **form_attributes
@@ -155,6 +356,55 @@ def create_form_blueprint(form_name, questions_module):
             flash('Link inválido. Por favor, use o link enviado pelo seu profissional.', 'error')
             return redirect(url_for('main.home'))
             
+        # Check if this form was already completed by the patient
+        import json
+        completed_forms = json.loads(patient.forms_completed) if patient.forms_completed else []
+        is_completed = form_name in completed_forms
+        
+        if is_completed:
+            # Check if this form is part of a multi-form sequence
+            required_forms = get_required_forms_for_patient(patient)
+            if len(required_forms) > 1 and form_name in required_forms:
+                form_idx = required_forms.index(form_name)
+                
+                # If there are more forms after this one
+                if form_idx < len(required_forms) - 1:
+                    next_form = required_forms[form_idx + 1]
+                    
+                    # Check if next form is not completed yet
+                    if next_form not in completed_forms:
+                        # Create/update the form sequence in session
+                        session['form_sequence'] = required_forms
+                        session['current_form_index'] = form_idx
+                        
+                        # Check if the next form already has some progress
+                        next_form_answers_key = f'{next_form}_answers'
+                        if next_form_answers_key in session and session[next_form_answers_key]:
+                            next_form_answers = session[next_form_answers_key]
+                            # Find the highest question answered to continue where user left off
+                            highest_question = 0
+                            for question_id in next_form_answers.keys():
+                                try:
+                                    q_id = int(question_id)
+                                    if q_id > highest_question:
+                                        highest_question = q_id
+                                except ValueError:
+                                    continue
+                            
+                            if highest_question > 0:
+                                # If user has started the next form, redirect there
+                                print(f"Found existing progress for {next_form}. Redirecting to question {highest_question}")
+                                return redirect(url_for(f'{next_form}.question', question_id=highest_question, prof=professional_id, token=token))
+                        
+                        # If no progress on next form, redirect to completion page to continue sequence
+                        print(f"Form {form_name} is complete but part of an incomplete sequence. Redirecting to completion page.")
+                        return redirect(url_for(f'{form_name}.complete', prof=professional_id, token=token))
+            
+            # If not part of a sequence or no more forms to complete, show message
+            print(f"Form {form_name} was already completed. Redirecting to home.")
+            flash(f'Você já completou este formulário anteriormente. Não é possível refazê-lo.', 'info')
+            return redirect(url_for('main.home'))
+            
         # Check if this is a new token (a new form link)
         if 'last_token' in session and session['last_token'] != token:
             # This is a new token (new form link) - reset everything
@@ -174,8 +424,34 @@ def create_form_blueprint(form_name, questions_module):
         if f'{form_name}_answers' not in session:
             session[f'{form_name}_answers'] = {}
 
-        if request.method == 'POST':
+        # Check for AJAX sync_answers request
+        if request.method == 'POST' and request.form.get('action') == 'sync_answers':
+            # This is a background AJAX request to sync localStorage answers with session
+            try:
+                # Get answers from the request
+                import json
+                answers_json = request.form.get('answers', '{}')
+                answers_dict = json.loads(answers_json)
+                
+                # Update session with the synced answers
+                session[f'{form_name}_answers'] = answers_dict
+                print(f"Synced answers from client: {answers_dict}")
+                
+                # Return success response for AJAX
+                return {'success': True}, 200
+            except Exception as e:
+                print(f"Error syncing answers: {str(e)}")
+                # Return error response for AJAX
+                return {'error': str(e)}, 400
+        
+        if request.method == 'POST' and request.form.get('action') != 'sync_answers':
             print(f"Processing POST for question {question_id} of {total_questions}")
+            
+            # Double-check if form was already completed
+            if is_completed:
+                flash('Este formulário já foi completado anteriormente. Você não pode modificar suas respostas.', 'warning')
+                return redirect(url_for('main.home'))
+            
             answer = request.form.get('answer')
             print(f"Answer received: {answer}")
 
@@ -340,7 +616,12 @@ def create_form_blueprint(form_name, questions_module):
         if not patient:
             flash('Link inválido. Por favor, use o link enviado pelo seu profissional.', 'error')
             return redirect(url_for('main.home'))
-            
+        
+        # Get patient's completed forms
+        import json
+        completed_forms = json.loads(patient.forms_completed) if patient.forms_completed else []
+        is_completed = form_name in completed_forms
+        
         # Check if this is a new token (a new form link)
         if 'last_token' in session and session['last_token'] != token:
             # This is a new token (new form link) - reset everything
@@ -351,7 +632,174 @@ def create_form_blueprint(form_name, questions_module):
             # First time seeing any token, store it
             session['last_token'] = token
         
+        # Get form sequence and current index - critically important for handling page refreshes
+        form_sequence = session.get('form_sequence', [])
+        current_form_index = session.get('current_form_index', 0)
+        
+        print(f"Sequence state: sequence={form_sequence}, index={current_form_index}")
+        
+        # Special case: If accessing the completion page directly after completion
+        # This is the ONLY case where we let users see the completion page again
+        # (allows users to continue their flow if they refresh the page mid-sequence)
+        if is_completed and request.method == 'GET':
+            print(f"Detected refresh on completion page. Checking sequence state.")
+            
+            # Check if there's a form sequence
+            if form_sequence:
+                # Only allow returning to the completion page if this form is in the sequence
+                if form_name in form_sequence:
+                    form_idx = form_sequence.index(form_name)
+                    
+                    # And there are more forms after it (meaning we're in the middle of a sequence)
+                    if form_idx < len(form_sequence) - 1:
+                        # Calculate next form information
+                        next_form = form_sequence[form_idx + 1]
+                        
+                        # Get display name of next form
+                        if next_form == 'form1':
+                            next_form_name = 'Escala de Estágios de Mudança'
+                        elif next_form == 'form2':
+                            next_form_name = 'Roda da Saúde'
+                        else:
+                            next_form_name = next_form.capitalize()
+                        
+                        # Create URL for next form
+                        next_form_url = url_for(f'{next_form}.intro', prof=professional_id, token=token)
+                        
+                        # Extract first name from patient's full name
+                        first_name = patient.name.split()[0] if patient.name else ""
+                        
+                        # Calculate progress indicators
+                        total_forms = len(form_sequence)
+                        current_form_number = form_idx + 1
+                        progress_text = f"{current_form_number}/{total_forms}"
+                        circle_circumference = 166
+                        stroke_dashoffset = circle_circumference - (circle_circumference * (current_form_number / total_forms))
+                        
+                        # Prepare template attributes
+                        form_attributes = {
+                            'total_questions': total_questions,
+                            'patient_name': first_name,
+                            'form_name': form_name,
+                            'title': getattr(questions_module, 'TITLE_TEXT', f'Formulário {form_name.capitalize()}'),
+                            'next_form': next_form,
+                            'next_form_url': next_form_url,
+                            'next_form_name': next_form_name,
+                            'progress_text': progress_text,
+                            'total_forms': total_forms,
+                            'current_form_number': current_form_number,
+                            'stroke_dashoffset': stroke_dashoffset,
+                            'is_final_submission': False
+                        }
+                        
+                        # Add optional styling attributes if they exist
+                        if hasattr(questions_module, 'PRIMARY_COLOR'):
+                            form_attributes['primary_color'] = questions_module.PRIMARY_COLOR
+                        if hasattr(questions_module, 'HOVER_COLOR'):
+                            form_attributes['hover_color'] = questions_module.HOVER_COLOR
+                        if hasattr(questions_module, 'FOCUS_COLOR'):
+                            form_attributes['focus_color'] = questions_module.FOCUS_COLOR
+                        if hasattr(questions_module, 'THANK_YOU_MESSAGE'):
+                            form_attributes['thank_you_message'] = questions_module.THANK_YOU_MESSAGE
+                        
+                        print(f"Showing completion page with next form button: next_form={next_form}, next_url={next_form_url}")
+                        return render_template('forms/complete.html', **form_attributes)
+            
+            # Try to determine if this form is part of a sequence by checking required forms
+            required_forms = get_required_forms_for_patient(patient)
+            if len(required_forms) > 1 and form_name in required_forms:
+                form_idx = required_forms.index(form_name)
+                
+                # If there are more forms after this one
+                if form_idx < len(required_forms) - 1:
+                    next_form = required_forms[form_idx + 1]
+                    
+                    # Check if next form is not completed yet
+                    if next_form not in completed_forms:
+                        # Create a new form sequence in session
+                        session['form_sequence'] = required_forms
+                        session['current_form_index'] = form_idx
+                        
+                        # Get display name of next form
+                        if next_form == 'form1':
+                            next_form_name = 'Escala de Estágios de Mudança'
+                        elif next_form == 'form2':
+                            next_form_name = 'Roda da Saúde'
+                        else:
+                            next_form_name = next_form.capitalize()
+                        
+                        # Create URL for next form
+                        next_form_url = url_for(f'{next_form}.intro', prof=professional_id, token=token)
+                        
+                        # Extract first name from patient's full name
+                        first_name = patient.name.split()[0] if patient.name else ""
+                        
+                        # Calculate progress indicators
+                        total_forms = len(required_forms)
+                        current_form_number = form_idx + 1
+                        progress_text = f"{current_form_number}/{total_forms}"
+                        circle_circumference = 166
+                        stroke_dashoffset = circle_circumference - (circle_circumference * (current_form_number / total_forms))
+                        
+                        # Prepare template attributes
+                        form_attributes = {
+                            'total_questions': total_questions,
+                            'patient_name': first_name,
+                            'form_name': form_name,
+                            'title': getattr(questions_module, 'TITLE_TEXT', f'Formulário {form_name.capitalize()}'),
+                            'next_form': next_form,
+                            'next_form_url': next_form_url,
+                            'next_form_name': next_form_name,
+                            'progress_text': progress_text,
+                            'total_forms': total_forms,
+                            'current_form_number': current_form_number,
+                            'stroke_dashoffset': stroke_dashoffset,
+                            'is_final_submission': False
+                        }
+                        
+                        # Add optional styling attributes if they exist
+                        if hasattr(questions_module, 'PRIMARY_COLOR'):
+                            form_attributes['primary_color'] = questions_module.PRIMARY_COLOR
+                        if hasattr(questions_module, 'HOVER_COLOR'):
+                            form_attributes['hover_color'] = questions_module.HOVER_COLOR
+                        if hasattr(questions_module, 'FOCUS_COLOR'):
+                            form_attributes['focus_color'] = questions_module.FOCUS_COLOR
+                        if hasattr(questions_module, 'THANK_YOU_MESSAGE'):
+                            form_attributes['thank_you_message'] = questions_module.THANK_YOU_MESSAGE
+                        
+                        print(f"Reconstructed sequence state. Showing completion page with next form button: next_form={next_form}, next_url={next_form_url}")
+                        return render_template('forms/complete.html', **form_attributes)
+            
+            # If sequence doesn't exist or no more forms, or form not in sequence, show "already completed"
+            print(f"Form {form_name} already completed, not at a valid sequence point")
+            flash(f'Você já completou este formulário anteriormente. Não é possível refazê-lo.', 'info')
+            return redirect(url_for('main.home'))
+        
+        # For normal flow (not a refresh case), if form is already completed, show message
+        elif is_completed:
+            print(f"Form {form_name} was already completed. Redirecting to home.")
+            flash(f'Você já completou este formulário anteriormente. Não é possível refazê-lo.', 'info')
+            return redirect(url_for('main.home'))
+        
+        # Check for form answers in session
         if f'{form_name}_answers' not in session:
+            # Check if this form is already completed in the database - if so, redirect to the next form
+            if form_name in completed_forms:
+                # Get required forms and check if this is part of a multi-form sequence
+                required_forms = get_required_forms_for_patient(patient)
+                is_part_of_sequence = len(required_forms) > 1 and form_name in required_forms
+                
+                # Check if there are forms after this one to complete
+                if is_part_of_sequence:
+                    current_form_idx = required_forms.index(form_name)
+                    for i in range(current_form_idx + 1, len(required_forms)):
+                        next_form = required_forms[i]
+                        if next_form not in completed_forms:
+                            # Redirect to the next uncompleted form
+                            print(f"Form {form_name} already completed, redirecting to next: {next_form}")
+                            return redirect(url_for(f'{next_form}.intro', prof=professional_id, token=token))
+            
+            # If not completed or no next form, show error
             flash('Nenhum questionário foi preenchido.', 'error')
             return redirect(url_for(f'{form_name}.intro', prof=professional_id, token=token))
 
@@ -362,101 +810,117 @@ def create_form_blueprint(form_name, questions_module):
         if not is_valid:
             flash(error_message, 'error')
             return redirect(url_for(f'{form_name}.question', question_id=1))
-
-        # Comprehensive debug for progress indicator
-        print("\n\n======== COMPREHENSIVE DEBUG FOR PROGRESS INDICATOR ========")
-        print(f"Current form being completed: {form_name}")
-
-        # 1. First, check the DB state of patient forms
-        import json
-        if patient.forms_in_progress:
-            try:
-                forms_in_db = json.loads(patient.forms_in_progress)
-                print(f"DB forms_in_progress: {forms_in_db}")
-            except:
-                print("Error parsing patient.forms_in_progress")
-        else:
-            print("No forms_in_progress found in DB")
-
-        # 2. Check the session state
-        print(f"Session form_sequence: {session.get('form_sequence', 'None')}")
-        print(f"Session current_form_index: {session.get('current_form_index', 'None')}")
-
-        # Try to save responses to the database
-        # Get token from URL if available
-        token = request.args.get('token')
-        form_prof_key = f'{form_name}_professional_id'
-        professional_id = session.get(form_prof_key) or request.args.get('prof') or session.get('user_id')
-
-        # If we have a token, use it to look up the patient
-        from app.models import Patient
+            
+        # Debug info
+        print(f"Complete route debug - form_sequence: {form_sequence}, current_form_index: {current_form_index}")
+        
+        # Lookup the patient's identifier
         user_identifier = None
-        if token and professional_id:
-            patient = Patient.query.filter_by(form_token=token, professional_id=professional_id).first()
-            if patient and patient.email:
-                user_identifier = patient.email
-                print(f"Found patient with email: {user_identifier} using token")
-            elif patient and patient.name:
-                user_identifier = patient.name
-                print(f"Found patient with name: {user_identifier} using token")
+        if patient and patient.email:
+            user_identifier = patient.email
+            print(f"Found patient with email: {user_identifier} using token")
+        elif patient and patient.name:
+            user_identifier = patient.name
+            print(f"Found patient with name: {user_identifier} using token")
         
         # No fallback - we must identify the user
         if not user_identifier:
             # Return error if we can't identify the user
             flash('Não foi possível identificar o paciente. Por favor, use o link enviado por email.', 'error')
             return redirect(url_for(f'{form_name}.intro'))
-            
-        print(f"Professional ID for user response: {professional_id} (from session key: {form_prof_key})")
-        success, error = save_response(user_identifier, answers, form_name, professional_id)  # Pass professional_id to save_response
-
-        if not success:
-            flash(f'Erro ao salvar respostas: {error}', 'error')
-            # When saving fails, keep answers in session and redirect to the last question
-            return redirect(url_for(f'{form_name}.question', question_id=total_questions))
-            
-        # Process responses through scoring module and save form result
-        try:
-            # Import dynamically scoring module based on form name
-            import importlib
-            scoring_module = importlib.import_module(f'app.forms.{form_name}.scoring')
-            from app.forms.utils import save_form_result
-            
-            # Process responses to get visualization data and scores
-            result_data = scoring_module.process_responses(answers)
-            
-            # Save to FormResult table with the processed data
-            # Use the same user_identifier we already determined above
-            print(f"Professional ID for form result: {professional_id}")
-            save_success, result_id, save_error = save_form_result(
-                user_identifier=user_identifier,
-                form_name=form_name,
-                form_data=answers,
-                result_data=result_data,
-                professional_id=professional_id,
-                token=token
-            )
-            
-            if not save_success:
-                print(f"Error saving form result: {save_error}")
-                # We don't flash error here since the responses were already saved successfully
-        except Exception as e:
-            # Log error but continue - individual responses were already saved
-            print(f"Error processing form results: {str(e)}")
-
-        # Check if there are more forms to complete in sequence
-        # We will store the sequence of forms in session
-        form_sequence = session.get('form_sequence', [])
-        current_form_index = session.get('current_form_index', 0)
-        
-        # Debug info
-        print(f"Complete route debug - form_sequence: {form_sequence}, current_form_index: {current_form_index}")
         
         next_form = None
         next_form_url = None
         next_form_name = None
+        is_last_form_in_sequence = False
         
-        # Process form sequence if it exists
-        if form_sequence and current_form_index < len(form_sequence) - 1:
+        # Check if this is the last form in the sequence or we have no sequence
+        if not form_sequence or current_form_index >= len(form_sequence) - 1:
+            is_last_form_in_sequence = True
+            # Explicitly reset next form variables to None for the last form
+            next_form = None
+            next_form_url = None
+            next_form_name = None
+            print("This is the last form in the sequence. Will process final submission.")
+        
+        # If this is the last form, process all forms and mark them as completed
+        all_form_answers = {}
+        all_form_results = {}
+        
+        if is_last_form_in_sequence:
+            # Process all forms that have answers in session
+            all_forms_to_process = form_sequence if form_sequence else [form_name]
+            print(f"Processing final submission for forms: {all_forms_to_process}")
+            
+            for form_to_process in all_forms_to_process:
+                # Check if we have answers for this form
+                form_answers_key = f'{form_to_process}_answers'
+                if form_answers_key in session and session[form_answers_key]:
+                    current_form_answers = session[form_answers_key]
+                    all_form_answers[form_to_process] = current_form_answers
+                    
+                    # Save responses for this form
+                    print(f"Saving responses for {form_to_process}")
+                    success, error = save_response(user_identifier, current_form_answers, form_to_process, professional_id)
+                    
+                    if not success:
+                        flash(f'Erro ao salvar respostas para {form_to_process}: {error}', 'error')
+                        # When saving fails, keep answers in session and redirect to the form
+                        return redirect(url_for(f'{form_to_process}.question', question_id=1))
+                        
+                    # Process responses through scoring module and save form result
+                    try:
+                        # Import dynamically scoring module based on form name
+                        import importlib
+                        scoring_module = importlib.import_module(f'app.forms.{form_to_process}.scoring')
+                        from app.forms.utils import save_form_result
+                        
+                        # Process responses to get visualization data and scores
+                        result_data = scoring_module.process_responses(current_form_answers)
+                        all_form_results[form_to_process] = result_data
+                        
+                        # Save to FormResult table with the processed data
+                        save_success, result_id, save_error = save_form_result(
+                            user_identifier=user_identifier,
+                            form_name=form_to_process,
+                            form_data=current_form_answers,
+                            result_data=result_data,
+                            professional_id=professional_id,
+                            token=token
+                        )
+                        
+                        if not save_success:
+                            print(f"Error saving form result for {form_to_process}: {save_error}")
+                    except Exception as e:
+                        # Log error but continue
+                        print(f"Error processing form results for {form_to_process}: {str(e)}")
+                    
+                    # Mark the form as completed in Patient's record
+                    completed_forms = json.loads(patient.forms_completed) if patient.forms_completed else []
+                    if form_to_process not in completed_forms:
+                        completed_forms.append(form_to_process)
+                        patient.forms_completed = json.dumps(completed_forms)
+                        
+                        # Remove from in_progress
+                        in_progress = json.loads(patient.forms_in_progress) if patient.forms_in_progress else []
+                        if form_to_process in in_progress:
+                            in_progress.remove(form_to_process)
+                            patient.forms_in_progress = json.dumps(in_progress)
+                        
+                        db.session.add(patient)
+                        db.session.commit()
+                        print(f"Marked {form_to_process} as completed for patient {patient.id}")
+                    
+                    # Clear this form's answers from session
+                    session.pop(form_answers_key, None)
+            
+            # Now that all forms are processed, clear the sequence data
+            if form_sequence:
+                session.pop('form_sequence', None)
+                session.pop('current_form_index', None)
+                
+        # If not the last form, just show completion for current form and set up next one
+        else:
             # There is a next form in the sequence
             current_form_index += 1
             session['current_form_index'] = current_form_index
@@ -473,31 +937,42 @@ def create_form_blueprint(form_name, questions_module):
             # Create URL for the next form
             next_form_url = url_for(f'{next_form}.intro', prof=professional_id, token=token)
             print(f"Next form in sequence: {next_form} at index {current_form_index}, URL: {next_form_url}")
-        else:
-            # No more forms in sequence, or no sequence defined
-            print("No more forms in sequence or no sequence defined")
+            
+            # Don't save the current form results - will be done at the end of all forms
+            print(f"Not saving results for {form_name} yet - will be saved at final form submission")
+            
+            # But DO mark the form as completed in database to handle refresh cases correctly
+            if form_name not in completed_forms:
+                completed_forms.append(form_name)
+                patient.forms_completed = json.dumps(completed_forms)
+                db.session.add(patient)
+                db.session.commit()
+                print(f"Marked {form_name} as completed in database for refresh handling")
 
-        # 3. Direct approach for progress calculation
-        # Define the expected order of forms (this is the canonical order)
-        expected_form_order = ['form1', 'form2']  # Add more forms if needed
-
-        # Determine current form number based on position in expected order
-        if form_name in expected_form_order:
-            current_form_number = expected_form_order.index(form_name) + 1
+        # Dynamic progress calculation based on actual form sequence
+        # Get the actual form sequence or create a single-item list if none exists
+        actual_form_sequence = form_sequence if form_sequence else [form_name]
+        
+        # Get total forms from the actual sequence length
+        total_forms = len(actual_form_sequence)
+        
+        # For complete page, explicitly force current_form_number to match the form being completed
+        # This ensures accurate display on the progress indicator
+        if form_name in actual_form_sequence:
+            current_form_number = actual_form_sequence.index(form_name) + 1
         else:
-            # Fallback for forms not in the expected order
+            # Fallback for unexpected cases
             current_form_number = 1
             
-        # Total forms is the length of expected order
-        total_forms = len(expected_form_order)
-
-        # FORCE the correct values based on form name for the specific case of form1/form2
-        if form_name == 'form1':
-            current_form_number = 1
-            total_forms = 2
-        elif form_name == 'form2': 
-            current_form_number = 2
-            total_forms = 2
+        # Adjust progress for multi-form sequences
+        # This ensures the completion page always shows the correct progress for the just-completed form
+        if not is_last_form_in_sequence and form_sequence and 'current_form_index' in session:
+            # In the case where we're showing the completion page for a form in a sequence,
+            # use the current_form_index from session, not the next one
+            form_idx = session.get('current_form_index', 0)
+            if form_idx < current_form_index:  # If we haven't yet advanced the index
+                current_form_number = form_idx + 1
+                print(f"Adjusted progress to show form {current_form_number} of {total_forms}")
 
         # Calculate text and visual indicators
         progress_text = f"{current_form_number}/{total_forms}"
@@ -509,9 +984,6 @@ def create_form_blueprint(form_name, questions_module):
         print(f"Progress text will show: {progress_text}")
         print(f"Circle offset: {stroke_dashoffset}")
         print("=============================================================\n\n")
-
-        # Clear form answers and professional ID from session after successful form completion
-        session.pop(f'{form_name}_answers', None)
         
         # Make sure we have the token stored in session for comparison with future form links
         if token and 'last_token' not in session:
@@ -519,11 +991,6 @@ def create_form_blueprint(form_name, questions_module):
         
         # Extract first name from patient's full name
         first_name = patient.name.split()[0] if patient.name else ""
-        
-        # Now we can clear the sequence data if there's no next form
-        if not next_form:
-            session.pop('form_sequence', None)
-            session.pop('current_form_index', None)
         
         # Get form styling attributes from questions_module if available
         form_attributes = {
@@ -538,7 +1005,8 @@ def create_form_blueprint(form_name, questions_module):
             'progress_text': progress_text,
             'total_forms': total_forms,
             'current_form_number': current_form_number,
-            'stroke_dashoffset': stroke_dashoffset
+            'stroke_dashoffset': stroke_dashoffset,
+            'is_final_submission': is_last_form_in_sequence
         }
 
         # Add optional styling attributes if they exist in the questions module

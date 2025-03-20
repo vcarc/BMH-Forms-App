@@ -37,6 +37,17 @@ services:
       interval: 5s
       timeout: 2s
       retries: 10
+      
+  phpmyadmin:
+    image: phpmyadmin/phpmyadmin
+    environment:
+      PMA_HOST: db
+      PMA_PORT: 3306
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+    ports:
+      - "8080:80"
+    depends_on:
+      - db
 
 volumes:
   db_data:  # Define a named volume for database persistence
