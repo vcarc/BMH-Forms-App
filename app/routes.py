@@ -537,10 +537,10 @@ def login():
     
     return render_template('login.html')
 
-# Your other routes can remain exactly the same
 @main.route('/home')
 def home():
-    if 'user_email' not in session:
+    """Display the home page."""
+    if 'user_email' not in session or 'user_id' not in session:
         return redirect(url_for('main.login'))
     return render_template('home.html')
 
@@ -603,44 +603,30 @@ def send_forms():
         # Check if the user is forcing a resend
         force_resend = request.form.get('force_resend') == 'true'
         
-        # Check if any of the selected forms have been previously sent to this patient
+        # Always show confirmation if patient received any forms before and not forcing resend
         if patient and patient.last_form_sent is not None and not force_resend:
-            # Get previous form results for this patient
-            from app.models import FormResult
-            previously_sent_forms = FormResult.query.filter_by(
-                user_identifier=recipient_email,
-                professional_id=str(user_id)
-            ).with_entities(FormResult.form_name).distinct().all()
+            # Format the date nicely for display
+            formatted_date = patient.last_form_sent.strftime('%d/%m/%Y às %H:%M')
             
-            # Extract form names into a list
-            previously_sent_form_names = [form[0] for form in previously_sent_forms]
+            # Use more specific language about the forms
+            form_word = "formulário" if len(selected_forms) == 1 else "formulários"
             
-            # Check if any of the currently selected forms were previously sent
-            common_forms = [form for form in selected_forms if form in previously_sent_form_names]
+            # Store the submission data in the session for the confirmation form
+            session['pending_forms'] = {
+                'recipient_email': recipient_email,
+                'selected_forms': selected_forms,
+                'form_type': form_type,
+                'patient_name': patient_name if form_type == 'new_patient' else '',
+                'last_sent': formatted_date
+            }
             
-            if common_forms:
-                # Format the date nicely for display
-                formatted_date = patient.last_form_sent.strftime('%d/%m/%Y às %H:%M')
-                
-                # Use more specific language about the forms
-                form_word = "formulário" if len(common_forms) == 1 else "formulários"
-                
-                # Store the submission data in the session for the confirmation form
-                session['pending_forms'] = {
-                    'recipient_email': recipient_email,
-                    'selected_forms': selected_forms,
-                    'form_type': form_type,
-                    'patient_name': patient_name if form_type == 'new_patient' else '',
-                    'last_sent': formatted_date
-                }
-                
-                return render_template(
-                    'form_resend_confirm.html', 
-                    form_word=form_word,
-                    patient_name=patient.name,
-                    last_sent=formatted_date,
-                    recipient_email=recipient_email
-                )
+            return render_template(
+                'form_resend_confirm.html', 
+                form_word=form_word,
+                patient_name=patient.name,
+                last_sent=formatted_date,
+                recipient_email=recipient_email
+            )
 
         # Generate actual form URLs based on your application structure
         base_url = request.host_url.rstrip('/')
@@ -683,6 +669,10 @@ def send_forms():
                         session['current_form_index'] = 0  # Start with the first form
                         session['selected_forms'] = selected_forms  # Keep track of which forms were selected
                         print(f"Stored form sequence in session: {selected_forms}")
+                        
+                        # Store the forms in the patient's forms_in_progress
+                        patient.forms_in_progress = json.dumps(selected_forms)
+                        db.session.commit()
                     except Exception as e:
                         print(f"Error storing form sequence: {str(e)}")
                     
@@ -696,6 +686,14 @@ def send_forms():
                     form_link = f"{base_url}/{form_id}?prof={user_id}&token={patient_token}"
                     form_links.append(form_link)
                     print(f"Created link for single form {form_id}: {form_link}")
+                    
+                    # Store the single form in the patient's forms_in_progress
+                    try:
+                        patient.forms_in_progress = json.dumps(selected_forms)
+                        db.session.commit()
+                        print(f"Stored single form in patient's forms_in_progress: {selected_forms}")
+                    except Exception as e:
+                        print(f"Error storing single form: {str(e)}")
         except Exception as e:
             print(f"Error creating form link: {str(e)}")
             # Fallback to simple link without patient info
@@ -957,17 +955,11 @@ def generate_share_token():
 
 @main.route('/view-result/<int:result_id>')
 def view_result(result_id):
+    """Redirect to form-specific view result page"""
     if 'user_email' not in session or 'user_id' not in session:
         return redirect(url_for('main.login'))
     
-    user_id = session['user_id']
-    user = User.query.get(user_id)
-    
-    if not user:
-        flash('Usuário não encontrado.', 'error')
-        return redirect(url_for('main.login'))
-    
-    # Get the form result
+    # Get the form result to determine which form it belongs to
     from app.forms.utils import get_form_result
     success, result, error = get_form_result(result_id)
     
@@ -975,110 +967,9 @@ def view_result(result_id):
         flash(f'Erro ao recuperar resultado: {error}', 'error')
         return redirect(url_for('main.dashboard'))
     
-    # Check if user is authorized to view this result
-    if str(user_id) != result['professional_id'] and not user.is_admin:
-        flash('Você não tem permissão para acessar este resultado', 'error')
-        return redirect(url_for('main.dashboard'))
-    
-    # Find the patient associated with this result
-    patient = Patient.query.filter_by(email=result['user_identifier']).first()
-    
-    # With our token system, this should always succeed
-    patient_name = patient.name if patient else result['user_identifier']
-    patient_email = patient.email if patient else result['user_identifier'] if '@' in result['user_identifier'] else None
-    
-    # Get or create share token
-    form_result = FormResult.query.get(result_id)
-    share_url = None
-    if not form_result.share_token:
-        form_result.share_token = generate_share_token()
-        db.session.commit()
-    
-    # Generate the share URL
-    share_url = url_for('main.shared_result', token=form_result.share_token, _external=True)
-    
-    # Get form display name and process form-specific data
-    if result['form_name'] == 'form1':
-        form_display_name = 'Escala de Estágios de Mudança'
-        
-        # Import questions and scoring module for form1
-        from app.forms.form1.questions import QUESTIONS
-        from app.forms.form1.scoring import QUESTION_MAPPING, OMIT_QUESTIONS, process_responses
-        
-        # Dynamic recalculation with the latest scoring algorithm
-        form_data = result['form_data']
-        latest_result_data = process_responses(form_data)
-        
-        # Use the latest calculated results
-        score_data = latest_result_data['scores']
-        bar_chart_data = latest_result_data['bar_chart']
-        radar_chart_data = latest_result_data['radar_chart']
-        
-        # Render template with URICA-specific data
-        return render_template(
-            'view_result.html',
-            result=result,
-            patient_name=patient_name,
-            patient_email=patient_email,
-            form_display_name=form_display_name,
-            questions=QUESTIONS,
-            score_data=score_data,
-            bar_chart_data=bar_chart_data,
-            radar_chart_data=radar_chart_data,
-            form_data=result['form_data'],
-            subscale_mapping=QUESTION_MAPPING,
-            omit_questions=OMIT_QUESTIONS,
-            share_url=share_url
-        )
-    elif result['form_name'] == 'form2':
-        form_display_name = 'Roda da Saúde'
-        
-        # Import questions and scoring module for form2
-        from app.forms.form2.questions import QUESTIONS
-        from app.forms.form2.scoring import QUESTION_MAPPING, process_responses
-        
-        # Instead of using stored results, recalculate them with the latest scoring algorithm
-        form_data = result['form_data']
-        
-        # Dynamic recalculation with the latest scoring algorithm
-        latest_result_data = process_responses(form_data)
-        
-        # Use the latest calculated results
-        score_data = latest_result_data['scores']
-        bar_chart_data = latest_result_data['bar_chart']
-        radar_chart_data = latest_result_data['radar_chart']
-        
-        # Render template with URICA-specific data
-        return render_template(
-            'view_result.html',
-            result=result,
-            patient_name=patient_name,
-            patient_email=patient_email,
-            form_display_name=form_display_name,
-            questions=QUESTIONS,
-            score_data=score_data,
-            bar_chart_data=bar_chart_data,
-            radar_chart_data=radar_chart_data,
-            form_data=result['form_data'],
-            subscale_mapping=QUESTION_MAPPING,
-            omit_questions=OMIT_QUESTIONS,
-            share_url=share_url
-        )
-    else:
-        # For other forms (future implementation)
-        form_display_name = result.form_name.capitalize()
-        
-        # Generic view for non-URICA forms
-        return render_template(
-            'view_result.html',
-            result=result,
-            patient_name=patient_name,
-            patient_email=patient_email,
-            form_display_name=form_display_name,
-            form_data=result.form_data,
-            questions=[], # This would need to be populated based on the form type
-            share_url=share_url
-        )
+    # Redirect to the appropriate form's view_result route
+    form_name = result['form_name']
+    return redirect(url_for(f'{form_name}.view_result', result_id=result_id))
 
 @main.route('/shared-result/<token>')
 def shared_result(token):
@@ -1106,85 +997,61 @@ def shared_result(token):
     # With our token system, this should always succeed
     patient_name = patient.name if patient else result['user_identifier']
     
-    # Get form display name
-    if result['form_name'] == 'form1':
-        form_display_name = 'Escala de Estágios de Mudança'
+    # Get professional name
+    from app.models import User
+    professional = User.query.get(result['professional_id']) if result['professional_id'] else None
+    professional_name = professional.full_name if professional else "Não especificado"
+    
+    # Determine form-specific data and templates based on form type
+    form_name = result['form_name']
+    template_vars = {
+        'result': result,
+        'patient_name': patient_name,
+        'professional_name': professional_name,
+        'is_shared_view': True,
+        'form_data': result['form_data'] if result['form_data'] else {},
+        'token': token  # Pass the token to the template for any actions that need it
+    }
+    
+    # Set form display name based on form type
+    if form_name == 'form1':
+        template_vars['form_display_name'] = 'Escala de Estágios de Mudança'
         
-        # Import questions and scoring module for form1
+        # Special handling for form1 (URICA) with charts and data processing
+        # Import scoring module and questions for URICA
         from app.forms.form1.questions import QUESTIONS
         from app.forms.form1.scoring import QUESTION_MAPPING, OMIT_QUESTIONS, process_responses
         
-        # Dynamic recalculation with the latest scoring algorithm
-        form_data = result['form_data']
-        latest_result_data = process_responses(form_data)
+        # Recalculate scores with the latest algorithm
+        if result['form_data']:
+            latest_result_data = process_responses(result['form_data'])
+            score_data = latest_result_data['scores']
+            
+            # Add form1-specific variables including chart data
+            template_vars.update({
+                'questions': QUESTIONS,
+                'score_data': score_data,
+                'subscale_mapping': QUESTION_MAPPING,
+                'omit_questions': OMIT_QUESTIONS,
+                'bar_chart_data': latest_result_data.get('bar_chart', '{}'),
+                'radar_chart_data': latest_result_data.get('radar_chart', '{}')
+            })
+            
+    elif form_name == 'form2':
+        template_vars['form_display_name'] = 'Roda da Saúde'
         
-        # Use the latest calculated results
-        score_data = latest_result_data['scores']
-        bar_chart_data = latest_result_data['bar_chart']
-        radar_chart_data = latest_result_data['radar_chart']
-        
-        # Render template with form1-specific data
-        return render_template(
-            'view_result.html',
-            result=result,
-            patient_name=patient_name,
-            form_display_name=form_display_name,
-            questions=QUESTIONS,
-            score_data=score_data,
-            bar_chart_data=bar_chart_data,
-            radar_chart_data=radar_chart_data,
-            form_data=result['form_data'],
-            subscale_mapping=QUESTION_MAPPING,
-            omit_questions=OMIT_QUESTIONS,
-            is_shared_view=True
-        )
-    elif result['form_name'] == 'form2':
-        form_display_name = 'Roda da Saúde'
-        
-        # Import questions and scoring module for form2
+        # Import questions for Roda da Saúde
         from app.forms.form2.questions import QUESTIONS
-        from app.forms.form2.scoring import QUESTION_MAPPING, process_responses
+        template_vars['questions'] = QUESTIONS
         
-        # Instead of using stored results, recalculate them with the latest scoring algorithm
-        form_data = result['form_data']
-        
-        # Dynamic recalculation with the latest scoring algorithm
-        latest_result_data = process_responses(form_data)
-        
-        # Use the latest calculated results
-        score_data = latest_result_data['scores']
-        bar_chart_data = latest_result_data['bar_chart']
-        radar_chart_data = latest_result_data['radar_chart']
-        
-        # Render template with form2-specific data
-        return render_template(
-            'view_result.html',
-            result=result,
-            patient_name=patient_name,
-            form_display_name=form_display_name,
-            questions=QUESTIONS,
-            score_data=score_data,
-            bar_chart_data=bar_chart_data,
-            radar_chart_data=radar_chart_data,
-            form_data=result['form_data'],
-            subscale_mapping=QUESTION_MAPPING,
-            omit_questions=OMIT_QUESTIONS,
-            is_shared_view=True
-        )
     else:
-        # For other forms (future implementation)
-        form_display_name = result['form_name'].capitalize()
-        
-        # Generic view for non-specific forms
-        return render_template(
-            'view_result.html',
-            result=result,
-            patient_name=patient_name,
-            form_display_name=form_display_name,
-            form_data=result['form_data'],
-            questions=[],  # This would need to be populated based on the form type
-            is_shared_view=True
-        )
+        template_vars['form_display_name'] = form_name.capitalize()
+    
+    # Update PDF download URL to include token
+    template_vars['pdf_download_url'] = url_for('main.download_result_pdf', result_id=result_id, token=token)
+    
+    # Render the result template directly - no redirect, keep the token in the URL
+    return render_template('view_result.html', **template_vars)
 
 @main.route('/send-result-email', methods=['POST'])
 def send_result_email():
@@ -2235,6 +2102,12 @@ def download_result_pdf(result_id):
         if str(user_id) != result['professional_id'] and not user.is_admin and not form_result.share_token:
             flash('Você não tem permissão para acessar este resultado', 'error')
             return redirect(url_for('main.dashboard'))
+    else:
+        # For unauthenticated users, check for token in URL
+        token = request.args.get('token')
+        if not token or not form_result or form_result.share_token != token:
+            flash('Acesso não autorizado. Por favor, use o link compartilhado completo.', 'error')
+            return redirect(url_for('main.login'))
     
     # Find the patient associated with this result
     patient = Patient.query.filter_by(email=result['user_identifier']).first()
@@ -2511,11 +2384,11 @@ def download_result_pdf(result_id):
             print(f"PDF generation error (pdfkit): {str(e)}")
             # User-friendly error message
             flash('Não foi possível gerar o PDF. Por favor, tente novamente mais tarde ou entre em contato com o suporte.', 'error')
-            return redirect(url_for('main.view_result', result_id=result_id))
+            return redirect(url_for(f'{form_name}.view_result', result_id=result_id))
     except Exception as e:
         print(f"PDF generation error (WeasyPrint): {str(e)}")
         flash('Não foi possível gerar o PDF. Por favor, tente novamente mais tarde ou entre em contato com o suporte.', 'error')
-        return redirect(url_for('main.view_result', result_id=result_id))
+        return redirect(url_for(f'{form_name}.view_result', result_id=result_id))
 @main.route('/admin/add-member', methods=['POST'])
 @admin_required
 def admin_add_member():

@@ -17,7 +17,7 @@
                                 <circle class="progress-circle__bg" cx="26" cy="26" r="25" fill="none" />
                                 <!-- Progress arc - dynamically calculated -->
                                 <circle class="progress-circle__progress" cx="26" cy="26" r="25" fill="none" 
-                                       style="stroke-dashoffset: {{ stroke_dashoffset }}; animation: progress-stroke-{{ current_form_number }}-{{ total_forms }} 1s cubic-bezier(0.65, 0, 0.45, 1) forwards;" />
+                                       style="stroke-dashoffset: {{ stroke_dashoffset }};" />
                                 <!-- Progress indicator -->
                                 <text x="26" y="31" text-anchor="middle" class="progress-text">{{ progress_text }}</text>
                             </svg>
@@ -47,11 +47,6 @@
                         <a href="{{ next_form_url }}"
                            class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-[{{ primary_color|default('#eee651') }}] hover:bg-[{{ hover_color|default('#e8da2d') }}] rounded-lg focus:outline-none focus:ring-1 focus:ring-[{{ focus_color|default('#f9f7c9') }}] shadow-sm transition-colors">
                             Continuar para {{ next_form_name }}
-                        </a>
-                        {% else %}
-                        <a href="{{ url_for('main.home') }}"
-                           class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-[{{ primary_color|default('#eee651') }}] hover:bg-[{{ hover_color|default('#e8da2d') }}] rounded-lg focus:outline-none focus:ring-1 focus:ring-[{{ focus_color|default('#f9f7c9') }}] shadow-sm transition-colors">
-                            Voltar para Home
                         </a>
                         {% endif %}
                     </div>
@@ -120,6 +115,7 @@
         fill: transparent;
         transform-origin: center;
         transform: rotate(-90deg);
+        animation: progress-stroke 1s cubic-bezier(0.65, 0, 0.45, 1) forwards;
     }
     
     .progress-text {
@@ -130,30 +126,10 @@
         animation: fade-in 0.5s ease-in-out 0.7s forwards;
     }
     
-    /* Progress animations */
-    @keyframes progress-stroke-1-2 {
+    /* Generic progress animation */
+    @keyframes progress-stroke {
         0% { stroke-dashoffset: 166; }
-        100% { stroke-dashoffset: 83; }
-    }
-    
-    @keyframes progress-stroke-2-2 {
-        0% { stroke-dashoffset: 166; }
-        100% { stroke-dashoffset: 0; }
-    }
-    
-    @keyframes progress-stroke-1-3 {
-        0% { stroke-dashoffset: 166; }
-        100% { stroke-dashoffset: 110; }
-    }
-    
-    @keyframes progress-stroke-2-3 {
-        0% { stroke-dashoffset: 166; }
-        100% { stroke-dashoffset: 55; }
-    }
-    
-    @keyframes progress-stroke-3-3 {
-        0% { stroke-dashoffset: 166; }
-        100% { stroke-dashoffset: 0; }
+        100% { stroke-dashoffset: {{ stroke_dashoffset }}; }
     }
     
     /* Animation effects */

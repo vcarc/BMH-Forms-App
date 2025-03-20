@@ -202,8 +202,43 @@
                 storedAnswers[questionId] = answer;
                 localStorage.setItem(`${formSessionId}_answers`, JSON.stringify(storedAnswers));
                 console.log(`Answer for question ${questionId} saved to localStorage`);
+                
+                // Also sync with server by sending answers to the session
+                syncAnswersWithServer(storedAnswers);
             } catch (error) {
                 console.error('Error saving answer to localStorage:', error);
+            }
+        }
+        
+        // Synchronize answers with server session
+        function syncAnswersWithServer(answers) {
+            // We'll use a hidden AJAX call to sync answers with the server session
+            // This helps ensure that if localStorage is cleared, the server still has the answers
+            try {
+                const syncData = new URLSearchParams();
+                syncData.append('action', 'sync_answers');
+                syncData.append('form_name', '{{ form_name }}');
+                syncData.append('answers', JSON.stringify(answers));
+                
+                // Add token and prof_id
+                if (tokenParam) syncData.append('token', tokenParam);
+                if (profParam) syncData.append('prof', profParam);
+                
+                // Send sync request in background
+                fetch(window.location.pathname, {
+                    method: 'POST',
+                    body: syncData,
+                    headers: {
+                        'Content-Type': 'application/x-www-form-urlencoded',
+                        'X-Requested-With': 'XMLHttpRequest'
+                    }
+                }).then(response => {
+                    if (!response.ok) console.warn('Failed to sync answers with server');
+                }).catch(error => {
+                    console.warn('Error syncing answers with server:', error);
+                });
+            } catch (error) {
+                console.warn('Error preparing sync request:', error);
             }
         }
         
@@ -220,6 +255,9 @@
                         radioToCheck.checked = true;
                     }
                 }
+                
+                // After initial page load, sync all stored answers with server
+                syncAnswersWithServer(storedAnswers);
             } catch (error) {
                 console.error('Error applying stored answer:', error);
             }

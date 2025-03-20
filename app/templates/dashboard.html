@@ -146,7 +146,7 @@
                                     </td>
                                     <td class="px-6 py-4 whitespace-nowrap text-sm font-medium">
                                         <div class="flex space-x-2">
-                                            <a href="{{ url_for('main.view_result', result_id=result.id) }}" class="text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] px-3 py-1 rounded-md inline-flex items-center">
+                                            <a href="{{ url_for(result.form_name + '.view_result', result_id=result.id) }}" class="text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] px-3 py-1 rounded-md inline-flex items-center">
                                                 Ver Detalhes
                                             </a>
                                             <button 
