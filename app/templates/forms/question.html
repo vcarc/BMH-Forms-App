@@ -171,10 +171,38 @@
         errorContainer.style.transform = 'translate(-50%, -55px)';
         errorContainer.style.zIndex = '50';
         errorContainer.style.left = '50%';
-       
         
-        // Insert error container before the form
-        formOuterContainer.insertBefore(errorContainer, formContainer);
+        formContainer.insertBefore(errorContainer, formContainer.firstChild);
+        
+        // Handle flash messages fadeout
+        const flashMessages = document.getElementById('flash-messages');
+        if (flashMessages && flashMessages.children.length > 0) {
+            // Add animation keyframes if they don't exist
+            if (!document.getElementById('flash-animation-style')) {
+                const animStyle = document.createElement('style');
+                animStyle.id = 'flash-animation-style';
+                animStyle.textContent = `
+                    @keyframes fadeOut {
+                        from { opacity: 1; transform: translateY(0); }
+                        to { opacity: 0; transform: translateY(-10px); }
+                    }
+                `;
+                document.head.appendChild(animStyle);
+            }
+            
+            // Set up fade out after 5 seconds for each flash message
+            Array.from(flashMessages.children).forEach(flash => {
+                setTimeout(() => {
+                    flash.style.animation = 'fadeOut 0.5s ease-out forwards';
+                    // Remove the message after animation completes
+                    setTimeout(() => {
+                        if (flashMessages.contains(flash)) {
+                            flashMessages.removeChild(flash);
+                        }
+                    }, 500);
+                }, 5000);
+            });
+        }
         
         // Get form unique identifier from URL parameters to make localStorage keys unique per form session
         const urlParams = new URLSearchParams(window.location.search);
@@ -299,9 +327,24 @@
                         from { opacity: 0; transform: translateY(-10px); }
                         to { opacity: 1; transform: translateY(0); }
                     }
+                    @keyframes fadeOut {
+                        from { opacity: 1; transform: translateY(0); }
+                        to { opacity: 0; transform: translateY(-10px); }
+                    }
                 `;
                 document.head.appendChild(animStyle);
             }
+            
+            // Set up fade out after 5 seconds
+            setTimeout(() => {
+                errorDiv.style.animation = 'fadeOut 0.5s ease-out forwards';
+                // Remove the message after animation completes
+                setTimeout(() => {
+                    if (errorContainer.contains(errorDiv)) {
+                        errorContainer.removeChild(errorDiv);
+                    }
+                }, 500);
+            }, 5000);
         }
         
         // Function to clear error messages

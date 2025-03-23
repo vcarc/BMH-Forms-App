@@ -175,6 +175,41 @@
                     menuOpenIcon.classList.toggle('hidden');
                 });
             }
+            
+            // Add animation keyframes for flash messages if they don't exist
+            if (!document.getElementById('flash-animation-style')) {
+                const animStyle = document.createElement('style');
+                animStyle.id = 'flash-animation-style';
+                animStyle.textContent = `
+                    @keyframes fadeIn {
+                        from { opacity: 0; transform: translateY(-10px); }
+                        to { opacity: 1; transform: translateY(0); }
+                    }
+                    @keyframes fadeOut {
+                        from { opacity: 1; transform: translateY(0); }
+                        to { opacity: 0; transform: translateY(-10px); }
+                    }
+                `;
+                document.head.appendChild(animStyle);
+                
+                // Apply animation to flash messages
+                document.querySelectorAll('.flash-message').forEach(flash => {
+                    // Apply fade in animation
+                    flash.style.animation = 'fadeIn 0.3s ease-out forwards';
+                    
+                    // Set up fade out after 5 seconds
+                    setTimeout(() => {
+                        flash.style.animation = 'fadeOut 0.5s ease-out forwards';
+                        // Remove the message container after animation completes
+                        setTimeout(() => {
+                            const container = flash.parentElement;
+                            if (container) {
+                                container.remove();
+                            }
+                        }, 500);
+                    }, 5000);
+                });
+            }
         });
     </script>
 
@@ -183,11 +218,11 @@
         {% if messages %}
             {% for category, message in messages %}
                 <div class="max-w-7xl mx-auto px-4 mt-4">
-                    <div class="flash-message p-4 rounded-md 
-                        {{ 'bg-green-100 text-green-700' if category == 'success' else 
-                           'bg-yellow-100 text-yellow-700' if category == 'warning' else 
-                           'bg-blue-100 text-blue-700' if category == 'info' else
-                           'bg-red-100 text-red-700' }}">
+                    <div class="flash-message px-4 py-3 rounded-lg text-sm border shadow-md
+                        {{ 'bg-green-100 text-green-700 border-green-200' if category == 'success' else 
+                           'bg-yellow-100 text-yellow-700 border-yellow-200' if category == 'warning' else 
+                           'bg-blue-100 text-blue-700 border-blue-200' if category == 'info' else
+                           'bg-red-100 text-red-700 border-red-200' }}">
                         {{ message|safe }}
                     </div>
                 </div>
