@@ -1,0 +1,403 @@
+{% extends "base.html" %}
+
+{% block title %}Resultado do Formulário{% endblock %}
+
+{% block content %}
+<div class="py-16 px-4 flex-grow">
+    <!-- Result Header -->
+    <div class="mb-6 max-w-4xl mx-auto">
+        {% if not is_shared_view %}
+        <a href="{{ url_for('main.dashboard') }}" class="inline-flex items-center text-[#333333] hover:underline mb-4">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mr-1" viewBox="0 0 20 20" fill="currentColor">
+                <path fill-rule="evenodd" d="M12.707 5.293a1 1 0 010 1.414L9.414 10l3.293 3.293a1 1 0 01-1.414 1.414l-4-4a1 1 0 010-1.414l4-4a1 1 0 011.414 0z" clip-rule="evenodd" />
+            </svg>
+            Voltar para o Dashboard
+        </a>
+        {% endif %}
+        
+        <!-- Mobile-friendly header layout -->
+        <div class="flex flex-col md:flex-row md:justify-between md:items-center">
+            <h2 class="text-2xl font-semibold text-[#333333] text-left mb-4 md:mb-0">Resultado</h2>
+            <div class="flex w-full md:w-auto gap-2">
+                <a href="{{ url_for('main.download_result_pdf', result_id=result.id) }}" class="w-2/5 inline-flex items-center justify-center text-gray-700 bg-gray-100 hover:bg-gray-200 px-2 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mr-1 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                    </svg>
+                    <span class="truncate">Baixar PDF</span>
+                </a>
+                {% if not is_shared_view and share_url %}
+                <button id="sendToPatientBtn" data-url="{{ share_url }}" data-result-id="{{ result.id }}" class="w-3/5 inline-flex items-center justify-center text-gray-700 bg-gray-100 hover:bg-gray-200 px-2 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mr-1 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+                    </svg>
+                    <span class="truncate">Enviar para Paciente</span>
+                </button>
+                <div id="sendToPatientModal" class="hidden fixed inset-0 bg-black bg-opacity-50 z-50 flex justify-center items-center">
+                    <div class="bg-white p-6 rounded-lg shadow-lg max-w-md w-full">
+                        <h3 class="text-xl font-bold mb-4">Enviar resultado para o paciente</h3>
+                        <p class="mb-4" id="patientEmailLabel">Enviar o link do resultado para:</p>
+                        <div id="emailFormWrapper">
+                            <div class="mb-4">
+                                <input id="patientEmailInput" type="email" value="{{ patient_email|default('') }}" class="w-full border rounded-lg p-2 bg-gray-50" placeholder="Email do paciente" {{ 'readonly' if patient_email else '' }}>
+                                <p class="mt-1 text-sm text-gray-500" id="emailNotice"></p>
+                            </div>
+                            <!-- PDF attachment option -->
+                            <div class="mb-4 flex items-center">
+                                <input type="checkbox" id="attachPdfCheckbox" class="mr-2">
+                                <label for="attachPdfCheckbox" class="text-sm">Anexar PDF do resultado ao email</label>
+                            </div>
+                        </div>
+                        <div id="sendStatus" class="mb-4 hidden"></div>
+                        <div class="flex justify-between">
+                            <button id="sendEmailBtn" class="bg-[#eee651] text-[#333333] px-4 py-2 rounded-lg font-medium hover:bg-[#e8da2d] shadow-sm">Enviar</button>
+                            <button id="closeSendModalBtn" class="text-gray-600 hover:text-gray-800 px-4 py-2">Cancelar</button>
+                        </div>
+                    </div>
+                </div>
+                {% endif %}
+            </div>
+        </div>
+        
+        <div class="bg-gray-100 rounded-lg p-4 mt-2">
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-2">
+                <div>
+                    <p class="text-sm text-gray-600">Paciente:</p>
+                    <p class="font-medium truncate">{{ patient_name }}</p>
+                </div>
+                <div>
+                    <p class="text-sm text-gray-600">Formulário:</p>
+                    <p class="font-medium">{{ form_display_name }}</p>
+                </div>
+                <div>
+                    <p class="text-sm text-gray-600">Completado em:</p>
+                    <p class="font-medium">{{ result.created_at.strftime('%d/%m/%y') }}</p>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <div class="max-w-4xl mx-auto">
+        <!-- Individual Responses Toggle for Rastreamento Metabólico form -->
+        <div class="bg-white rounded-xl border border-gray-200 p-6 shadow-lg">
+            <div class="mb-4">
+                <h3 class="font-semibold text-[#333333] mb-2">Resultados do Rastreamento Metabólico</h3>
+                <p class="text-sm text-gray-700">Os resultados detalhados do questionário de Rastreamento Metabólico estão mostrados abaixo, agrupados por segmento corporal.</p>
+                
+                <div class="bg-white rounded-lg border border-gray-200 p-4 shadow-sm mt-6">
+                    <h3 class="font-semibold text-[#333333] mb-2">Sobre o Questionário</h3>
+                    <p class="text-sm text-gray-700 mb-2">
+                        O Questionário de Rastreamento Metabólico é uma ferramenta para identificar sintomas em diferentes sistemas do corpo que podem indicar desequilíbrios metabólicos ou funcionais. As respostas são pontuadas na seguinte escala:
+                    </p>
+                    <ul class="text-sm text-gray-700 list-disc pl-5 mb-2">
+                        <li>0 - Nunca ou quase nunca teve o sintoma</li>
+                        <li>1 - Ocasionalmente teve, efeito não foi severo</li>
+                        <li>2 - Ocasionalmente teve, efeito foi severo</li>
+                        <li>3 - Frequentemente teve, efeito não foi severo</li>
+                        <li>4 - Frequentemente teve, efeito foi severo</li>
+                    </ul>
+                    <p class="text-sm text-gray-700">
+                        Pontuações mais altas em determinados segmentos podem indicar áreas que necessitam de maior atenção na abordagem terapêutica.
+                    </p>
+                </div>
+            </div>
+            
+            <!-- Segment-based responses -->
+            <div class="mt-8">
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    {% set segments = {
+                        'Cabeça': questions[0:4],
+                        'Olhos': questions[4:8],
+                        'Ouvidos': questions[8:12],
+                        'Nariz': questions[12:17],
+                        'Boca / Garganta': questions[17:22],
+                        'Pele': questions[22:27],
+                        'Coração': questions[27:30],
+                        'Pulmões': questions[30:34],
+                        'Trato Digestivo': questions[34:41],
+                        'Articulações / Músculos': questions[41:46],
+                        'Energia / Atividade': questions[46:50],
+                        'Mente': questions[50:58],
+                        'Emoções': questions[58:62],
+                        'Outros': questions[62:66]
+                    } %}
+                    
+                    {% for segment, segment_questions in segments.items() %}
+                    {% set segment_start_index = loop.index0 * segment_questions|length %}
+                    <div class="bg-white rounded-lg border border-gray-200 p-4 shadow-sm">
+                        <h4 class="font-medium text-[#333333] mb-3">{{ segment }}</h4>
+                        <div class="space-y-3">
+                            {% for i in range(segment_start_index, segment_start_index + segment_questions|length) %}
+                            {% set q_index = loop.index0 + segment_start_index %}
+                            {% if q_index < questions|length %}
+                            <div class="bg-gray-50 rounded p-3">
+                                {% set question_parts = questions[q_index].split(']', 1) %}
+                                {% if question_parts|length > 1 %}
+                                    {% set q_text = question_parts[1]|trim %}
+                                {% else %}
+                                    {% set q_text = questions[q_index] %}
+                                {% endif %}
+                                
+                                <p class="text-sm font-normal text-gray-800">{{ q_text }}</p>
+                                <div class="mt-1 flex items-center">
+                                    <span class="text-sm font-medium mr-2">Resposta:</span>
+                                    {% set answer = form_data.get((q_index+1)|string, 0)|int %}
+                                    <span class="px-2 py-1 text-xs font-medium rounded-full
+                                    {% if answer == 0 %}
+                                        bg-green-100 text-green-800
+                                    {% elif answer == 1 %}
+                                        bg-yellow-100 text-yellow-800
+                                    {% elif answer == 2 %}
+                                        bg-orange-100 text-orange-800
+                                    {% elif answer == 3 %}
+                                        bg-red-100 text-red-800
+                                    {% elif answer == 4 %}
+                                        bg-purple-100 text-purple-800
+                                    {% endif %}
+                                    ">{{ answer }} - 
+                                    {% if answer == 0 %}
+                                        Nunca ou quase nunca
+                                    {% elif answer == 1 %}
+                                        Ocasionalmente, não severo
+                                    {% elif answer == 2 %}
+                                        Ocasionalmente, severo
+                                    {% elif answer == 3 %}
+                                        Frequentemente, não severo
+                                    {% elif answer == 4 %}
+                                        Frequentemente, severo
+                                    {% endif %}
+                                    </span>
+                                </div>
+                            </div>
+                            {% endif %}
+                            {% endfor %}
+                        </div>
+                    </div>
+                    {% endfor %}
+                </div>
+            </div>
+            
+            <!-- Show All Responses Toggle -->
+            <div class="mt-8">
+                <button id="toggleResponses" class="flex items-center justify-between w-full bg-gray-100 rounded-lg p-3 hover:bg-gray-200 transition-colors">
+                    <span class="text-sm font-medium text-gray-700">Ver todas as respostas em lista única</span>
+                    <svg id="toggleIcon" xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 transform transition-transform duration-200" viewBox="0 0 20 20" fill="currentColor">
+                        <path fill-rule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clip-rule="evenodd" />
+                    </svg>
+                </button>
+                
+                <div id="responsesContent" class="mt-4 hidden">
+                    <div class="space-y-4">
+                        {% for i in range(1, questions|length + 1) %}
+                        <div class="bg-gray-50 rounded-lg p-3 shadow-sm border-l-4 border-blue-400">
+                            <h4 class="text-sm font-normal text-gray-800 w-3/4 md:w-85">{{ i }}. {{ questions[i-1] | safe }}</h4>
+                            <p class="mt-2 text-sm text-gray-700">Resposta: {{ form_data.get(i|string, '0') }}</p>
+                        </div>
+                        {% endfor %}
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<style>
+    /* Custom width for medium screens and up */
+    @media (min-width: 768px) {
+        .md\:w-85 {
+            width: 85%;
+        }
+    }
+</style>
+
+<script>
+    document.addEventListener('DOMContentLoaded', function() {
+        // Toggle functionality for responses (for Rastreamento Metabólico form)
+        const toggleButton = document.getElementById('toggleResponses');
+        const responsesContent = document.getElementById('responsesContent');
+        const toggleIcon = document.getElementById('toggleIcon');
+        
+        toggleButton.addEventListener('click', function() {
+            responsesContent.classList.toggle('hidden');
+            toggleIcon.classList.toggle('rotate-180');
+            
+            const buttonText = toggleButton.querySelector('span');
+            if (responsesContent.classList.contains('hidden')) {
+                buttonText.textContent = 'Ver todas as respostas em lista única';
+            } else {
+                buttonText.textContent = 'Ocultar lista de respostas';
+            }
+        });
+    });
+</script>
+
+{% if not is_shared_view and share_url %}
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    const sendBtn = document.getElementById('sendToPatientBtn');
+    const sendModal = document.getElementById('sendToPatientModal');
+    const closeModalBtn = document.getElementById('closeSendModalBtn');
+    const sendEmailBtn = document.getElementById('sendEmailBtn');
+    const patientEmailInput = document.getElementById('patientEmailInput');
+    const sendStatus = document.getElementById('sendStatus');
+    const emailNotice = document.getElementById('emailNotice');
+    const resultId = sendBtn.getAttribute('data-result-id');
+    
+    // Check if we have an email for this patient
+    function updateEmailNotice() {
+        if (!patientEmailInput.value) {
+            emailNotice.textContent = 'Nenhum email registrado para este paciente. Por favor, insira um email.';
+            emailNotice.classList.add('text-amber-600');
+        } else {
+            emailNotice.textContent = '';
+        }
+    }
+    
+    // Open modal
+    sendBtn.addEventListener('click', function() {
+        sendModal.classList.remove('hidden');
+        updateEmailNotice();
+    });
+    
+    // Close modal
+    closeModalBtn.addEventListener('click', function() {
+        sendModal.classList.add('hidden');
+        sendStatus.classList.add('hidden');
+        sendStatus.textContent = '';
+        sendStatus.className = 'mb-4 hidden'; // Reset classes
+    });
+    
+    // Close modal when clicking outside
+    sendModal.addEventListener('click', function(e) {
+        if (e.target === sendModal) {
+            sendModal.classList.add('hidden');
+            sendStatus.classList.add('hidden');
+            sendStatus.textContent = '';
+            sendStatus.className = 'mb-4 hidden'; // Reset classes
+        }
+    });
+    
+    // Countdown timer variables
+    let countdownInterval = null;
+    let remainingSeconds = 0;
+    
+    // Function to update countdown display
+    function updateCountdown() {
+        if (remainingSeconds <= 0) {
+            // Reset when countdown reaches zero
+            clearInterval(countdownInterval);
+            countdownInterval = null;
+            sendEmailBtn.disabled = false;
+            sendEmailBtn.textContent = 'Enviar';
+            return;
+        }
+        
+        // Calculate minutes and seconds for display
+        const minutes = Math.floor(remainingSeconds / 60);
+        const seconds = remainingSeconds % 60;
+        
+        // Update button text with clear indication this is a cooldown
+        sendEmailBtn.textContent = `Enviar novamente em ${minutes}:${seconds < 10 ? '0' : ''}${seconds}`;
+        remainingSeconds--;
+    }
+    
+    // Function to start countdown
+    function startCountdown(seconds) {
+        remainingSeconds = seconds;
+        sendEmailBtn.disabled = true;
+        
+        // Clear any existing interval
+        if (countdownInterval) {
+            clearInterval(countdownInterval);
+        }
+        
+        // Start new countdown
+        updateCountdown(); // Update immediately
+        countdownInterval = setInterval(updateCountdown, 1000);
+    }
+    
+    // Send email
+    sendEmailBtn.addEventListener('click', function() {
+        const email = patientEmailInput.value.trim();
+        const attachPdf = document.getElementById('attachPdfCheckbox').checked;
+        
+        // Validate email
+        if (!email) {
+            showStatus('Por favor, insira um email válido.', 'error');
+            return;
+        }
+        
+        const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+        if (!emailRegex.test(email)) {
+            showStatus('Por favor, insira um email válido.', 'error');
+            return;
+        }
+        
+        // Disable button during request
+        sendEmailBtn.disabled = true;
+        sendEmailBtn.textContent = 'Enviando...';
+        
+        // Send request to send email with link
+        fetch('{{ url_for("main.send_result_email") }}', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                result_id: resultId,
+                email: email,
+                message: '', // No custom message
+                attach_pdf: attachPdf
+            })
+        })
+        .then(response => response.json())
+        .then(data => {
+            if (data.success) {
+                // Show success message with cooldown information
+                showStatus('Email enviado com sucesso! Você poderá enviar outro email em 3 minutos.', 'success');
+                
+                // Always start a 3-minute countdown after successful send
+                startCountdown(180);
+                
+                // Keep the success message visible
+                setTimeout(() => {
+                    if (remainingSeconds > 0) {
+                        showStatus('Aguardando tempo para enviar novo email...', 'info');
+                    }
+                }, 5000); // Show cooldown message after 5 seconds
+            } else {
+                if (data.cooldown && data.seconds_remaining) {
+                    // Start the countdown if this is a cooldown response
+                    showStatus('Email já enviado recentemente. Aguarde o tempo indicado para enviar novamente.', 'info');
+                    startCountdown(data.seconds_remaining);
+                } else {
+                    showStatus('Erro ao enviar email: ' + (data.error || 'Ocorreu um erro desconhecido.'), 'error');
+                    sendEmailBtn.textContent = 'Enviar';
+                    sendEmailBtn.disabled = false;
+                }
+                return;
+            }
+        })
+        .catch(error => {
+            console.error('Error:', error);
+            showStatus('Erro ao enviar email. Por favor, tente novamente.', 'error');
+            sendEmailBtn.textContent = 'Enviar';
+            sendEmailBtn.disabled = false;
+        });
+    });
+    
+    function showStatus(message, type) {
+        sendStatus.textContent = message;
+        sendStatus.classList.remove('hidden', 'text-green-600', 'text-red-600', 'text-blue-600');
+        
+        if (type === 'success') {
+            sendStatus.classList.add('text-green-600');
+        } else if (type === 'error') {
+            sendStatus.classList.add('text-red-600');
+        } else if (type === 'info') {
+            sendStatus.classList.add('text-blue-600');
+        }
+    }
+});
+</script>
+{% endif %}
+{% endblock %}

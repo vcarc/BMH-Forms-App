@@ -744,6 +744,10 @@ def send_forms():
                             form_names.append("Escala de Estágios de Mudança")
                         elif form_id == 'form2':
                             form_names.append("Roda da Saúde")
+                        elif form_id == 'form3':
+                            form_names.append("Rastreamento Metabólico")
+                        elif form_id == 'form4':
+                            form_names.append("DASS-21")
                         else:
                             form_names.append(f"Formulário {form_id}")
                     
@@ -765,6 +769,10 @@ def send_forms():
                         form_name = "Escala de Estágios de Mudança"
                     elif selected_forms[i-1] == 'form2':
                         form_name = "Roda da Saúde"
+                    elif selected_forms[i-1] == 'form3':
+                        form_name = "Rastreamento Metabólico"
+                    elif selected_forms[i-1] == 'form4':
+                        form_name = "DASS-21"
                     else:
                         form_name = f"Formulário {i}"
                     html_content += f"""
@@ -917,6 +925,10 @@ def dashboard():
                 result['form_display_name'] = 'Escala de Estágios de Mudança'
             elif result['form_name'] == 'form2':
                 result['form_display_name'] = 'Roda da Saúde'
+            elif result['form_name'] == 'form3':
+                result['form_display_name'] = 'Rastreamento Metabólico'
+            elif result['form_name'] == 'form4':
+                result['form_display_name'] = 'DASS-21'
             else:
                 result['form_display_name'] = result['form_name'].capitalize()
                 
@@ -935,7 +947,9 @@ def dashboard():
     # Get form types (for filter dropdown)
     form_types = [
         {'name': 'form1', 'display_name': 'Escala de Estágios de Mudança'},
-        {'name': 'form2', 'display_name': 'Roda da Saúde'}
+        {'name': 'form2', 'display_name': 'Roda da Saúde'},
+        {'name': 'form3', 'display_name': 'Rastreamento Metabólico'},
+        {'name': 'form4', 'display_name': 'DASS-21'}
     ]
     
     return render_template(
@@ -1042,6 +1056,20 @@ def shared_result(token):
         
         # Import questions for Roda da Saúde
         from app.forms.form2.questions import QUESTIONS
+        template_vars['questions'] = QUESTIONS
+        
+    elif form_name == 'form3':
+        template_vars['form_display_name'] = 'Rastreamento Metabólico'
+        
+        # Import questions for Rastreamento Metabólico
+        from app.forms.form3.questions import QUESTIONS
+        template_vars['questions'] = QUESTIONS
+        
+    elif form_name == 'form4':
+        template_vars['form_display_name'] = 'DASS-21'
+        
+        # Import questions for DASS-21
+        from app.forms.form4.questions import QUESTIONS
         template_vars['questions'] = QUESTIONS
         
     else:
@@ -2158,6 +2186,20 @@ def download_result_pdf(result_id):
         
         # Import questions for form2
         from app.forms.form2.questions import QUESTIONS
+        template_vars['questions'] = QUESTIONS
+    
+    elif result['form_name'] == 'form3':
+        template_vars['form_display_name'] = 'Rastreamento Metabólico'
+        
+        # Import questions for form3
+        from app.forms.form3.questions import QUESTIONS
+        template_vars['questions'] = QUESTIONS
+    
+    elif result['form_name'] == 'form4':
+        template_vars['form_display_name'] = 'DASS-21'
+        
+        # Import questions for form4
+        from app.forms.form4.questions import QUESTIONS
         template_vars['questions'] = QUESTIONS
     
     else:

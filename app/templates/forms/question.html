@@ -100,30 +100,36 @@
                     <!-- Navigation Buttons -->
                     <div class="flex justify-between items-center pt-10">
                         <div id="back-button-container">
-                            {% if prev_question %}
-                                {% if prof_id and token %}
-                                <a href="{{ url_for(form_name + '.question', question_id=prev_question, prof=prof_id, token=token) }}"
-                                   id="back-button"
-                                   class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-gray-100 hover:bg-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-gray-200 transition-colors">
-                                    Voltar
-                                </a>
-                                {% else %}
-                                <a href="{{ url_for(form_name + '.question', question_id=prev_question) }}"
-                                   id="back-button"
-                                   class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-gray-100 hover:bg-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-gray-200 transition-colors">
-                                    Voltar
-                                </a>
-                                {% endif %}
-                            {% elif question_number == 1 %}
+                            {% if first_question or question_number == 1 %}
+                                <!-- Always link back to intro for first question -->
                                 {% if prof_id and token %}
                                 <a href="{{ url_for(form_name + '.intro', prof=prof_id, token=token) }}"
                                    id="back-button"
+                                   data-is-intro="true"
                                    class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-gray-100 hover:bg-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-gray-200 transition-colors">
                                     Voltar
                                 </a>
                                 {% else %}
                                 <a href="{{ url_for(form_name + '.intro') }}"
                                    id="back-button"
+                                   data-is-intro="true"
+                                   class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-gray-100 hover:bg-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-gray-200 transition-colors">
+                                    Voltar
+                                </a>
+                                {% endif %}
+                            {% elif prev_question %}
+                                <!-- Link to previous question for all other questions -->
+                                {% if prof_id and token %}
+                                <a href="{{ url_for(form_name + '.question', question_id=prev_question, prof=prof_id, token=token) }}"
+                                   id="back-button"
+                                   data-is-intro="false"
+                                   class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-gray-100 hover:bg-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-gray-200 transition-colors">
+                                    Voltar
+                                </a>
+                                {% else %}
+                                <a href="{{ url_for(form_name + '.question', question_id=prev_question) }}"
+                                   id="back-button"
+                                   data-is-intro="false"
                                    class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-gray-100 hover:bg-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-gray-200 transition-colors">
                                     Voltar
                                 </a>
@@ -623,8 +629,15 @@
             // Fade out current question
             questionText.style.opacity = 0;
             
-            // For first question going back to intro, just navigate directly
-            if (currentQuestion === 1) {
+            // IMPORTANT: Going back to intro should always do a full page reload
+            // This ensures the form state is properly reset
+            const isIntroLink = backUrl.includes('/intro') || 
+                                currentQuestion === 1 || 
+                                this.getAttribute('data-is-intro') === 'true';
+                                
+            if (isIntroLink) {
+                console.log("Going back to intro page", backUrl);
+                // Force a full page navigation to properly reset state
                 window.location.href = backUrl;
                 return;
             }

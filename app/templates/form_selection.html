@@ -61,12 +61,14 @@
                 <div>
                     <label class="block text-sm font-medium text-[#333333] mb-2">Selecione o(s) formulário(s) que deseja enviar</label>
                     <div class="relative">
-                        <div id="existing-dropdown-container" class="w-full h-[38px] px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651] flex items-center gap-2 cursor-pointer overflow-hidden whitespace-nowrap">
+                        <div id="existing-dropdown-container" class="w-full h-[38px] md:overflow-hidden md:whitespace-nowrap px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651] flex flex-wrap md:flex-nowrap items-center gap-2 cursor-pointer">
                             <span id="existing-placeholder" class="text-gray-500">Selecione formulário(s)</span>
                         </div>
                         <div id="existing-dropdown-options" class="hidden absolute z-10 w-full bg-white border border-gray-300 rounded-lg mt-1 shadow-lg max-h-60 overflow-y-auto">
                             <div class="p-2 text-sm hover:bg-gray-100 cursor-pointer h-[38px] flex items-center" data-value="form1" data-name="Escala de Estágios de Mudança">Escala de Estágios de Mudança</div>
                             <div class="p-2 text-sm hover:bg-gray-100 cursor-pointer h-[38px] flex items-center" data-value="form2" data-name="Roda da Saúde">Roda da Saúde</div>
+                            <div class="p-2 text-sm hover:bg-gray-100 cursor-pointer h-[38px] flex items-center" data-value="form3" data-name="Rastreamento Metabólico">Rastreamento Metabólico</div>
+                            <div class="p-2 text-sm hover:bg-gray-100 cursor-pointer h-[38px] flex items-center" data-value="form4" data-name="DASS-21">DASS-21</div>
                             <div class="p-2 text-sm text-center border-t border-gray-200 bg-gray-50 hover:bg-gray-100 cursor-pointer h-[38px] flex items-center justify-center font-medium text-[#333333]" id="existing-add-all">Adicionar Todos</div>
                         </div>
                         <div id="existing-selected-forms" class="hidden">
@@ -109,12 +111,14 @@
                 <div>
                     <label class="block text-sm font-medium text-[#333333] mb-2">Selecione o(s) formulário(s) que deseja enviar</label>
                     <div class="relative">
-                        <div id="new-dropdown-container" class="w-full h-[38px] px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651] flex items-center gap-2 cursor-pointer overflow-hidden whitespace-nowrap">
+                        <div id="new-dropdown-container" class="w-full h-[38px] md:overflow-hidden md:whitespace-nowrap px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651] flex flex-wrap md:flex-nowrap items-center gap-2 cursor-pointer">
                             <span id="new-placeholder" class="text-gray-500">Selecione formulário(s)</span>
                         </div>
                         <div id="new-dropdown-options" class="hidden absolute z-10 w-full bg-white border border-gray-300 rounded-lg mt-1 shadow-lg max-h-60 overflow-y-auto">
                             <div class="p-2 text-sm hover:bg-gray-100 cursor-pointer h-[38px] flex items-center" data-value="form1" data-name="Escala de Estágios de Mudança">Escala de Estágios de Mudança</div>
                             <div class="p-2 text-sm hover:bg-gray-100 cursor-pointer h-[38px] flex items-center" data-value="form2" data-name="Roda da Saúde">Roda da Saúde</div>
+                            <div class="p-2 text-sm hover:bg-gray-100 cursor-pointer h-[38px] flex items-center" data-value="form3" data-name="Rastreamento Metabólico">Rastreamento Metabólico</div>
+                            <div class="p-2 text-sm hover:bg-gray-100 cursor-pointer h-[38px] flex items-center" data-value="form4" data-name="DASS-21">DASS-21</div>
                             <div class="p-2 text-sm text-center border-t border-gray-200 bg-gray-50 hover:bg-gray-100 cursor-pointer h-[38px] flex items-center justify-center font-medium text-[#333333]" id="new-add-all">Adicionar Todos</div>
                         </div>
                         <div id="new-selected-forms" class="hidden">
@@ -190,10 +194,15 @@
                 if (!existingInput) {
                     // Create badge for selected item
                     const badge = document.createElement('div');
-                    badge.className = 'bg-gray-100 px-2 rounded-md flex items-center text-sm h-[25px]';
+                    badge.className = 'bg-gray-100 px-2 rounded-md flex items-center text-sm h-[25px] my-1 md:my-0';
+                    
+                    // Remove left padding for first item on desktop view for alignment
+                    if (container.children.length === 0 && window.innerWidth >= 768) {
+                        badge.classList.add('md:pl-0');
+                    }
                     badge.innerHTML = `
                         ${name}
-                        <button type="button" class="ml-1 text-gray-500 hover:text-gray-700" data-value="${value}">×</button>
+                        <button type="button" class="ml-1 text-gray-500 hover:text-gray-700 md:p-0 p-1" data-value="${value}">×</button>
                     `;
                     
                     // Create hidden input for form submission
@@ -209,10 +218,21 @@
                     container.appendChild(badge);
                     selectedForms.appendChild(input);
                     
-                    // Keep height consistent at 38px
-                    container.style.height = '38px';
-                    container.style.overflow = 'hidden text';
-                    container.style.whiteSpace = 'nowrap';
+                    // Set height based on device - auto for mobile, fixed for desktop
+                    if (window.innerWidth < 768) {
+                        container.style.height = 'auto';
+                    } else {
+                        // On desktop, maintain alignment with patient field
+                        container.style.height = '38px';
+                        container.style.overflow = 'hidden';
+                        container.style.whiteSpace = 'nowrap';
+                        
+                        // Adjust padding on first item to match patient input field
+                        const patientInput = document.getElementById('patient-search');
+                        if (patientInput && badge === container.firstElementChild) {
+                            badge.style.paddingLeft = window.getComputedStyle(patientInput).paddingLeft;
+                        }
+                    }
                     
                     // Add remove event listener
                     badge.querySelector('button').addEventListener('click', function(e) {
@@ -227,9 +247,8 @@
                         if (container.children.length === 0) {
                             container.appendChild(placeholder);
                             // Reset styles
-                            container.style.height = '38px';
-                            container.style.overflow = 'hidden';
-                            container.style.whiteSpace = 'nowrap';
+                            container.style.minHeight = '38px';
+                            container.style.height = 'auto';
                         }
                     });
                 }
@@ -255,10 +274,15 @@
                 
                 // Create badge
                 const badge = document.createElement('div');
-                badge.className = 'bg-gray-100 px-2 rounded-md flex items-center text-sm h-[25px]';
+                badge.className = 'bg-gray-100 px-2 rounded-md flex items-center text-sm h-[25px] my-1 md:my-0';
+                
+                // Remove left padding for first item on desktop view for alignment
+                if (container.children.length === 0 && window.innerWidth >= 768) {
+                    badge.classList.add('md:pl-0');
+                }
                 badge.innerHTML = `
                     ${name}
-                    <button type="button" class="ml-1 text-gray-500 hover:text-gray-700" data-value="${value}">×</button>
+                    <button type="button" class="ml-1 text-gray-500 hover:text-gray-700 md:p-0 p-1" data-value="${value}">×</button>
                 `;
                 
                 // Create hidden input
@@ -271,10 +295,21 @@
                 container.appendChild(badge);
                 selectedForms.appendChild(input);
                 
-                // Keep height consistent at 38px
-                container.style.height = '38px';
-                container.style.overflow = 'hidden text';
-                container.style.whiteSpace = 'nowrap';
+                // Set height based on device - auto for mobile, fixed for desktop
+                if (window.innerWidth < 768) {
+                    container.style.height = 'auto';
+                } else {
+                    // On desktop, maintain alignment with patient field
+                    container.style.height = '38px';
+                    container.style.overflow = 'hidden';
+                    container.style.whiteSpace = 'nowrap';
+                    
+                    // Adjust padding on first item to match patient input field
+                    const patientInput = document.getElementById('patient-search');
+                    if (patientInput && badge === container.firstElementChild) {
+                        badge.style.paddingLeft = window.getComputedStyle(patientInput).paddingLeft;
+                    }
+                }
                 
                 // Add remove event listener
                 badge.querySelector('button').addEventListener('click', function(e) {
@@ -289,9 +324,13 @@
                     if (container.children.length === 0) {
                         container.appendChild(placeholder);
                         // Reset styles
-                        container.style.height = '38px';
-                        container.style.overflow = 'hidden';
-                        container.style.whiteSpace = 'nowrap';
+                        if (window.innerWidth < 768) {
+                            container.style.height = 'auto';
+                        } else {
+                            container.style.height = '38px';
+                            container.style.overflow = 'hidden';
+                            container.style.whiteSpace = 'nowrap';
+                        }
                     }
                 });
             });
@@ -394,6 +433,26 @@
         initMultiSelectDropdown('existing');
         initMultiSelectDropdown('new');
         initPatientSearchDropdown();
+        
+        // Add resize event listener to handle responsive design
+        window.addEventListener('resize', function() {
+            const containers = [
+                document.getElementById('existing-dropdown-container'),
+                document.getElementById('new-dropdown-container')
+            ];
+            
+            containers.forEach(container => {
+                if (container && container.children.length > 1) { // If has items selected
+                    if (window.innerWidth < 768) {
+                        container.style.height = 'auto';
+                    } else {
+                        container.style.height = '38px';
+                        container.style.overflow = 'hidden';
+                        container.style.whiteSpace = 'nowrap';
+                    }
+                }
+            });
+        });
     });
 </script>
 {% endblock %}

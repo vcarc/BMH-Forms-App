@@ -12,8 +12,20 @@ def get_required_forms_for_patient(patient):
     Returns:
         list: List of form names required for this patient
     """
-    # Default to both forms, but this could be customized based on patient properties
-    return ['form1', 'form2']
+    # Check if patient has specific forms_in_progress already set
+    import json
+    if patient.forms_in_progress:
+        try:
+            # Use the forms that were originally selected when the form was sent
+            forms = json.loads(patient.forms_in_progress)
+            # Ensure we have valid form names
+            if forms and all(form in ['form1', 'form2', 'form3', 'form4'] for form in forms):
+                return forms
+        except json.JSONDecodeError:
+            pass
+            
+    # Default to including all available forms
+    return ['form1', 'form2', 'form3', 'form4']
 
 def create_form_blueprint(form_name, questions_module):
     form_bp = Blueprint(form_name, __name__, url_prefix=f'/{form_name}')
@@ -58,6 +70,10 @@ def create_form_blueprint(form_name, questions_module):
             form_display_name = 'Escala de Estágios de Mudança'
         elif form_name == 'form2':
             form_display_name = 'Roda da Saúde'
+        elif form_name == 'form3':
+            form_display_name = 'Rastreamento Metabólico'
+        elif form_name == 'form4':
+            form_display_name = 'DASS-21'
         else:
             form_display_name = form_name.capitalize()
             
@@ -93,6 +109,16 @@ def create_form_blueprint(form_name, questions_module):
         elif form_name == 'form2':
             # Import questions for Roda da Saúde
             from app.forms.form2.questions import QUESTIONS
+            template_vars['questions'] = QUESTIONS
+            
+        elif form_name == 'form3':
+            # Import questions for Rastreamento Metabólico
+            from app.forms.form3.questions import QUESTIONS
+            template_vars['questions'] = QUESTIONS
+            
+        elif form_name == 'form4':
+            # Import questions for DASS-21
+            from app.forms.form4.questions import QUESTIONS
             template_vars['questions'] = QUESTIONS
             
         # Add or generate share URL if user has permission (professional or admin)
@@ -138,8 +164,9 @@ def create_form_blueprint(form_name, questions_module):
         # Check for token and prof parameters
         token = request.args.get('token')
         prof_id = request.args.get('prof')
+        reset_state = request.args.get('reset', 'false') == 'true'
         
-        print(f"Accessing intro route for {form_name} with token={token}, prof_id={prof_id}")
+        print(f"Accessing intro route for {form_name} with token={token}, prof_id={prof_id}, reset={reset_state}")
         
         # Only allow access if a token and professional ID are provided
         if not (token and prof_id):
@@ -158,6 +185,14 @@ def create_form_blueprint(form_name, questions_module):
         session_key = f'{form_name}_professional_id'
         session[session_key] = prof_id
         print(f"Stored professional ID in session: {prof_id} with key {session_key}")
+        
+        # Clear form answers when coming back from first question to intro
+        # This prevents the loop issue when clicking "voltar" on the first question
+        if reset_state or request.referrer and '/question/1' in request.referrer:
+            answers_key = f'{form_name}_answers'
+            if answers_key in session:
+                print(f"Clearing form answers in session for {form_name} when returning to intro")
+                session.pop(answers_key, None)
         
         # Verify that the token belongs to a valid patient assigned to this professional
         from app.models import Patient
@@ -208,12 +243,20 @@ def create_form_blueprint(form_name, questions_module):
                                 print(f"Found existing progress for {next_form}. Redirecting to question {highest_question}")
                                 return redirect(url_for(f'{next_form}.question', question_id=highest_question, prof=prof_id, token=token))
                         
-                        # If no progress on next form, redirect to completion page to continue sequence
-                        print(f"Form {form_name} is complete but part of an incomplete sequence. Redirecting to completion page.")
-                        return redirect(url_for(f'{form_name}.complete', prof=prof_id, token=token))
+                        # If no progress on next form, redirect directly to the next form
+                        print(f"Form {form_name} is complete but part of an incomplete sequence. Redirecting to next form.")
+                        return redirect(url_for(f'{next_form}.intro', prof=prof_id, token=token))
+            
+            # Try to find any uncompleted form in the required forms
+            for next_form in required_forms:
+                if next_form not in completed_forms:
+                    print(f"Form {form_name} is complete, but found uncompleted form {next_form}. Redirecting there.")
+                    session['form_sequence'] = required_forms
+                    session['current_form_index'] = required_forms.index(next_form) - 1  # Set to previous form
+                    return redirect(url_for(f'{next_form}.intro', prof=prof_id, token=token))
             
             # If not part of a sequence or no more forms to complete, show "already completed" message
-            print(f"Form {form_name} is complete and not part of an incomplete sequence.")
+            print(f"Form {form_name} is complete and all forms in sequence are complete.")
             flash(f'Você já completou este formulário anteriormente. Não é possível refazê-lo.', 'info')
             return redirect(url_for('main.home'))
 
@@ -396,9 +439,17 @@ def create_form_blueprint(form_name, questions_module):
                                 print(f"Found existing progress for {next_form}. Redirecting to question {highest_question}")
                                 return redirect(url_for(f'{next_form}.question', question_id=highest_question, prof=professional_id, token=token))
                         
-                        # If no progress on next form, redirect to completion page to continue sequence
-                        print(f"Form {form_name} is complete but part of an incomplete sequence. Redirecting to completion page.")
-                        return redirect(url_for(f'{form_name}.complete', prof=professional_id, token=token))
+                        # If no progress on next form, redirect directly to next form
+                        print(f"Form {form_name} is complete but part of an incomplete sequence. Redirecting to next form.")
+                        return redirect(url_for(f'{next_form}.intro', prof=professional_id, token=token))
+            
+            # Try to find any uncompleted form in the required forms
+            for next_form in required_forms:
+                if next_form not in completed_forms:
+                    print(f"Form {form_name} is complete, but found uncompleted form {next_form}. Redirecting there.")
+                    session['form_sequence'] = required_forms
+                    session['current_form_index'] = required_forms.index(next_form) - 1  # Set to previous form
+                    return redirect(url_for(f'{next_form}.intro', prof=professional_id, token=token))
             
             # If not part of a sequence or no more forms to complete, show message
             print(f"Form {form_name} was already completed. Redirecting to home.")
@@ -540,7 +591,8 @@ def create_form_blueprint(form_name, questions_module):
             'current_answer': session.get(f'{form_name}_answers', {}).get(str(question_id)),
             'prev_question': question_id - 1 if question_id > 1 else None,
             'form_name': form_name,
-            'title': getattr(questions_module, 'TITLE_TEXT', f'Formulário {form_name.capitalize()}')
+            'title': getattr(questions_module, 'TITLE_TEXT', f'Formulário {form_name.capitalize()}'),
+            'first_question': question_id == 1  # Explicitly flag first question for template
         }
 
         # Add optional styling attributes if they exist in the questions module
@@ -644,22 +696,36 @@ def create_form_blueprint(form_name, questions_module):
         if is_completed and request.method == 'GET':
             print(f"Detected refresh on completion page. Checking sequence state.")
             
-            # Check if there's a form sequence
+            # First, get the required forms for this patient
+            required_forms = get_required_forms_for_patient(patient)
+            
+            # Check if there's a form sequence in session
             if form_sequence:
                 # Only allow returning to the completion page if this form is in the sequence
                 if form_name in form_sequence:
                     form_idx = form_sequence.index(form_name)
                     
-                    # And there are more forms after it (meaning we're in the middle of a sequence)
-                    if form_idx < len(form_sequence) - 1:
-                        # Calculate next form information
-                        next_form = form_sequence[form_idx + 1]
-                        
+                    # Find the next uncompleted form in the sequence
+                    next_form = None
+                    next_form_idx = -1
+                    
+                    for i in range(form_idx + 1, len(form_sequence)):
+                        if form_sequence[i] not in completed_forms:
+                            next_form = form_sequence[i]
+                            next_form_idx = i
+                            break
+                    
+                    # If we found an uncompleted next form
+                    if next_form:
                         # Get display name of next form
                         if next_form == 'form1':
                             next_form_name = 'Escala de Estágios de Mudança'
                         elif next_form == 'form2':
                             next_form_name = 'Roda da Saúde'
+                        elif next_form == 'form3':
+                            next_form_name = 'Rastreamento Metabólico'
+                        elif next_form == 'form4':
+                            next_form_name = 'DASS-21'
                         else:
                             next_form_name = next_form.capitalize()
                         
@@ -703,72 +769,89 @@ def create_form_blueprint(form_name, questions_module):
                             form_attributes['thank_you_message'] = questions_module.THANK_YOU_MESSAGE
                         
                         print(f"Showing completion page with next form button: next_form={next_form}, next_url={next_form_url}")
+                        # Update current index to the previous form (to handle navigation correctly)
+                        session['current_form_index'] = form_idx
                         return render_template('forms/complete.html', **form_attributes)
             
-            # Try to determine if this form is part of a sequence by checking required forms
-            required_forms = get_required_forms_for_patient(patient)
+            # If no form sequence in session, try to reconstruct it
             if len(required_forms) > 1 and form_name in required_forms:
+                # Find next uncompleted form
+                next_form = None
                 form_idx = required_forms.index(form_name)
                 
-                # If there are more forms after this one
-                if form_idx < len(required_forms) - 1:
-                    next_form = required_forms[form_idx + 1]
+                # Look for uncompleted forms in order
+                for i in range(form_idx + 1, len(required_forms)):
+                    if required_forms[i] not in completed_forms:
+                        next_form = required_forms[i]
+                        break
+                
+                # If we found an uncompleted next form
+                if next_form:
+                    # Create a form sequence in session
+                    session['form_sequence'] = required_forms
+                    session['current_form_index'] = form_idx
                     
-                    # Check if next form is not completed yet
-                    if next_form not in completed_forms:
-                        # Create a new form sequence in session
-                        session['form_sequence'] = required_forms
-                        session['current_form_index'] = form_idx
-                        
-                        # Get display name of next form
-                        if next_form == 'form1':
-                            next_form_name = 'Escala de Estágios de Mudança'
-                        elif next_form == 'form2':
-                            next_form_name = 'Roda da Saúde'
-                        else:
-                            next_form_name = next_form.capitalize()
-                        
-                        # Create URL for next form
-                        next_form_url = url_for(f'{next_form}.intro', prof=professional_id, token=token)
-                        
-                        # Extract first name from patient's full name
-                        first_name = patient.name.split()[0] if patient.name else ""
-                        
-                        # Calculate progress indicators
-                        total_forms = len(required_forms)
-                        current_form_number = form_idx + 1
-                        progress_text = f"{current_form_number}/{total_forms}"
-                        circle_circumference = 166
-                        stroke_dashoffset = circle_circumference - (circle_circumference * (current_form_number / total_forms))
-                        
-                        # Prepare template attributes
-                        form_attributes = {
-                            'total_questions': total_questions,
-                            'patient_name': first_name,
-                            'form_name': form_name,
-                            'title': getattr(questions_module, 'TITLE_TEXT', f'Formulário {form_name.capitalize()}'),
-                            'next_form': next_form,
-                            'next_form_url': next_form_url,
-                            'next_form_name': next_form_name,
-                            'progress_text': progress_text,
-                            'total_forms': total_forms,
-                            'current_form_number': current_form_number,
-                            'stroke_dashoffset': stroke_dashoffset,
-                            'is_final_submission': False
-                        }
-                        
-                        # Add optional styling attributes if they exist
-                        if hasattr(questions_module, 'PRIMARY_COLOR'):
-                            form_attributes['primary_color'] = questions_module.PRIMARY_COLOR
-                        if hasattr(questions_module, 'HOVER_COLOR'):
-                            form_attributes['hover_color'] = questions_module.HOVER_COLOR
-                        if hasattr(questions_module, 'FOCUS_COLOR'):
-                            form_attributes['focus_color'] = questions_module.FOCUS_COLOR
-                        if hasattr(questions_module, 'THANK_YOU_MESSAGE'):
-                            form_attributes['thank_you_message'] = questions_module.THANK_YOU_MESSAGE
-                        
-                        print(f"Reconstructed sequence state. Showing completion page with next form button: next_form={next_form}, next_url={next_form_url}")
-                        return render_template('forms/complete.html', **form_attributes)
+                    # Get display name of next form
+                    if next_form == 'form1':
+                        next_form_name = 'Escala de Estágios de Mudança'
+                    elif next_form == 'form2':
+                        next_form_name = 'Roda da Saúde'
+                    elif next_form == 'form3':
+                        next_form_name = 'Rastreamento Metabólico'
+                    elif next_form == 'form4':
+                        next_form_name = 'DASS-21'
+                    else:
+                        next_form_name = next_form.capitalize()
+                    
+                    # Create URL for next form
+                    next_form_url = url_for(f'{next_form}.intro', prof=professional_id, token=token)
+                    
+                    # Extract first name from patient's full name
+                    first_name = patient.name.split()[0] if patient.name else ""
+                    
+                    # Calculate progress indicators
+                    total_forms = len(required_forms)
+                    current_form_number = form_idx + 1
+                    progress_text = f"{current_form_number}/{total_forms}"
+                    circle_circumference = 166
+                    stroke_dashoffset = circle_circumference - (circle_circumference * (current_form_number / total_forms))
+                    
+                    # Prepare template attributes
+                    form_attributes = {
+                        'total_questions': total_questions,
+                        'patient_name': first_name,
+                        'form_name': form_name,
+                        'title': getattr(questions_module, 'TITLE_TEXT', f'Formulário {form_name.capitalize()}'),
+                        'next_form': next_form,
+                        'next_form_url': next_form_url,
+                        'next_form_name': next_form_name,
+                        'progress_text': progress_text,
+                        'total_forms': total_forms,
+                        'current_form_number': current_form_number,
+                        'stroke_dashoffset': stroke_dashoffset,
+                        'is_final_submission': False
+                    }
+                    
+                    # Add optional styling attributes if they exist
+                    if hasattr(questions_module, 'PRIMARY_COLOR'):
+                        form_attributes['primary_color'] = questions_module.PRIMARY_COLOR
+                    if hasattr(questions_module, 'HOVER_COLOR'):
+                        form_attributes['hover_color'] = questions_module.HOVER_COLOR
+                    if hasattr(questions_module, 'FOCUS_COLOR'):
+                        form_attributes['focus_color'] = questions_module.FOCUS_COLOR
+                    if hasattr(questions_module, 'THANK_YOU_MESSAGE'):
+                        form_attributes['thank_you_message'] = questions_module.THANK_YOU_MESSAGE
+                    
+                    print(f"Reconstructed sequence state. Showing completion page with next form button: next_form={next_form}, next_url={next_form_url}")
+                    return render_template('forms/complete.html', **form_attributes)
+            
+            # Check if we can find any uncompleted forms in the required forms
+            for next_form in required_forms:
+                if next_form not in completed_forms and next_form != form_name:
+                    print(f"Form {form_name} is complete, but found uncompleted form {next_form}. Redirecting there.")
+                    session['form_sequence'] = required_forms
+                    session['current_form_index'] = required_forms.index(next_form) - 1  # Set to previous form
+                    return redirect(url_for(f'{next_form}.intro', prof=professional_id, token=token))
             
             # If sequence doesn't exist or no more forms, or form not in sequence, show "already completed"
             print(f"Form {form_name} already completed, not at a valid sequence point")
@@ -931,6 +1014,10 @@ def create_form_blueprint(form_name, questions_module):
                 next_form_name = 'Escala de Estágios de Mudança'
             elif next_form == 'form2':
                 next_form_name = 'Roda da Saúde'
+            elif next_form == 'form3':
+                next_form_name = 'Rastreamento Metabólico'
+            elif next_form == 'form4':
+                next_form_name = 'DASS-21'
             else:
                 next_form_name = next_form.capitalize()
                 
