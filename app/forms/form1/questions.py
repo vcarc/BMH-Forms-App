@@ -6,7 +6,7 @@ Escala de Estágios de Mudança
 """
 
 INTRODUCTION_TEXT = """
-Bem-vindo(a) à Escala de Estágios de Mudança.\n 
+Bem-vindo(a) à avaliação: Escala de Estágios de Mudança.\n 
 
 
 Para cada afirmação, avalie o quanto você concorda ou discorda baseando-se em como se sente agora sobre iniciar algo novo, como a terapia ou enfrentar desafios na vida.
@@ -53,6 +53,7 @@ QUESTIONS = [
     "Prefiro conviver com meus defeitos a tentar mudá-los.",
     "Depois de tudo que fiz para tentar mudar meu problema, de vez em quando ele volta para me assombrar."
 ]
+
 
 # Form styling
 PRIMARY_COLOR = "#eee651"

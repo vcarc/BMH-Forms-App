@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Rastreamento Metabólico - {{ patient_name }}</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            line-height: 1.5;
+            margin: 0;
+            padding: 20px;
+            color: #333333;
+        }
+        .container {
+            max-width: 800px;
+            margin: 0 auto;
+        }
+        .header {
+            margin-bottom: 20px;
+            border-bottom: 1px solid #eaeaea;
+            padding-bottom: 15px;
+        }
+        .logo {
+            max-height: 50px;
+            margin-bottom: 15px;
+        }
+        h1 {
+            font-size: 24px;
+            margin-bottom: 10px;
+            color: #333333;
+        }
+        h2 {
+            font-size: 20px;
+            margin-top: 25px;
+            margin-bottom: 15px;
+            color: #333333;
+        }
+        h3 {
+            font-size: 16px;
+            margin-top: 20px;
+            margin-bottom: 10px;
+            color: #333333;
+        }
+        .patient-info {
+            background-color: #f8f9fa;
+            padding: 15px;
+            border-radius: 5px;
+            margin-bottom: 20px;
+        }
+        .patient-info p {
+            margin: 5px 0;
+        }
+        .field-label {
+            font-weight: bold;
+            display: inline-block;
+            width: 120px;
+        }
+        .about {
+            background-color: #f8f9fa;
+            padding: 15px;
+            border-radius: 5px;
+            margin: 20px 0;
+            font-size: 12px;
+        }
+        .about p {
+            margin: 8px 0;
+        }
+        .about ul {
+            margin: 8px 0;
+            padding-left: 20px;
+        }
+        .segment {
+            margin-bottom: 20px;
+            page-break-inside: avoid;
+        }
+        .segment-title {
+            font-size: 16px;
+            font-weight: bold;
+            margin-bottom: 10px;
+            padding-bottom: 5px;
+            border-bottom: 1px solid #eaeaea;
+        }
+        .question-item {
+            background-color: #f8f9fa;
+            padding: 10px;
+            border-radius: 5px;
+            margin-bottom: 10px;
+            border-left: 4px solid #4a6ee0;
+        }
+        .question-text {
+            margin: 5px 0;
+            font-size: 13px;
+        }
+        .answer {
+            margin-top: 5px;
+            font-weight: bold;
+            font-size: 13px;
+        }
+        .answer-0 {
+            color: #2e7d32; /* Green */
+        }
+        .answer-1 {
+            color: #f9a825; /* Yellow */
+        }
+        .answer-2 {
+            color: #ef6c00; /* Orange */
+        }
+        .answer-3 {
+            color: #d32f2f; /* Red */
+        }
+        .answer-4 {
+            color: #7b1fa2; /* Purple */
+        }
+        .columns {
+            column-count: 2;
+            column-gap: 20px;
+        }
+        .footer {
+            margin-top: 30px;
+            padding-top: 15px;
+            border-top: 1px solid #eaeaea;
+            font-size: 11px;
+            color: #666;
+            text-align: center;
+        }
+        .page-break {
+            page-break-after: always;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>Resultados do Rastreamento Metabólico</h1>
+        </div>
+        
+        <div class="patient-info">
+            <p><span class="field-label">Paciente:</span> {{ patient_name }}</p>
+            <p><span class="field-label">Profissional:</span> {{ professional_name }}</p>
+            <p><span class="field-label">Data:</span> {{ result.created_at.strftime('%d/%m/%Y') }}</p>
+        </div>
+        
+        <div class="about">
+            <h3>Sobre o Questionário</h3>
+            <p>
+                O Questionário de Rastreamento Metabólico é uma ferramenta para identificar sintomas em diferentes sistemas do corpo que podem indicar desequilíbrios metabólicos ou funcionais. As respostas são pontuadas na seguinte escala:
+            </p>
+            <ul>
+                <li>0 - Nunca ou quase nunca teve o sintoma</li>
+                <li>1 - Ocasionalmente teve, efeito não foi severo</li>
+                <li>2 - Ocasionalmente teve, efeito foi severo</li>
+                <li>3 - Frequentemente teve, efeito não foi severo</li>
+                <li>4 - Frequentemente teve, efeito foi severo</li>
+            </ul>
+            <p>
+                Pontuações mais altas em determinados segmentos podem indicar áreas que necessitam de maior atenção na abordagem terapêutica.
+            </p>
+        </div>
+        
+        <h2>Resultados por Segmento</h2>
+        
+        <div class="columns">
+            {% set segments = {
+                'Cabeça': questions[0:4],
+                'Olhos': questions[4:8],
+                'Ouvidos': questions[8:12],
+                'Nariz': questions[12:17],
+                'Boca / Garganta': questions[17:22],
+                'Pele': questions[22:27],
+                'Coração': questions[27:30],
+                'Pulmões': questions[30:34],
+                'Trato Digestivo': questions[34:41],
+                'Articulações / Músculos': questions[41:46],
+                'Energia / Atividade': questions[46:50],
+                'Mente': questions[50:58],
+                'Emoções': questions[58:62],
+                'Outros': questions[62:66]
+            } %}
+            
+            {% for segment, segment_questions in segments.items() %}
+            {% set segment_start_index = loop.index0 * segment_questions|length %}
+            <div class="segment">
+                <h3 class="segment-title">{{ segment }}</h3>
+                {% for i in range(segment_start_index, segment_start_index + segment_questions|length) %}
+                {% set q_index = loop.index0 + segment_start_index %}
+                {% if q_index < questions|length %}
+                <div class="question-item">
+                    {% set question_parts = questions[q_index].split(']', 1) %}
+                    {% if question_parts|length > 1 %}
+                        {% set q_text = question_parts[1]|trim %}
+                    {% else %}
+                        {% set q_text = questions[q_index] %}
+                    {% endif %}
+                    
+                    <p class="question-text">{{ q_text }}</p>
+                    {% set answer = form_data.get((q_index+1)|string, 0)|int %}
+                    <p class="answer answer-{{ answer }}">
+                        Resposta: {{ answer }} - 
+                        {% if answer == 0 %}
+                            Nunca ou quase nunca
+                        {% elif answer == 1 %}
+                            Ocasionalmente, não severo
+                        {% elif answer == 2 %}
+                            Ocasionalmente, severo
+                        {% elif answer == 3 %}
+                            Frequentemente, não severo
+                        {% elif answer == 4 %}
+                            Frequentemente, severo
+                        {% endif %}
+                    </p>
+                </div>
+                {% endif %}
+                {% endfor %}
+            </div>
+            {% endfor %}
+        </div>
+        
+        <div class="footer">
+            <p>Este relatório foi gerado automaticamente pelo sistema BMH Forms e não deve ser utilizado isoladamente para fins diagnósticos.</p>
+            <p>© {{ result.created_at.year }} BMH Forms</p>
+        </div>
+    </div>
+</body>
+</html>

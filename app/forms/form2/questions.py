@@ -6,7 +6,7 @@ Roda da Saúde
 """
 
 INTRODUCTION_TEXT = """
-Bem-vindo(a) à Roda da Saúde.
+Bem-vindo(a) à avaliação: Roda da Saúde.
 
 Este questionário ajuda a avaliar diferentes aspectos da sua saúde e bem-estar.
 
