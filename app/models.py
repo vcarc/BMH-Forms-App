@@ -61,12 +61,17 @@ class Form(db.Model):
 class Patient(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(100), nullable=False)
-    email = db.Column(db.String(120), nullable=True)
-    professional_id = db.Column(db.String(128), nullable=True)
+    email = db.Column(db.String(120), nullable=False)
+    professional_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
+    last_form_sent = db.Column(db.DateTime)
+    last_form1_sent = db.Column(db.DateTime)  # Escala de Estágios de Mudança
+    last_form2_sent = db.Column(db.DateTime)  # Roda da Saúde
+    last_form3_sent = db.Column(db.DateTime)  # Rastreamento Metabólico
+    last_form4_sent = db.Column(db.DateTime)  # DASS-21
     form_token = db.Column(db.String(100), nullable=True)
-    last_form_sent = db.Column(db.DateTime, nullable=True)
-    forms_in_progress = db.Column(db.Text, nullable=True)  # JSON list of forms in progress
+    forms_in_progress = db.Column(db.Text, nullable=True)  # JSON list of forms in order they should be completed
     forms_completed = db.Column(db.Text, nullable=True)    # JSON list of completed forms
+    all_forms_completed = db.Column(db.Boolean, nullable=False, default=False)
     
     def get_completed_forms(self):
         """Get list of completed form names"""
@@ -74,36 +79,68 @@ class Patient(db.Model):
             return []
         try:
             return json.loads(self.forms_completed)
-        except:
+        except json.JSONDecodeError:
             return []
     
     def get_forms_in_progress(self):
-        """Get list of forms in progress"""
+        """Get list of forms in progress in their original selection order"""
         if not self.forms_in_progress:
             return []
         try:
             return json.loads(self.forms_in_progress)
-        except:
+        except json.JSONDecodeError:
             return []
     
-    def is_form_completed(self, form_name):
-        """Check if a specific form is completed"""
-        return form_name in self.get_completed_forms()
-    
-    def are_all_forms_completed(self):
-        """Check if all required forms are completed"""
+    def get_next_form(self):
+        """Get the next form that needs to be completed"""
         completed = self.get_completed_forms()
-        required = self.get_forms_in_progress()
-        return len(completed) == len(required) and all(form in completed for form in required)
+        in_progress = self.get_forms_in_progress()
+        
+        for form in in_progress:
+            if form not in completed:
+                return form
+        return None
+    
+    def get_form_progress(self):
+        """Get current form completion progress"""
+        completed = self.get_completed_forms()
+        in_progress = self.get_forms_in_progress()
+        
+        if not in_progress:
+            return {'current': 0, 'total': 0}
+            
+        return {
+            'current': len(completed),
+            'total': len(in_progress),
+            'is_complete': len(completed) == len(in_progress)
+        }
     
     def mark_form_completed(self, form_name):
-        """Mark a form as completed"""
+        """Mark a form as completed and update progress"""
         completed = self.get_completed_forms()
-        if form_name not in completed:
+        in_progress = self.get_forms_in_progress()
+        
+        if form_name not in completed and form_name in in_progress:
             completed.append(form_name)
             self.forms_completed = json.dumps(completed)
+            
+            # Check if all forms are completed
+            if len(completed) == len(in_progress):
+                self.all_forms_completed = True
+            
             db.session.add(self)
             db.session.commit()
+            
+            return True
+        return False
+    
+    def reset_form_state(self, selected_forms):
+        """Reset form state with new selected forms"""
+        self.forms_completed = json.dumps([])
+        self.forms_in_progress = json.dumps(selected_forms)
+        self.all_forms_completed = False
+        db.session.add(self)
+        db.session.commit()
     
     def __repr__(self):
         return f'<Patient {self.name}>'

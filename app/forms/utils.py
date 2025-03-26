@@ -79,43 +79,22 @@ def save_form_result(user_identifier, form_name, form_data, result_data, profess
         tuple: (success, result_id, error_message) where success is a boolean indicating if the save was successful,
                result_id is the ID of the saved result (if successful), and error_message is a string describing any errors.
     """
-    # Debug info at the start of the function
-    print(f"save_form_result called for form_name={form_name}, token={token}, professional_id={professional_id}")
     try:
-        # Update the patient's forms_in_progress and forms_completed fields if token is provided
+        # Find the patient using the token and professional_id
         if token and professional_id:
             from app.models import Patient
-            import json
-            
-            # Find the patient using the token and professional_id
             patient = Patient.query.filter_by(form_token=token, professional_id=professional_id).first()
             if patient:
-                # Update the completed forms list for this patient
-                completed_forms = json.loads(patient.forms_completed) if patient.forms_completed else []
-                if form_name not in completed_forms:
-                    completed_forms.append(form_name)
-                    patient.forms_completed = json.dumps(completed_forms)
-                    
-                # Update the in-progress forms list (remove this form)
-                in_progress = json.loads(patient.forms_in_progress) if patient.forms_in_progress else []
-                if form_name in in_progress:
-                    in_progress.remove(form_name)
-                    patient.forms_in_progress = json.dumps(in_progress)
+                # Mark this form as completed
+                patient.mark_form_completed(form_name)
                 
-                # Check if the patient has any remaining forms to complete
-                # We need to track all required forms here
-                from app.forms.routes import get_required_forms_for_patient
-                required_forms = get_required_forms_for_patient(patient)
+                # Get progress information
+                progress = patient.get_form_progress()
+                print(f"Form progress for patient {patient.id}: {progress}")
                 
-                # If all required forms are completed, flag the patient as done
-                if set(completed_forms) >= set(required_forms):
-                    patient.all_forms_completed = True
-                    print(f"All forms completed for patient {patient.id} - marking as complete")
-                else:
-                    print(f"Patient {patient.id} has completed forms: {completed_forms}, required: {required_forms}")
-                
-                # Save the patient record
-                db.session.add(patient)
+                # Check if this was the last form
+                if progress['is_complete']:
+                    print(f"All forms completed for patient {patient.id}")
         
         # Check if any existing FormResult needs to be updated
         existing_result = FormResult.query.filter_by(
@@ -130,6 +109,7 @@ def save_form_result(user_identifier, form_name, form_data, result_data, profess
             existing_result.result_data = json.dumps(result_data)
             existing_result.created_at = datetime.now()
             result_id = existing_result.id
+            db.session.add(existing_result)
         else:
             # Create a new FormResult record
             form_result = FormResult(
@@ -141,15 +121,16 @@ def save_form_result(user_identifier, form_name, form_data, result_data, profess
                 created_at=datetime.now()
             )
             db.session.add(form_result)
+            db.session.flush()  # Get the ID without committing
             result_id = form_result.id
         
-        # Add and commit to the database
+        # Commit all changes
         db.session.commit()
-        
         return True, result_id, None
+        
     except Exception as e:
-        # Rollback in case of error
         db.session.rollback()
+        print(f"Error in save_form_result: {str(e)}")
         return False, None, str(e)
 
 

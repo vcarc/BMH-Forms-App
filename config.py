@@ -19,13 +19,17 @@ class Config:
     AWS_SECRET_KEY = os.getenv('AWS_SECRET_KEY')
     AWS_REGION = os.getenv('AWS_REGION', 'sa-east-1')  # Updated to South America (São Paulo)
 
-    # Email configuration
-    MAIL_SERVER = os.getenv('MAIL_SERVER', 'smtp.gmail.com')  # Your SMTP server
-    MAIL_PORT = int(os.getenv('MAIL_PORT', 587))  # Your SMTP port
+    # Email configuration for AWS SES
+    MAIL_SERVER = os.getenv('MAIL_SERVER')  # AWS SES SMTP endpoint
+    MAIL_PORT = int(os.getenv('MAIL_PORT', 587))
     MAIL_USE_TLS = os.getenv('MAIL_USE_TLS', 'True').lower() in ('true', 'yes', '1')
-    MAIL_USERNAME = os.getenv('MAIL_USERNAME')  # Your email username
-    MAIL_PASSWORD = os.getenv('MAIL_PASSWORD')  # Your email password or app password
-    MAIL_DEFAULT_SENDER = os.getenv('MAIL_DEFAULT_SENDER', 'noreply@bmhforms.com')  # Your default sender email
+    MAIL_USE_SSL = False  # Add this back, but keep it False since we use TLS with AWS SES
+    MAIL_USERNAME = os.getenv('MAIL_USERNAME')  # AWS SES SMTP username
+    MAIL_PASSWORD = os.getenv('MAIL_PASSWORD')  # AWS SES SMTP password
+    MAIL_DEFAULT_SENDER = os.getenv('MAIL_DEFAULT_SENDER')
+
+    # Remove unnecessary settings
+    # MAIL_USE_SSL = os.getenv('MAIL_USE_SSL', 'False').lower() in ('true', 'yes', '1')  # Not needed for AWS SES
 
     # Database configuration
     DB_ROOT_PASSWORD = os.environ.get('DB_ROOT_PASSWORD')

@@ -16,6 +16,12 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
 from functools import wraps
 from datetime import datetime, timedelta
+from app.forms.utils import save_response, validate_answers  # Import from app.forms.utils instead of app.utils
+import json
+from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
+from email.utils import formataddr
+import smtplib
 
 main = Blueprint('main', __name__)
 
@@ -557,148 +563,111 @@ def send_forms():
         # Get form submission type
         form_type = request.form.get('form_type', 'existing_patient')
         selected_forms = request.form.getlist('forms')
+        force_resend = request.form.get('force_resend') == 'true'
         
         # Handle both types of patient email sources
         if form_type == 'existing_patient':
             recipient_email = request.form.get('recipient_email')
-            # Find patient name in existing patients
+            # Find patient in existing patients
             patient = Patient.query.filter_by(email=recipient_email, professional_id=user_id).first()
-            patient_name = patient.name if patient else ''
+            if not patient:
+                flash('Paciente não encontrado.', 'error')
+                return redirect(url_for('main.send_forms'))
+            patient_name = patient.name
         else:  # new_patient
             recipient_email = request.form.get('patient_email')
             patient_name = request.form.get('patient_name', '')
+            patient = Patient.query.filter_by(email=recipient_email, professional_id=user_id).first()
 
         if not selected_forms or not recipient_email:
             flash('Por favor, selecione pelo menos um formulário e informe um e-mail válido.', 'error')
             return redirect(url_for('main.send_forms'))
 
+        # Map form IDs to their names and timestamps
+        form_info = {
+            'form1': {'name': 'Escala de Estágios de Mudança', 'timestamp': patient.last_form1_sent if patient else None},
+            'form2': {'name': 'Roda da Saúde', 'timestamp': patient.last_form2_sent if patient else None},
+            'form3': {'name': 'Rastreamento Metabólico', 'timestamp': patient.last_form3_sent if patient else None},
+            'form4': {'name': 'DASS-21', 'timestamp': patient.last_form4_sent if patient else None}
+        }
+
+        # Check which selected forms were previously sent
+        previously_sent_forms = []
+        new_forms = []
+        for form in selected_forms:
+            if form in form_info and form_info[form]['timestamp'] is not None:
+                previously_sent_forms.append(form)
+            else:
+                new_forms.append(form)
+
+        # If any form was previously sent and not forcing resend, show confirmation
+        if previously_sent_forms and not force_resend:
+            # Store form data in session for the confirmation page
+            session['pending_forms'] = {
+                'selected_forms': selected_forms,
+                'form_type': form_type,
+                'patient_name': patient_name
+            }
+            # Generate a unique token for this submission
+            session['submission_token'] = secrets.token_urlsafe(16)
+            
+            # Create messages about previously sent forms
+            previously_sent_info = []
+            for form in previously_sent_forms:
+                sent_time = form_info[form]['timestamp'].strftime('%d/%m/%Y às %H:%M')
+                previously_sent_info.append({
+                    'name': form_info[form]['name'],
+                    'time': sent_time
+                })
+            
+            # Get names of new forms if any
+            new_forms_names = [form_info[form]['name'] for form in new_forms]
+            
+            return render_template('form_resend_confirm.html',
+                                 patient_name=patient_name,
+                                 recipient_email=recipient_email,
+                                 previously_sent_info=previously_sent_info,
+                                 new_forms_names=new_forms_names)
+
         # For new patients, create a Patient record
-        if form_type == 'new_patient':
+        if form_type == 'new_patient' and not patient:
             try:
-                # Check if patient already exists with this email for this professional
-                existing_patient = Patient.query.filter_by(email=recipient_email, professional_id=user_id).first()
-                
-                if not existing_patient:
-                    # Create new patient record
-                    new_patient = Patient(
-                        name=patient_name,
-                        email=recipient_email,
-                        professional_id=user_id
-                    )
-                    
-                    db.session.add(new_patient)
-                    db.session.commit()
+                # Create new patient record
+                patient = Patient(
+                    name=patient_name,
+                    email=recipient_email,
+                    professional_id=user_id
+                )
+                db.session.add(patient)
+                db.session.commit()
             except Exception as e:
                 db.session.rollback()
                 flash(f'Erro ao registrar paciente: {str(e)}', 'error')
                 return redirect(url_for('main.send_forms'))
-                
-        # Check if selected forms were previously sent to this patient
-        from datetime import datetime
-        current_time = datetime.utcnow()
-        
-        # Get the patient record
-        patient = Patient.query.filter_by(email=recipient_email, professional_id=user_id).first()
-        
-        # Check if the user is forcing a resend
-        force_resend = request.form.get('force_resend') == 'true'
-        
-        # Always show confirmation if patient received any forms before and not forcing resend
-        if patient and patient.last_form_sent is not None and not force_resend:
-            # Format the date nicely for display
-            formatted_date = patient.last_form_sent.strftime('%d/%m/%Y às %H:%M')
-            
-            # Use more specific language about the forms
-            form_word = "formulário" if len(selected_forms) == 1 else "formulários"
-            
-            # Store the submission data in the session for the confirmation form
-            session['pending_forms'] = {
-                'recipient_email': recipient_email,
-                'selected_forms': selected_forms,
-                'form_type': form_type,
-                'patient_name': patient_name if form_type == 'new_patient' else '',
-                'last_sent': formatted_date
-            }
-            
-            return render_template(
-                'form_resend_confirm.html', 
-                form_word=form_word,
-                patient_name=patient.name,
-                last_sent=formatted_date,
-                recipient_email=recipient_email
-            )
 
-        # Generate actual form URLs based on your application structure
-        base_url = request.host_url.rstrip('/')
-        form_links = []
-        
-        # Create a single token for all forms in the sequence
-        import secrets
+        # Generate token for form access
         patient_token = secrets.token_urlsafe(16)
         
-        # Store token mapping in database
+        # Reset patient's form state
+        patient.form_token = patient_token
+        patient.forms_completed = json.dumps([])  # Reset completed forms
+        patient.forms_in_progress = json.dumps(selected_forms)  # Store selected forms in order
+        patient.all_forms_completed = False
+        patient.last_form_sent = datetime.utcnow()
+        
         try:
-            # Get or create the patient record
-            patient = Patient.query.filter_by(email=recipient_email, professional_id=user_id).first()
-            if patient:
-                # Reset patient's form state completely when sending new forms
-                patient.forms_completed = None
-                patient.forms_in_progress = None
-                patient.all_forms_completed = False
-                
-                # Update the patient with a form token
-                patient.form_token = patient_token
-                db.session.commit()
-                print(f"Reset form state for patient {patient.id} with new token {patient_token}")
-                
-                # If multiple forms are selected, only create one link to the first form
-                if len(selected_forms) > 1:
-                    # The first form in the list will be the starting point
-                    first_form_id = selected_forms[0]
-                    
-                    # Store the form sequence in the session
-                    # This will be used by the form's intro route to determine the sequence
-                    # We'll also store this in the database if possible
-                    from datetime import datetime
-                    
-                    # Store the sequence as a property of the patient
-                    try:
-                        # Create additional property for form_sequence if possible
-                        # Use existing session object, don't import it again
-                        session['form_sequence'] = selected_forms
-                        session['current_form_index'] = 0  # Start with the first form
-                        session['selected_forms'] = selected_forms  # Keep track of which forms were selected
-                        print(f"Stored form sequence in session: {selected_forms}")
-                        
-                        # Store the forms in the patient's forms_in_progress
-                        patient.forms_in_progress = json.dumps(selected_forms)
-                        db.session.commit()
-                    except Exception as e:
-                        print(f"Error storing form sequence: {str(e)}")
-                    
-                    # Generate unique link with token
-                    form_link = f"{base_url}/{first_form_id}?prof={user_id}&token={patient_token}"
-                    form_links.append(form_link)
-                    print(f"Created link for form sequence starting with {first_form_id}: {form_link}")
-                else:
-                    # Single form case - create a direct link
-                    form_id = selected_forms[0]
-                    form_link = f"{base_url}/{form_id}?prof={user_id}&token={patient_token}"
-                    form_links.append(form_link)
-                    print(f"Created link for single form {form_id}: {form_link}")
-                    
-                    # Store the single form in the patient's forms_in_progress
-                    try:
-                        patient.forms_in_progress = json.dumps(selected_forms)
-                        db.session.commit()
-                        print(f"Stored single form in patient's forms_in_progress: {selected_forms}")
-                    except Exception as e:
-                        print(f"Error storing single form: {str(e)}")
+            db.session.commit()
         except Exception as e:
-            print(f"Error creating form link: {str(e)}")
-            # Fallback to simple link without patient info
-            form_link = f"{base_url}/{selected_forms[0]}?prof={user_id}"
-            form_links.append(form_link)
+            db.session.rollback()
+            flash('Erro ao atualizar estado dos formulários.', 'error')
+            return redirect(url_for('main.send_forms'))
+
+        # Generate form link
+        base_url = request.host_url.rstrip('/')
+        # Create links for all forms in sequence
+        form_links = []
+        for form in selected_forms:
+            form_links.append(f"{base_url}/{form}?prof={user_id}&token={patient_token}")
 
         try:
             # Get patient's first name for personalized greeting
@@ -708,20 +677,23 @@ def send_forms():
             if not is_email_configured():
                 flash('Configuração de e-mail incompleta. Entre em contato com o administrador.', 'error')
                 return redirect(url_for('main.send_forms'))
-                
-            import smtplib
-            from email.mime.text import MIMEText
-            from email.mime.multipart import MIMEMultipart
-            import logging
             
-            # Create the email content with properly formatted From header
-            from email.utils import formataddr
+            # Create email content
             msg = MIMEMultipart()
             msg['From'] = formataddr(("360BMH", Config.MAIL_DEFAULT_SENDER))
             msg['To'] = recipient_email
             msg['Subject'] = 'Formulários para preenchimento - BMH'
             
-            # Prepare HTML content for the email
+            # Create email body with form information
+            form_names = {
+                'form1': 'Escala de Estágios de Mudança',
+                'form2': 'Roda da Saúde',
+                'form3': 'Rastreamento Metabólico',
+                'form4': 'DASS-21'
+            }
+            
+            forms_list = "\n".join(f"- {form_names.get(form, form)}" for form in selected_forms)
+            
             html_content = f"""
             <html>
             <body style="font-family: Arial, sans-serif; color: #333333; line-height: 1.5;">
@@ -729,62 +701,16 @@ def send_forms():
                     <h2 style="color: #333333;">Formulários para preenchimento</h2>
                     <p>Olá {patient_first_name},</p>
                     <p>Você recebeu formulários para preenchimento da sua avaliação.</p>
-                    <p>Por favor, acesse os links abaixo para completar cada formulário:</p>
+                    <p>Por favor, acesse o link abaixo para completar cada formulário:</p>
                     <div style="margin-top: 20px;">
-            """
-            
-            # Add each form link as a button
-            for i, link in enumerate(form_links, 1):
-                # If multiple forms were selected, but we're only showing one link
-                if len(selected_forms) > 1 and len(form_links) == 1:
-                    # Display all the forms that will be available in sequence
-                    form_names = []
-                    for form_id in selected_forms:
-                        if form_id == 'form1':
-                            form_names.append("Escala de Estágios de Mudança")
-                        elif form_id == 'form2':
-                            form_names.append("Roda da Saúde")
-                        elif form_id == 'form3':
-                            form_names.append("Rastreamento Metabólico")
-                        elif form_id == 'form4':
-                            form_names.append("DASS-21")
-                        else:
-                            form_names.append(f"Formulário {form_id}")
-                    
-                    forms_text = ", ".join(form_names)
-                    html_content += f"""
                     <div style="margin-bottom: 15px;">
-                        <a href="{link}" style="display: inline-block; background-color: #eee651; color: #333333; padding: 12px 24px; text-decoration: none; border-radius: 4px; font-weight: bold;">
+                        <a href="{form_links[0]}" style="display: inline-block; background-color: #eee651; color: #333333; padding: 12px 24px; text-decoration: none; border-radius: 4px; font-weight: bold;">
                             Responder aos formulários
                         </a>
                     </div>
                     <div style="font-size: 14px; color: #555555; margin-top: 8px; margin-bottom: 20px;">
-                        Os seguintes formulários serão apresentados em sequência: {forms_text}
+                        Os seguintes formulários serão apresentados em sequência: {forms_list}
                     </div>
-                    """
-                    break  # Only show one button for the sequence
-                else:
-                    # For single form cases, show as before
-                    if selected_forms[i-1] == 'form1':
-                        form_name = "Escala de Estágios de Mudança"
-                    elif selected_forms[i-1] == 'form2':
-                        form_name = "Roda da Saúde"
-                    elif selected_forms[i-1] == 'form3':
-                        form_name = "Rastreamento Metabólico"
-                    elif selected_forms[i-1] == 'form4':
-                        form_name = "DASS-21"
-                    else:
-                        form_name = f"Formulário {i}"
-                    html_content += f"""
-                    <div style="margin-bottom: 15px;">
-                        <a href="{link}" style="display: inline-block; background-color: #eee651; color: #333333; padding: 12px 24px; text-decoration: none; border-radius: 4px; font-weight: bold;">
-                            {form_name}
-                        </a>
-                    </div>
-                    """
-            
-            # Complete the HTML email
-            html_content += f"""
                     </div>
                     <p>Obrigado pela sua participação!</p>
                     <hr style="border: none; border-top: 1px solid #eee;">
@@ -818,18 +744,32 @@ def send_forms():
             
             # Update the last_form_sent timestamp
             if patient:
-                patient.last_form_sent = datetime.utcnow()
+                current_time = datetime.utcnow()
+                patient.last_form_sent = current_time
+                # Update individual form timestamps
+                for form in selected_forms:
+                    if form == 'form1':
+                        patient.last_form1_sent = current_time
+                    elif form == 'form2':
+                        patient.last_form2_sent = current_time
+                    elif form == 'form3':
+                        patient.last_form3_sent = current_time
+                    elif form == 'form4':
+                        patient.last_form4_sent = current_time
                 db.session.commit()
-                print(f"Form sent, cooldown set until: {patient.last_form_sent + timedelta(minutes=3)}")
+                print(f"Forms sent, timestamps updated for forms: {', '.join(selected_forms)}")
             
             # Use more specific language about the forms
-            form_word = "formulário" if len(selected_forms) == 1 else "formulários"
-            form_article = "O" if len(selected_forms) == 1 else "Os"
-            
             if force_resend:
-                flash(f'{form_article} {form_word} foi/foram reenviado(s) com sucesso!', 'success')
+                if len(selected_forms) == 1:
+                    flash('O formulário foi reenviado com sucesso!', 'success')
+                else:
+                    flash('Os formulários foram reenviados com sucesso!', 'success')
             else:
-                flash(f'{form_article} {form_word} foi/foram enviado(s) com sucesso!', 'success')
+                if len(selected_forms) == 1:
+                    flash('O formulário foi enviado com sucesso!', 'success')
+                else:
+                    flash('Os formulários foram enviados com sucesso!', 'success')
                 
         except Exception as e:
             flash(f'Erro ao enviar e-mail: {str(e)}', 'error')
@@ -1071,7 +1011,7 @@ def shared_result(token):
         # Import questions for DASS-21
         from app.forms.form4.questions import QUESTIONS
         template_vars['questions'] = QUESTIONS
-        
+    
     else:
         template_vars['form_display_name'] = form_name.capitalize()
     
