@@ -64,9 +64,18 @@
                     
                     <!-- Question Box with Fixed Height -->
                     <div class="question-container">
-                        <div class="min-h-[120px] flex items-center justify-center mb-6">
-                            <h2 id="question-text" class="text-base sm:text-lg font-normal text-[#333333] text-center px-4 sm:px-6">
-                                {{ question }}
+                        <div class="min-h-[120px] flex flex-col items-center justify-center mb-6">
+                            <!-- Category Label -->
+                            <div class="flex justify-center mb-0.5">
+                                <div class="category-label px-3 py-1 rounded-md text-xs font-medium inline-block"
+                                     style="background-color: {{ categories[question.category].background }}; 
+                                            color: {{ categories[question.category].color }};">
+                                    {{ question.category }}
+                                </div>
+                            </div>
+                            
+                            <h2 id="question-text" class="text-base sm:text-lg font-normal text-[#333333] text-center px-4 sm:px-6 pt-6">
+                                {{ question.text }}
                             </h2>
                         </div>
                     
@@ -508,12 +517,23 @@
                     const parser = new DOMParser();
                     const doc = parser.parseFromString(html, 'text/html');
                     
-                    // Get next question text
+                    // Get next question text and category
                     const nextQuestionText = doc.querySelector('#question-text').textContent;
+                    const nextCategoryLabel = doc.querySelector('.category-label');
                     
                     // Update question text
                     questionText.textContent = nextQuestionText;
                     questionText.style.opacity = 1;
+                    
+                    // Update category label if it exists
+                    if (nextCategoryLabel) {
+                        const currentCategoryLabel = document.querySelector('.category-label');
+                        if (currentCategoryLabel) {
+                            currentCategoryLabel.textContent = nextCategoryLabel.textContent;
+                            currentCategoryLabel.style.backgroundColor = nextCategoryLabel.style.backgroundColor;
+                            currentCategoryLabel.style.color = nextCategoryLabel.style.color;
+                        }
+                    }
                     
                     // Update current question variable
                     const nextQuestionId = currentQuestion + 1;
@@ -655,12 +675,23 @@
                     const parser = new DOMParser();
                     const doc = parser.parseFromString(html, 'text/html');
                     
-                    // Get previous question text
+                    // Get previous question text and category
                     const prevQuestionText = doc.querySelector('#question-text').textContent;
+                    const prevCategoryLabel = doc.querySelector('.category-label');
                     
                     // Update question text
                     questionText.textContent = prevQuestionText;
                     questionText.style.opacity = 1;
+                    
+                    // Update category label if it exists
+                    if (prevCategoryLabel) {
+                        const currentCategoryLabel = document.querySelector('.category-label');
+                        if (currentCategoryLabel) {
+                            currentCategoryLabel.textContent = prevCategoryLabel.textContent;
+                            currentCategoryLabel.style.backgroundColor = prevCategoryLabel.style.backgroundColor;
+                            currentCategoryLabel.style.color = prevCategoryLabel.style.color;
+                        }
+                    }
                     
                     // Get previous question number
                     const prevQuestionId = parseInt(doc.querySelector('#current-question').value);

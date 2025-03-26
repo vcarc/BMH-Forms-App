@@ -587,7 +587,8 @@ def create_form_blueprint(form_name, questions_module):
             'prev_question': question_id - 1 if question_id > 1 else None,
             'form_name': form_name,
             'title': getattr(questions_module, 'TITLE_TEXT', f'Formulário {form_name.capitalize()}'),
-            'first_question': question_id == 1  # Explicitly flag first question for template
+            'first_question': question_id == 1,  # Explicitly flag first question for template
+            'categories': getattr(questions_module, 'CATEGORIES', {})  # Add categories to template variables
         }
 
         # Add optional styling attributes if they exist in the questions module
