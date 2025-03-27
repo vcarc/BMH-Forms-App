@@ -1,4 +1,15 @@
-# Use the official Python image as the base image
+# Build stage for Tailwind CSS
+FROM node:18 AS css-builder
+
+WORKDIR /build
+COPY package*.json ./
+RUN npm install
+
+COPY tailwind.config.js postcss.config.js ./
+COPY static/src/css ./static/src/css
+RUN npm run build:css
+
+# Main Python stage
 FROM python:3.9-slim
 
 # Set the working directory inside the container
@@ -32,6 +43,9 @@ RUN pip install --no-cache-dir plotly==5.14.1 kaleido==0.2.1
 
 # Create directory for temporary chart images
 RUN mkdir -p /app/app/static/tmp && chmod 777 /app/app/static/tmp
+
+# Copy the built CSS from the css-builder stage
+COPY --from=css-builder /build/static/dist/css ./static/dist/css
 
 # Copy the rest of the application code into the container
 COPY . .

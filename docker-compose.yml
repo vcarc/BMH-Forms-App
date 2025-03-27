@@ -7,6 +7,7 @@ services:
       - "5001:5000"  # Map host port 5001 to container port 5000
     volumes:
       - .:/app  # Mount the current directory into the container
+      - /app/node_modules  # Don't override node_modules
     env_file:
       - .env  # Load environment variables from .env file
     environment:
@@ -21,6 +22,14 @@ services:
       timeout: 5s
       retries: 5
 
+  css:
+    image: node:18
+    volumes:
+      - .:/app
+      - /app/node_modules
+    working_dir: /app
+    command: npm run watch:css
+    
   db:
     image: mysql:8.0  # Use the official MySQL image
     environment:
