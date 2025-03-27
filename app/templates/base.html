@@ -235,13 +235,62 @@
         {% block content %}{% endblock %}
     </main>
 
-    <!-- Footer -->
+    <!-- Footer with Fixed Spacing -->
     <footer class="bg-white shadow-sm text-[#333333] py-6 mt-12">
-        <div class="max-w-7xl mx-auto px-4 flex justify-between items-center">
-            <div class="flex items-center space-x-4">
-                <span class="text-sm font-regular">© BMH - Todos os direitos reservados. Body Mind Health 360º e CVS são marcas do grupo Casa dos Insights.</span>
+        <div class="max-w-7xl mx-auto px-4">
+            <!-- Desktop layout (lg and up) -->
+            <div class="hidden lg:flex lg:justify-between lg:items-center">
+                <!-- Logo on left -->
+                <div class="flex items-center">
+                    <img src="{{ url_for('static', filename='images/logo_cvs.png') }}" class="h-auto w-40">
+                </div>
+                
+                <!-- Copyright in middle -->
+                <div class="flex items-center mx-4">
+                    <span class="text-[14px] font-normal">© 360BMH - Todos os direitos reservados.</span>
+                </div>
+                
+                <!-- Terms and Privacy on right -->
+                <div class="flex items-center space-x-8 justify-end">
+                    <a href="#" class="text-[13px] font-normal border-b-[1.5px] border-transparent hover:border-[#eee651] hover:text-[#333333] transition-all duration-200">Termos de Uso</a>
+                    <a href="#" class="text-[13px] font-normal border-b-[1.5px] border-transparent hover:border-[#eee651] hover:text-[#333333] transition-all duration-200">Política de Privacidade</a>
+                </div>
             </div>
-            <img src="{{ url_for('static', filename='images/logo_cvs.png') }}" class="h-auto w-40">
+            
+            <!-- iPad layout (md) -->
+            <div class="hidden md:flex md:flex-col lg:hidden">
+                <!-- Logo on top -->
+                <div class="flex justify-center mb-4">
+                    <img src="{{ url_for('static', filename='images/logo_cvs.png') }}" class="h-auto w-40">
+                </div>
+                
+                <!-- Copyright and policies on same line -->
+                <div class="flex flex-row justify-between items-center">
+                    <span class="text-base font-regular">© 360BMH - Todos os direitos reservados.</span>
+                    <div class="flex items-center space-x-4">
+                        <a href="#" class="text-base font-normal text-[#333333] hover:text-[#e8da2d]">Termos de Uso</a>
+                        <a href="#" class="text-base font-normal text-[#333333] hover:text-[#e8da2d]">Política de Privacidade</a>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- Mobile layout (sm and down) -->
+            <div class="flex flex-col items-center md:hidden">
+                <!-- Logo on top -->
+                <img src="{{ url_for('static', filename='images/logo_cvs.png') }}" class="h-7 w-auto mb-3">
+                
+                <!-- Copyright with explicitly reset margins and line height -->
+                <p class="text-[11px] font-regular text-center m-0 p-0 py-1 leading-none mb-[1px]">
+                    © 360BMH - Todos os direitos reservados.
+                </p>
+                
+                <!-- Terms and Privacy with explicitly reset properties -->
+                <div class="flex items-center m-0 p-0 leading-none">
+                    <a href="#" class="text-[11px] font-normal text-[#333333] hover:text-[#e8da2d] m-0 p-0 leading-none">Termos de Uso</a>
+                    <span class="mx-2 m-0 p-0 text-[11px]">•</span>
+                    <a href="#" class="text-[11px] font-normal text-[#333333] hover:text-[#e8da2d] m-0 p-0 leading-none">Política de Privacidade</a>
+                </div>
+            </div>
         </div>
     </footer>
     
