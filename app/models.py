@@ -37,8 +37,23 @@ class FormResult(db.Model):
     share_token = db.Column(db.String(100), nullable=True, unique=True)
     last_email_sent = db.Column(db.DateTime, nullable=True)
     
+    # Add relationship to email log
+    email_logs = db.relationship('ResultEmailLog', backref='form_result', lazy=True)
+    
     def __repr__(self):
         return f'<FormResult {self.id}: {self.form_name} for {self.user_identifier}>'
+
+class ResultEmailLog(db.Model):
+    __tablename__ = 'result_email_log'
+    
+    id = db.Column(db.Integer, primary_key=True)
+    result_id = db.Column(db.Integer, db.ForeignKey('form_result.id'), nullable=False)
+    email = db.Column(db.String(128), nullable=False)
+    sent_at = db.Column(db.DateTime, default=datetime.utcnow)
+    professional_id = db.Column(db.String(128), nullable=False)
+    
+    def __repr__(self):
+        return f'<ResultEmailLog {self.id}: Result {self.result_id} to {self.email}>'
 
 class CVSMember(db.Model):
     id = db.Column(db.Integer, primary_key=True)

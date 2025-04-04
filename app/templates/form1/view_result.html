@@ -511,36 +511,23 @@ document.addEventListener('DOMContentLoaded', function() {
         .then(response => response.json())
         .then(data => {
             if (data.success) {
-                // Show success message with cooldown information
-                showStatus('Email enviado com sucesso! Você poderá enviar outro email em 3 minutos.', 'success');
-                
-                // Always start a 3-minute countdown after successful send
-                startCountdown(180);
-                
-                // Keep the success message visible
-                setTimeout(() => {
-                    if (remainingSeconds > 0) {
-                        showStatus('Aguardando tempo para enviar novo email...', 'info');
-                    }
-                }, 5000); // Show cooldown message after 5 seconds
+                showStatus('Email enviado com sucesso!', 'success');
+                // Close modal after success
+                sendModal.style.display = 'none';
+            } else if (data.confirm_resend) {
+                // Redirect to resend confirmation page
+                window.location.href = data.confirm_url;
             } else {
-                if (data.cooldown && data.seconds_remaining) {
-                    // Start the countdown if this is a cooldown response
-                    showStatus('Email já enviado recentemente. Aguarde o tempo indicado para enviar novamente.', 'info');
-                    startCountdown(data.seconds_remaining);
-                } else {
-                    showStatus('Erro ao enviar email: ' + (data.error || 'Ocorreu um erro desconhecido.'), 'error');
-                    sendEmailBtn.textContent = 'Enviar';
-                    sendEmailBtn.disabled = false;
-                }
-                return;
+                showStatus(data.error || 'Erro ao enviar email.', 'error');
+                sendEmailBtn.disabled = false;
+                sendEmailBtn.textContent = 'Enviar';
             }
         })
         .catch(error => {
             console.error('Error:', error);
             showStatus('Erro ao enviar email. Por favor, tente novamente.', 'error');
-            sendEmailBtn.textContent = 'Enviar';
             sendEmailBtn.disabled = false;
+            sendEmailBtn.textContent = 'Enviar';
         });
     });
     

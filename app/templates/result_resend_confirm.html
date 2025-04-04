@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+
+{% block title %}Confirmação de Reenvio de Resultado{% endblock %}
+
+{% block content %}
+<div class="py-16 px-4 flex-grow">
+    <div class="text-center mb-8 w-full max-w-2xl mx-auto">
+        <h2 class="text-2xl font-semibold text-[#333333]">Confirmação de Reenvio de Resultado</h2>
+    </div>
+    
+    <div class="w-full max-w-lg mx-auto">
+        <div class="bg-white rounded-xl border border-gray-200 shadow-lg p-6">
+            <div class="flex items-center mb-4 bg-yellow-50 border-l-4 border-yellow-400 p-4 rounded">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-yellow-500 mr-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                </svg>
+                <div class="text-sm">
+                    <p class="mb-2">Este resultado já foi enviado para {{ recipient_email }}:</p>
+                    <p class="mb-2">• <span class="font-semibold">{{ form_name }}</span> em {{ last_sent_time|replace("2025", "25") }}</p>
+                    <p class="mt-4">Deseja reenviar este resultado?</p>
+                </div>
+            </div>
+            
+            <div class="flex justify-between">
+                <button id="cancelResendBtn" 
+                   class="px-4 py-2 border border-gray-300 text-sm font-medium rounded-lg text-[#333333] bg-white hover:bg-gray-50 transition-all duration-200">
+                    Cancelar
+                </button>
+                
+                <form id="resendForm">
+                    <input type="hidden" name="result_id" value="{{ result_id }}">
+                    <input type="hidden" name="email" value="{{ recipient_email }}">
+                    <input type="hidden" name="force_resend" value="true">
+                    <input type="hidden" name="submission_token" value="{{ submission_token }}">
+                    <input type="hidden" name="attach_pdf" value="{{ attach_pdf }}">
+                    
+                    <button id="confirmResendBtn" type="submit" 
+                            class="px-4 py-2 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg shadow-sm transition-all duration-300">
+                        Reenviar Resultado
+                    </button>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    document.addEventListener('DOMContentLoaded', function() {
+        const resendForm = document.getElementById('resendForm');
+        const confirmResendBtn = document.getElementById('confirmResendBtn');
+        const cancelResendBtn = document.getElementById('cancelResendBtn');
+
+        // Handle form submission
+        resendForm.addEventListener('submit', function(e) {
+            e.preventDefault();
+            
+            // Disable the button immediately
+            confirmResendBtn.disabled = true;
+            confirmResendBtn.innerHTML = 'Enviando...';
+            confirmResendBtn.classList.add('opacity-70', 'cursor-not-allowed');
+
+            // Get form data
+            const formData = {
+                result_id: this.elements.result_id.value,
+                email: this.elements.email.value,
+                force_resend: true,
+                submission_token: this.elements.submission_token.value,
+                attach_pdf: this.elements.attach_pdf.value === 'true'
+            };
+
+            // Send request
+            fetch('{{ url_for("main.send_result_email") }}', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify(formData)
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.success) {
+                    window.location.reload();
+                } else {
+                    alert(data.error || 'Ocorreu um erro ao reenviar o resultado.');
+                    confirmResendBtn.disabled = false;
+                    confirmResendBtn.innerHTML = 'Reenviar Resultado';
+                    confirmResendBtn.classList.remove('opacity-70', 'cursor-not-allowed');
+                }
+            })
+            .catch(error => {
+                console.error('Error:', error);
+                alert('Erro ao reenviar o resultado. Por favor, tente novamente.');
+                confirmResendBtn.disabled = false;
+                confirmResendBtn.innerHTML = 'Reenviar Resultado';
+                confirmResendBtn.classList.remove('opacity-70', 'cursor-not-allowed');
+            });
+        });
+
+        // Handle cancel button
+        cancelResendBtn.addEventListener('click', function() {
+            // Redirect back to the view result page
+            window.location.href = '{{ url_for("main.view_result", result_id=result_id) }}';
+        });
+    });
+</script>
+{% endblock %} 
