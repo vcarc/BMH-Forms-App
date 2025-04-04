@@ -8,7 +8,7 @@ import secrets
 import re
 from botocore.exceptions import ClientError
 from config import Config
-from app.models import User, CVSMember, Patient, FormResult
+from app.models import User, CVSMember, Patient, FormResult, ResultEmailLog
 from app import db
 from urllib.parse import urljoin
 # No longer importing from sheets_import
@@ -1038,6 +1038,7 @@ def send_result_email():
     email = data.get('email')
     message = data.get('message', '')
     attach_pdf = data.get('attach_pdf', False)
+    force_resend = data.get('force_resend', False)
     
     if not result_id or not email:
         return jsonify({'success': False, 'error': 'Parâmetros inválidos'}), 400
@@ -1052,29 +1053,37 @@ def send_result_email():
     if str(user_id) != form_result.professional_id and not user.is_admin:
         return jsonify({'success': False, 'error': 'Não autorizado'}), 403
     
-    # Check if this email was sent recently (within the last 3 minutes)
-    from datetime import datetime, timedelta
-    current_time = datetime.utcnow()
-    
-    # Check if a recent email was sent (within the last 3 minutes)
-    try:
-        if form_result.last_email_sent is not None:
-            time_difference = current_time - form_result.last_email_sent
-            # If email was sent less than 3 minutes ago
-            if time_difference < timedelta(minutes=3):
-                seconds_remaining = 180 - time_difference.seconds
-                print(f"Cooldown active: {seconds_remaining} seconds remaining")
+    # Check if this email was sent recently using ResultEmailLog
+    if not force_resend:
+        last_log = ResultEmailLog.query.filter_by(
+            result_id=result_id,
+            email=email
+        ).order_by(ResultEmailLog.sent_at.desc()).first()
+        
+        if last_log:
+            # Get form name for display
+            from app.forms.utils import get_form_result
+            success, result, error = get_form_result(result_id)
+            if success:
+                form_name = result['form_name']
+                if form_name == 'form1':
+                    form_name = 'Escala de Estágios de Mudança'
+                else:
+                    form_name = form_name.capitalize()
+                
+                # Generate confirmation URL with necessary data
+                confirm_url = url_for('main.result_resend_confirm', 
+                                    result_id=result_id,
+                                    email=email,
+                                    attach_pdf=attach_pdf)
+                
                 return jsonify({
-                    'success': False, 
-                    'error': 'Email já enviado recentemente. Aguarde o tempo indicado para enviar novamente.',
-                    'cooldown': True,
-                    'seconds_remaining': seconds_remaining
-                }), 429  # 429 Too Many Requests
-            else:
-                print(f"Cooldown expired: {time_difference.seconds} seconds passed")
-    except Exception as e:
-        print(f"Error checking cooldown: {e}")
-        # If there's an error, let the email be sent
+                    'success': False,
+                    'confirm_resend': True,
+                    'confirm_url': confirm_url,
+                    'last_sent': last_log.sent_at.strftime('%d/%m/%Y às %H:%M'),
+                    'form_name': form_name
+                })
     
     # Get patient information and form result data
     from app.forms.utils import get_form_result
@@ -1116,7 +1125,7 @@ def send_result_email():
         else:
             form_display_name = result['form_name'].capitalize()
         
-        # Build email HTML content to match send_forms style
+        # Build email HTML content
         html_content = f"""
         <html>
         <body style="font-family: Arial, sans-serif; color: #333333; line-height: 1.5;">
@@ -1184,105 +1193,48 @@ def send_result_email():
                     # Generate bar chart image
                     bar_chart_data = json.loads(bar_chart_data)
                     bar_fig = go.Figure()
-                    
-                    # Add background colored regions for stages
-                    bar_fig.add_shape(
-                        type="rect", x0=0, x1=8, y0=-0.5, y1=1.5,
-                        fillcolor="rgba(254, 226, 226, 0.5)", line=dict(width=0), layer="below"
-                    )
-                    bar_fig.add_shape(
-                        type="rect", x0=8, x1=11, y0=-0.5, y1=1.5,
-                        fillcolor="rgba(254, 249, 195, 0.5)", line=dict(width=0), layer="below"
-                    )
-                    bar_fig.add_shape(
-                        type="rect", x0=11, x1=14, y0=-0.5, y1=1.5,
-                        fillcolor="rgba(219, 234, 254, 0.5)", line=dict(width=0), layer="below"
-                    )
-                    
-                    # Add the bar for readiness score
                     bar_fig.add_trace(go.Bar(
-                        x=[score_data['readiness_score']],
-                        y=["Prontidão"],
-                        orientation='h',
-                        marker=dict(color='royalblue'),
-                        width=0.6,
+                        x=list(bar_chart_data.keys()),
+                        y=list(bar_chart_data.values()),
+                        marker_color='#eee651'
                     ))
-                    
-                    # Add stage indicators - vertical lines
-                    bar_fig.add_shape(type="line", x0=8, y0=-0.5, x1=8, y1=1.5, line=dict(color="gray", width=1, dash="dash"))
-                    bar_fig.add_shape(type="line", x0=11, y0=-0.5, x1=11, y1=1.5, line=dict(color="gray", width=1, dash="dash"))
-                    bar_fig.add_shape(type="line", x0=14, y0=-0.5, x1=14, y1=1.5, line=dict(color="gray", width=1, dash="dash"))
-                    
-                    # Update layout for bar chart
                     bar_fig.update_layout(
-                        # Remove title
-                        xaxis=dict(range=[0, 14], dtick=1),
-                        yaxis=dict(title=""),
-                        height=300, width=650,
-                        margin=dict(l=50, r=50, t=50, b=50),
-                        paper_bgcolor='white',
-                        plot_bgcolor='white',
+                        title="Pontuação por Estágio",
+                        xaxis_title="Estágios",
+                        yaxis_title="Pontuação",
+                        showlegend=False,
+                        plot_bgcolor='white'
                     )
                     
-                    # Save bar chart image
-                    bar_img_filename = f'bar_chart_{result_id}.png'
-                    bar_img_path = f'app/static/tmp/{bar_img_filename}'
+                    # Save bar chart
+                    bar_img_path = 'app/static/tmp/bar_chart.png'
+                    bar_fig.write_image(bar_img_path)
+                    bar_chart_url = url_for('static', filename='tmp/bar_chart.png', _external=True)
                     
-                    # Always use data URLs for WeasyPrint compatibility
-                    import base64
-                    bar_img_bytes = bar_fig.to_image(format="png", width=650, height=300, scale=2)
-                    bar_chart_url = f"data:image/png;base64,{base64.b64encode(bar_img_bytes).decode('utf-8')}"
-                    print("Bar chart encoded as data URL")
-                    
-                    # Generate radar chart
+                    # Generate radar chart image
+                    radar_chart_data = json.loads(radar_chart_data)
                     radar_fig = go.Figure()
                     
-                    # Define categories for the radar chart
-                    categories = ["Pré-Contemplação", "Contemplação", "Ação", "Manutenção"]
-                    values = [
-                        score_data["subscale_means"]["precontemplation"],
-                        score_data["subscale_means"]["contemplation"],
-                        score_data["subscale_means"]["action"],
-                        score_data["subscale_means"]["maintenance"]
-                    ]
-                    
-                    # Add radar chart trace
                     radar_fig.add_trace(go.Scatterpolar(
-                        r=values,
-                        theta=categories,
+                        r=list(radar_chart_data.values()),
+                        theta=list(radar_chart_data.keys()),
                         fill='toself',
-                        name='Subscale Scores',
-                        line_color='royalblue'
+                        marker_color='#eee651'
                     ))
                     
-                    # Update layout for radar chart
                     radar_fig.update_layout(
-                        # Remove title
                         polar=dict(
                             radialaxis=dict(
                                 visible=True,
-                                range=[0, 5]
-                            ),
-                        ),
-                        showlegend=False,
-                        height=400, width=550,
-                        margin=dict(l=80, r=80, t=50, b=50),
-                        paper_bgcolor='white',
+                                range=[0, max(radar_chart_data.values())]
+                            )),
+                        showlegend=False
                     )
                     
-                    # Add annotations for better label positioning
-                    radar_fig.add_annotation(text="Pré-Contemplação", x=0.5, y=1.09, showarrow=False, xref="paper", yref="paper")
-                    radar_fig.add_annotation(text="Contemplação", x=0.89, y=0.5, showarrow=False, xref="paper", yref="paper")
-                    radar_fig.add_annotation(text="Ação", x=0.5, y=-0.088, showarrow=False, xref="paper", yref="paper")
-                    radar_fig.add_annotation(text="Manutenção", x=0.135, y=0.5, showarrow=False, xref="paper", yref="paper")
-                    
-                    # Hide the original axis labels
-                    radar_fig.update_polars(angularaxis_showticklabels=False)
-                    
-                    # Save radar chart image - always use data URLs
-                    radar_img_bytes = radar_fig.to_image(format="png", width=550, height=400, scale=2)
-                    radar_chart_url = f"data:image/png;base64,{base64.b64encode(radar_img_bytes).decode('utf-8')}"
-                    print("Radar chart encoded as data URL")
+                    # Save radar chart
+                    radar_img_path = 'app/static/tmp/radar_chart.png'
+                    radar_fig.write_image(radar_img_path)
+                    radar_chart_url = url_for('static', filename='tmp/radar_chart.png', _external=True)
                     
                     # Render PDF template with chart images
                     html = render_template(
@@ -1355,19 +1307,16 @@ def send_result_email():
             server.send_message(msg)
         
         # Update patient email if it was empty before
-        from app.forms.utils import get_form_result
-        success, result, error = get_form_result(result_id)
-        if success:
-            patient = Patient.query.filter_by(email=result['user_identifier']).first()
-            if patient and not patient.email:
-                patient.email = email
+        if patient and not patient.email:
+            patient.email = email
                 
-        # Update the last_email_sent timestamp
-        try:
-            form_result.last_email_sent = datetime.utcnow()
-            print(f"Email sent, cooldown set until: {form_result.last_email_sent + timedelta(minutes=3)}")
-        except Exception as e:
-            print(f"Error setting last_email_sent: {e}")
+        # Log the email send in ResultEmailLog
+        email_log = ResultEmailLog(
+            result_id=result_id,
+            email=email,
+            professional_id=str(user_id)
+        )
+        db.session.add(email_log)
         db.session.commit()
         
         return jsonify({'success': True})
@@ -2494,3 +2443,64 @@ def admin_edit_member():
         print(f"Error: {str(e)}")
     
     return redirect(url_for('main.admin_cvs_database'))
+
+@main.route('/result-resend-confirm')
+def result_resend_confirm():
+    """Show confirmation page for resending result email"""
+    if 'user_email' not in session or 'user_id' not in session:
+        return redirect(url_for('main.login'))
+    
+    # Get parameters
+    result_id = request.args.get('result_id')
+    email = request.args.get('email')
+    attach_pdf = request.args.get('attach_pdf', 'false').lower() == 'true'
+    
+    if not result_id or not email:
+        flash('Parâmetros inválidos.', 'error')
+        return redirect(url_for('main.dashboard'))
+    
+    # Find the form result
+    form_result = FormResult.query.get(result_id)
+    if not form_result:
+        flash('Resultado não encontrado.', 'error')
+        return redirect(url_for('main.dashboard'))
+    
+    # Check authorization
+    user_id = session['user_id']
+    if str(user_id) != form_result.professional_id and not session.get('is_admin'):
+        flash('Não autorizado.', 'error')
+        return redirect(url_for('main.dashboard'))
+    
+    # Get the last email log
+    last_log = ResultEmailLog.query.filter_by(
+        result_id=result_id,
+        email=email
+    ).order_by(ResultEmailLog.sent_at.desc()).first()
+    
+    if not last_log:
+        # If no previous email log found, redirect to send email
+        return redirect(url_for('main.send_result_email'))
+    
+    # Get form name for display
+    from app.forms.utils import get_form_result
+    success, result, error = get_form_result(result_id)
+    if not success:
+        flash(f'Erro ao recuperar resultado: {error}', 'error')
+        return redirect(url_for('main.dashboard'))
+    
+    form_name = result['form_name']
+    if form_name == 'form1':
+        form_name = 'Escala de Estágios de Mudança'
+    else:
+        form_name = form_name.capitalize()
+    
+    # Generate a submission token
+    submission_token = secrets.token_urlsafe(16)
+    
+    return render_template('result_resend_confirm.html',
+                         result_id=result_id,
+                         recipient_email=email,
+                         form_name=form_name,
+                         last_sent_time=last_log.sent_at.strftime('%d/%m/%Y às %H:%M'),
+                         submission_token=submission_token,
+                         attach_pdf=attach_pdf)

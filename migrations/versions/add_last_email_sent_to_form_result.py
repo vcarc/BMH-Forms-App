@@ -1,7 +1,7 @@
 """Add last_email_sent field to FormResult model
 
-Revision ID: 9a4f8c2e1d5f
-Revises: c9dc9a5cadbe
+Revision ID: b4e7f9c3d2a1
+Revises: add_individual_form_timestamps
 Create Date: 2025-03-14 12:00:00.000000
 
 """
@@ -9,8 +9,8 @@ from alembic import op
 import sqlalchemy as sa
 
 # revision identifiers, used by Alembic.
-revision = '9a4f8c2e1d5f'
-down_revision = 'c9dc9a5cadbe'
+revision = 'b4e7f9c3d2a1'
+down_revision = 'add_individual_form_timestamps'
 branch_labels = None
 depends_on = None
 
