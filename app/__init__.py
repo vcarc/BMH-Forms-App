@@ -20,7 +20,7 @@ db = SQLAlchemy()
 migrate = Migrate()
 
 def create_app():
-    app = Flask(__name__, static_folder='../static')
+    app = Flask(__name__, static_folder='static')
     
     # Load config
     app.config.from_object(Config)

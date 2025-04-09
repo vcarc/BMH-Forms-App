@@ -30,7 +30,7 @@
                         </span>
                     </div>
                     <div class="w-full bg-gray-200 rounded-full h-1.5">
-                        <div id="progress-bar" class="bg-[{{ primary_color|default('#eee651') }}] h-1.5 rounded-full"
+                        <div id="progress-bar" class="bg-primary h-1.5 rounded-full"
                              style="width: {% if question_number == total_questions %}99%{% else %}{{ ((question_number - 1) / total_questions * 100) }}%{% endif %}">
                         </div>
                     </div>
@@ -73,7 +73,8 @@
                     <!-- Question Box with Fixed Height -->
                     <div class="question-container">
                         <div class="min-h-[120px] flex flex-col items-center justify-center mb-6">
-                            <!-- Category Label -->
+                            <!-- Category Label - Only show if categories exist and question has a category -->
+                            {% if categories and question.category %}
                             <div class="flex justify-center mb-0.5">
                                 <div class="category-label px-3 py-1 rounded-md text-xs font-medium inline-block"
                                      style="background-color: {{ categories[question.category].background }}; 
@@ -81,9 +82,14 @@
                                     {{ question.category }}
                                 </div>
                             </div>
+                            {% endif %}
                             
                             <h2 id="question-text" class="text-base sm:text-lg font-normal text-[#333333] text-center px-4 sm:px-6 pt-6">
-                                {{ question.text }}
+                                {% if question is mapping %}
+                                    {{ question.text }}
+                                {% else %}
+                                    {{ question }}
+                                {% endif %}
                             </h2>
                         </div>
                     
@@ -96,8 +102,10 @@
                                            id="rating{{ value }}" 
                                            name="answer" 
                                            value="{{ value }}"
-                                           class="answer-radio peer appearance-none w-10 h-10 sm:w-12 sm:h-12 rounded-full border border-gray-300 hover:border-[{{ primary_color|default('#eee651') }}] checked:border-[{{ primary_color|default('#eee651') }}] checked:bg-[{{ primary_color|default('#eee651') }}] transition-all duration-200 cursor-pointer focus:outline-none focus:ring-2 focus:ring-[{{ focus_color|default('#f9f7c9') }}]"
+                                           class="answer-radio peer appearance-none w-10 h-10 sm:w-12 sm:h-12 rounded-full border border-gray-300 hover:border-primary checked:border-primary checked:bg-primary transition-all duration-200 cursor-pointer focus:outline-none focus:ring-2 focus:ring-primary-focus"
+                                           style="--tw-ring-color: var(--primary-focus-color, #f9f7c9);"
                                            {% if current_answer == value %}checked{% endif %}>
+                                    <div class="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 w-10 h-10 sm:w-12 sm:h-12 rounded-full bg-primary-hover opacity-0 group-hover:opacity-100 transition-opacity duration-200 pointer-events-none"></div>
                                     <label for="rating{{ value }}" 
                                            class="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 text-sm font-medium text-gray-500 peer-checked:text-[#333333] pointer-events-none transition-colors">
                                         {{ value }}
@@ -158,7 +166,7 @@
 
                         <button type="submit"
                                 id="next-button"
-                                class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-[{{ primary_color|default('#eee651') }}] hover:bg-[{{ hover_color|default('#e8da2d') }}] rounded-lg focus:outline-none focus:ring-1 focus:ring-[{{ focus_color|default('#f9f7c9') }}] shadow-sm transition-colors">
+                                class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-primary hover:bg-primary-hover rounded-lg focus:outline-none focus:ring-1 focus:ring-primary-focus shadow-sm transition-colors">
                             {% if question_number == total_questions %}
                                 Finalizar
                             {% else %}
@@ -178,6 +186,12 @@
     
     // Initialize the form when DOM is loaded
     document.addEventListener('DOMContentLoaded', () => {
+        // Set custom CSS properties from server-side variables
+        const root = document.documentElement;
+        root.style.setProperty('--primary-color', '{{ primary_color|default("#eee651") }}');
+        root.style.setProperty('--primary-hover-color', '{{ hover_color|default("#e8da2d") }}');
+        root.style.setProperty('--primary-focus-color', '{{ focus_color|default("#f9f7c9") }}');
+        
         new FormInitializer();
     });
 </script>

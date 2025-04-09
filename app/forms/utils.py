@@ -108,6 +108,7 @@ def save_form_result(user_identifier, form_name, form_data, result_data, profess
             existing_result.form_data = json.dumps(form_data)
             existing_result.result_data = json.dumps(result_data)
             existing_result.created_at = datetime.now()
+            existing_result.submission_status = 'completed'  # Update status to completed
             result_id = existing_result.id
             db.session.add(existing_result)
         else:
@@ -118,7 +119,8 @@ def save_form_result(user_identifier, form_name, form_data, result_data, profess
                 form_data=json.dumps(form_data),
                 result_data=json.dumps(result_data),
                 professional_id=professional_id,
-                created_at=datetime.now()
+                created_at=datetime.now(),
+                submission_status='completed'  # Set status to completed
             )
             db.session.add(form_result)
             db.session.flush()  # Get the ID without committing
@@ -161,7 +163,8 @@ def get_form_result(result_id):
             'professional_id': result.professional_id,
             'created_at': result.created_at,
             'form_data': None,
-            'result_data': None
+            'result_data': None,
+            'submission_status': result.submission_status
         }
         
         # Parse JSON data if it exists
@@ -180,19 +183,44 @@ def get_form_result(result_id):
         return False, None, str(e)
 
 
-def delete_form_result(result_id, user_id):
+def delete_form_result(result_id, user_id, form_ids=None):
     """
     Delete a form result by ID, ensuring the user has permission to do so.
+    Can also delete multiple form results if form_ids is provided.
     
     Args:
         result_id (int): The ID of the form result to delete.
         user_id (int): The ID of the user attempting to delete the result.
+        form_ids (list, optional): A list of form result IDs to delete in batch.
         
     Returns:
         tuple: (success, error_message) where success is a boolean indicating if the deletion was successful,
                and error_message is a string describing any errors that occurred.
     """
     try:
+        # Handle batch deletion if form_ids is provided
+        if form_ids:
+            # Process each form ID in the list
+            for form_id in form_ids:
+                # Find the form result
+                result = FormResult.query.get(form_id)
+                
+                # Skip if result doesn't exist
+                if not result:
+                    continue
+                
+                # Skip if user doesn't have permission
+                if str(user_id) != str(result.professional_id):
+                    continue
+                
+                # Delete the result
+                db.session.delete(result)
+            
+            # Commit all deletions at once
+            db.session.commit()
+            return True, None
+        
+        # Handle single deletion (original behavior)
         # Find the form result
         result = FormResult.query.get(result_id)
         
@@ -267,7 +295,8 @@ def get_user_form_results(user_identifier, form_name=None, is_professional=True)
                 'professional_id': result.professional_id,
                 'created_at': result.created_at,
                 'form_data': None,
-                'result_data': None
+                'result_data': None,
+                'submission_status': result.submission_status
             }
             
             # Parse JSON data if it exists

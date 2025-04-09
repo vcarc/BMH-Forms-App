@@ -36,9 +36,56 @@ class FormResult(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     share_token = db.Column(db.String(100), nullable=True, unique=True)
     last_email_sent = db.Column(db.DateTime, nullable=True)
+    submission_status = db.Column(db.String(20), default='pending')  # Values: 'pending', 'completed', 'cancelled'
     
     # Add relationship to email log
     email_logs = db.relationship('ResultEmailLog', backref='form_result', lazy=True)
+    
+    @classmethod
+    def check_and_cancel_expired_forms(cls):
+        """
+        Automatically check and update status of expired forms.
+        Forms that have been pending for more than 24 hours are marked as cancelled.
+        Forms that have been cancelled for more than 48 hours are deleted.
+        This should be called from a scheduled task or before form processing.
+        """
+        try:
+            from datetime import timedelta
+            
+            # Calculate cutoff times
+            cutoff_time_24h = datetime.utcnow() - timedelta(hours=24)
+            cutoff_time_48h = datetime.utcnow() - timedelta(hours=48)
+            
+            # Find all pending forms older than 24 hours
+            expired_forms = cls.query.filter(
+                cls.submission_status == 'pending',
+                cls.created_at < cutoff_time_24h
+            ).all()
+            
+            # Update their status to 'cancelled'
+            for form in expired_forms:
+                form.submission_status = 'cancelled'
+            
+            # Find all cancelled forms older than 48 hours
+            forms_to_delete = cls.query.filter(
+                cls.submission_status == 'cancelled',
+                cls.created_at < cutoff_time_48h
+            ).all()
+            
+            # Delete forms that have been cancelled for more than 48 hours
+            for form in forms_to_delete:
+                db.session.delete(form)
+            
+            # Commit all changes at once
+            if expired_forms or forms_to_delete:
+                db.session.commit()
+                print(f"Cancelled {len(expired_forms)} expired forms, deleted {len(forms_to_delete)} old cancelled forms")
+            
+            return len(expired_forms), len(forms_to_delete)
+        except Exception as e:
+            db.session.rollback()
+            print(f"Error processing expired forms: {str(e)}")
+            return 0, 0
     
     def __repr__(self):
         return f'<FormResult {self.id}: {self.form_name} for {self.user_identifier}>'

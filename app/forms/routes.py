@@ -166,6 +166,12 @@ def create_form_blueprint(form_name, questions_module):
         prof_id = request.args.get('prof')
         reset_state = request.args.get('reset', 'false') == 'true'
         
+        # Automatically check and cancel expired forms, and delete old cancelled forms
+        # This ensures forms are processed at the DB level when someone tries to access them
+        cancelled_count, deleted_count = FormResult.check_and_cancel_expired_forms()
+        if cancelled_count > 0 or deleted_count > 0:
+            print(f"Form intro: Cancelled {cancelled_count} expired forms, deleted {deleted_count} old cancelled forms")
+        
         print(f"Accessing intro route for {form_name} with token={token}, prof_id={prof_id}, reset={reset_state}")
         
         # Only allow access if a token and professional ID are provided
@@ -203,6 +209,18 @@ def create_form_blueprint(form_name, questions_module):
         # Check if this form was already completed by the patient
         completed_forms = json.loads(patient.forms_completed) if patient.forms_completed else []
         required_forms = get_required_forms_for_patient(patient)
+        
+        # Check if this form was cancelled by the professional
+        form_result = FormResult.query.filter_by(
+            user_identifier=patient.email,
+            form_name=form_name,
+            professional_id=prof_id,
+            submission_status='cancelled'
+        ).first()
+        
+        if form_result:
+            flash('Este formulário foi cancelado pelo profissional. Por favor, entre em contato para mais informações.', 'error')
+            return redirect(url_for('main.home'))
         
         # If form is already completed, check if it's part of an incomplete sequence
         if form_name in completed_forms:
