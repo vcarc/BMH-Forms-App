@@ -340,99 +340,12 @@
         });
     }
     
-    // Patient searchable dropdown functionality
-    function initPatientSearchDropdown() {
-        const searchInput = document.getElementById('patient-search');
-        const patientSelect = document.getElementById('patient-select');
-        const patientDropdown = document.getElementById('patient-dropdown');
-        let selectedPatient = null;
-        
-        // Create initial dropdown options
-        function populateDropdown(filter = '') {
-            patientDropdown.innerHTML = '';
-            let matchFound = false;
-            
-            Array.from(patientSelect.options).forEach(option => {
-                if (option.value === '') return; // Skip the placeholder option
-                
-                const patientName = option.text.toLowerCase();
-                const patientEmail = option.value.toLowerCase();
-                
-                // Check if the patient name or email contains the filter text
-                if (filter === '' || patientName.includes(filter) || patientEmail.includes(filter)) {
-                    matchFound = true;
-                    const div = document.createElement('div');
-                    div.className = 'p-2 text-sm hover:bg-gray-100 cursor-pointer h-[38px] flex items-center';
-                    div.textContent = option.text;
-                    div.setAttribute('data-value', option.value);
-                    
-                    div.addEventListener('click', (e) => {
-                        e.stopPropagation();
-                        selectPatient(option.value, option.text);
-                        patientDropdown.classList.add('hidden');
-                    });
-                    
-                    patientDropdown.appendChild(div);
-                }
-            });
-            
-            // Show "No results found" if no matches
-            if (!matchFound && filter !== '') {
-                const div = document.createElement('div');
-                div.className = 'p-2 text-sm text-gray-500 text-center';
-                div.textContent = 'Nenhum paciente encontrado';
-                patientDropdown.appendChild(div);
-            }
-        }
-        
-        // Select a patient
-        function selectPatient(value, text) {
-            patientSelect.value = value;
-            searchInput.value = text;
-            selectedPatient = { value, text };
-        }
-        
-        // Show dropdown when focusing on the search input
-        searchInput.addEventListener('focus', () => {
-            populateDropdown(searchInput.value.toLowerCase());
-            patientDropdown.classList.remove('hidden');
-        });
-        
-        // Filter options as user types
-        searchInput.addEventListener('input', () => {
-            const filter = searchInput.value.toLowerCase();
-            populateDropdown(filter);
-            patientDropdown.classList.remove('hidden');
-            selectedPatient = null;
-        });
-        
-        // Handle clicking outside to close the dropdown
-        document.addEventListener('click', (e) => {
-            if (e.target !== searchInput && e.target !== patientDropdown) {
-                patientDropdown.classList.add('hidden');
-                
-                // Reset to selected value or clear if nothing selected
-                if (selectedPatient) {
-                    searchInput.value = selectedPatient.text;
-                } else if (patientSelect.value) {
-                    const selectedOption = patientSelect.options[patientSelect.selectedIndex];
-                    searchInput.value = selectedOption.text;
-                    selectedPatient = { value: selectedOption.value, text: selectedOption.text };
-                } else {
-                    searchInput.value = '';
-                }
-            }
-        });
-        
-        // Initialize with empty filter
-        populateDropdown();
-    }
+    // Patient search is now handled by the patientSearch.js module
 
     // Initialize dropdowns when DOM is loaded
     document.addEventListener('DOMContentLoaded', function() {
         initMultiSelectDropdown('existing');
         initMultiSelectDropdown('new');
-        initPatientSearchDropdown();
         
         // Add resize event listener to handle responsive design
         window.addEventListener('resize', function() {
@@ -453,6 +366,15 @@
                 }
             });
         });
+    });
+</script>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/patientSearch.js') }}"></script>
+<script>
+    document.addEventListener('DOMContentLoaded', function() {
+        initPatientSearchDropdown();
     });
 </script>
 {% endblock %}

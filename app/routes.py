@@ -582,6 +582,9 @@ def send_forms():
         if not selected_forms or not recipient_email:
             flash('Por favor, selecione pelo menos um formulário e informe um e-mail válido.', 'error')
             return redirect(url_for('main.send_forms'))
+            
+        # Check if this is a resend from dashboard (clear session if it is)
+        from_dashboard = session.pop('from_dashboard', False)
 
         # Map form IDs to their names and timestamps
         form_info = {
@@ -756,6 +759,34 @@ def send_forms():
                         patient.last_form3_sent = current_time
                     elif form == 'form4':
                         patient.last_form4_sent = current_time
+                    
+                    # Check if a FormResult already exists for this form/patient combination
+                    existing_result = FormResult.query.filter_by(
+                        user_identifier=patient.email,
+                        form_name=form,
+                        professional_id=user_id
+                    ).first()
+                    
+                    # If no existing result, create a pending FormResult
+                    if not existing_result:
+                        # Create empty FormResult with pending status
+                        form_result = FormResult(
+                            user_identifier=patient.email,
+                            form_name=form,
+                            professional_id=user_id,
+                            created_at=current_time,
+                            submission_status='pending'
+                        )
+                        db.session.add(form_result)
+                    else:
+                        # Update timestamp for existing result and reset status to pending
+                        existing_result.created_at = current_time
+                        existing_result.submission_status = 'pending'
+                        # Clear previous data if resending a form that was completed
+                        if existing_result.form_data:
+                            existing_result.form_data = None
+                            existing_result.result_data = None
+                
                 db.session.commit()
                 print(f"Forms sent, timestamps updated for forms: {', '.join(selected_forms)}")
             
@@ -774,6 +805,10 @@ def send_forms():
         except Exception as e:
             flash(f'Erro ao enviar e-mail: {str(e)}', 'error')
             print(f"Error sending email: {str(e)}")
+        
+        # If this was a resend from dashboard, redirect back to dashboard
+        if from_dashboard:
+            return redirect(url_for('main.dashboard'))
 
     # Get list of existing patients for this professional
     people = []
@@ -804,10 +839,17 @@ def dashboard():
         flash('Usuário não encontrado.', 'error')
         return redirect(url_for('main.login'))
     
+    # Automatically check and cancel expired forms, and delete old cancelled forms
+    # This ensures forms are cancelled and deleted at the DB level, not just in the frontend
+    cancelled_count, deleted_count = FormResult.check_and_cancel_expired_forms()
+    if cancelled_count > 0 or deleted_count > 0:
+        print(f"Dashboard: Cancelled {cancelled_count} expired forms, deleted {deleted_count} old cancelled forms")
+    
     # Get filter parameters
     patient_id = request.args.get('patient_id')
     form_name = request.args.get('form_name')
     date_range = request.args.get('date_range', 'all')
+    status = request.args.get('status')
     
     # Get form results based on filters
     from app.forms.utils import get_user_form_results
@@ -840,8 +882,54 @@ def dashboard():
             elif date_range == 'month':
                 include_by_date = created_date >= (now - timedelta(days=30))
         
+        # Apply status filter
+        include_by_status = True
+        if status:
+            # Check for pending forms that have expired (after 24 hours)
+            if result.get('submission_status') == 'pending':
+                # Check if form link has expired (24 hours)
+                patient = patients_by_email.get(result['user_identifier'])
+                if patient:
+                    # Get the timestamp for when this specific form was sent
+                    form_sent_timestamp = None
+                    if result['form_name'] == 'form1':
+                        form_sent_timestamp = patient.last_form1_sent
+                    elif result['form_name'] == 'form2':
+                        form_sent_timestamp = patient.last_form2_sent
+                    elif result['form_name'] == 'form3':
+                        form_sent_timestamp = patient.last_form3_sent
+                    elif result['form_name'] == 'form4':
+                        form_sent_timestamp = patient.last_form4_sent
+                    
+                    # If we have a timestamp and it's older than 24 hours, update to cancelled
+                    if form_sent_timestamp and (datetime.utcnow() - form_sent_timestamp).total_seconds() > 86400:  # 24 hours in seconds
+                        # Update the database record's status
+                        form_result = FormResult.query.get(result['id'])
+                        if form_result and form_result.submission_status == 'pending':
+                            form_result.submission_status = 'cancelled'
+                            try:
+                                db.session.commit()
+                            except Exception as e:
+                                db.session.rollback()
+                                print(f"Error updating form status to cancelled: {str(e)}")
+                        
+                        # Update the result for display
+                        result['submission_status'] = 'cancelled'
+            
+            # Get the status for filtering
+            result_status = result.get('submission_status', 'pending')
+            
+            include_by_status = result_status == status
+            
+        # Apply patient filter
+        include_by_patient = True
+        if patient_id:
+            # Find patient based on user_identifier (which should be the patient's email)
+            patient = patients_by_email.get(result['user_identifier'])
+            include_by_patient = patient and str(patient.id) == patient_id
+        
         # If passes all filters, add to filtered results
-        if include_by_date:
+        if include_by_date and include_by_status and include_by_patient:
             # For form1, recalculate scores with the latest algorithm
             if result['form_name'] == 'form1' and result['form_data']:
                 try:
@@ -871,6 +959,41 @@ def dashboard():
                 result['form_display_name'] = 'DASS-21'
             else:
                 result['form_display_name'] = result['form_name'].capitalize()
+            
+            # Get status from the submission_status field
+            result['status'] = result.get('submission_status')
+            
+            # In case submission_status is not set (for older records), determine status
+            if not result['status']:
+                if result.get('form_data'):  # If we have form data, it's completed
+                    result['status'] = 'completed'
+                else:
+                    result['status'] = 'pending'  # Default to pending if no data
+                    
+                    # Check if form link has expired (24 hours)
+                    patient = patients_by_email.get(result['user_identifier'])
+                    if patient:
+                        # Get the timestamp for when this specific form was sent
+                        form_sent_timestamp = None
+                        if result['form_name'] == 'form1':
+                            form_sent_timestamp = patient.last_form1_sent
+                        elif result['form_name'] == 'form2':
+                            form_sent_timestamp = patient.last_form2_sent
+                        elif result['form_name'] == 'form3':
+                            form_sent_timestamp = patient.last_form3_sent
+                        elif result['form_name'] == 'form4':
+                            form_sent_timestamp = patient.last_form4_sent
+                        
+                        # If we have a timestamp and it's older than 24 hours, mark as cancelled
+                        if form_sent_timestamp and (datetime.utcnow() - form_sent_timestamp).total_seconds() > 86400:  # 24 hours in seconds
+                            result['status'] = 'cancelled'
+            
+            # Handle legacy records where submission_status wasn't set
+            if result['status'] not in ['pending', 'completed', 'cancelled']:
+                result['status'] = 'pending'
+                
+            # Print debug info
+            print(f"Form {result['id']} status: {result['status']}, submission_status: {result.get('submission_status')}")
                 
             # Find patient based on user_identifier (which should be the patient's email)
             patient = patients_by_email.get(result['user_identifier'])
@@ -878,6 +1001,15 @@ def dashboard():
             # Set patient name from the found patient record
             # This should always succeed with our token system
             result['patient_name'] = patient.name if patient else result['user_identifier']
+            
+            # Add status display text for UI
+            if result['status'] == 'completed':
+                result['status_display'] = 'Concluído'
+            elif result['status'] == 'cancelled':
+                result['status_display'] = 'Cancelado'
+            else:
+                result['status_display'] = 'Pendente'
+                
             
             filtered_results.append(result)
     
@@ -899,7 +1031,9 @@ def dashboard():
         form_types=form_types,
         selected_patient_id=patient_id,
         selected_form_name=form_name,
-        date_range=date_range
+        date_range=date_range,
+        status=status,
+        now=datetime.utcnow()  # Add current time for date calculations in template
     )
     
 # Function to generate a secure token for sharing
@@ -1369,12 +1503,33 @@ def delete_result(result_id):
     
     # Import the function to delete a form result
     from app.forms.utils import delete_form_result
-    success, error = delete_form_result(result_id, user_id)
+    import json
     
-    if success:
-        flash('O resultado foi excluído com sucesso.', 'success')
+    # Check if we're deleting multiple forms
+    form_ids_json = request.form.get('form_ids')
+    if form_ids_json:
+        try:
+            # Parse the JSON array of form IDs
+            form_ids = json.loads(form_ids_json)
+            success, error = delete_form_result(result_id, user_id, form_ids=form_ids)
+            
+            if success:
+                if len(form_ids) > 1:
+                    flash('Os resultados foram excluídos com sucesso.', 'success')
+                else:
+                    flash('O resultado foi excluído com sucesso.', 'success')
+            else:
+                flash(f'Erro ao excluir resultados: {error}', 'error')
+        except json.JSONDecodeError as e:
+            flash(f'Erro ao processar IDs dos formulários: {str(e)}', 'error')
     else:
-        flash(f'Erro ao excluir resultado: {error}', 'error')
+        # Single form deletion
+        success, error = delete_form_result(result_id, user_id)
+        
+        if success:
+            flash('O resultado foi excluído com sucesso.', 'success')
+        else:
+            flash(f'Erro ao excluir resultado: {error}', 'error')
     
     return redirect(url_for('main.dashboard'))
 
@@ -2443,6 +2598,340 @@ def admin_edit_member():
         print(f"Error: {str(e)}")
     
     return redirect(url_for('main.admin_cvs_database'))
+
+@main.route('/cancel-form/<int:result_id>', methods=['POST'])
+def cancel_form(result_id=None):
+    """Cancel a pending form or multiple forms"""
+    if 'user_email' not in session or 'user_id' not in session:
+        return redirect(url_for('main.login'))
+    
+    user_id = session['user_id']
+    
+    # Check if multiple forms are being cancelled (from the date row)
+    form_ids_json = request.form.get('formIds')
+    if form_ids_json:
+        try:
+            # Parse the JSON array of form IDs
+            form_ids = json.loads(form_ids_json)
+            
+            if not form_ids:
+                flash('Nenhum formulário para cancelar.', 'warning')
+                return redirect(url_for('main.dashboard'))
+                
+            # Track if any forms were successfully cancelled
+            any_cancelled = False
+            patient = None
+            
+            # Process each form ID
+            for form_id in form_ids:
+                # Get the form result
+                from app.forms.utils import get_form_result
+                success, result, error = get_form_result(form_id)
+                
+                if not success:
+                    continue
+                
+                # Check authorization
+                if str(user_id) != result['professional_id']:
+                    continue
+                
+                # Get patient (only need to do this once)
+                if not patient:
+                    patient_email = result['user_identifier']
+                    patient = Patient.query.filter_by(email=patient_email, professional_id=user_id).first()
+                    
+                    if not patient:
+                        continue
+                
+                # Update the form status to cancelled
+                form_result = FormResult.query.get(form_id)
+                if form_result and form_result.submission_status == 'pending':
+                    form_result.submission_status = 'cancelled'
+                    
+                    # Also remove this form from the patient's in-progress forms
+                    form_name = result['form_name']
+                    
+                    # Get current in-progress forms
+                    forms_in_progress = json.loads(patient.forms_in_progress) if patient.forms_in_progress else []
+                    
+                    # Remove this form if it's in the list
+                    if form_name in forms_in_progress:
+                        forms_in_progress.remove(form_name)
+                        patient.forms_in_progress = json.dumps(forms_in_progress)
+                    
+                    any_cancelled = True
+            
+            # Commit all changes at once
+            if any_cancelled:
+                try:
+                    db.session.commit()
+                    flash('Link cancelado com sucesso. O paciente não poderá mais acessá-lo.', 'success')
+                except Exception as e:
+                    db.session.rollback()
+                    flash(f'Erro ao cancelar link: {str(e)}', 'error')
+            else:
+                flash('Nenhum formulário pendente encontrado para cancelar.', 'warning')
+                
+            return redirect(url_for('main.dashboard'))
+                
+        except Exception as e:
+            flash(f'Erro ao processar solicitação: {str(e)}', 'error')
+            return redirect(url_for('main.dashboard'))
+    
+    # Single form cancellation (legacy route support)
+    if result_id:
+        # Get the form result
+        from app.forms.utils import get_form_result
+        success, result, error = get_form_result(result_id)
+        
+        if not success:
+            flash(f'Erro ao recuperar informações do formulário: {error}', 'error')
+            return redirect(url_for('main.dashboard'))
+        
+        # Check authorization
+        if str(user_id) != result['professional_id']:
+            flash('Você não tem permissão para cancelar este formulário.', 'error')
+            return redirect(url_for('main.dashboard'))
+        
+        # Get patient
+        patient_email = result['user_identifier']
+        patient = Patient.query.filter_by(email=patient_email, professional_id=user_id).first()
+        
+        if not patient:
+            flash('Paciente não encontrado.', 'error')
+            return redirect(url_for('main.dashboard'))
+        
+        # Update the form status to cancelled
+        form_result = FormResult.query.get(result_id)
+        if form_result and form_result.submission_status == 'pending':
+            form_result.submission_status = 'cancelled'
+            
+            # Also remove this form from the patient's in-progress forms
+            form_name = result['form_name']
+            try:
+                # Get current in-progress forms
+                forms_in_progress = json.loads(patient.forms_in_progress) if patient.forms_in_progress else []
+                
+                # Remove this form if it's in the list
+                if form_name in forms_in_progress:
+                    forms_in_progress.remove(form_name)
+                    patient.forms_in_progress = json.dumps(forms_in_progress)
+                
+                db.session.commit()
+                flash('Link cancelado com sucesso. O paciente não poderá mais acessá-lo.', 'success')
+            except Exception as e:
+                db.session.rollback()
+                flash(f'Erro ao cancelar formulário: {str(e)}', 'error')
+        else:
+            flash('Este formulário não pode ser cancelado porque não está pendente.', 'warning')
+    else:
+        flash('Nenhum formulário especificado para cancelar.', 'warning')
+    
+    return redirect(url_for('main.dashboard'))
+
+@main.route('/resend-form/<int:result_id>', methods=['POST'])
+def resend_form(result_id):
+    """Resend cancelled forms to the patient"""
+    if 'user_email' not in session or 'user_id' not in session:
+        return redirect(url_for('main.login'))
+    
+    user_id = session['user_id']
+    professional_name = session.get('full_name', '')
+    force_resend = request.form.get('force_resend') == 'true'
+    
+    # Get form IDs to resend
+    form_ids_json = request.form.get('form_ids')
+    if form_ids_json:
+        try:
+            form_ids = json.loads(form_ids_json)
+        except json.JSONDecodeError:
+            flash('Erro ao processar IDs dos formulários.', 'error')
+            return redirect(url_for('main.dashboard'))
+    else:
+        # Legacy support for single form resend
+        form_ids = [result_id]
+    
+    if not form_ids:
+        flash('Nenhum formulário para reenviar.', 'warning')
+        return redirect(url_for('main.dashboard'))
+    
+    # Get the first form result to get patient info
+    from app.forms.utils import get_form_result
+    success, first_result, error = get_form_result(form_ids[0])
+    
+    if not success:
+        flash(f'Erro ao recuperar informações do formulário: {error}', 'error')
+        return redirect(url_for('main.dashboard'))
+    
+    # Check authorization
+    if str(user_id) != first_result['professional_id']:
+        flash('Você não tem permissão para reenviar estes formulários.', 'error')
+        return redirect(url_for('main.dashboard'))
+    
+    # Get patient
+    patient_email = first_result['user_identifier']
+    patient = Patient.query.filter_by(email=patient_email, professional_id=user_id).first()
+    
+    if not patient:
+        flash('Paciente não encontrado.', 'error')
+        return redirect(url_for('main.dashboard'))
+    
+    # Get all form results to resend
+    form_results = []
+    form_names = []
+    for form_id in form_ids:
+        success, result, error = get_form_result(form_id)
+        if success and result['submission_status'] == 'cancelled':
+            form_results.append(result)
+            form_names.append(result['form_name'])
+    
+    if not form_results:
+        flash('Nenhum formulário cancelado encontrado para reenviar.', 'warning')
+        return redirect(url_for('main.dashboard'))
+    
+    # Map form names to display names and timestamps
+    form_info = {
+        'form1': {'name': 'Escala de Estágios de Mudança', 'timestamp': patient.last_form1_sent},
+        'form2': {'name': 'Roda da Saúde', 'timestamp': patient.last_form2_sent},
+        'form3': {'name': 'Rastreamento Metabólico', 'timestamp': patient.last_form3_sent},
+        'form4': {'name': 'DASS-21', 'timestamp': patient.last_form4_sent}
+    }
+    
+    # Check if we need to show confirmation page
+    if not force_resend:
+        # Create previously sent info list for confirmation page
+        previously_sent_info = []
+        for form_name in form_names:
+            if form_name in form_info and form_info[form_name]['timestamp']:
+                sent_time = form_info[form_name]['timestamp'].strftime('%d/%m/%Y às %H:%M')
+                previously_sent_info.append({
+                    'name': form_info[form_name]['name'],
+                    'time': sent_time
+                })
+        
+        # If forms were previously sent, show confirmation page
+        if previously_sent_info:
+            # Store form IDs in session for the confirmation page
+            session['pending_forms'] = {
+                'selected_forms': form_names,
+                'form_type': 'existing_patient',
+                'patient_name': patient.name
+            }
+            # Mark that we're coming from the dashboard
+            session['from_dashboard'] = True
+            # Generate a unique token for this submission
+            session['submission_token'] = secrets.token_urlsafe(16)
+            
+            return render_template('form_resend_confirm.html',
+                                patient_name=patient.name,
+                                recipient_email=patient_email,
+                                previously_sent_info=previously_sent_info,
+                                new_forms_names=[])
+    
+    # Start the resend process
+    # Prepare forms for resending
+    patient_token = secrets.token_urlsafe(16)
+    patient.form_token = patient_token
+    
+    # Store these forms as "in progress"
+    patient.forms_in_progress = json.dumps(form_names)
+    patient.forms_completed = json.dumps([])  # Reset completed forms
+    patient.all_forms_completed = False
+    
+    # Update timestamp for all forms
+    current_time = datetime.utcnow()
+    patient.last_form_sent = current_time
+    
+    # Update individual form timestamps
+    for form_name in form_names:
+        if form_name == 'form1':
+            patient.last_form1_sent = current_time
+        elif form_name == 'form2':
+            patient.last_form2_sent = current_time
+        elif form_name == 'form3':
+            patient.last_form3_sent = current_time
+        elif form_name == 'form4':
+            patient.last_form4_sent = current_time
+    
+    # Update all FormResults
+    for result in form_results:
+        form_result = FormResult.query.get(result['id'])
+        if form_result:
+            form_result.created_at = current_time
+            form_result.submission_status = 'pending'
+            form_result.form_data = None
+            form_result.result_data = None
+    
+    try:
+        db.session.commit()
+    except Exception as e:
+        db.session.rollback()
+        flash(f'Erro ao atualizar estado dos formulários: {str(e)}', 'error')
+        return redirect(url_for('main.dashboard'))
+    
+    # Generate form links
+    base_url = request.host_url.rstrip('/')
+    form_links = []
+    form_display_names = []
+    
+    for form_name in form_names:
+        form_link = f"{base_url}/{form_name}?prof={user_id}&token={patient_token}"
+        form_links.append(form_link)
+        
+        # Get form display name
+        if form_name in form_info:
+            form_display_names.append(form_info[form_name]['name'])
+        else:
+            form_display_names.append(form_name.capitalize())
+    
+    # Prepare email content
+    try:
+        # Create message
+        msg = MIMEMultipart()
+        msg['From'] = formataddr(("360BMH", Config.MAIL_DEFAULT_SENDER))
+        msg['To'] = patient_email
+        msg['Subject'] = 'Formulários de Avaliação - BMH Forms'
+        
+        # Create HTML content
+        html_content = f"""
+        <html>
+        <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
+            <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
+                <h2 style="color: #333;">Olá {patient.name},</h2>
+                <p>Você recebeu {'os seguintes formulários' if len(form_names) > 1 else 'o seguinte formulário'} de avaliação do profissional {professional_name}:</p>
+                <ul style="list-style-type: none; padding-left: 0;">
+                    {''.join(f'<li style="margin-bottom: 10px;"><strong>{name}</strong>: <a href="{link}" style="color: #0066cc;">Acessar formulário</a></li>' for name, link in zip(form_display_names, form_links))}
+                </ul>
+                <p>Por favor, complete {'os formulários' if len(form_names) > 1 else 'o formulário'} o mais breve possível.</p>
+                <p>Atenciosamente,<br>Equipe BMH Forms</p>
+            </div>
+        </body>
+        </html>
+        """
+        
+        msg.attach(MIMEText(html_content, 'html'))
+        
+        # Connect to the SMTP server
+        server = smtplib.SMTP(Config.MAIL_SERVER, Config.MAIL_PORT)
+        server.starttls()  # Enable security
+        
+        # Login with credentials
+        server.login(Config.MAIL_USERNAME, Config.MAIL_PASSWORD)
+        
+        # Send the email
+        server.send_message(msg)
+        server.quit()
+        
+        if len(form_names) == 1:
+            flash(f'O formulário {form_display_names[0]} foi reenviado com sucesso!', 'success')
+        else:
+            flash(f'Os formulários foram reenviados com sucesso!', 'success')
+        
+    except Exception as e:
+        flash(f'Erro ao enviar e-mail: {str(e)}', 'error')
+        print(f"Error sending email: {str(e)}")
+    
+    return redirect(url_for('main.dashboard'))
 
 @main.route('/result-resend-confirm')
 def result_resend_confirm():

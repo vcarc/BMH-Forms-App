@@ -4,8 +4,8 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "build:css": "tailwindcss -i ./static/src/css/input.css -o ./static/dist/css/output.css",
-    "watch:css": "tailwindcss -i ./static/src/css/input.css -o ./static/dist/css/output.css --watch"
+    "build:css": "tailwindcss -i ./app/static/src/css/input.css -o ./app/static/dist/css/output.css",
+    "watch:css": "tailwindcss -i ./app/static/src/css/input.css -o ./app/static/dist/css/output.css --watch"
   },
   "keywords": [],
   "author": "",

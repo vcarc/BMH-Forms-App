@@ -1,0 +1,11 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --primary-color: #eee651;
+    --primary-hover-color: #e8da2d;
+    --primary-focus-color: #f9f7c9;
+  }
+}

@@ -7,7 +7,13 @@ module.exports = {
     "./app/components/**/*.{html,js}"
   ],
   theme: {
-    extend: {},
+    extend: {
+      colors: {
+        primary: '#eee651',
+        'primary-hover': '#e8da2d',
+        'primary-focus': '#f9f7c9',
+      }
+    },
   },
   plugins: [],
 } 

@@ -130,12 +130,8 @@
                             {% set q_index = loop.index0 + segment_start_index %}
                             {% if q_index < questions|length %}
                             <div class="bg-gray-50 rounded p-3">
-                                {% set question_parts = questions[q_index].split(']', 1) %}
-                                {% if question_parts|length > 1 %}
-                                    {% set q_text = question_parts[1]|trim %}
-                                {% else %}
-                                    {% set q_text = questions[q_index] %}
-                                {% endif %}
+                                {% set question = questions[q_index] %}
+                                {% set q_text = question.text %}
                                 
                                 <p class="text-sm font-normal text-gray-800">{{ q_text }}</p>
                                 <div class="mt-1 flex items-center">
