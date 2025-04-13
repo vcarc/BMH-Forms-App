@@ -1453,6 +1453,7 @@ def send_result_email():
         db.session.add(email_log)
         db.session.commit()
         
+        flash('O resultado foi reenviado com sucesso!', 'success')
         return jsonify({'success': True})
     
     except Exception as e:
@@ -2935,7 +2936,7 @@ def resend_form(result_id):
 
 @main.route('/result-resend-confirm')
 def result_resend_confirm():
-    """Show confirmation page for resending result email"""
+    """Show confirmation page for sending/resending result email"""
     if 'user_email' not in session or 'user_id' not in session:
         return redirect(url_for('main.login'))
     
@@ -2944,7 +2945,7 @@ def result_resend_confirm():
     email = request.args.get('email')
     attach_pdf = request.args.get('attach_pdf', 'false').lower() == 'true'
     
-    if not result_id or not email:
+    if not result_id:
         flash('Parâmetros inválidos.', 'error')
         return redirect(url_for('main.dashboard'))
     
@@ -2960,16 +2961,6 @@ def result_resend_confirm():
         flash('Não autorizado.', 'error')
         return redirect(url_for('main.dashboard'))
     
-    # Get the last email log
-    last_log = ResultEmailLog.query.filter_by(
-        result_id=result_id,
-        email=email
-    ).order_by(ResultEmailLog.sent_at.desc()).first()
-    
-    if not last_log:
-        # If no previous email log found, redirect to send email
-        return redirect(url_for('main.send_result_email'))
-    
     # Get form name for display
     from app.forms.utils import get_form_result
     success, result, error = get_form_result(result_id)
@@ -2977,11 +2968,26 @@ def result_resend_confirm():
         flash(f'Erro ao recuperar resultado: {error}', 'error')
         return redirect(url_for('main.dashboard'))
     
+    # Get proper form name
     form_name = result['form_name']
     if form_name == 'form1':
         form_name = 'Escala de Estágios de Mudança'
+    elif form_name == 'form2':
+        form_name = 'Roda da Saúde'
+    elif form_name == 'form3':
+        form_name = 'Rastreamento Metabólico'
+    elif form_name == 'form4':
+        form_name = 'DASS-21'
     else:
         form_name = form_name.capitalize()
+    
+    # Check if this email was sent recently using ResultEmailLog
+    last_log = None
+    if email:
+        last_log = ResultEmailLog.query.filter_by(
+            result_id=result_id,
+            email=email
+        ).order_by(ResultEmailLog.sent_at.desc()).first()
     
     # Generate a submission token
     submission_token = secrets.token_urlsafe(16)
@@ -2990,6 +2996,6 @@ def result_resend_confirm():
                          result_id=result_id,
                          recipient_email=email,
                          form_name=form_name,
-                         last_sent_time=last_log.sent_at.strftime('%d/%m/%Y às %H:%M'),
+                         last_sent_time=last_log.sent_at.strftime('%d/%m/%Y às %H:%M') if last_log else None,
                          submission_token=submission_token,
                          attach_pdf=attach_pdf)

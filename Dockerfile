@@ -6,7 +6,8 @@ COPY package*.json ./
 RUN npm install
 
 COPY tailwind.config.js postcss.config.js ./
-COPY static/src/css ./static/src/css
+COPY app/static/src/css ./app/static/src/css
+RUN mkdir -p ./app/static/dist/css
 RUN npm run build:css
 
 # Main Python stage
@@ -45,7 +46,7 @@ RUN pip install --no-cache-dir plotly==5.14.1 kaleido==0.2.1
 RUN mkdir -p /app/app/static/tmp && chmod 777 /app/app/static/tmp
 
 # Copy the built CSS from the css-builder stage
-COPY --from=css-builder /build/static/dist/css ./static/dist/css
+COPY --from=css-builder /build/app/static/dist/css ./app/static/dist/css
 
 # Copy the rest of the application code into the container
 COPY . .

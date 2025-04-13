@@ -26,34 +26,13 @@
                     <span class="truncate">Baixar PDF</span>
                 </a>
                 {% if not is_shared_view and share_url %}
-                <button id="sendToPatientBtn" data-url="{{ share_url }}" data-result-id="{{ result.id }}" class="w-3/5 inline-flex items-center justify-center text-gray-700 bg-gray-100 hover:bg-gray-200 px-2 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap">
+                <a href="{{ url_for('main.result_resend_confirm', result_id=result.id, email=patient_email|default(''), attach_pdf='false') }}" 
+                   class="w-3/5 inline-flex items-center justify-center text-gray-700 bg-gray-100 hover:bg-gray-200 px-2 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap">
                     <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mr-1 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
                     </svg>
                     <span class="truncate">Enviar para Paciente</span>
-                </button>
-                <div id="sendToPatientModal" class="hidden fixed inset-0 bg-black bg-opacity-50 z-50 flex justify-center items-center">
-                    <div class="bg-white p-6 rounded-lg shadow-lg max-w-md w-full">
-                        <h3 class="text-xl font-bold mb-4">Enviar resultado para o paciente</h3>
-                        <p class="mb-4" id="patientEmailLabel">Enviar o link do resultado para:</p>
-                        <div id="emailFormWrapper">
-                            <div class="mb-4">
-                                <input id="patientEmailInput" type="email" value="{{ patient_email|default('') }}" class="w-full border rounded-lg p-2 bg-gray-50" placeholder="Email do paciente" {{ 'readonly' if patient_email else '' }}>
-                                <p class="mt-1 text-sm text-gray-500" id="emailNotice"></p>
-                            </div>
-                            <!-- PDF attachment option -->
-                            <div class="mb-4 flex items-center">
-                                <input type="checkbox" id="attachPdfCheckbox" class="mr-2">
-                                <label for="attachPdfCheckbox" class="text-sm">Anexar PDF do resultado ao email</label>
-                            </div>
-                        </div>
-                        <div id="sendStatus" class="mb-4 hidden"></div>
-                        <div class="flex justify-between">
-                            <button id="sendEmailBtn" class="bg-[#eee651] text-[#333333] px-4 py-2 rounded-lg font-medium hover:bg-[#e8da2d] shadow-sm">Enviar</button>
-                            <button id="closeSendModalBtn" class="text-gray-600 hover:text-gray-800 px-4 py-2">Cancelar</button>
-                        </div>
-                    </div>
-                </div>
+                </a>
                 {% endif %}
             </div>
         </div>
@@ -389,161 +368,8 @@
 </script>
 {% endif %}
 
-{% if not is_shared_view and share_url %}
-<script>
-document.addEventListener('DOMContentLoaded', function() {
-    const sendBtn = document.getElementById('sendToPatientBtn');
-    const sendModal = document.getElementById('sendToPatientModal');
-    const closeModalBtn = document.getElementById('closeSendModalBtn');
-    const sendEmailBtn = document.getElementById('sendEmailBtn');
-    const patientEmailInput = document.getElementById('patientEmailInput');
-    const sendStatus = document.getElementById('sendStatus');
-    const emailNotice = document.getElementById('emailNotice');
-    const resultId = sendBtn.getAttribute('data-result-id');
-    
-    // Check if we have an email for this patient
-    function updateEmailNotice() {
-        if (!patientEmailInput.value) {
-            emailNotice.textContent = 'Nenhum email registrado para este paciente. Por favor, insira um email.';
-            emailNotice.classList.add('text-amber-600');
-        } else {
-            emailNotice.textContent = '';
-        }
-    }
-    
-    // Open modal
-    sendBtn.addEventListener('click', function() {
-        sendModal.classList.remove('hidden');
-        updateEmailNotice();
-    });
-    
-    // Close modal
-    closeModalBtn.addEventListener('click', function() {
-        sendModal.classList.add('hidden');
-        sendStatus.classList.add('hidden');
-        sendStatus.textContent = '';
-        sendStatus.className = 'mb-4 hidden'; // Reset classes
-    });
-    
-    // Close modal when clicking outside
-    sendModal.addEventListener('click', function(e) {
-        if (e.target === sendModal) {
-            sendModal.classList.add('hidden');
-            sendStatus.classList.add('hidden');
-            sendStatus.textContent = '';
-            sendStatus.className = 'mb-4 hidden'; // Reset classes
-        }
-    });
-    
-    // Countdown timer variables
-    let countdownInterval = null;
-    let remainingSeconds = 0;
-    
-    // Function to update countdown display
-    function updateCountdown() {
-        if (remainingSeconds <= 0) {
-            // Reset when countdown reaches zero
-            clearInterval(countdownInterval);
-            countdownInterval = null;
-            sendEmailBtn.disabled = false;
-            sendEmailBtn.textContent = 'Enviar';
-            return;
-        }
-        
-        // Calculate minutes and seconds for display
-        const minutes = Math.floor(remainingSeconds / 60);
-        const seconds = remainingSeconds % 60;
-        
-        // Update button text with clear indication this is a cooldown
-        sendEmailBtn.textContent = `Enviar novamente em ${minutes}:${seconds < 10 ? '0' : ''}${seconds}`;
-        remainingSeconds--;
-    }
-    
-    // Function to start countdown
-    function startCountdown(seconds) {
-        remainingSeconds = seconds;
-        sendEmailBtn.disabled = true;
-        
-        // Clear any existing interval
-        if (countdownInterval) {
-            clearInterval(countdownInterval);
-        }
-        
-        // Start new countdown
-        updateCountdown(); // Update immediately
-        countdownInterval = setInterval(updateCountdown, 1000);
-    }
-    
-    // Send email
-    sendEmailBtn.addEventListener('click', function() {
-        const email = patientEmailInput.value.trim();
-        const attachPdf = document.getElementById('attachPdfCheckbox').checked;
-        
-        // Validate email
-        if (!email) {
-            showStatus('Por favor, insira um email válido.', 'error');
-            return;
-        }
-        
-        const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-        if (!emailRegex.test(email)) {
-            showStatus('Por favor, insira um email válido.', 'error');
-            return;
-        }
-        
-        // Disable button during request
-        sendEmailBtn.disabled = true;
-        sendEmailBtn.textContent = 'Enviando...';
-        
-        // Send request to send email with link
-        fetch('{{ url_for("main.send_result_email") }}', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({
-                result_id: resultId,
-                email: email,
-                message: '', // No custom message
-                attach_pdf: attachPdf
-            })
-        })
-        .then(response => response.json())
-        .then(data => {
-            if (data.success) {
-                showStatus('Email enviado com sucesso!', 'success');
-                // Close modal after success
-                sendModal.style.display = 'none';
-            } else if (data.confirm_resend) {
-                // Redirect to resend confirmation page
-                window.location.href = data.confirm_url;
-            } else {
-                showStatus(data.error || 'Erro ao enviar email.', 'error');
-                sendEmailBtn.disabled = false;
-                sendEmailBtn.textContent = 'Enviar';
-            }
-        })
-        .catch(error => {
-            console.error('Error:', error);
-            showStatus('Erro ao enviar email. Por favor, tente novamente.', 'error');
-            sendEmailBtn.disabled = false;
-            sendEmailBtn.textContent = 'Enviar';
-        });
-    });
-    
-    function showStatus(message, type) {
-        sendStatus.textContent = message;
-        sendStatus.classList.remove('hidden', 'text-green-600', 'text-red-600', 'text-blue-600');
-        
-        if (type === 'success') {
-            sendStatus.classList.add('text-green-600');
-        } else if (type === 'error') {
-            sendStatus.classList.add('text-red-600');
-        } else if (type === 'info') {
-            sendStatus.classList.add('text-blue-600');
-        }
-    }
-});
-</script>
-{% endif %}
+{% block scripts %}
+{{ super() }}
+// Removing all modal-related JavaScript since we're using direct link now
+{% endblock %}
 {% endblock %}
