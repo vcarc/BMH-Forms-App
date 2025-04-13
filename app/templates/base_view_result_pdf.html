@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}Resultado do Formulário{% endblock %}</title>
+    <style>
+        @page {
+            size: A4;
+            margin: 1cm;
+        }
+        body {
+            font-family: Arial, sans-serif;
+            line-height: 1.6;
+            color: #333;
+        }
+        .header {
+            text-align: center;
+            margin-bottom: 20px;
+            padding-bottom: 10px;
+            border-bottom: 2px solid #333;
+        }
+        .patient-info {
+            margin-bottom: 20px;
+        }
+        .patient-info p {
+            margin: 5px 0;
+        }
+        .section {
+            margin-bottom: 20px;
+        }
+        .section-title {
+            font-weight: bold;
+            margin-bottom: 10px;
+            border-bottom: 1px solid #ccc;
+            padding-bottom: 5px;
+        }
+        .question {
+            margin-bottom: 10px;
+            page-break-inside: avoid;
+        }
+        .question-text {
+            font-weight: bold;
+        }
+        .answer {
+            margin-left: 10px;
+        }
+        .footer {
+            text-align: center;
+            margin-top: 20px;
+            padding-top: 10px;
+            border-top: 1px solid #ccc;
+            font-size: 0.8em;
+            color: #666;
+        }
+        @media print {
+            .no-print {
+                display: none;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>{% block header_title %}Resultado do Formulário{% endblock %}</h1>
+    </div>
+
+    <div class="patient-info">
+        <p><strong>Paciente:</strong> {{ patient_name }}</p>
+        <p><strong>Formulário:</strong> {{ form_display_name }}</p>
+        <p><strong>Data:</strong> {{ result.created_at.strftime('%d/%m/%Y') }}</p>
+        {% block additional_info %}{% endblock %}
+    </div>
+
+    {% block content %}{% endblock %}
+
+    <div class="footer">
+        <p>Documento gerado em {{ now.strftime('%d/%m/%Y %H:%M') }}</p>
+    </div>
+</body>
+</html> 
