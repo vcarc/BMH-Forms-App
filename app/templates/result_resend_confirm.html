@@ -1,15 +1,16 @@
 {% extends "base.html" %}
 
-{% block title %}Confirmação de Reenvio de Resultado{% endblock %}
+{% block title %}{{ 'Confirmação de Reenvio' if last_sent_time else 'Enviar Resultado' }}{% endblock %}
 
 {% block content %}
 <div class="py-16 px-4 flex-grow">
     <div class="text-center mb-8 w-full max-w-2xl mx-auto">
-        <h2 class="text-2xl font-semibold text-[#333333]">Confirmação de Reenvio de Resultado</h2>
+        <h2 class="text-2xl font-semibold text-[#333333]">{{ 'Confirmação de Reenvio' if last_sent_time else 'Enviar Resultado' }}</h2>
     </div>
     
     <div class="w-full max-w-lg mx-auto">
         <div class="bg-white rounded-xl border border-gray-200 shadow-lg p-6">
+            {% if last_sent_time %}
             <div class="flex items-center mb-4 bg-yellow-50 border-l-4 border-yellow-400 p-4 rounded">
                 <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-yellow-500 mr-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
@@ -20,55 +21,93 @@
                     <p class="mt-4">Deseja reenviar este resultado?</p>
                 </div>
             </div>
-            
-            <div class="flex justify-between">
-                <button id="cancelResendBtn" 
-                   class="px-4 py-2 border border-gray-300 text-sm font-medium rounded-lg text-[#333333] bg-white hover:bg-gray-50 transition-all duration-200">
-                    Cancelar
-                </button>
-                
-                <form id="resendForm">
-                    <input type="hidden" name="result_id" value="{{ result_id }}">
-                    <input type="hidden" name="email" value="{{ recipient_email }}">
-                    <input type="hidden" name="force_resend" value="true">
-                    <input type="hidden" name="submission_token" value="{{ submission_token }}">
-                    <input type="hidden" name="attach_pdf" value="{{ attach_pdf }}">
-                    
-                    <button id="confirmResendBtn" type="submit" 
-                            class="px-4 py-2 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg shadow-sm transition-all duration-300">
-                        Reenviar Resultado
+            {% endif %}
+
+            <form id="resendForm" class="space-y-4">
+                <div>
+                    <label for="emailInput" class="block text-sm font-medium text-gray-700 mb-1">Email do paciente:</label>
+                    <input type="email" id="emailInput" name="email" value="{{ recipient_email|default('') }}" 
+                           class="w-full border rounded-lg p-2 bg-gray-50" 
+                           placeholder="Email do paciente" 
+                           {{ 'readonly' if recipient_email else '' }}>
+                    <p class="mt-1 text-sm text-gray-500" id="emailNotice"></p>
+                </div>
+
+                <div class="flex items-center">
+                    <input type="checkbox" id="attachPdfCheckbox" name="attach_pdf" class="mr-2" {{ 'checked' if attach_pdf else '' }}>
+                    <label for="attachPdfCheckbox" class="text-sm text-gray-700">Anexar PDF do resultado ao email</label>
+                </div>
+
+                <input type="hidden" name="result_id" value="{{ result_id }}">
+                <input type="hidden" name="force_resend" value="{{ 'true' if last_sent_time else 'false' }}">
+                <input type="hidden" name="submission_token" value="{{ submission_token }}">
+
+                <div class="flex justify-between pt-4">
+                    <button type="button" id="cancelBtn" 
+                            class="px-4 py-2 border border-gray-300 text-sm font-medium rounded-lg text-[#333333] bg-white hover:bg-gray-50 transition-all duration-200">
+                        Cancelar
                     </button>
-                </form>
-            </div>
+                    
+                    <button type="submit" id="submitBtn"
+                            class="px-4 py-2 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg shadow-sm transition-all duration-300">
+                        {{ 'Reenviar Resultado' if last_sent_time else 'Enviar Resultado' }}
+                    </button>
+                </div>
+            </form>
         </div>
     </div>
 </div>
 
 <script>
     document.addEventListener('DOMContentLoaded', function() {
-        const resendForm = document.getElementById('resendForm');
-        const confirmResendBtn = document.getElementById('confirmResendBtn');
-        const cancelResendBtn = document.getElementById('cancelResendBtn');
+        const form = document.getElementById('resendForm');
+        const submitBtn = document.getElementById('submitBtn');
+        const cancelBtn = document.getElementById('cancelBtn');
+        const emailInput = document.getElementById('emailInput');
+        const emailNotice = document.getElementById('emailNotice');
 
-        // Handle form submission
-        resendForm.addEventListener('submit', function(e) {
+        function validateEmail(email) {
+            const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+            return emailRegex.test(email);
+        }
+
+        function updateEmailNotice() {
+            const email = emailInput.value.trim();
+            if (!email) {
+                emailNotice.textContent = 'Por favor, insira um email válido.';
+                emailNotice.classList.add('text-red-600');
+                return false;
+            } else if (!validateEmail(email)) {
+                emailNotice.textContent = 'Por favor, insira um email válido.';
+                emailNotice.classList.add('text-red-600');
+                return false;
+            }
+            emailNotice.textContent = '';
+            emailNotice.classList.remove('text-red-600');
+            return true;
+        }
+
+        emailInput.addEventListener('input', updateEmailNotice);
+
+        form.addEventListener('submit', function(e) {
             e.preventDefault();
             
-            // Disable the button immediately
-            confirmResendBtn.disabled = true;
-            confirmResendBtn.innerHTML = 'Enviando...';
-            confirmResendBtn.classList.add('opacity-70', 'cursor-not-allowed');
+            if (!updateEmailNotice()) {
+                return;
+            }
 
-            // Get form data
+            submitBtn.disabled = true;
+            submitBtn.innerHTML = 'Enviando...';
+            submitBtn.classList.add('opacity-70', 'cursor-not-allowed');
+
             const formData = {
                 result_id: this.elements.result_id.value,
                 email: this.elements.email.value,
-                force_resend: true,
+                force_resend: this.elements.force_resend.value === 'true',
                 submission_token: this.elements.submission_token.value,
-                attach_pdf: this.elements.attach_pdf.value === 'true'
+                attach_pdf: this.elements.attach_pdf.checked
             };
 
-            // Send request
             fetch('{{ url_for("main.send_result_email") }}', {
                 method: 'POST',
                 headers: {
@@ -79,26 +118,24 @@
             .then(response => response.json())
             .then(data => {
                 if (data.success) {
-                    window.location.reload();
+                    window.location.href = '{{ url_for("main.view_result", result_id=result_id) }}';
                 } else {
-                    alert(data.error || 'Ocorreu um erro ao reenviar o resultado.');
-                    confirmResendBtn.disabled = false;
-                    confirmResendBtn.innerHTML = 'Reenviar Resultado';
-                    confirmResendBtn.classList.remove('opacity-70', 'cursor-not-allowed');
+                    alert(data.error || 'Ocorreu um erro ao enviar o resultado.');
+                    submitBtn.disabled = false;
+                    submitBtn.innerHTML = '{{ 'Reenviar Resultado' if last_sent_time else 'Enviar Resultado' }}';
+                    submitBtn.classList.remove('opacity-70', 'cursor-not-allowed');
                 }
             })
             .catch(error => {
                 console.error('Error:', error);
-                alert('Erro ao reenviar o resultado. Por favor, tente novamente.');
-                confirmResendBtn.disabled = false;
-                confirmResendBtn.innerHTML = 'Reenviar Resultado';
-                confirmResendBtn.classList.remove('opacity-70', 'cursor-not-allowed');
+                alert('Erro ao enviar o resultado. Por favor, tente novamente.');
+                submitBtn.disabled = false;
+                submitBtn.innerHTML = '{{ 'Reenviar Resultado' if last_sent_time else 'Enviar Resultado' }}';
+                submitBtn.classList.remove('opacity-70', 'cursor-not-allowed');
             });
         });
 
-        // Handle cancel button
-        cancelResendBtn.addEventListener('click', function() {
-            // Redirect back to the view result page
+        cancelBtn.addEventListener('click', function() {
             window.location.href = '{{ url_for("main.view_result", result_id=result_id) }}';
         });
     });
