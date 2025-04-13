@@ -1,137 +1,19 @@
-<!DOCTYPE html>
-<html lang="pt-br">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Resultados DASS-21 - {{ patient_name }}</title>
-    <style>
-        body {
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-            line-height: 1.5;
-            margin: 0;
-            padding: 20px;
-            color: #333333;
-        }
-        .container {
-            max-width: 800px;
-            margin: 0 auto;
-        }
-        .header {
-            margin-bottom: 20px;
-            border-bottom: 1px solid #eaeaea;
-            padding-bottom: 15px;
-        }
-        .logo {
-            max-height: 50px;
-            margin-bottom: 15px;
-        }
-        h1 {
-            font-size: 24px;
-            margin-bottom: 10px;
-            color: #333333;
-        }
-        h2 {
-            font-size: 20px;
-            margin-top: 25px;
-            margin-bottom: 15px;
-            color: #333333;
-        }
-        h3 {
-            font-size: 16px;
-            margin-top: 20px;
-            margin-bottom: 10px;
-            color: #333333;
-        }
-        .patient-info {
-            background-color: #f8f9fa;
-            padding: 15px;
-            border-radius: 5px;
-            margin-bottom: 20px;
-        }
-        .patient-info p {
-            margin: 5px 0;
-        }
-        .field-label {
-            font-weight: bold;
-            display: inline-block;
-            width: 120px;
-        }
-        .about {
-            background-color: #f8f9fa;
-            padding: 15px;
-            border-radius: 5px;
-            margin: 20px 0;
-            font-size: 12px;
-        }
-        .about p {
-            margin: 8px 0;
-        }
-        .about .citation {
-            font-style: italic;
-            font-size: 11px;
-            color: #666;
-        }
-        .question {
-            background-color: #f8f9fa;
-            padding: 12px;
-            border-radius: 5px;
-            margin-bottom: 10px;
-            border-left: 4px solid #4a6ee0;
-        }
-        .question p {
-            margin: 5px 0;
-        }
-        .response {
-            font-weight: bold;
-        }
-        .footer {
-            margin-top: 30px;
-            padding-top: 15px;
-            border-top: 1px solid #eaeaea;
-            font-size: 11px;
-            color: #666;
-            text-align: center;
-        }
-        .page-break {
-            page-break-after: always;
-        }
-    </style>
-</head>
-<body>
-    <div class="container">
-        <div class="header">
-            <h1>Resultados da Escala DASS-21</h1>
-        </div>
-        
-        <div class="patient-info">
-            <p><span class="field-label">Paciente:</span> {{ patient_name }}</p>
-            <p><span class="field-label">Profissional:</span> {{ professional_name }}</p>
-            <p><span class="field-label">Data:</span> {{ result.created_at.strftime('%d/%m/%Y') }}</p>
-        </div>
-        
-        <div class="about">
-            <h3>Sobre a Escala DASS-21</h3>
-            <p>
-                A Escala de Depressão, Ansiedade e Estresse (DASS-21) é um instrumento desenvolvido para medir os estados emocionais negativos de depressão, ansiedade e estresse. A versão reduzida conta com 21 itens, 7 para cada subescala. As pontuações são multiplicadas por 2 para corresponder à escala completa de 42 itens.
-            </p>
-            <p class="citation">
-                Fonte: Lovibond, S.H. & Lovibond, P.F. (1995). Manual for the Depression Anxiety Stress Scales. (2nd. Ed.) Sydney: Psychology Foundation.
-            </p>
-        </div>
-        
-        <h2>Respostas Individuais</h2>
-        
-        {% for i in range(1, questions|length + 1) %}
-        <div class="question">
-            <p>{{ i }}. {{ questions[i-1] | safe }}</p>
-            <p class="response">Resposta: {{ form_data.get(i|string, '') }}</p>
-        </div>
-        {% endfor %}
-        
-        <div class="footer">
-            <p>Este relatório foi gerado automaticamente pelo sistema BMH Forms e não deve ser utilizado isoladamente para fins diagnósticos.</p>
-            <p>© {{ result.created_at.year }} BMH Forms</p>
+{% extends "base_view_result_pdf.html" %}
+
+{% block title %}Resultado - Formulário 4{% endblock %}
+
+{% block header_title %}Resultado - Formulário 4{% endblock %}
+
+{% block content %}
+<div class="section">
+    <h2 class="section-title">Respostas do Formulário</h2>
+    {% for i in range(1, questions|length + 1) %}
+    <div class="question">
+        <div class="question-text">{{ i }}. {{ questions[i-1] | safe }}</div>
+        <div class="answer">
+            Resposta: {{ form_data.get(i|string, '') }}
         </div>
     </div>
-</body>
-</html>
+    {% endfor %}
+</div>
+{% endblock %}

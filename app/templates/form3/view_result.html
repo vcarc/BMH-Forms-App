@@ -1,192 +1,42 @@
-{% extends "base.html" %}
+{% extends "base_view_result.html" %}
 
-{% block title %}Resultado do Formulário{% endblock %}
-
-{% block content %}
-<div class="py-16 px-4 flex-grow">
-    <!-- Result Header -->
-    <div class="mb-6 max-w-4xl mx-auto">
-        {% if not is_shared_view %}
-        <a href="{{ url_for('main.dashboard') }}" class="inline-flex items-center text-[#333333] hover:underline mb-4">
-            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mr-1" viewBox="0 0 20 20" fill="currentColor">
-                <path fill-rule="evenodd" d="M12.707 5.293a1 1 0 010 1.414L9.414 10l3.293 3.293a1 1 0 01-1.414 1.414l-4-4a1 1 0 010-1.414l4-4a1 1 0 011.414 0z" clip-rule="evenodd" />
+{% block result_content %}
+{% if result.form_name == 'form3' %}
+<div class="max-w-4xl mx-auto">
+    <!-- Individual Responses Toggle -->
+    <div class="bg-white rounded-xl border border-gray-200 p-6 shadow-lg">
+        <div class="mb-4">
+            <h3 class="font-semibold text-[#333333] mb-2">Respostas do Formulário</h3>
+            <p class="text-sm text-gray-700">Clique no botão abaixo para visualizar todas as respostas individuais.</p>
+        </div>
+        
+        <button id="toggleResponses" class="flex items-center justify-between w-full bg-gray-100 rounded-lg p-3 hover:bg-gray-200 transition-colors">
+            <span class="text-sm font-medium text-gray-700">Ver respostas individuais</span>
+            <svg id="toggleIcon" xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 transform transition-transform duration-200" viewBox="0 0 20 20" fill="currentColor">
+                <path fill-rule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clip-rule="evenodd" />
             </svg>
-            Voltar para o Dashboard
-        </a>
-        {% endif %}
+        </button>
         
-        <!-- Mobile-friendly header layout -->
-        <div class="flex flex-col md:flex-row md:justify-between md:items-center">
-            <h2 class="text-2xl font-semibold text-[#333333] text-left mb-4 md:mb-0">Resultado</h2>
-            <div class="flex w-full md:w-auto gap-2">
-                <a href="{{ url_for('main.download_result_pdf', result_id=result.id) }}" class="w-2/5 inline-flex items-center justify-center text-gray-700 bg-gray-100 hover:bg-gray-200 px-2 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap">
-                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mr-1 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                    </svg>
-                    <span class="truncate">Baixar PDF</span>
-                </a>
-                {% if not is_shared_view and share_url %}
-                <a href="{{ url_for('main.result_resend_confirm', result_id=result.id, email=patient_email|default(''), attach_pdf='false') }}" 
-                   class="w-3/5 inline-flex items-center justify-center text-gray-700 bg-gray-100 hover:bg-gray-200 px-2 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap">
-                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mr-1 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
-                    </svg>
-                    <span class="truncate">Enviar para Paciente</span>
-                </a>
-                {% endif %}
-            </div>
-        </div>
-        
-        <div class="bg-gray-100 rounded-lg p-4 mt-2">
-            <div class="grid grid-cols-1 md:grid-cols-3 gap-2">
-                <div>
-                    <p class="text-sm text-gray-600">Paciente:</p>
-                    <p class="font-medium truncate">{{ patient_name }}</p>
+        <div id="responsesContent" class="mt-4 hidden">
+            <div class="space-y-4">
+                {% for i in range(1, questions|length + 1) %}
+                <div class="bg-gray-50 rounded-lg p-3 shadow-sm border-l-4 border-blue-400">
+                    <h4 class="text-sm font-normal text-gray-800 w-3/4 md:w-85">{{ i }}. {{ questions[i-1] | safe }}</h4>
+                    <p class="mt-2 text-sm text-gray-700">Resposta: {{ form_data.get(i|string, '') }}</p>
                 </div>
-                <div>
-                    <p class="text-sm text-gray-600">Formulário:</p>
-                    <p class="font-medium">{{ form_display_name }}</p>
-                </div>
-                <div>
-                    <p class="text-sm text-gray-600">Completado em:</p>
-                    <p class="font-medium">{{ result.created_at.strftime('%d/%m/%y') }}</p>
-                </div>
-            </div>
-        </div>
-    </div>
-    
-    <div class="max-w-4xl mx-auto">
-        <!-- Individual Responses Toggle for Rastreamento Metabólico form -->
-        <div class="bg-white rounded-xl border border-gray-200 p-6 shadow-lg">
-            <div class="mb-4">
-                <h3 class="font-semibold text-[#333333] mb-2">Resultados do Rastreamento Metabólico</h3>
-                <p class="text-sm text-gray-700">Os resultados detalhados do questionário de Rastreamento Metabólico estão mostrados abaixo, agrupados por segmento corporal.</p>
-                
-                <div class="bg-white rounded-lg border border-gray-200 p-4 shadow-sm mt-6">
-                    <h3 class="font-semibold text-[#333333] mb-2">Sobre o Questionário</h3>
-                    <p class="text-sm text-gray-700 mb-2">
-                        O Questionário de Rastreamento Metabólico é uma ferramenta para identificar sintomas em diferentes sistemas do corpo que podem indicar desequilíbrios metabólicos ou funcionais. As respostas são pontuadas na seguinte escala:
-                    </p>
-                    <ul class="text-sm text-gray-700 list-disc pl-5 mb-2">
-                        <li>0 - Nunca ou quase nunca teve o sintoma</li>
-                        <li>1 - Ocasionalmente teve, efeito não foi severo</li>
-                        <li>2 - Ocasionalmente teve, efeito foi severo</li>
-                        <li>3 - Frequentemente teve, efeito não foi severo</li>
-                        <li>4 - Frequentemente teve, efeito foi severo</li>
-                    </ul>
-                    <p class="text-sm text-gray-700">
-                        Pontuações mais altas em determinados segmentos podem indicar áreas que necessitam de maior atenção na abordagem terapêutica.
-                    </p>
-                </div>
-            </div>
-            
-            <!-- Segment-based responses -->
-            <div class="mt-8">
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    {% set segments = {
-                        'Cabeça': questions[0:4],
-                        'Olhos': questions[4:8],
-                        'Ouvidos': questions[8:12],
-                        'Nariz': questions[12:17],
-                        'Boca / Garganta': questions[17:22],
-                        'Pele': questions[22:27],
-                        'Coração': questions[27:30],
-                        'Pulmões': questions[30:34],
-                        'Trato Digestivo': questions[34:41],
-                        'Articulações / Músculos': questions[41:46],
-                        'Energia / Atividade': questions[46:50],
-                        'Mente': questions[50:58],
-                        'Emoções': questions[58:62],
-                        'Outros': questions[62:66]
-                    } %}
-                    
-                    {% for segment, segment_questions in segments.items() %}
-                    {% set segment_start_index = loop.index0 * segment_questions|length %}
-                    <div class="bg-white rounded-lg border border-gray-200 p-4 shadow-sm">
-                        <h4 class="font-medium text-[#333333] mb-3">{{ segment }}</h4>
-                        <div class="space-y-3">
-                            {% for i in range(segment_start_index, segment_start_index + segment_questions|length) %}
-                            {% set q_index = loop.index0 + segment_start_index %}
-                            {% if q_index < questions|length %}
-                            <div class="bg-gray-50 rounded p-3">
-                                {% set question = questions[q_index] %}
-                                {% set q_text = question.text %}
-                                
-                                <p class="text-sm font-normal text-gray-800">{{ q_text }}</p>
-                                <div class="mt-1 flex items-center">
-                                    <span class="text-sm font-medium mr-2">Resposta:</span>
-                                    {% set answer = form_data.get((q_index+1)|string, 0)|int %}
-                                    <span class="px-2 py-1 text-xs font-medium rounded-full
-                                    {% if answer == 0 %}
-                                        bg-green-100 text-green-800
-                                    {% elif answer == 1 %}
-                                        bg-yellow-100 text-yellow-800
-                                    {% elif answer == 2 %}
-                                        bg-orange-100 text-orange-800
-                                    {% elif answer == 3 %}
-                                        bg-red-100 text-red-800
-                                    {% elif answer == 4 %}
-                                        bg-purple-100 text-purple-800
-                                    {% endif %}
-                                    ">{{ answer }} - 
-                                    {% if answer == 0 %}
-                                        Nunca ou quase nunca
-                                    {% elif answer == 1 %}
-                                        Ocasionalmente, não severo
-                                    {% elif answer == 2 %}
-                                        Ocasionalmente, severo
-                                    {% elif answer == 3 %}
-                                        Frequentemente, não severo
-                                    {% elif answer == 4 %}
-                                        Frequentemente, severo
-                                    {% endif %}
-                                    </span>
-                                </div>
-                            </div>
-                            {% endif %}
-                            {% endfor %}
-                        </div>
-                    </div>
-                    {% endfor %}
-                </div>
-            </div>
-            
-            <!-- Show All Responses Toggle -->
-            <div class="mt-8">
-                <button id="toggleResponses" class="flex items-center justify-between w-full bg-gray-100 rounded-lg p-3 hover:bg-gray-200 transition-colors">
-                    <span class="text-sm font-medium text-gray-700">Ver todas as respostas em lista única</span>
-                    <svg id="toggleIcon" xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 transform transition-transform duration-200" viewBox="0 0 20 20" fill="currentColor">
-                        <path fill-rule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clip-rule="evenodd" />
-                    </svg>
-                </button>
-                
-                <div id="responsesContent" class="mt-4 hidden">
-                    <div class="space-y-4">
-                        {% for i in range(1, questions|length + 1) %}
-                        <div class="bg-gray-50 rounded-lg p-3 shadow-sm border-l-4 border-blue-400">
-                            <h4 class="text-sm font-normal text-gray-800 w-3/4 md:w-85">{{ i }}. {{ questions[i-1] | safe }}</h4>
-                            <p class="mt-2 text-sm text-gray-700">Resposta: {{ form_data.get(i|string, '0') }}</p>
-                        </div>
-                        {% endfor %}
-                    </div>
-                </div>
+                {% endfor %}
             </div>
         </div>
     </div>
 </div>
+{% endif %}
+{% endblock %}
 
-<style>
-    /* Custom width for medium screens and up */
-    @media (min-width: 768px) {
-        .md\:w-85 {
-            width: 85%;
-        }
-    }
-</style>
-
+{% block result_scripts %}
+{% if result.form_name == 'form3' %}
 <script>
     document.addEventListener('DOMContentLoaded', function() {
-        // Toggle functionality for responses (for Rastreamento Metabólico form)
+        // Toggle functionality for responses
         const toggleButton = document.getElementById('toggleResponses');
         const responsesContent = document.getElementById('responsesContent');
         const toggleIcon = document.getElementById('toggleIcon');
@@ -197,16 +47,12 @@
             
             const buttonText = toggleButton.querySelector('span');
             if (responsesContent.classList.contains('hidden')) {
-                buttonText.textContent = 'Ver todas as respostas em lista única';
+                buttonText.textContent = 'Ver respostas individuais';
             } else {
-                buttonText.textContent = 'Ocultar lista de respostas';
+                buttonText.textContent = 'Ocultar respostas individuais';
             }
         });
     });
 </script>
-
-{% block scripts %}
-{{ super() }}
-// Removing all modal-related JavaScript since we're using direct link now
-{% endblock %}
+{% endif %}
 {% endblock %}
