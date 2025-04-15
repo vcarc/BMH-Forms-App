@@ -1,15 +1,15 @@
 <!-- templates/form_selection.html -->
 {% extends "base.html" %}
 
-{% block title %}Envio de Formulários{% endblock %}
+{% block title %}Avaliações{% endblock %}
 
 {% block content %}
 <div class="py-16 px-4 flex-grow">
     <!-- Welcome Section -->
     <div class="text-center mb-10 w-full max-w-2xl mx-auto">
-        <h2 class="text-2xl font-semibold text-[#333333]">Envio de Formulários</h2>
+        <h2 class="text-2xl font-semibold text-[#333333]">Avaliações</h2>
         <p class="text-[#333333] mt-4 text-sm sm:text-base">
-            Envie formulários para seus pacientes preencherem. Você pode enviar para pacientes existentes ou adicionar novos pacientes.
+            Selecione abaixo os formulários de avaliação que deseja enviar. Você pode enviar um ou vários formulários de uma vez para pacientes já cadastrados ou registrar novos pacientes.
         </p>
     </div>
 
@@ -78,8 +78,9 @@
                 </div>
                 
                 <button type="submit" 
-                        class="w-full sm:w-auto px-2 py-2 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg shadow-sm transition-all duration-300">
-                    Enviar Formulários
+                        class="w-full sm:w-auto px-4 py-2 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg shadow-sm transition-all duration-300"
+                        onclick="disableSubmitButton(this)">
+                    Enviar
                 </button>
             </form>
             
@@ -128,7 +129,8 @@
                 </div>
                 
                 <button type="submit" 
-                        class="w-full sm:w-auto px-4 py-2 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg shadow-sm transition-all duration-300">
+                        class="w-full sm:w-auto px-4 py-2 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg shadow-sm transition-all duration-300"
+                        onclick="disableSubmitButton(this)">
                     Cadastrar e Enviar Formulários
                 </button>
             </form>
@@ -367,6 +369,14 @@
             });
         });
     });
+
+    function disableSubmitButton(button) {
+        button.disabled = true;
+        button.classList.add('opacity-50', 'cursor-not-allowed');
+        button.textContent = 'Enviando...';
+        // Submit the form
+        button.closest('form').submit();
+    }
 </script>
 {% endblock %}
 

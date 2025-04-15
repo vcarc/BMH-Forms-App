@@ -1,6 +1,6 @@
 # app/forms/utils.py
 
-from app.models import UserResponse, FormResult  # Import the database models
+from app.models import UserResponse, FormResult, ResultEmailLog  # Import the database models
 from app import db  # Import the SQLAlchemy instance
 import json
 from datetime import datetime
@@ -96,35 +96,19 @@ def save_form_result(user_identifier, form_name, form_data, result_data, profess
                 if progress['is_complete']:
                     print(f"All forms completed for patient {patient.id}")
         
-        # Check if any existing FormResult needs to be updated
-        existing_result = FormResult.query.filter_by(
+        # Always create a new FormResult record
+        form_result = FormResult(
             user_identifier=user_identifier,
             form_name=form_name,
-            professional_id=professional_id
-        ).first()
-        
-        if existing_result:
-            # Update the existing result
-            existing_result.form_data = json.dumps(form_data)
-            existing_result.result_data = json.dumps(result_data)
-            existing_result.created_at = datetime.now()
-            existing_result.submission_status = 'completed'  # Update status to completed
-            result_id = existing_result.id
-            db.session.add(existing_result)
-        else:
-            # Create a new FormResult record
-            form_result = FormResult(
-                user_identifier=user_identifier,
-                form_name=form_name,
-                form_data=json.dumps(form_data),
-                result_data=json.dumps(result_data),
-                professional_id=professional_id,
-                created_at=datetime.now(),
-                submission_status='completed'  # Set status to completed
-            )
-            db.session.add(form_result)
-            db.session.flush()  # Get the ID without committing
-            result_id = form_result.id
+            form_data=json.dumps(form_data),
+            result_data=json.dumps(result_data),
+            professional_id=professional_id,
+            created_at=datetime.now(),
+            submission_status='completed'
+        )
+        db.session.add(form_result)
+        db.session.flush()  # Get the ID without committing
+        result_id = form_result.id
         
         # Commit all changes
         db.session.commit()
@@ -213,6 +197,9 @@ def delete_form_result(result_id, user_id, form_ids=None):
                 if str(user_id) != str(result.professional_id):
                     continue
                 
+                # Delete related email logs first
+                ResultEmailLog.query.filter_by(result_id=form_id).delete()
+                
                 # Delete the result
                 db.session.delete(result)
             
@@ -231,6 +218,9 @@ def delete_form_result(result_id, user_id, form_ids=None):
         # Check if user has permission (is the professional who sent the form)
         if str(user_id) != str(result.professional_id):
             return False, "Você não tem permissão para excluir este resultado."
+        
+        # Delete related email logs first
+        ResultEmailLog.query.filter_by(result_id=result_id).delete()
         
         # Delete the result
         db.session.delete(result)
