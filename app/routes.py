@@ -599,9 +599,35 @@ def send_forms():
         new_forms = []
         for form in selected_forms:
             if form in form_info and form_info[form]['timestamp'] is not None:
-                previously_sent_forms.append(form)
+                # Check if there's an actual form result in the database
+                form_result = FormResult.query.filter_by(
+                    user_identifier=recipient_email,
+                    form_name=form,
+                    professional_id=user_id
+                ).order_by(FormResult.created_at.desc()).first()
+                
+                if form_result:  # Only consider it previously sent if there's an actual result
+                    previously_sent_forms.append(form)
+                else:
+                    # If no form result exists but timestamp does, clear the timestamp
+                    if form == 'form1':
+                        patient.last_form1_sent = None
+                    elif form == 'form2':
+                        patient.last_form2_sent = None
+                    elif form == 'form3':
+                        patient.last_form3_sent = None
+                    elif form == 'form4':
+                        patient.last_form4_sent = None
+                    new_forms.append(form)
             else:
                 new_forms.append(form)
+
+        # Commit any timestamp updates
+        try:
+            db.session.commit()
+        except Exception as e:
+            db.session.rollback()
+            print(f"Error updating form timestamps: {str(e)}")
 
         # If any form was previously sent and not forcing resend, show confirmation
         if previously_sent_forms and not force_resend:
@@ -618,9 +644,17 @@ def send_forms():
             previously_sent_info = []
             for form in previously_sent_forms:
                 sent_time = form_info[form]['timestamp'].strftime('%d/%m/%Y às %H:%M')
+                # Get the form result to check its status
+                form_result = FormResult.query.filter_by(
+                    user_identifier=recipient_email,
+                    form_name=form,
+                    professional_id=user_id
+                ).order_by(FormResult.created_at.desc()).first()
+                
                 previously_sent_info.append({
                     'name': form_info[form]['name'],
-                    'time': sent_time
+                    'time': sent_time,
+                    'status': form_result.submission_status if form_result else 'pending'
                 })
             
             # Get names of new forms if any
@@ -2740,6 +2774,15 @@ def resend_form(result_id):
     professional_name = session.get('full_name', '')
     force_resend = request.form.get('force_resend') == 'true'
     
+    # Check submission token
+    submission_token = request.form.get('submission_token')
+    if not submission_token or submission_token != session.get('submission_token'):
+        flash('Token de submissão inválido ou expirado.', 'error')
+        return redirect(url_for('main.dashboard'))
+    
+    # Clear the submission token to prevent reuse
+    session.pop('submission_token', None)
+    
     # Get form IDs to resend
     form_ids_json = request.form.get('form_ids')
     if form_ids_json:
@@ -2805,9 +2848,17 @@ def resend_form(result_id):
         for form_name in form_names:
             if form_name in form_info and form_info[form_name]['timestamp']:
                 sent_time = form_info[form_name]['timestamp'].strftime('%d/%m/%Y às %H:%M')
+                # Get the form result to check its status
+                form_result = FormResult.query.filter_by(
+                    user_identifier=patient_email,
+                    form_name=form_name,
+                    professional_id=user_id
+                ).order_by(FormResult.created_at.desc()).first()
+                
                 previously_sent_info.append({
                     'name': form_info[form_name]['name'],
-                    'time': sent_time
+                    'time': sent_time,
+                    'status': form_result.submission_status if form_result else 'pending'
                 })
         
         # If forms were previously sent, show confirmation page
@@ -2858,10 +2909,23 @@ def resend_form(result_id):
     for result in form_results:
         form_result = FormResult.query.get(result['id'])
         if form_result:
-            form_result.created_at = current_time
-            form_result.submission_status = 'pending'
-            form_result.form_data = None
-            form_result.result_data = None
+            # If the form was completed, create a new record
+            if form_result.submission_status == 'completed':
+                new_form_result = FormResult(
+                    user_identifier=form_result.user_identifier,
+                    form_name=form_result.form_name,
+                    professional_id=form_result.professional_id,
+                    created_at=current_time,
+                    submission_status='pending'
+                )
+                db.session.add(new_form_result)
+            else:
+                # For pending or cancelled forms, update the existing record
+                form_result.created_at = current_time
+                form_result.submission_status = 'pending'
+                form_result.form_data = None
+                form_result.result_data = None
+                db.session.add(form_result)
     
     try:
         db.session.commit()

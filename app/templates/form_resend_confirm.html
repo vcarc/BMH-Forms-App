@@ -21,7 +21,25 @@
                         <p class="mb-2">As seguintes avaliações já foram enviadas para {{ patient_name }}:</p>
                     {% endif %}
                     {% for form in previously_sent_info %}
-                        <p class="mb-2">• <span class="font-semibold">{{ form.name }}</span> em {{ form.time|replace("2025", "25") }}</p>
+                        <div class="mb-2">
+                            <p class="mb-1">• <span class="font-semibold">{{ form.name }}</span> em {{ form.time|replace("2025", "25") }}</p>
+                            <p class="text-sm px-2 py-1 rounded-full inline-block
+                                {% if form.status == 'completed' %}
+                                    bg-green-100 text-green-800
+                                {% elif form.status == 'cancelled' %}
+                                    bg-red-100 text-red-800
+                                {% else %}
+                                    bg-yellow-100 text-yellow-800
+                                {% endif %}">
+                                Estado: {% if form.status == 'completed' %}
+                                    Concluído
+                                {% elif form.status == 'cancelled' %}
+                                    Cancelado
+                                {% else %}
+                                    Pendente
+                                {% endif %}
+                            </p>
+                        </div>
                     {% endfor %}
                     {% if new_forms_names %}
                         <p class="mt-4">
@@ -57,7 +75,7 @@
                     Cancelar
                 </a>
                 
-                <form id="sendEmailForm" method="POST" action="{{ url_for('main.send_forms') }}">
+                <form id="sendEmailForm" method="POST" action="{{ url_for('main.send_forms') }}" onsubmit="disableResendButton(this)">
                     {% if session.pending_forms %}
                         {% for form in session.pending_forms.selected_forms %}
                             <input type="hidden" name="forms" value="{{ form }}">
@@ -76,4 +94,13 @@
         </div>
     </div>
 </div>
+
+<script>
+function disableResendButton(form) {
+    const button = form.querySelector('button[type="submit"]');
+    button.disabled = true;
+    button.classList.add('opacity-50', 'cursor-not-allowed');
+    button.textContent = 'Enviando...';
+}
+</script>
 {% endblock %}

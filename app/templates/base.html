@@ -42,7 +42,7 @@
                     {% if session.get('user_email') %}
                         <a href="{{ url_for('main.home') }}" class="text-[#333333] border-b-2 {% if request.endpoint == 'main.home' %}border-[#eee651]{% else %}border-transparent {% endif %} transition-all duration-200 font-medium">Home</a>
                         <a href="{{ url_for('main.dashboard') }}" class="text-[#333333] hover:text-[#333333] border-b-2 {% if request.endpoint == 'main.dashboard' %}border-[#eee651]{% else %}border-transparent hover:border-[#eee651]{% endif %} transition-all duration-200 font-medium">Dashboard</a>
-                        <a href="{{ url_for('main.send_forms') }}" class="text-[#333333] hover:text-[#333333] border-b-2 {% if request.endpoint == 'main.send_forms' %}border-[#eee651]{% else %}border-transparent hover:border-[#eee651]{% endif %} transition-all duration-200 font-medium">Formulários</a>
+                        <a href="{{ url_for('main.send_forms') }}" class="text-[#333333] hover:text-[#333333] border-b-2 {% if request.endpoint == 'main.send_forms' %}border-[#eee651]{% else %}border-transparent hover:border-[#eee651]{% endif %} transition-all duration-200 font-medium">Avaliações</a>
                         {% if session.get('is_admin') %}
                             <a href="{{ url_for('main.admin_cvs_database') }}" class="text-[#333333] hover:text-[#333333] border-b-2 {% if request.endpoint == 'main.admin_cvs_database' %}border-[#eee651]{% else %}border-transparent hover:border-[#eee651]{% endif %} transition-all duration-200 font-medium">Admin</a>
                         {% endif %}
@@ -53,9 +53,11 @@
                 <div class="flex items-center">
                     {% if session.get('user_email') %}
                         <div class="hidden md:flex items-center">
+                            {% if request.endpoint != 'main.home' %}
                             <span class="mr-4 text-[#333333] min-w-36">
                                 <span id="time-greeting" style="visibility: hidden;">Olá, {{ format_first_name(session.get('full_name', '')) }}!</span>
                             </span>
+                            {% endif %}
                             <a href="{{ url_for('main.logout') }}"
                                class="ml-2 inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-lg text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] transition-all duration-200">
                                 Logout
@@ -96,14 +98,16 @@
                 {% if session.get('user_email') %}
                     <a href="{{ url_for('main.home') }}" class="block px-3 py-2 rounded-lg text-base font-medium text-[#333333] hover:bg-[#f9f7c9]">Home</a>
                     <a href="{{ url_for('main.dashboard') }}" class="block px-3 py-2 rounded-lg text-base font-medium text-[#333333] hover:bg-[#f9f7c9]">Dashboard</a>
-                    <a href="{{ url_for('main.send_forms') }}" class="block px-3 py-2 rounded-lg text-base font-medium text-[#333333] hover:bg-[#f9f7c9]">Formulários</a>
+                    <a href="{{ url_for('main.send_forms') }}" class="block px-3 py-2 rounded-lg text-base font-medium text-[#333333] hover:bg-[#f9f7c9]">Avaliações</a>
                     {% if session.get('is_admin') %}
                         <a href="{{ url_for('main.admin_cvs_database') }}" class="block px-3 py-2 rounded-lg text-base font-medium text-[#333333] hover:bg-[#f9f7c9]">Admin</a>
                     {% endif %}
                 
                     <div class="border-t border-gray-200 mt-2 pt-4 pb-3">
                         <div class="px-5">
+                            {% if request.endpoint != 'main.home' %}
                             <p class="text-base font-medium text-[#333333] min-w-36" id="mobile-time-greeting" style="visibility: hidden;">Olá, {{ format_first_name(session.get('full_name', '')) }}!</p>
+                            {% endif %}
                             <p class="mt-1 text-sm text-gray-500">{{ session.get('user_email') }}</p>
                         </div>
                         <div class="mt-3 px-2">
