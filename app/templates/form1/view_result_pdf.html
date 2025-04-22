@@ -10,89 +10,125 @@
 {% endif %}
 {% endblock %}
 
+{% block styles %}
+<style type="text/css">
+.pdf-subscale-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 1.5rem;
+    margin: 1rem 0;
+}
+
+.pdf-subscale-item {
+    background-color: #f8f9fa;
+    border-radius: 8px;
+    padding: 1rem;
+}
+
+.pdf-subscale-title {
+    font-weight: bold;
+    color: #2c3e50;
+    margin-bottom: 0.5rem;
+}
+
+.pdf-subscale-value {
+    font-size: 1.25rem;
+    color: #0056b3;
+}
+
+.pdf-research-box {
+    background-color: #f8f9fa;
+    border-radius: 8px;
+    padding: 1.5rem;
+    margin: 1rem 0;
+}
+
+.pdf-research-title {
+    font-weight: bold;
+    color: #2c3e50;
+    margin: 1rem 0 0.5rem 0;
+    font-size: 1.1rem;
+}
+
+.pdf-research-box p {
+    margin: 0.5rem 0;
+    color: #4a5568;
+    line-height: 1.5;
+}
+
+.pdf-response-category {
+    padding: 0.25rem 0.75rem;
+    border-radius: 4px;
+    font-size: 0.9rem;
+    color: white;
+}
+</style>
+{% endblock %}
+
 {% block content %}
-{% if result.form_name == 'form1' and score_data %}
-<div class="section">
-    <h2 class="section-title">Pontuação de Prontidão</h2>
-    <p>Pontuação: {{ score_data.readiness_score | round(2) }}</p>
-    <p>Esta pontuação é calculada somando as médias de Contemplação, Ação e Manutenção e subtraindo a média de Pré-Contemplação.</p>
-</div>
-
-<div class="section">
-    <h2 class="section-title">Pontuações por Sub-escala</h2>
-    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">
-        <div>
-            <p><strong>Pré-Contemplação:</strong> {{ score_data.subscale_means.precontemplation | round(2) }}</p>
-            <p>O indivíduo não reconhece que tem um problema ou necessidade de mudança.</p>
+<!-- Readiness Score Section -->
+<div class="pdf-section">
+    <h2 class="pdf-section-title">Pontuação de Prontidão</h2>
+    <div class="pdf-data-row">
+        <div class="pdf-data-item">
+            <span class="pdf-data-label">Pontuação Total</span>
+            <span class="pdf-data-value">{{ readiness_score }}</span>
         </div>
-        <div>
-            <p><strong>Contemplação:</strong> {{ score_data.subscale_means.contemplation | round(2) }}</p>
-            <p>O indivíduo reconhece que tem um problema e está considerando fazer algo sobre isso.</p>
-        </div>
-        <div>
-            <p><strong>Ação:</strong> {{ score_data.subscale_means.action | round(2) }}</p>
-            <p>O indivíduo está ativamente trabalhando para mudar um comportamento específico.</p>
-        </div>
-        <div>
-            <p><strong>Manutenção:</strong> {{ score_data.subscale_means.maintenance | round(2) }}</p>
-            <p>O indivíduo trabalha para prevenir recaídas e consolidar ganhos.</p>
+        <div class="pdf-data-item">
+            <span class="pdf-data-label">Estágio de Mudança</span>
+            <span class="pdf-data-value">{{ stage_of_change }}</span>
         </div>
     </div>
 </div>
 
-<div class="section">
-    <h2 class="section-title">Sobre a Escala</h2>
-    <p>
-        McConnaughy, Prochaska e Velicer (1983) desenvolveram a escala de estágios de mudança (EEM), instrumento de autorrelato constituído por 32 afirmações
-        (distribuídas igualmente em quatro grupos de oito itens) que se destinam a avaliar os estágios de pré-contemplação, contemplação, ação e manutenção. As respostas são atribuídas a partir de uma escala de tipo Likert com cinco pontos, em que 1 equivale a
-        "discordo totalmente", e 5, a "concordo totalmente". Essa escala foi adaptada para o
-        português (PACE, 1999) e conta com um estudo de validação na realidade brasileira
-        (YOSHIDA; PRIMI; PACE, 2003).
-    </p>
-    <p style="font-size: 0.8em; font-style: italic;">
-        Fonte: Santos, Adriana Carvalho dos, Enéas, Maria Leonor Espinosa, & Yoshida, Elisa Medici Pizão. (2012). Estágios de mudança: correlação entre duas formas de avaliação. Psicologia: teoria e prática, 14(3), 134-
-        139. Recuperado em 28 de março de 2024, de http://pepsic.bvsalud.org/scielo.php?script=sci_arttext&pid=S1516-36872012000300011&lng=pt&tlng=pt.; Yoshida, E. M. P., Primi, R., & Pace, R. (2003). Validade da escala de estágios de mudança. Estudos De Psicologia (campinas), 20(3), 7-21. https://doi.org/10.1590/S0103-166X2003000300001
-    </p>
+<!-- Subscale Means Section -->
+<div class="pdf-section">
+    <h2 class="pdf-section-title">Médias por Subescala</h2>
+    <div class="pdf-subscale-grid">
+        {% for subscale, mean in subscale_means.items() %}
+        <div class="pdf-subscale-item">
+            <div class="pdf-subscale-title">{{ subscale }}</div>
+            <div class="pdf-subscale-value">{{ "%.2f"|format(mean) }}</div>
+        </div>
+        {% endfor %}
+    </div>
 </div>
 
-<div class="section">
-    <h2 class="section-title">Respostas Individuais</h2>
-    {% for i in range(1, 33) %}
-    <div class="question">
-        <div class="question-text">{{ i }}. {{ questions[i-1] | safe }}</div>
-        <div class="answer">
-            Resposta: {{ form_data.get(i|string, '') }}
-            {% if i|string in form_data %}
-                {% set question_id = i|string %}
-                {% set categories = [] %}
-                {% if question_id|int in subscale_mapping.precontemplation %}
-                    {% set categories = categories + ['precontemplation'] %}
-                {% endif %}
-                {% if question_id|int in subscale_mapping.contemplation %}
-                    {% set categories = categories + ['contemplation'] %}
-                {% endif %}
-                {% if question_id|int in subscale_mapping.action %}
-                    {% set categories = categories + ['action'] %}
-                {% endif %}
-                {% if question_id|int in subscale_mapping.maintenance %}
-                    {% set categories = categories + ['maintenance'] %}
-                {% endif %}
-                
-                {% if question_id|int in omit_questions %}
-                    (Omitida)
-                {% elif 'precontemplation' in categories %}
-                    (Pré-Contemplação)
-                {% elif 'contemplation' in categories %}
-                    (Contemplação)
-                {% elif 'action' in categories %}
-                    (Ação)
-                {% elif 'maintenance' in categories %}
-                    (Manutenção)
-                {% endif %}
-            {% endif %}
-        </div>
+<!-- Stages Description Section -->
+<div class="pdf-section">
+    <h2 class="pdf-section-title">Estágios de Mudança - Descrição</h2>
+    <div class="pdf-research-box">
+        <div class="pdf-research-title">Pré-Contemplação</div>
+        <p>Neste estágio, o indivíduo não reconhece que tem um problema ou que precisa fazer mudanças. Pode estar na defensiva em relação ao seu comportamento atual.</p>
+        
+        <div class="pdf-research-title">Contemplação</div>
+        <p>O indivíduo começa a reconhecer que tem um problema e está considerando fazer mudanças, mas ainda está ambivalente ou inseguro sobre mudar.</p>
+        
+        <div class="pdf-research-title">Ação</div>
+        <p>Neste estágio, o indivíduo está ativamente engajado em fazer mudanças em seu comportamento, atitudes ou ambiente.</p>
+        
+        <div class="pdf-research-title">Manutenção</div>
+        <p>O indivíduo trabalha para manter as mudanças já realizadas e prevenir recaídas, consolidando os ganhos alcançados no estágio de ação.</p>
     </div>
-    {% endfor %}
 </div>
-{% endif %}
+
+<!-- Individual Responses Section -->
+<div class="pdf-section">
+    <h2 class="pdf-section-title">Respostas Individuais</h2>
+    <div class="pdf-responses">
+        {% for question in questions %}
+        <div class="pdf-response-item">
+            <div class="pdf-response-header">
+                <div class="pdf-response-question">{{ question.text }}</div>
+                <div class="pdf-response-category" style="background-color: {{ subscale_colors[question.subscale] }}">
+                    {{ question.subscale }}
+                </div>
+            </div>
+            <div class="pdf-response-answer">
+                Resposta: {{ answers[question.id] }}
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+</div>
 {% endblock %}

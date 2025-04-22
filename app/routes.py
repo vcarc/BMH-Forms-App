@@ -1187,7 +1187,7 @@ def shared_result(token):
     template_vars['pdf_download_url'] = url_for('main.download_result_pdf', result_id=result_id, token=token)
     
     # Render the result template directly - no redirect, keep the token in the URL
-    return render_template('view_result.html', **template_vars)
+    return render_template(f'{form_name}/view_result.html', **template_vars)
 
 @main.route('/send-result-email', methods=['POST'])
 def send_result_email():
@@ -2232,7 +2232,8 @@ def download_result_pdf(result_id):
         'patient_name': patient_name,
         'professional_name': professional_name,
         'form_data': result['form_data'],
-        'pdf_download': True
+        'pdf_download': True,
+        'now': datetime.now()
     }
     
     # Form-specific handling
@@ -2287,7 +2288,7 @@ def download_result_pdf(result_id):
         template_vars['questions'] = []  # This would need to be populated based on the form type
     
     # Render the template with appropriate variables
-    html = render_template('view_result_pdf.html', **template_vars)
+    html = render_template(f'{result["form_name"]}/view_result_pdf.html', **template_vars)
     
     # Try different PDF generation libraries
     import io
