@@ -40,7 +40,7 @@ def create_form_blueprint(form_name, questions_module):
         """View detailed results for a completed form."""
         from flask import session, redirect, url_for, flash, render_template
         
-        # Check if user is logged in - shared views now use their own route with token
+        # Check if user is logged in - shared views now use their own route
         if 'user_email' not in session or 'user_id' not in session:
             flash('Por favor, faça login para acessar este resultado.', 'error')
             return redirect(url_for('main.login'))
@@ -131,29 +131,21 @@ def create_form_blueprint(form_name, questions_module):
             is_professional = str(user_id) == result.get('professional_id')
             is_admin = session.get('is_admin', False)
             
-            # If user has permission, ensure a share token exists
+            # If user has permission, ensure a share_id exists
             if is_professional or is_admin:
-                # Generate a token if one doesn't exist
-                if not form_result.share_token:
-                    form_result.share_token = secrets.token_urlsafe(24)
-                    db.session.add(form_result)
+                # Generate a share_id if one doesn't exist
+                if not form_result.share_id:
+                    form_result.generate_share_id()
                     db.session.commit()
                 
                 # Add share URL to template variables
-                from flask import url_for
-                share_url = url_for('main.shared_result', token=form_result.share_token, _external=True)
+                share_url = url_for('main.verify_share', share_id=form_result.share_id, _external=True)
                 template_vars['share_url'] = share_url
 
         # Get patient email if available
         if patient:
             template_vars['patient_email'] = patient.email
             
-        # Determine if this is a shared view
-        is_shared_view = session.get('is_shared_view', False)
-        if is_shared_view:
-            session.pop('is_shared_view', None)  # Clear it after using
-            template_vars['is_shared_view'] = True
-        
         # Return the form-specific result template
         return render_template(f'{form_name}/view_result.html', **template_vars)
 

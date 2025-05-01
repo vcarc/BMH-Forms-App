@@ -74,8 +74,11 @@ export class FlashMessages {
         }
 
         const messageDiv = document.createElement('div');
-        messageDiv.className = `mb-4 px-4 py-3 rounded-lg text-sm ${
-            category === 'error' ? 'bg-red-100 text-red-700' : 'bg-blue-100 text-blue-700'
+        messageDiv.className = `mb-4 px-4 py-3 rounded-lg text-sm border shadow-md ${
+            category === 'error' ? 'bg-red-100 text-red-700 border-red-200' : 
+            category === 'success' ? 'bg-green-100 text-green-700 border-green-200' :
+            category === 'warning' ? 'bg-yellow-100 text-yellow-700 border-yellow-200' :
+            'bg-blue-100 text-blue-700 border-blue-200'
         }`;
         messageDiv.textContent = message;
         

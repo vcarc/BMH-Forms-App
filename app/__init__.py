@@ -8,34 +8,57 @@ from flask_session import Session
 from flask_migrate import Migrate
 from datetime import timedelta
 from config import Config
+from flask_login import LoginManager
 
 # Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
 # Create extensions outside create_app but don't initialize them
 db = SQLAlchemy()
 migrate = Migrate()
+login_manager = LoginManager()
 
-def create_app():
+# Import limiter instance from extensions module
+from app.extensions import limiter
+
+def create_app(test_config=None):
     app = Flask(__name__, static_folder='static')
     
-    # Load config
-    app.config.from_object(Config)
+    if test_config is None:
+        # Load config from environment variables
+        app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY', 'dev')
+        app.config['SQLALCHEMY_DATABASE_URI'] = os.environ.get('DATABASE_URL', 'mysql+pymysql://bmh-db:4a4xtSyjODgOTt@db/bmh_db')
+        app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
+        
+        # Email configuration
+        app.config['MAIL_SERVER'] = os.environ.get('MAIL_SERVER')
+        app.config['MAIL_PORT'] = int(os.environ.get('MAIL_PORT', 587))
+        app.config['MAIL_USE_TLS'] = os.environ.get('MAIL_USE_TLS', 'true').lower() == 'true'
+        app.config['MAIL_USERNAME'] = os.environ.get('MAIL_USERNAME')
+        app.config['MAIL_PASSWORD'] = os.environ.get('MAIL_PASSWORD')
+        app.config['MAIL_DEFAULT_SENDER'] = os.environ.get('MAIL_DEFAULT_SENDER')
+        
+        # Session configuration
+        app.config['SESSION_TYPE'] = 'filesystem'
+    else:
+        app.config.update(test_config)
     
     # Check for required email configuration
-    if not app.config.get('MAIL_USERNAME') or not app.config.get('MAIL_PASSWORD'):
-        logging.warning("Email credentials are missing. Password reset and account verification may not work properly.")
+    if not all(key in app.config for key in ['MAIL_SERVER', 'MAIL_PORT', 'MAIL_USERNAME', 'MAIL_PASSWORD']):
+        logger.warning('Email configuration is incomplete. Email functionality will be disabled.')
     
     # Initialize extensions
     db.init_app(app)
     migrate.init_app(app, db)
-    
-    # Session configuration
-    app.config['SESSION_SQLALCHEMY'] = db
+    login_manager.init_app(app)
     Session(app)
+    limiter.init_app(app)
+    
+    # Set up login manager
+    login_manager.login_view = 'main.login'
+    login_manager.login_message = 'Por favor, faça login para acessar esta página.'
+    login_manager.login_message_category = 'info'
     
     # Register the main blueprint
     from app.routes import main

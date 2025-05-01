@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 
-{% block title %}Dashboard do Profissional{% endblock %}
+{% block title %}Dashboard{% endblock %}
 
 {% block content %}
 <style>
@@ -19,7 +19,7 @@
 <div class="py-16 px-4 flex-grow bg-gray-50">
     <!-- Welcome Section -->
     <div class="text-center mb-10 w-full max-w-2xl mx-auto">
-        <h2 class="text-2xl font-semibold text-[#333333]">Dashboard do Profissional</h2>
+        <h2 class="text-2xl font-semibold text-[#333333]">Dashboard</h2>
         <p class="text-[#333333] mt-4 text-sm sm:text-base">
             Visualize os resultados dos formulários preenchidos pelos seus pacientes.
         </p>
@@ -224,7 +224,7 @@
                                         <h3 class="text-lg font-medium text-[#333333]">{{ patient_data.name }}</h3>
                                         <p class="text-sm text-gray-500">
                                             Última atividade: 
-                                            {% set days_diff = (now - patient_data.last_activity).days %}
+                                            {% set days_diff = (now.replace(tzinfo=None) - patient_data.last_activity.replace(tzinfo=None)).days %}
                                             {% if days_diff == 0 %}
                                                 Hoje
                                             {% elif days_diff == 1 %}
@@ -287,23 +287,22 @@
                                         {% if pending_forms|length > 0 or cancelled_forms|length > 0 %}
                                         <div class="flex space-x-2">
                                             {% if cancelled_forms|length > 0 %}
-                                            <form method="POST" action="{{ url_for('main.resend_form', result_id=cancelled_forms[0]) }}" class="inline-block" id="resendForm" onsubmit="disableResendButton(this)">
+                                            <form method="POST" action="{{ url_for('main.resend_form', result_id=cancelled_forms[0]) }}" class="inline-block" id="resendForm">
                                                 <input type="hidden" name="form_ids" value="{{ cancelled_forms|tojson }}">
-                                                <input type="hidden" name="submission_token" value="{{ session.submission_token }}">
                                                 <button type="submit"
-                                                        class="inline-flex items-center px-3 py-1 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors duration-200">
+                                                        class="inline-flex items-center px-3 py-1 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors duration-200">
                                                     Reenviar
                                                 </button>
                                             </form>
                                             <button onclick="showDeleteModal({{ cancelled_forms[0] }}, '{{ patient_data.name }}', 'Formulários cancelados de {{ date }}', {{ cancelled_forms|tojson }})"
-                                                    class="inline-flex items-center px-3 py-1 text-xs font-medium text-white bg-red-600 hover:bg-red-700 rounded-lg transition-colors duration-200">
+                                                    class="inline-flex items-center px-3 py-1 text-xs font-medium text-white bg-red-600 hover:bg-red-700 rounded-md transition-colors duration-200">
                                                 Excluir
                                             </button>
                                             {% endif %}
                                             
                                             {% if pending_forms|length > 0 %}
                                             <button onclick="showCancelLinkModal('{{ date }}', '{{ patient_data.name }}', {{ pending_forms|tojson }})"
-                                                    class="inline-flex items-center px-3 py-1 text-xs font-medium text-white bg-orange-500 hover:bg-orange-600 rounded-lg transition-colors duration-200">
+                                                    class="inline-flex items-center px-3 py-1 text-xs font-medium text-white bg-orange-500 hover:bg-orange-600 rounded-md transition-colors duration-200">
                                                 Cancelar Link
                                             </button>
                                             {% endif %}
@@ -351,11 +350,11 @@
                                                     {% if test.status == 'completed' %}
                                                     <!-- Completed form - show view details and delete -->
                                                     <a href="{{ url_for(test.form_name + '.view_result', result_id=test.id) }}" 
-                                                       class="inline-flex items-center px-3 py-1 text-xs font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg transition-colors duration-200">
+                                                       class="inline-flex items-center px-3 py-1 text-xs font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-md transition-colors duration-200">
                                                         Ver Detalhes
                                                     </a>
                                                     <button onclick="showDeleteModal({{ test.id }}, '{{ patient_data.name }}', '{{ test.form_display_name }}')"
-                                                            class="inline-flex items-center px-3 py-1 text-xs font-medium text-white bg-red-600 hover:bg-red-700 rounded-lg transition-colors duration-200">
+                                                            class="inline-flex items-center px-3 py-1 text-xs font-medium text-white bg-red-600 hover:bg-red-700 rounded-md transition-colors duration-200">
                                                         Excluir
                                                     </button>
                                                     {% elif test.status == 'cancelled' %}
@@ -391,11 +390,11 @@
                 Atenção: Uma vez excluídos, esses resultados não poderão ser recuperados.
             </p>
             <div class="flex justify-center space-x-4">
-                <button onclick="closeDeleteModal()" class="px-4 py-2 bg-gray-200 hover:bg-gray-300 text-gray-800 rounded-md">
+                <button onclick="closeDeleteModal()" class="px-4 py-2 bg-gray-200 hover:bg-gray-300 text-gray-800 rounded-lg">
                     Cancelar
                 </button>
                 <form id="deleteForm" method="POST" action="">
-                    <button type="submit" class="px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-md">
+                    <button type="submit" class="px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg">
                         Excluir
                     </button>
                 </form>
@@ -420,12 +419,12 @@
                 Atenção: O link será inabilitado permanentemente e não estará mais disponível para acesso pelo paciente.
             </p>
             <div class="flex justify-center space-x-4">
-                <button onclick="closeCancelLinkModal()" class="px-4 py-2 bg-gray-200 hover:bg-gray-300 text-gray-800 rounded-md">
+                <button onclick="closeCancelLinkModal()" class="px-4 py-2 bg-gray-200 hover:bg-gray-300 text-gray-800 rounded-lg">
                     Voltar
                 </button>
                 <form id="cancelLinkForm" method="POST" action="">
                     <input type="hidden" id="formIdsToCancel" name="formIds" value="">
-                    <button type="submit" class="px-4 py-2 bg-orange-500 hover:bg-orange-600 text-white rounded-md">
+                    <button type="submit" class="px-4 py-2 bg-orange-500 hover:bg-orange-600 text-white rounded-lg">
                         Confirmar Cancelamento
                     </button>
                 </form>
