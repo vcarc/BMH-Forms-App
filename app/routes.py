@@ -8,20 +8,23 @@ import secrets
 import re
 from botocore.exceptions import ClientError
 from config import Config
-from app.models import User, CVSMember, Patient, FormResult, ResultEmailLog
+from app.models import User, CVSMember, Patient, FormResult, ResultEmailLog, OTPCode
 from app import db
+from app.extensions import limiter  # Import limiter from extensions module
 from urllib.parse import urljoin
-# No longer importing from sheets_import
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
 from functools import wraps
 from datetime import datetime, timedelta
-from app.forms.utils import save_response, validate_answers  # Import from app.forms.utils instead of app.utils
+from app.forms.utils import save_response, validate_answers
 import json
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from email.utils import formataddr
 import smtplib
+import logging
+import random
+import importlib
 
 main = Blueprint('main', __name__)
 
@@ -1067,7 +1070,7 @@ def dashboard():
         selected_form_name=form_name,
         date_range=date_range,
         status=status,
-        now=datetime.utcnow()  # Add current time for date calculations in template
+        now=datetime.utcnow().replace(tzinfo=None)  # Ensure UTC timestamp without timezone info
     )
     
 # Function to generate a secure token for sharing
@@ -1221,6 +1224,10 @@ def send_result_email():
     if str(user_id) != form_result.professional_id and not user.is_admin:
         return jsonify({'success': False, 'error': 'Não autorizado'}), 403
     
+    # Store the recipient email
+    form_result.recipient_email = email
+    db.session.commit()
+    
     # Check if this email was sent recently using ResultEmailLog
     if not force_resend:
         last_log = ResultEmailLog.query.filter_by(
@@ -1260,13 +1267,13 @@ def send_result_email():
     if not success:
         return jsonify({'success': False, 'error': f'Erro ao recuperar resultado: {error}'}), 500
     
-    # If we need to regenerate the token for this link
-    if not form_result.share_token:
-        form_result.share_token = generate_share_token()
+    # If we need to generate a share_id for this result
+    if not form_result.share_id:
+        form_result.generate_share_id()
         db.session.commit()
     
     # Generate the share URL
-    share_url = url_for('main.shared_result', token=form_result.share_token, _external=True)
+    share_url = url_for('main.verify_share', share_id=form_result.share_id, _external=True)
     
     try:
         # Send email with result link
@@ -1327,13 +1334,27 @@ def send_result_email():
         
         # Generate and attach PDF if requested
         if attach_pdf:
+            print(f"PDF attachment requested for form {result['form_name']}")
             try:
                 # Get professional name from User model
                 professional = User.query.get(result['professional_id']) if result['professional_id'] else None
                 professional_name = professional.full_name if professional else "Não especificado"
+                print(f"Professional name: {professional_name}")
+                
+                # Initialize font configuration at the start
+                from weasyprint import HTML
+                import io
+                from email.mime.application import MIMEApplication
+                import plotly.graph_objects as go
+                import os
+                from weasyprint.text.fonts import FontConfiguration
+                
+                # Initialize font configuration
+                font_config = FontConfiguration()
                 
                 # Generate PDF content based on form type
                 if result['form_name'] == 'form1':
+                    print("Generating PDF for form1")
                     # Import questions and scoring module for form1
                     from app.forms.form1.questions import QUESTIONS
                     from app.forms.form1.scoring import QUESTION_MAPPING, OMIT_QUESTIONS, process_responses
@@ -1347,45 +1368,68 @@ def send_result_email():
                     bar_chart_data = latest_result_data['bar_chart']
                     radar_chart_data = latest_result_data['radar_chart']
                     
-                    # Generate the PDF
-                    from weasyprint import HTML
-                    import io
-                    from email.mime.application import MIMEApplication
-                    import plotly.graph_objects as go
-                    import os
-                    from weasyprint.text.fonts import FontConfiguration
-                    
+                    print("Generating charts...")
                     # Create static directory if it doesn't exist
                     os.makedirs('app/static/tmp', exist_ok=True)
                     
                     # Generate bar chart image
                     bar_chart_data = json.loads(bar_chart_data)
                     bar_fig = go.Figure()
-                    bar_fig.add_trace(go.Bar(
-                        x=list(bar_chart_data.keys()),
-                        y=list(bar_chart_data.values()),
-                        marker_color='#eee651'
-                    ))
-                    bar_fig.update_layout(
-                        title="Pontuação por Estágio",
-                        xaxis_title="Estágios",
-                        yaxis_title="Pontuação",
-                        showlegend=False,
-                        plot_bgcolor='white'
+                    
+                    # Add background colored regions for stages
+                    bar_fig.add_shape(
+                        type="rect", x0=0, x1=8, y0=-0.5, y1=1.5,
+                        fillcolor="rgba(254, 226, 226, 0.5)", line=dict(width=0), layer="below"
+                    )
+                    bar_fig.add_shape(
+                        type="rect", x0=8, x1=11, y0=-0.5, y1=1.5,
+                        fillcolor="rgba(254, 249, 195, 0.5)", line=dict(width=0), layer="below"
+                    )
+                    bar_fig.add_shape(
+                        type="rect", x0=11, x1=14, y0=-0.5, y1=1.5,
+                        fillcolor="rgba(219, 234, 254, 0.5)", line=dict(width=0), layer="below"
                     )
                     
-                    # Save bar chart
-                    bar_img_path = 'app/static/tmp/bar_chart.png'
-                    bar_fig.write_image(bar_img_path)
-                    bar_chart_url = url_for('static', filename='tmp/bar_chart.png', _external=True)
+                    # Add the bar for readiness score
+                    bar_fig.add_trace(go.Bar(
+                        x=[template_vars['score_data']['readiness_score']],
+                        y=["Prontidão"],
+                        orientation='h',
+                        marker=dict(color='royalblue'),
+                        width=0.6,
+                    ))
                     
-                    # Generate radar chart image
-                    radar_chart_data = json.loads(radar_chart_data)
+                    # Add stage indicators - vertical lines
+                    bar_fig.add_shape(type="line", x0=8, y0=-0.5, x1=8, y1=1.5, line=dict(color="gray", width=1, dash="dash"))
+                    bar_fig.add_shape(type="line", x0=11, y0=-0.5, x1=11, y1=1.5, line=dict(color="gray", width=1, dash="dash"))
+                    bar_fig.add_shape(type="line", x0=14, y0=-0.5, x1=14, y1=1.5, line=dict(color="gray", width=1, dash="dash"))
+                    
+                    # Update layout for bar chart
+                    bar_fig.update_layout(
+                        xaxis=dict(range=[0, 14], dtick=1),
+                        yaxis=dict(title=""),
+                        height=300, width=650,
+                        margin=dict(l=50, r=50, t=50, b=50),
+                        paper_bgcolor='white',
+                        plot_bgcolor='white',
+                    )
+                    
+                    # Save bar chart image using base64 encoding
+                    import base64
+                    bar_img_bytes = bar_fig.to_image(format="png", width=650, height=300, scale=2)
+                    bar_chart_url = f"data:image/png;base64,{base64.b64encode(bar_img_bytes).decode('utf-8')}"
+                    print("Bar chart encoded as data URL")
+                    
+                    # Generate radar chart
                     radar_fig = go.Figure()
                     
+                    # Define categories for the radar chart
+                    categories = list(radar_chart_data.keys())
+                    values = list(radar_chart_data.values())
+                    
                     radar_fig.add_trace(go.Scatterpolar(
-                        r=list(radar_chart_data.values()),
-                        theta=list(radar_chart_data.keys()),
+                        r=values,
+                        theta=categories,
                         fill='toself',
                         marker_color='#eee651'
                     ))
@@ -1394,19 +1438,26 @@ def send_result_email():
                         polar=dict(
                             radialaxis=dict(
                                 visible=True,
-                                range=[0, max(radar_chart_data.values())]
-                            )),
-                        showlegend=False
+                                range=[0, 35]
+                            )
+                        ),
+                        showlegend=False,
+                        title='Perfil de Estágios',
+                        paper_bgcolor='white',
+                        plot_bgcolor='white',
+                        font=dict(family='Arial', size=12, color='#333333')
                     )
                     
-                    # Save radar chart
-                    radar_img_path = 'app/static/tmp/radar_chart.png'
-                    radar_fig.write_image(radar_img_path)
-                    radar_chart_url = url_for('static', filename='tmp/radar_chart.png', _external=True)
+                    # Save radar chart using base64 encoding
+                    radar_img_bytes = radar_fig.to_image(format="png", width=650, height=300, scale=2)
+                    radar_chart_url = f"data:image/png;base64,{base64.b64encode(radar_img_bytes).decode('utf-8')}"
+                    print("Radar chart encoded as data URL")
                     
+                    print("Rendering PDF template...")
                     # Render PDF template with chart images
+                    template_name = f"{result['form_name']}/view_result_pdf.html"
                     html = render_template(
-                        'view_result_pdf.html',
+                        template_name,
                         result=result,
                         patient_name=patient_name,
                         professional_name=professional_name,
@@ -1420,21 +1471,33 @@ def send_result_email():
                         bar_chart_img=bar_chart_url,
                         radar_chart_img=radar_chart_url
                     )
+                    print("Template rendered successfully")
                 else:
-                    # Generic view for non-URICA forms
+                    print(f"Generating PDF for form {result['form_name']}")
+                    # Get form-specific questions based on form type
+                    questions = []
+                    if result['form_name'] == 'form2':
+                        from app.forms.form2.questions import QUESTIONS
+                        questions = QUESTIONS
+                    elif result['form_name'] == 'form3':
+                        from app.forms.form3.questions import QUESTIONS
+                        questions = QUESTIONS
+                    elif result['form_name'] == 'form4':
+                        from app.forms.form4.questions import QUESTIONS
+                        questions = QUESTIONS
+
+                    # Generic view for non-URICA forms using base template
                     html = render_template(
-                        'view_result_pdf.html',
+                        'base_view_result_pdf.html',
                         result=result,
                         patient_name=patient_name,
                         professional_name=professional_name,
                         form_display_name=form_display_name,
                         form_data=result['form_data'],
-                        questions=[],  # This would need to be populated based on the form type
-                        pdf_download=True
+                        questions=questions,
+                        pdf_download=True,
+                        now=datetime.now()
                     )
-                
-                # Enhanced options for WeasyPrint
-                font_config = FontConfiguration()
                 
                 # Generate PDF in memory
                 pdf_buffer = io.BytesIO()
@@ -2185,6 +2248,9 @@ def admin_delete_all_members():
 @main.route('/download-result-pdf/<int:result_id>')
 def download_result_pdf(result_id):
     """Generate and download a PDF version of the form result"""
+    # Import required models
+    from app.models import User, FormResult, Patient
+    
     # Get the form result
     from app.forms.utils import get_form_result
     success, result, error = get_form_result(result_id)
@@ -2193,8 +2259,11 @@ def download_result_pdf(result_id):
         flash(f'Erro ao recuperar resultado: {error}', 'error')
         return redirect(url_for('main.dashboard'))
     
-    # Check if the result has a share token (for shared links)
+    # Get the form result for verification
     form_result = FormResult.query.get(result_id)
+    if not form_result:
+        flash('Resultado não encontrado.', 'error')
+        return redirect(url_for('main.login'))
     
     # For authenticated users, check authorization
     if 'user_email' in session and 'user_id' in session:
@@ -2210,9 +2279,18 @@ def download_result_pdf(result_id):
             flash('Você não tem permissão para acessar este resultado', 'error')
             return redirect(url_for('main.dashboard'))
     else:
-        # For unauthenticated users, check for token in URL
+        # For unauthenticated users, check for token or OTP verification
         token = request.args.get('token')
-        if not token or not form_result or form_result.share_token != token:
+        
+        # First check for share_id in verified_shares session
+        verified_shares = session.get('verified_shares', {})
+        if form_result.share_id in verified_shares:
+            expires_at = datetime.fromisoformat(verified_shares[form_result.share_id])
+            if expires_at < datetime.utcnow():
+                flash('Sessão expirada. Por favor, verifique novamente.', 'error')
+                return redirect(url_for('main.verify_share', share_id=form_result.share_id))
+        # Then check for token if no valid OTP verification
+        elif not token or not form_result or form_result.share_token != token:
             flash('Acesso não autorizado. Por favor, use o link compartilhado completo.', 'error')
             return redirect(url_for('main.login'))
     
@@ -2222,7 +2300,8 @@ def download_result_pdf(result_id):
     # With our token system, this should always succeed
     patient_name = patient.name if patient else result['user_identifier']
     
-    # Get professional name for all form types
+    # Get professional name
+    from app.models import User
     professional = User.query.get(result['professional_id']) if result['professional_id'] else None
     professional_name = professional.full_name if professional else "Não especificado"
     
@@ -2775,14 +2854,15 @@ def resend_form(result_id):
     professional_name = session.get('full_name', '')
     force_resend = request.form.get('force_resend') == 'true'
     
-    # Check submission token
-    submission_token = request.form.get('submission_token')
-    if not submission_token or submission_token != session.get('submission_token'):
-        flash('Token de submissão inválido ou expirado.', 'error')
-        return redirect(url_for('main.dashboard'))
-    
-    # Clear the submission token to prevent reuse
-    session.pop('submission_token', None)
+    # Only check submission token if we're actually resending (force_resend is true)
+    if force_resend:
+        submission_token = request.form.get('submission_token')
+        if not submission_token or submission_token != session.get('submission_token'):
+            flash('Token de submissão inválido ou expirado.', 'error')
+            return redirect(url_for('main.dashboard'))
+        
+        # Clear the submission token to prevent reuse
+        session.pop('submission_token', None)
     
     # Get form IDs to resend
     form_ids_json = request.form.get('form_ids')
@@ -3064,3 +3144,393 @@ def result_resend_confirm():
                          last_sent_time=last_log.sent_at.strftime('%d/%m/%Y às %H:%M') if last_log else None,
                          submission_token=submission_token,
                          attach_pdf=attach_pdf)
+
+def generate_otp():
+    """Generate a 6-digit OTP"""
+    return ''.join(random.choices('0123456789', k=6))
+
+@main.route('/verify-share/<share_id>', methods=['GET', 'POST'])
+@limiter.limit("10 per minute")  # Limit verification attempts to 10 per minute per IP
+def verify_share(share_id):
+    """Handle OTP verification for shared results. This route is publicly accessible."""
+    form_result = FormResult.query.filter_by(share_id=share_id).first()
+    
+    if not form_result:
+        flash('Link inválido ou expirado.', 'error')
+        return redirect(url_for('main.login'))
+    
+    # Check if user is logged in and is the professional who sent the form
+    if 'user_id' in session:
+        user_id = str(session['user_id'])
+        if user_id == form_result.professional_id:
+            flash('Você não precisa verificar seu email para acessar este resultado. Por favor, acesse o resultado diretamente pelo dashboard.', 'error')
+            return redirect(url_for('main.dashboard'))
+    
+    # If already verified and not expired, redirect to result
+    verified_shares = session.get('verified_shares', {})
+    if share_id in verified_shares:
+        expires_at = datetime.fromisoformat(verified_shares[share_id])
+        if expires_at > datetime.utcnow():
+            return redirect(url_for('main.view_shared_result', share_id=share_id))
+        else:
+            # Clear expired verification
+            del verified_shares[share_id]
+            session['verified_shares'] = verified_shares
+            flash('Sessão expirada. Por favor, verifique novamente.', 'error')
+    
+    if request.method == 'POST':
+        email = request.form.get('email')
+        otp = request.form.get('otp')
+        
+        if not email or not otp:
+            if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+                return jsonify({'success': False, 'error': 'Por favor, preencha todos os campos.'}), 400
+            flash('Por favor, preencha todos os campos.', 'error')
+            return redirect(url_for('main.verify_share', share_id=share_id))
+            
+        # Validate that the email matches the intended recipient
+        if form_result.recipient_email and email.lower() != form_result.recipient_email.lower():
+            if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+                return jsonify({'success': False, 'error': 'Email não autorizado para acessar este resultado.'}), 403
+            flash('Email não autorizado para acessar este resultado.', 'error')
+            return redirect(url_for('main.verify_share', share_id=share_id))
+        
+        # Find the OTP code
+        otp_code = OTPCode.query.filter_by(
+            share_id=share_id,
+            email=email,
+            code=otp,
+            is_used=False
+        ).first()
+        
+        if not otp_code:
+            if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+                return jsonify({'success': False, 'error': 'Código inválido ou expirado.'}), 400
+            flash('Código inválido ou expirado.', 'error')
+            return redirect(url_for('main.verify_share', share_id=share_id))
+        
+        # Check if OTP is expired
+        if otp_code.expires_at < datetime.utcnow():
+            if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+                return jsonify({'success': False, 'error': 'Código expirado. Por favor, solicite um novo código.'}), 400
+            flash('Código expirado. Por favor, solicite um novo código.', 'error')
+            return redirect(url_for('main.verify_share', share_id=share_id))
+        
+        # Mark OTP as used
+        otp_code.is_used = True
+        db.session.commit()
+        
+        # Store verification in session with 30-minute expiration
+        verified_shares = session.get('verified_shares', {})
+        verified_shares[share_id] = (datetime.utcnow() + timedelta(minutes=30)).isoformat()
+        session['verified_shares'] = verified_shares
+        
+        flash('Verificação concluída com sucesso!', 'success')
+        # Redirect to view result
+        return redirect(url_for('main.view_shared_result', share_id=share_id))
+    
+    return render_template('verify_share.html', share_id=share_id)
+
+@main.route('/request-otp/<share_id>', methods=['POST'])
+@limiter.limit("5 per minute")  # Limit OTP requests to 5 per minute per IP
+def request_otp(share_id):
+    """Request a new OTP code for result verification"""
+    form_result = FormResult.query.filter_by(share_id=share_id).first()
+    
+    if not form_result:
+        flash('Link inválido ou expirado.', 'error')
+        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return jsonify({'success': False, 'error': 'Link inválido ou expirado.'}), 404
+        return redirect(url_for('main.verify_share', share_id=share_id))
+    
+    email = request.form.get('email')
+    if not email:
+        flash('Email é obrigatório.', 'error')
+        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return jsonify({'success': False, 'error': 'Email é obrigatório.'}), 400
+        return redirect(url_for('main.verify_share', share_id=share_id))
+        
+    # Validate that the email matches the intended recipient
+    if form_result.recipient_email and email.lower() != form_result.recipient_email.lower():
+        flash('Email não autorizado para acessar este resultado.', 'error')
+        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return jsonify({'success': False, 'error': 'Email não autorizado para acessar este resultado.'}), 403
+        return redirect(url_for('main.verify_share', share_id=share_id))
+    
+    # Invalidate all previous non-used OTPs for this share_id and email combination
+    OTPCode.query.filter_by(
+        share_id=share_id,
+        email=email,
+        is_used=False
+    ).update({'is_used': True})
+    db.session.commit()
+    
+    # Generate new OTP code
+    otp = ''.join(random.choices('0123456789', k=6))
+    expires_at = datetime.utcnow() + timedelta(minutes=10)
+    
+    # Save OTP code
+    otp_code = OTPCode(
+        share_id=share_id,
+        email=email,
+        code=otp,
+        expires_at=expires_at
+    )
+    db.session.add(otp_code)
+    db.session.commit()
+    
+    try:
+        # Send OTP email
+        import smtplib
+        from email.mime.text import MIMEText
+        from email.mime.multipart import MIMEMultipart
+        from flask import current_app
+        from email.utils import formataddr
+        
+        msg = MIMEMultipart()
+        msg['From'] = formataddr(("360BMH", current_app.config['MAIL_DEFAULT_SENDER']))
+        msg['To'] = email
+        msg['Subject'] = 'Código de Verificação - 360BMH'
+        
+        html_content = f"""
+        <html>
+        <body style="font-family: Arial, sans-serif; color: #333333; line-height: 1.5;">
+            <div style="">
+                <h2 style="color: #333333;">Código de Verificação</h2>
+                <p>Olá,</p>
+                <p>Seu código de verificação para acessar os resultados é:</p>
+                
+                <div style="margin: 20px 0; padding: 15px; background-color: #f5f5f5; border-radius: 4px; text-align: center;">
+                    <h1 style="margin: 0; color: #333333; letter-spacing: 5px;">{otp}</h1>
+                </div>
+                
+                <p>Este código expira em 10 minutos.</p>
+                
+                <hr style="border: none; border-top: 1px solid #eee;">
+                <p style="font-size: 12px; color: #666;">
+                    Atenciosamente,<br>
+                    Equipe 360BMH
+                </p>
+            </div>
+        </body>
+        </html>
+        """
+        
+        msg.attach(MIMEText(html_content, 'html'))
+        
+        # Connect to SMTP server and send
+        with smtplib.SMTP(current_app.config['MAIL_SERVER'], current_app.config['MAIL_PORT']) as server:
+            if current_app.config['MAIL_USE_TLS']:
+                server.starttls()
+            
+            # Login if credentials are provided
+            if current_app.config['MAIL_USERNAME'] and current_app.config['MAIL_PASSWORD']:
+                server.login(current_app.config['MAIL_USERNAME'], current_app.config['MAIL_PASSWORD'])
+            
+            server.send_message(msg)
+        
+        flash('Código enviado com sucesso!', 'success')
+        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return jsonify({'success': True})
+        return redirect(url_for('main.verify_share', share_id=share_id))
+    
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        flash(f'Erro ao enviar código: {str(e)}', 'error')
+        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return jsonify({'success': False, 'error': str(e)}), 500
+        return redirect(url_for('main.verify_share', share_id=share_id))
+
+@main.route('/view-shared-result/<share_id>')
+def view_shared_result(share_id):
+    """View a shared result after OTP verification. This route is publicly accessible."""
+    # Check if share is verified and not expired
+    verified_shares = session.get('verified_shares', {})
+    if share_id not in verified_shares:
+        return redirect(url_for('main.verify_share', share_id=share_id))
+    
+    expires_at = datetime.fromisoformat(verified_shares[share_id])
+    if expires_at < datetime.utcnow():
+        # Clear expired verification
+        del verified_shares[share_id]
+        session['verified_shares'] = verified_shares
+        flash('Sessão expirada. Por favor, verifique novamente.', 'error')
+        return redirect(url_for('main.verify_share', share_id=share_id))
+    
+    form_result = FormResult.query.filter_by(share_id=share_id).first()
+    
+    if not form_result:
+        flash('Link inválido ou expirado.', 'error')
+        return redirect(url_for('main.login'))
+    
+    # Get form result data
+    from app.forms.utils import get_form_result
+    success, result, error = get_form_result(form_result.id)
+    
+    if not success:
+        flash(f'Erro ao recuperar resultado: {error}', 'error')
+        return redirect(url_for('main.login'))
+    
+    # Get patient information
+    patient = Patient.query.filter_by(email=result['user_identifier']).first()
+    patient_name = patient.name if patient else result['user_identifier']
+    
+    # Get professional information
+    professional = User.query.get(result['professional_id']) if result['professional_id'] else None
+    professional_name = professional.full_name if professional else "Não especificado"
+    
+    # Determine which template to use based on form type
+    if result['form_name'] == 'form1':
+        from app.forms.form1.questions import QUESTIONS
+        from app.forms.form1.scoring import QUESTION_MAPPING, OMIT_QUESTIONS, process_responses
+        
+        form_display_name = 'Escala de Estágios de Mudança'
+        
+        # Process responses with latest scoring algorithm
+        form_data = result['form_data']
+        latest_result_data = process_responses(form_data)
+        
+        return render_template(
+            'form1/view_result.html',
+            result=result,
+            patient_name=patient_name,
+            professional_name=professional_name,
+            form_display_name=form_display_name,
+            questions=QUESTIONS,
+            score_data=latest_result_data['scores'],
+            form_data=form_data,
+            subscale_mapping=QUESTION_MAPPING,
+            omit_questions=OMIT_QUESTIONS,
+            bar_chart_data=latest_result_data['bar_chart'],
+            radar_chart_data=latest_result_data['radar_chart'],
+            is_shared_view=True
+        )
+    elif result['form_name'] == 'form2':
+        from app.forms.form2.questions import QUESTIONS
+        return render_template(
+            'form2/view_result.html',
+            result=result,
+            patient_name=patient_name,
+            professional_name=professional_name,
+            form_display_name='Roda da Saúde',
+            questions=QUESTIONS,
+            form_data=result['form_data'],
+            is_shared_view=True
+        )
+    elif result['form_name'] == 'form3':
+        from app.forms.form3.questions import QUESTIONS
+        return render_template(
+            'form3/view_result.html',
+            result=result,
+            patient_name=patient_name,
+            professional_name=professional_name,
+            form_display_name='Rastreamento Metabólico',
+            questions=QUESTIONS,
+            form_data=result['form_data'],
+            is_shared_view=True
+        )
+    elif result['form_name'] == 'form4':
+        from app.forms.form4.questions import QUESTIONS
+        return render_template(
+            'form4/view_result.html',
+            result=result,
+            patient_name=patient_name,
+            professional_name=professional_name,
+            form_display_name='DASS-21',
+            questions=QUESTIONS,
+            form_data=result['form_data'],
+            is_shared_view=True
+        )
+    else:
+        return render_template(
+            'view_result.html',
+            result=result,
+            patient_name=patient_name,
+            professional_name=professional_name,
+            form_display_name=result['form_name'].capitalize(),
+            form_data=result['form_data'],
+            is_shared_view=True
+        )
+
+def send_otp_email(email, otp):
+    """Send OTP code via email"""
+    # First check if email is configured
+    if not is_email_configured():
+        logging.error("Email is not configured properly. Cannot send OTP email.")
+        return False
+        
+    import smtplib
+    from email.mime.text import MIMEText
+    from email.mime.multipart import MIMEMultipart
+    import logging
+    
+    try:
+        # Log email configuration for debugging
+        logging.info(f"Sending OTP email to {email}")
+        logging.info(f"MAIL_SERVER: {Config.MAIL_SERVER}")
+        logging.info(f"MAIL_PORT: {Config.MAIL_PORT}")
+        logging.info(f"MAIL_USERNAME exists: {bool(Config.MAIL_USERNAME)}")
+        logging.info(f"MAIL_DEFAULT_SENDER: {Config.MAIL_DEFAULT_SENDER}")
+        
+        # Create the email content with properly formatted From header
+        from email.utils import formataddr
+        msg = MIMEMultipart()
+        msg['From'] = formataddr(("360BMH", Config.MAIL_DEFAULT_SENDER))
+        msg['To'] = email
+        msg['Subject'] = 'Código de Verificação - BMH Forms'
+        
+        # Email body with HTML for better formatting
+        email_body = f"""
+        <html>
+        <body style="font-family: Arial, sans-serif; color: #333333; line-height: 1.5;">
+            <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
+                <h2 style="color: #333333;">Código de Verificação</h2>
+                
+                <p>Seu código de verificação é:</p>
+                
+                <div style="background-color: #f8f8f8; padding: 20px; text-align: center; margin: 20px 0; border-radius: 4px;">
+                    <span style="font-size: 24px; font-weight: bold; letter-spacing: 2px;">{otp}</span>
+                </div>
+                
+                <p>Este código é válido por 10 minutos.</p>
+                
+                <p>Se você não solicitou este código, por favor ignore este email.</p>
+                
+                <hr style="border: none; border-top: 1px solid #eee; margin: 20px 0;">
+                
+                <p style="font-size: 12px; color: #666;">
+                    Este é um email automático, por favor não responda.<br>
+                    Atenciosamente,<br>
+                    Equipe 360BMH / Casa dos Insights
+                </p>
+            </div>
+        </body>
+        </html>
+        """
+        
+        # Add HTML version
+        part1 = MIMEText(email_body, 'html')
+        msg.attach(part1)
+        
+        # Connect to the SMTP server
+        logging.info(f"Connecting to SMTP server: {Config.MAIL_SERVER}:{Config.MAIL_PORT}")
+        server = smtplib.SMTP(Config.MAIL_SERVER, Config.MAIL_PORT)
+        server.starttls()  # Enable security
+        
+        # Login with credentials
+        logging.info("Attempting SMTP login")
+        server.login(Config.MAIL_USERNAME, Config.MAIL_PASSWORD)
+        
+        # Send the email
+        logging.info(f"Sending email to {email}")
+        server.send_message(msg)
+        server.quit()
+        
+        logging.info(f"OTP email sent successfully to {email}")
+        print(f"OTP email sent to {email}")
+        return True
+    except Exception as e:
+        logging.error(f"Error sending OTP email: {str(e)}")
+        print(f"Error sending OTP email: {str(e)}")
+        return False

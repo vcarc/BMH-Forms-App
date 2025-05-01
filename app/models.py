@@ -1,10 +1,18 @@
-from app import db
+from app import db, login_manager
 from app import models
 from werkzeug.security import generate_password_hash, check_password_hash
+from flask_login import UserMixin
 from datetime import datetime
 import json
+import uuid
 
-class User(db.Model):
+@login_manager.user_loader
+def load_user(id):
+    return User.query.get(int(id))
+
+class User(UserMixin, db.Model):
+    """User model for authentication and professional information."""
+    
     id = db.Column(db.Integer, primary_key=True)
     email = db.Column(db.String(120), unique=True, nullable=False)
     cpf = db.Column(db.String(14), unique=True, nullable=False)
@@ -19,27 +27,91 @@ class User(db.Model):
     
     def set_password(self, password):
         self.password_hash = generate_password_hash(password)
-        
+    
     def check_password(self, password):
         return check_password_hash(self.password_hash, password)
+    
+    def get_id(self):
+        """Return the user ID as a unicode string."""
+        return str(self.id)
+    
+    @property
+    def is_active(self):
+        """True, as all users are active."""
+        return True
+    
+    @property
+    def is_authenticated(self):
+        """Return True if the user is authenticated."""
+        return True
+    
+    @property
+    def is_anonymous(self):
+        """False, as anonymous users aren't supported."""
+        return False
     
     def __repr__(self):
         return f'<User {self.email}>'
 
 class FormResult(db.Model):
+    __tablename__ = 'form_result'
+    
     id = db.Column(db.Integer, primary_key=True)
-    user_identifier = db.Column(db.String(128), nullable=False)
-    form_name = db.Column(db.String(64), nullable=False)
-    form_data = db.Column(db.Text, nullable=True)
-    result_data = db.Column(db.Text, nullable=True)
-    professional_id = db.Column(db.String(128), nullable=True)
+    form_name = db.Column(db.String(50), nullable=False)
+    form_data = db.Column(db.Text)  # Changed from db.JSON to db.Text
+    result_data = db.Column(db.Text)  # Added result_data field
+    user_identifier = db.Column(db.String(255), nullable=False)  # email or other identifier
+    professional_id = db.Column(db.String(50))  # ID of the professional who administered the form
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     share_token = db.Column(db.String(100), nullable=True, unique=True)
+    share_id = db.Column(db.String(36), nullable=True, unique=True)  # New UUID field
     last_email_sent = db.Column(db.DateTime, nullable=True)
     submission_status = db.Column(db.String(20), default='pending')  # Values: 'pending', 'completed', 'cancelled'
+    recipient_email = db.Column(db.String(255), nullable=True)  # Email of the intended recipient
     
     # Add relationship to email log
     email_logs = db.relationship('ResultEmailLog', backref='form_result', lazy=True)
+    
+    @property
+    def form_data_dict(self):
+        """Get form_data as a dictionary"""
+        if not self.form_data:
+            return None
+        try:
+            return json.loads(self.form_data)
+        except json.JSONDecodeError:
+            return None
+            
+    @form_data_dict.setter
+    def form_data_dict(self, value):
+        """Set form_data from a dictionary"""
+        if value is None:
+            self.form_data = None
+        else:
+            self.form_data = json.dumps(value)
+            
+    @property
+    def result_data_dict(self):
+        """Get result_data as a dictionary"""
+        if not self.result_data:
+            return None
+        try:
+            return json.loads(self.result_data)
+        except json.JSONDecodeError:
+            return None
+            
+    @result_data_dict.setter
+    def result_data_dict(self, value):
+        """Set result_data from a dictionary"""
+        if value is None:
+            self.result_data = None
+        else:
+            self.result_data = json.dumps(value)
+    
+    def generate_share_id(self):
+        """Generate a new UUID for sharing"""
+        self.share_id = str(uuid.uuid4())
+        return self.share_id
     
     @classmethod
     def check_and_cancel_expired_forms(cls):
@@ -217,3 +289,23 @@ class UserResponse(db.Model):
 
     def __repr__(self):
         return f'<UserResponse {self.user_identifier} - {self.form_name} - Q{self.question_id}>'
+
+class OTPCode(db.Model):
+    __tablename__ = 'otp_codes'
+    
+    id = db.Column(db.Integer, primary_key=True)
+    share_id = db.Column(db.String(36), db.ForeignKey('form_result.share_id'))
+    code = db.Column(db.String(6), nullable=False)
+    email = db.Column(db.String(255), nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    expires_at = db.Column(db.DateTime, nullable=False)
+    is_used = db.Column(db.Boolean, default=False)
+    
+    def is_valid(self):
+        """Check if OTP is still valid"""
+        return not self.is_used and datetime.utcnow() <= self.expires_at
+        
+    def mark_as_used(self):
+        """Mark OTP as used"""
+        self.is_used = True
+        db.session.commit()

@@ -19,3 +19,4 @@ kaleido
 # PDF generation
 pdfkit==1.0.0
 WeasyPrint==64.1
+Flask-Limiter==3.5.0

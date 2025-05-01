@@ -100,12 +100,14 @@ def save_form_result(user_identifier, form_name, form_data, result_data, profess
         form_result = FormResult(
             user_identifier=user_identifier,
             form_name=form_name,
-            form_data=json.dumps(form_data),
-            result_data=json.dumps(result_data),
             professional_id=professional_id,
             created_at=datetime.now(),
             submission_status='completed'
         )
+        # Set JSON data using properties
+        form_result.form_data_dict = form_data
+        form_result.result_data_dict = result_data
+        
         db.session.add(form_result)
         db.session.flush()  # Get the ID without committing
         result_id = form_result.id
@@ -146,20 +148,10 @@ def get_form_result(result_id):
             'form_name': result.form_name,
             'professional_id': result.professional_id,
             'created_at': result.created_at,
-            'form_data': None,
-            'result_data': None,
+            'form_data': result.form_data_dict,
+            'result_data': result.result_data_dict,
             'submission_status': result.submission_status
         }
-        
-        # Parse JSON data if it exists
-        try:
-            if result.form_data:
-                clean_result['form_data'] = json.loads(result.form_data)
-            if result.result_data:
-                clean_result['result_data'] = json.loads(result.result_data)
-        except json.JSONDecodeError as e:
-            print(f"Error parsing JSON for result {result.id}: {str(e)}")
-            return False, None, f"Error parsing JSON: {str(e)}"
             
         return True, clean_result, None
     except Exception as e:
