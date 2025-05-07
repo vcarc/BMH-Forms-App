@@ -23,21 +23,16 @@
                     {% for form in previously_sent_info %}
                         <div class="mb-2">
                             <p class="mb-1">• <span class="font-semibold">{{ form.name }}</span> em {{ form.time|replace("2025", "25") }}</p>
-                            <p class="text-sm px-2 py-1 rounded-full inline-block
-                                {% if form.status == 'completed' %}
-                                    bg-green-100 text-green-800
-                                {% elif form.status == 'cancelled' %}
-                                    bg-red-100 text-red-800
-                                {% else %}
-                                    bg-yellow-100 text-yellow-800
-                                {% endif %}">
-                                Estado: {% if form.status == 'completed' %}
-                                    Concluído
-                                {% elif form.status == 'cancelled' %}
-                                    Cancelado
-                                {% else %}
-                                    Pendente
-                                {% endif %}
+                            <p class="text-sm inline-block">
+                                <span class="{% if form.status == 'completed' %}label-status-completed{% elif form.status == 'cancelled' %}label-status-cancelled{% else %}label-status-pending{% endif %}">
+                                    Estado: {% if form.status == 'completed' %}
+                                        Concluído
+                                    {% elif form.status == 'cancelled' %}
+                                        Cancelado
+                                    {% else %}
+                                        Pendente
+                                    {% endif %}
+                                </span>
                             </p>
                         </div>
                     {% endfor %}

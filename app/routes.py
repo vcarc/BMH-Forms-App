@@ -32,13 +32,6 @@ main = Blueprint('main', __name__)
 def update_cvs_members(file_path=None, df=None):
     """
     Update CVS members from a CSV or Excel file, or a pandas DataFrame.
-    
-    Args:
-        file_path: Path to a CSV or Excel file
-        df: pandas DataFrame with member data
-    
-    Returns:
-        dict with counts of added, updated, and skipped records
     """
     try:
         # Option 1: Using a local file path
@@ -66,8 +59,7 @@ def update_cvs_members(file_path=None, df=None):
                         continue
                 
                 if df is None:
-                    error_msg = f"Não foi possível ler o arquivo CSV: {last_error}" if last_error else "Não foi possível ler o arquivo CSV com as codificações disponíveis"
-                    return {"error": error_msg}
+                    return {"error": "Arquivo inválido. Verifique o formato."}
                 
             elif file_path.endswith(('.xlsx', '.xls')):
                 try:
@@ -75,15 +67,15 @@ def update_cvs_members(file_path=None, df=None):
                     engine = 'openpyxl' if file_path.endswith('.xlsx') else 'xlrd'
                     df = pd.read_excel(file_path, engine=engine)
                 except Exception as e:
-                    return {"error": f"Erro ao ler o arquivo Excel: {str(e)}"}
+                    return {"error": "Arquivo inválido. Verifique o formato."}
             else:
-                return {"error": "Formato de arquivo não suportado"}
+                return {"error": "Formato de arquivo não suportado."}
         # Option 2: Using an already loaded DataFrame
         elif df is not None:
             # DataFrame is already provided, no need to load from file
             pass
         else:
-            return {"error": "No file path or DataFrame provided"}
+            return {"error": "Arquivo não encontrado."}
         
         # Required column names (case-insensitive lookup)
         required_columns = ['CPF', 'Nome do Profissional', 'ID DAV']
@@ -106,7 +98,7 @@ def update_cvs_members(file_path=None, df=None):
             missing_columns.append('ID DAV')
         
         if missing_columns:
-            return {"error": f"Colunas obrigatórias não encontradas: {', '.join(missing_columns)}. Colunas disponíveis: {', '.join(df.columns)}"}
+            return {"error": "Arquivo não corresponde ao template. Baixe o template atualizado."}
         
         # Process the dataframe
         result = {
@@ -132,7 +124,7 @@ def update_cvs_members(file_path=None, df=None):
             
             # Skip invalid CPFs
             if len(cpf) != 11:
-                record_info = f"Linha {index+2}: CPF inválido ({cpf_str})"
+                record_info = f"Linha {index+2}: CPF inválido"
                 result["skipped_records"].append(record_info)
                 result["skipped"] += 1
                 continue
@@ -149,7 +141,7 @@ def update_cvs_members(file_path=None, df=None):
             
             if existing_member:
                 # Skip existing members - no updates allowed
-                record_info = f"Linha {index+2}: CPF já existe ({formatted_cpf} - {existing_member.full_name})"
+                record_info = f"Linha {index+2}: CPF já cadastrado"
                 result["skipped_records"].append(record_info)
                 result["skipped"] += 1
             else:
@@ -167,7 +159,7 @@ def update_cvs_members(file_path=None, df=None):
     
     except Exception as e:
         db.session.rollback()
-        return {"error": str(e)}
+        return {"error": "Erro ao processar arquivo. Verifique o formato."}
 
 # Function to validate CPF format and check if exists in database
 def validate_cpf(cpf):
@@ -196,7 +188,7 @@ def validate_cpf(cpf):
         'valid': True,
         'cpf': formatted_cpf,
         'user_exists': bool(existing_user),
-        'is_member': bool(member)
+        'is_member': bool(member and member.id_dav)  # Only consider as CVS member if has ID DAV
     }
     
     # Add CVS member details if available
@@ -1634,49 +1626,26 @@ def delete_result(result_id):
 @main.route('/criar-conta', methods=['GET', 'POST'])
 def criar_conta():
     if request.method == 'POST':
-        # Check if it's a CPF validation request (AJAX)
-        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
-            cpf = request.json.get('cpf')
-            if not cpf:
-                return jsonify({'valid': False, 'message': 'CPF é obrigatório'})
-            
-            result = validate_cpf(cpf)
-            return jsonify(result)
-        
-        # Handle form submission
+        # Get form data
         cpf = request.form.get('cpf')
         email = request.form.get('email')
         full_name = request.form.get('full_name')
         password = request.form.get('password')
         confirm_password = request.form.get('confirm_password')
+        is_cvs_member = request.form.get('is_cvs_member') == 'true'
+        id_dav = request.form.get('id_dav')
         
-        # Validate inputs
-        if not cpf or not email or not full_name:
-            flash('Por favor, preencha todos os campos obrigatórios.', 'error')
-            return redirect(url_for('main.criar_conta'))
-        
-        if password:
-            # Check if passwords match
-            if password != confirm_password:
-                flash('As senhas não coincidem.', 'error')
-                return redirect(url_for('main.criar_conta'))
-                
-            # Validate password strength
-            password_validation = validate_password_strength(password)
-            if not password_validation['valid']:
-                flash(password_validation['message'], 'error')
-                return redirect(url_for('main.criar_conta'))
-        
-        # Clean CPF format
+        # Format CPF
         clean_cpf = ''.join(filter(str.isdigit, cpf))
         formatted_cpf = f"{clean_cpf[:3]}.{clean_cpf[3:6]}.{clean_cpf[6:9]}-{clean_cpf[9:]}"
         
-        # Check if CPF exists in CVSMember database (pre-registered members)
+        # Check if member exists in CVS database
         member = CVSMember.query.filter_by(cpf=formatted_cpf).first()
+        
         if not member:
             flash('CPF não encontrado em nossa base. Apenas usuários previamente cadastrados podem criar conta.', 'error')
             return redirect(url_for('main.criar_conta'))
-            
+        
         # Get validation results for other checks
         cpf_validation = validate_cpf(formatted_cpf)
         
@@ -1692,9 +1661,6 @@ def criar_conta():
             flash('Um usuário com este email já existe.', 'error')
             return redirect(url_for('main.criar_conta'))
         
-        # Get CVS member status
-        is_cvs_member = cpf_validation.get('is_member', False)
-        
         # Create new user
         new_user = User(
             cpf=formatted_cpf,
@@ -1703,42 +1669,39 @@ def criar_conta():
             is_cvs_member=is_cvs_member
         )
         
-        if password:
-            new_user.set_password(password)
-            new_user.is_confirmed = False  # Default is unconfirmed
+        # Set password
+        new_user.set_password(password)
+        
+        # Generate confirmation token
+        token = generate_confirmation_token(new_user)
+        
+        try:
+            # Add user to database
             db.session.add(new_user)
             db.session.commit()
             
-            # Generate confirmation token and send email
-            token = generate_confirmation_token(new_user)
-            if send_confirmation_email(new_user, token):
-                flash('Conta criada com sucesso! Por favor, verifique seu e-mail para confirmar a conta.', 'success')
-            else:
-                flash('Conta criada, mas não foi possível enviar o e-mail de confirmação. Entre em contato com o suporte.', 'warning')
-                
-            return redirect(url_for('main.login'))
-        else:
-            # If no password was provided, store user info in session and send email link
-            session['pending_registration'] = {
-                'cpf': formatted_cpf,
-                'email': email,
-                'full_name': full_name or cpf_validation.get('full_name', ''),
-                'is_cvs_member': is_cvs_member
-            }
+            # Send confirmation email
+            send_confirmation_email(new_user, token)
             
-            # This flow is not fully implemented - would need a separate process for email-based registration
-            flash('Um link de criação de senha foi enviado para seu e-mail.', 'success')
+            # Show success message
+            flash('Conta criada com sucesso! Por favor, verifique seu email para confirmar sua conta.', 'success')
             return redirect(url_for('main.login'))
-
+        except Exception as e:
+            db.session.rollback()
+            flash('Erro ao criar conta. Por favor, tente novamente.', 'error')
+            print(f"Error creating account: {str(e)}")
+            return redirect(url_for('main.criar_conta'))
+    
     return render_template('criar_conta.html')
 
 @main.route('/verificar-cpf', methods=['POST'])
 def verificar_cpf():
-    data = request.get_json()
-    cpf = data.get('cpf', '')
+    """Validate CPF format and check if it exists in our database."""
+    cpf = request.form.get('cpf')
+    if not cpf:
+        return jsonify({'valid': False, 'message': 'CPF é obrigatório'})
     
     result = validate_cpf(cpf)
-    
     return jsonify(result)
 
 @main.route('/verificar-senha', methods=['POST'])
@@ -2104,64 +2067,61 @@ def admin_upload_csv():
     # Check if a file was uploaded
     if 'csv_file' not in request.files:
         flash('Nenhum arquivo foi enviado.', 'error')
-        return redirect(url_for('main.admin_cvs_database'))
+        return redirect(url_for('main.admin_data_import'))
         
     file = request.files['csv_file']
     
     # Check if the file is empty
     if file.filename == '':
         flash('Nenhum arquivo foi selecionado.', 'error')
-        return redirect(url_for('main.admin_cvs_database'))
+        return redirect(url_for('main.admin_data_import'))
         
     # Check if the file is a supported format
     if not (file.filename.endswith('.csv') or file.filename.endswith('.xlsx') or file.filename.endswith('.xls')):
         flash('Por favor, envie um arquivo CSV ou Excel (.xlsx, .xls).', 'error')
-        return redirect(url_for('main.admin_cvs_database'))
-        
-    # Create a temp file to store the uploaded file with the appropriate suffix
-    import tempfile
-    
-    # Determine the appropriate suffix based on the file extension
-    if file.filename.endswith('.xlsx'):
-        suffix = '.xlsx'
-    elif file.filename.endswith('.xls'):
-        suffix = '.xls'
-    else:
-        suffix = '.csv'
-        
-    temp_file = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
-    file.save(temp_file.name)
-    temp_file.close()
+        return redirect(url_for('main.admin_data_import'))
     
     try:
-        # Process the CSV file
-        result = update_cvs_members(file_path=temp_file.name)
+        # Save the file temporarily
+        import tempfile
+        import os
+        
+        temp_dir = tempfile.mkdtemp()
+        temp_path = os.path.join(temp_dir, secure_filename(file.filename))
+        file.save(temp_path)
+        
+        # Process the file
+        result = update_cvs_members(file_path=temp_path)
+        
+        # Clean up the temporary file
+        os.remove(temp_path)
+        os.rmdir(temp_dir)
         
         if "error" in result:
-            flash(f'Erro ao processar o arquivo: {result["error"]}', 'error')
-        else:
-            # Save the detailed results in the session for display
-            session['import_results'] = {
-                'timestamp': datetime.utcnow().strftime('%d/%m/%Y %H:%M:%S'),
-                'summary': {
-                    'added': result["added"],
-                    'skipped': result["skipped"]
-                },
-                'skipped_records': result.get("skipped_records", [])
-            }
+            flash(result["error"], 'error')
+            return redirect(url_for('main.admin_data_import'))
             
-            flash(f'Processamento concluído! Adicionados: {result["added"]}, Ignorados: {result["skipped"]} (CPFs existentes não são atualizados)', 'success')
-    except Exception as e:
-        import traceback
-        error_details = traceback.format_exc()
-        print(f"Error details: {error_details}")  # Log the full error
-        error_message = f"{type(e).__name__}: {str(e)}"
-        flash(f'Erro ao processar o arquivo: {error_message}', 'error')
-    finally:
-        # Delete the temp file
-        os.unlink(temp_file.name)
+        # Store results in session for display
+        session['import_results'] = {
+            'summary': {
+                'added': result.get('added', 0),
+                'skipped': result.get('skipped', 0),
+                'total': result.get('added', 0) + result.get('skipped', 0)
+            },
+            'skipped_records': result.get('skipped_records', []),
+            'timestamp': datetime.now().strftime('%d/%m/%Y %H:%M:%S')
+        }
         
-    return redirect(url_for('main.admin_cvs_database'))
+        # Show success message
+        if result.get('added', 0) > 0:
+            flash(f'{result["added"]} registros foram importados com sucesso.', 'success')
+        else:
+            flash('Nenhum registro novo foi importado.', 'warning')
+            
+    except Exception as e:
+        flash(f'Erro ao processar o arquivo: {str(e)}', 'error')
+        
+    return redirect(url_for('main.admin_data_import'))
 
 @main.route('/admin/download-template', methods=['GET'])
 @admin_required
@@ -2192,7 +2152,7 @@ def admin_download_template():
         return response
     except Exception as e:
         flash(f'Erro ao gerar o template: {str(e)}', 'error')
-        return redirect(url_for('main.admin_cvs_database'))
+        return redirect(url_for('main.admin_data_import'))
 
 @main.route('/admin/delete-member/<member_id>', methods=['POST'])
 @admin_required
@@ -2600,10 +2560,8 @@ def admin_add_member():
         cpf = request.form.get('cpf')
         email = request.form.get('email')
         id_dav = request.form.get('id_dav')
-        
-        # Determine if this user is a CVS member from the form
-        # In the new form, we handle this with the is_cvs_member checkbox
-        is_cvs_member = id_dav and id_dav.strip() != ''
+        is_admin = request.form.get('is_admin') == 'on'  # Checkbox value will be 'on' when checked
+        is_cvs_member = request.form.get('is_cvs_member') == 'on'  # Checkbox value will be 'on' when checked
         
         # Validate CPF
         cpf_validation = validate_cpf(cpf)
@@ -2626,10 +2584,30 @@ def admin_add_member():
         )
         
         db.session.add(new_member)
+        
+        # If email is provided, create a User account as well
+        if email:
+            new_user = User(
+                full_name=full_name,
+                cpf=cpf_validation['cpf'],
+                email=email,
+                is_cvs_member=is_cvs_member,
+                is_admin=is_admin  # Set admin status from form
+            )
+            db.session.add(new_user)
+        
         db.session.commit()
         
-        member_status = "membro do CVS" if is_cvs_member else "não registrado"
-        flash(f'Usuário {full_name} adicionado como {member_status} com sucesso!', 'success')
+        member_status = []
+        if is_cvs_member:
+            member_status.append("membro do CVS")
+        if is_admin:
+            member_status.append("administrador")
+        if not member_status:
+            member_status.append("não registrado")
+            
+        status_text = " e ".join(member_status)
+        flash(f'Usuário {full_name} adicionado como {status_text} com sucesso!', 'success')
     except Exception as e:
         db.session.rollback()
         flash(f'Erro ao adicionar usuário: {str(e)}', 'error')
@@ -2647,6 +2625,8 @@ def admin_edit_member():
         cpf = request.form.get('cpf')
         email = request.form.get('email')
         id_dav = request.form.get('id_dav')
+        is_admin = request.form.get('is_admin') == 'on'  # Checkbox value will be 'on' when checked
+        is_cvs_member = request.form.get('is_cvs_member') == 'on'  # Checkbox value will be 'on' when checked
         
         # Validate CPF
         cpf_validation = validate_cpf(cpf)
@@ -2677,13 +2657,28 @@ def admin_edit_member():
             user.full_name = full_name
             user.cpf = formatted_cpf
             user.email = email if email else user.email  # Don't remove existing email
+            user.is_admin = is_admin  # Update admin status
+            user.is_cvs_member = is_cvs_member  # Update CVS member status
             
-            # Handle CVS membership - update is_cvs_member flag if ID DAV is provided
-            user.is_cvs_member = bool(id_dav and id_dav.strip())
+            # If user is no longer a CVS member, remove their ID DAV
+            if not is_cvs_member:
+                # Check if there's a CVS member entry and update it
+                cvs_member = CVSMember.query.filter_by(cpf=formatted_cpf).first()
+                if cvs_member:
+                    cvs_member.id_dav = None
             
             db.session.commit()
             
-            flash(f'Dados do usuário {full_name} atualizados com sucesso!', 'success')
+            status_changes = []
+            if is_cvs_member != user.is_cvs_member:
+                status_changes.append("status CVS atualizado")
+            if is_admin != user.is_admin:
+                status_changes.append("privilégios de administrador atualizados")
+            
+            if status_changes:
+                flash(f'Usuário {full_name} atualizado com sucesso! ({", ".join(status_changes)})', 'success')
+            else:
+                flash(f'Dados do usuário {full_name} atualizados com sucesso!', 'success')
         else:
             # Regular CVSMember
             member = CVSMember.query.get(member_id)
@@ -2702,11 +2697,26 @@ def admin_edit_member():
             member.full_name = full_name
             member.cpf = formatted_cpf
             member.email = email if email else None
-            member.id_dav = id_dav if id_dav else None
+            member.id_dav = id_dav if is_cvs_member else None
+            
+            # For CVS members, we need to check if they have a User account to update admin status
+            user = User.query.filter_by(cpf=formatted_cpf).first()
+            if user:
+                user.is_admin = is_admin
+                user.is_cvs_member = is_cvs_member
             
             db.session.commit()
             
-            flash(f'Dados do usuário {full_name} atualizados com sucesso!', 'success')
+            status_changes = []
+            if is_cvs_member != bool(member.id_dav):
+                status_changes.append("status CVS atualizado")
+            if user and is_admin != user.is_admin:
+                status_changes.append("privilégios de administrador atualizados")
+            
+            if status_changes:
+                flash(f'Usuário {full_name} atualizado com sucesso! ({", ".join(status_changes)})', 'success')
+            else:
+                flash(f'Dados do usuário {full_name} atualizados com sucesso!', 'success')
     except Exception as e:
         db.session.rollback()
         flash(f'Erro ao atualizar usuário: {str(e)}', 'error')
@@ -3534,3 +3544,15 @@ def send_otp_email(email, otp):
         logging.error(f"Error sending OTP email: {str(e)}")
         print(f"Error sending OTP email: {str(e)}")
         return False
+
+@main.route('/admin/settings')
+@admin_required
+def admin_settings():
+    return render_template('admin/settings.html')
+
+@main.route('/admin/data-import')
+@admin_required
+def admin_data_import():
+    # Get import results from session if available, then remove from session
+    import_results = session.pop('import_results', None)
+    return render_template('admin/data_import.html', import_results=import_results)

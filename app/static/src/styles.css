@@ -1,0 +1,40 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer components {
+  /* Base label style */
+  .label-base {
+    @apply px-2 py-0.5 text-xs leading-5 font-semibold rounded-full;
+  }
+
+  /* Status Labels */
+  .label-status-completed {
+    @apply label-base bg-green-100 text-green-800;
+  }
+
+  .label-status-pending {
+    @apply label-base bg-yellow-100 text-yellow-800;
+  }
+
+  .label-status-cancelled {
+    @apply label-base bg-red-100 text-red-800;
+  }
+
+  /* User Type Labels */
+  .label-user-bmh {
+    @apply label-base bg-blue-100 text-blue-800;
+  }
+
+  .label-user-cvs {
+    @apply label-base bg-green-100 text-green-800;
+  }
+
+  .label-user-admin {
+    @apply label-base bg-purple-100 text-purple-800;
+  }
+
+  .label-default {
+    @apply label-base bg-gray-100 text-gray-800;
+  }
+} 

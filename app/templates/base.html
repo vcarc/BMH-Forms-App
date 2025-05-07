@@ -12,6 +12,7 @@
             height: 100vh;
             background-color: #f9fafb;
             padding-top: 110px; /* Adjusted padding */
+            padding-bottom: 70px; /* Added padding for mobile menu */
         }
         
         /* Fixed width for greeting to prevent layout shift */
@@ -27,13 +28,23 @@
             top: 0;
             left: 0;
             right: 0;
+            z-index: 40;
+            background-color: white;
+        }
+
+        /* Quick actions menu styles */
+        .quick-actions {
+            position: fixed;
+            bottom: 0;
+            left: 0;
+            right: 0;
             z-index: 50;
             background-color: white;
         }
 
         /* Fixed width containers for consistent layout */
         .logo-container {
-            width: 250px; /* Fixed width for logo section */
+            width: 200px; /* Reduced width for logo section */
         }
 
         @media (max-width: 768px) {
@@ -49,7 +60,8 @@
         }
 
         .menu-container {
-            width: 400px; /* Fixed width for menu section */
+            flex: 1; /* Take remaining space */
+            margin-left: 2rem; /* Add some spacing from logo */
         }
 
         .user-container {
@@ -58,11 +70,11 @@
             justify-content: flex-end;
         }
 
-        /* Ensure menu items stay centered */
+        /* Update menu items alignment */
         .desktop-menu {
             display: flex;
-            justify-content: center;
-            gap: 1.5rem;
+            justify-content: flex-start;
+            gap: 2rem;
             width: 100%;
         }
     </style>
@@ -90,12 +102,9 @@
                 <div class="menu-container hidden md:flex">
                     <div class="items-center desktop-menu">
                         {% if session.get('user_email') %}
-                            <a href="{{ url_for('main.home') }}" class="text-[#333333] border-b-2 {% if request.endpoint == 'main.home' %}border-[#eee651]{% else %}border-transparent {% endif %} transition-all duration-200 font-medium">Home</a>
+                            <a href="{{ url_for('main.home') }}" class="text-[#333333] hover:text-[#333333] border-b-2 {% if request.endpoint == 'main.home' %}border-[#eee651]{% else %}border-transparent hover:border-[#eee651]{% endif %} transition-all duration-200 font-medium">Home</a>
                             <a href="{{ url_for('main.dashboard') }}" class="text-[#333333] hover:text-[#333333] border-b-2 {% if request.endpoint == 'main.dashboard' %}border-[#eee651]{% else %}border-transparent hover:border-[#eee651]{% endif %} transition-all duration-200 font-medium">Dashboard</a>
                             <a href="{{ url_for('main.send_forms') }}" class="text-[#333333] hover:text-[#333333] border-b-2 {% if request.endpoint == 'main.send_forms' %}border-[#eee651]{% else %}border-transparent hover:border-[#eee651]{% endif %} transition-all duration-200 font-medium">Avaliações</a>
-                            {% if session.get('is_admin') %}
-                                <a href="{{ url_for('main.admin_cvs_database') }}" class="text-[#333333] hover:text-[#333333] border-b-2 {% if request.endpoint == 'main.admin_cvs_database' %}border-[#eee651]{% else %}border-transparent hover:border-[#eee651]{% endif %} transition-all duration-200 font-medium">Admin</a>
-                            {% endif %}
                         {% endif %}
                     </div>
                 </div>
@@ -108,6 +117,15 @@
                             <span class="mr-4 text-[#333333] min-w-36">
                                 <span id="time-greeting" style="visibility: hidden;">Olá, {{ format_first_name(session.get('full_name', '')) }}!</span>
                             </span>
+                            {% endif %}
+                            {% if session.get('is_admin') %}
+                            <a href="{{ url_for('main.admin_settings') }}"
+                               class="ml-2 inline-flex items-center px-4 py-2 border border-gray-300 text-sm font-medium rounded-lg text-[#333333] bg-white hover:bg-gray-50 transition-all duration-200">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mr-2" viewBox="0 0 20 20" fill="currentColor">
+                                    <path fill-rule="evenodd" d="M11.49 3.17c-.38-1.56-2.6-1.56-2.98 0a1.532 1.532 0 01-2.286.948c-1.372-.836-2.942.734-2.106 2.106.54.886.061 2.042-.947 2.287-1.561.379-1.561 2.6 0 2.978a1.532 1.532 0 01.947 2.287c-.836 1.372.734 2.942 2.106 2.106a1.532 1.532 0 012.287.947c.379 1.561 2.6 1.561 2.978 0a1.533 1.533 0 012.287-.947c1.372.836 2.942-.734 2.106-2.106a1.533 1.533 0 01.947-2.287c1.561-.379 1.561-2.6 0-2.978a1.532 1.532 0 01-.947-2.287c.836-1.372-.734-2.942-2.106-2.106a1.532 1.532 0 01-2.287-.947zM10 13a3 3 0 100-6 3 3 0 000 6z" clip-rule="evenodd" />
+                                </svg>
+                                Configurações
+                            </a>
                             {% endif %}
                             <a href="{{ url_for('main.logout') }}"
                                class="ml-2 inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-lg text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] transition-all duration-200">
@@ -147,22 +165,35 @@
         <div class="hidden md:hidden bg-white border-t border-gray-200" id="mobile-menu">
             <div class="px-2 pt-2 pb-3 space-y-1">
                 {% if session.get('user_email') %}
+                    <!-- User info moved to top -->
+                    <div class="px-3 py-2">
+                        <div class="text-base font-medium text-[#333333]" id="mobile-time-greeting" style="visibility: hidden;">
+                            {% if request.endpoint != 'main.home' %}
+                                Olá, {{ format_first_name(session.get('full_name', '')) }}!
+                            {% endif %}
+                        </div>
+                        <p class="mt-1 text-sm text-gray-500">{{ session.get('user_email') }}</p>
+                    </div>
+                    
+                    <!-- Dividing line -->
+                    <div class="border-t border-gray-200 my-2"></div>
+                    
+                    <!-- Menu items -->
                     <a href="{{ url_for('main.home') }}" class="block px-3 py-2 rounded-lg text-base font-medium text-[#333333] hover:bg-gray-50">Home</a>
                     <a href="{{ url_for('main.dashboard') }}" class="block px-3 py-2 rounded-lg text-base font-medium text-[#333333] hover:bg-gray-50">Dashboard</a>
                     <a href="{{ url_for('main.send_forms') }}" class="block px-3 py-2 rounded-lg text-base font-medium text-[#333333] hover:bg-gray-50">Avaliações</a>
-                    {% if session.get('is_admin') %}
-                        <a href="{{ url_for('main.admin_cvs_database') }}" class="block px-3 py-2 rounded-lg text-base font-medium text-[#333333] hover:bg-gray-50">Admin</a>
-                    {% endif %}
                 
                     <div class="border-t border-gray-200 mt-2 pt-4 pb-3">
-                        <div class="px-5">
-                            {% if request.endpoint != 'main.home' %}
-                            <p class="text-base font-medium text-[#333333] min-w-36" id="mobile-time-greeting" style="visibility: hidden;">Olá, {{ format_first_name(session.get('full_name', '')) }}!</p>
-                            {% endif %}
-                            <p class="mt-1 text-sm text-gray-500">{{ session.get('user_email') }}</p>
-                        </div>
                         <div class="mt-3 px-2">
-                            <a href="{{ url_for('main.logout') }}" class="block w-full px-4 py-2 rounded-lg text-center text-base font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] transition-all duration-200">Logout</a>
+                            {% if session.get('is_admin') %}
+                            <a href="{{ url_for('main.admin_settings') }}" class="block w-full px-4 py-2 rounded-lg text-center text-base font-medium text-[#333333] bg-white hover:bg-gray-50 border border-gray-300 transition-all duration-200 flex items-center justify-center">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mr-2 inline" viewBox="0 0 20 20" fill="currentColor">
+                                    <path fill-rule="evenodd" d="M11.49 3.17c-.38-1.56-2.6-1.56-2.98 0a1.532 1.532 0 01-2.286.948c-1.372-.836-2.942.734-2.106 2.106.54.886.061 2.042-.947 2.287-1.561.379-1.561 2.6 0 2.978a1.532 1.532 0 01.947 2.287c-.836 1.372.734 2.942 2.106 2.106a1.532 1.532 0 012.287.947c.379 1.561 2.6 1.561 2.978 0a1.533 1.533 0 012.287-.947c1.372.836 2.942-.734 2.106-2.106a1.533 1.533 0 01.947-2.287c1.561-.379 1.561-2.6 0-2.978a1.532 1.532 0 01-.947-2.287c.836-1.372-.734-2.942-2.106-2.106a1.532 1.532 0 01-2.287-.947zM10 13a3 3 0 100-6 3 3 0 000 6z" clip-rule="evenodd" />
+                                </svg>
+                                Configurações
+                            </a>
+                            {% endif %}
+                            <a href="{{ url_for('main.logout') }}" class="block w-full px-4 py-2 mt-2 rounded-lg text-center text-base font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] transition-all duration-200">Logout</a>
                         </div>
                     </div>
                 {% else %}
@@ -352,5 +383,51 @@
     </footer>
     
     {% block scripts %}{% endblock %}
+
+    <!-- Quick Actions (Mobile Visible) -->
+    {% if session.get('user_email') %}
+    <div class="quick-actions rounded-t-2xl border-t border-gray-200 shadow-lg p-2 md:hidden">
+      <div class="flex justify-around">
+        <a href="{{ url_for('main.home') }}" class="flex flex-col items-center p-2">
+          <div class="w-6 h-6 flex items-center justify-center">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 {% if request.endpoint == 'main.home' %}text-[#eee651]{% else %}text-gray-400{% endif %}" viewBox="0 0 20 20" fill="currentColor">
+              <path d="M10.707 2.293a1 1 0 00-1.414 0l-7 7a1 1 0 001.414 1.414L4 10.414V17a1 1 0 001 1h2a1 1 0 001-1v-2a1 1 0 011-1h2a1 1 0 011 1v2a1 1 0 001 1h2a1 1 0 001-1v-6.586l.293.293a1 1 0 001.414-1.414l-7-7z" />
+            </svg>
+          </div>
+          <span class="text-xs text-[#333333] mt-1">Home</span>
+        </a>
+        
+        <a href="{{ url_for('main.dashboard') }}" class="flex flex-col items-center p-2">
+          <div class="w-6 h-6 flex items-center justify-center">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 {% if request.endpoint == 'main.dashboard' %}text-[#eee651]{% else %}text-gray-400{% endif %}" viewBox="0 0 20 20" fill="currentColor">
+              <path d="M2 10a8 8 0 018-8v8h8a8 8 0 11-16 0z" />
+              <path d="M12 2.252A8.014 8.014 0 0117.748 8H12V2.252z" />
+            </svg>
+          </div>
+          <span class="text-xs text-[#333333] mt-1">Dashboard</span>
+        </a>
+        
+        <a href="{{ url_for('main.send_forms') }}" class="flex flex-col items-center p-2">
+          <div class="w-6 h-6 flex items-center justify-center">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 {% if request.endpoint == 'main.send_forms' %}text-[#eee651]{% else %}text-gray-400{% endif %}" viewBox="0 0 20 20" fill="currentColor">
+              <path d="M8 9a3 3 0 100-6 3 3 0 000 6zM8 11a6 6 0 016 6H2a6 6 0 016-6zM16 7a1 1 0 10-2 0v1h-1a1 1 0 100 2h1v1a1 1 0 102 0v-1h1a1 1 0 100-2h-1V7z" />
+            </svg>
+          </div>
+          <span class="text-xs text-[#333333] mt-1">Avaliações</span>
+        </a>
+        
+        {% if session.get('is_admin') %}
+        <a href="{{ url_for('main.admin_settings') }}" class="flex flex-col items-center p-2">
+          <div class="w-6 h-6 flex items-center justify-center">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 {% if request.endpoint == 'main.admin_settings' %}text-[#eee651]{% else %}text-gray-400{% endif %}" viewBox="0 0 20 20" fill="currentColor">
+              <path fill-rule="evenodd" d="M11.49 3.17c-.38-1.56-2.6-1.56-2.98 0a1.532 1.532 0 01-2.286.948c-1.372-.836-2.942.734-2.106 2.106.54.886.061 2.042-.947 2.287-1.561.379-1.561 2.6 0 2.978a1.532 1.532 0 01.947 2.287c-.836 1.372.734 2.942 2.106 2.106a1.532 1.532 0 012.287.947c.379 1.561 2.6 1.561 2.978 0a1.533 1.533 0 012.287-.947c1.372.836 2.942-.734 2.106-2.106a1.533 1.533 0 01.947-2.287c1.561-.379 1.561-2.6 0-2.978a1.532 1.532 0 01-.947-2.287c.836-1.372-.734-2.942-2.106-2.106a1.532 1.532 0 01-2.287-.947zM10 13a3 3 0 100-6 3 3 0 000 6z" clip-rule="evenodd" />
+            </svg>
+          </div>
+          <span class="text-xs text-[#333333] mt-1">Configurações</span>
+        </a>
+        {% endif %}
+      </div>
+    </div>
+    {% endif %}
 </body>
 </html>

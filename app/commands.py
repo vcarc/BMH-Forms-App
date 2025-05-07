@@ -13,41 +13,55 @@ from datetime import datetime
 def import_cvs_members_command(file_path, sheet):
     """Import CVS members from a CSV or Excel file."""
     try:
-        # Load the file
+        # Import pandas here to avoid global import
+        import pandas as pd
+        
+        # Read the file
         if file_path.endswith('.csv'):
             df = pd.read_csv(file_path)
-        elif file_path.endswith(('.xls', '.xlsx')):
-            df = pd.read_excel(file_path, sheet_name=sheet)
         else:
-            click.echo('Unsupported file format. Please use CSV or Excel.')
-            return
+            df = pd.read_excel(file_path, sheet_name=sheet)
         
-        # These are the exact column names from your Excel file
-        cpf_column = 'CPF'
-        name_column = 'Nome do Profissional'
-        email_column = 'E-mail Profissional'
-        
-        # Validate columns exist
-        missing_columns = []
-        for col in [cpf_column, name_column, email_column]:
-            if col not in df.columns:
-                missing_columns.append(col)
-        
-        if missing_columns:
-            click.echo(f"Missing required columns: {', '.join(missing_columns)}")
-            click.echo(f"Available columns: {', '.join(df.columns)}")
-            return
-        
-        # Process the dataframe
+        # Initialize counters
         count = 0
         updated = 0
         skipped = 0
         
-        for _, row in df.iterrows():
+        # Initialize result dictionary
+        result = {
+            "added": 0,
+            "updated": 0,
+            "skipped": 0,
+            "skipped_records": []
+        }
+        
+        # Get column names
+        cpf_column = None
+        name_column = None
+        id_dav_column = None
+        
+        # Try to find the correct columns
+        for col in df.columns:
+            col_lower = str(col).lower()
+            if 'cpf' in col_lower:
+                cpf_column = col
+            elif 'nome' in col_lower:
+                name_column = col
+            elif 'id' in col_lower and 'dav' in col_lower:
+                id_dav_column = col
+        
+        # Validate required columns
+        if not cpf_column or not name_column:
+            click.echo("Error: Required columns 'CPF' and 'Nome' not found in file")
+            return
+        
+        for index, row in df.iterrows():
             # Skip rows with empty CPF
             cpf_value = row[cpf_column]
             if pd.isna(cpf_value) or not str(cpf_value).strip():
-                skipped += 1
+                record_info = f"Linha {index+2}: CPF em branco"
+                result["skipped_records"].append(record_info)
+                result["skipped"] += 1
                 continue
                 
             # Format CPF
@@ -56,48 +70,62 @@ def import_cvs_members_command(file_path, sheet):
             
             # Skip invalid CPFs
             if len(cpf) != 11:
-                click.echo(f"Skipping invalid CPF: {cpf_str}")
-                skipped += 1
+                record_info = f"Linha {index+2}: CPF inválido"
+                result["skipped_records"].append(record_info)
+                result["skipped"] += 1
                 continue
                 
             # Format CPF for storage
             formatted_cpf = f"{cpf[:3]}.{cpf[3:6]}.{cpf[6:9]}-{cpf[9:]}"
             
-            # Get name and email
+            # Get values from the row
             name_value = str(row[name_column]) if not pd.isna(row[name_column]) else ""
-            email_value = str(row[email_column]) if not pd.isna(row[email_column]) else ""
+            id_dav_value = str(row[id_dav_column]) if id_dav_column and not pd.isna(row[id_dav_column]) else ""
             
             # Check if member exists
             existing_member = CVSMember.query.filter_by(cpf=formatted_cpf).first()
             
             if existing_member:
                 # Update if data changed
-                if existing_member.full_name != name_value or existing_member.email != email_value:
+                if (existing_member.full_name != name_value or 
+                    existing_member.id_dav != id_dav_value):
                     existing_member.full_name = name_value
-                    existing_member.email = email_value
+                    existing_member.id_dav = id_dav_value
                     existing_member.last_updated = datetime.utcnow()
-                    updated += 1
+                    result["updated"] += 1
                     click.echo(f"Updated: {name_value} ({formatted_cpf})")
+                else:
+                    record_info = f"Linha {index+2}: CPF já cadastrado"
+                    result["skipped_records"].append(record_info)
+                    result["skipped"] += 1
             else:
                 # Create new member
                 new_member = CVSMember(
                     cpf=formatted_cpf,
                     full_name=name_value,
-                    email=email_value
+                    id_dav=id_dav_value
                 )
                 db.session.add(new_member)
-                count += 1
+                result["added"] += 1
                 click.echo(f"Added: {name_value} ({formatted_cpf})")
         
         db.session.commit()
-        click.echo(f"Import summary:")
-        click.echo(f"  Added: {count} new members")
-        click.echo(f"  Updated: {updated} existing members")
-        click.echo(f"  Skipped: {skipped} invalid entries")
-    
+        
+        # Print summary
+        click.echo(f"\nImport summary:")
+        click.echo(f"Added: {result['added']}")
+        click.echo(f"Updated: {result['updated']}")
+        click.echo(f"Skipped: {result['skipped']}")
+        
+        if result["skipped_records"]:
+            click.echo("\nSkipped records:")
+            for record in result["skipped_records"]:
+                click.echo(record)
+        
+        return result
     except Exception as e:
-        db.session.rollback()
-        click.echo(f"Error importing CVS members: {e}")
+        click.echo(f"Error: {str(e)}")
+        return None
 
 @click.command('list-cvs-members')
 @click.option('--limit', default=10, help='Number of members to display')
