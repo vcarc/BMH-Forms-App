@@ -11,45 +11,6 @@
             <p class="text-[#333333] mt-2 sm:mt-4 text-sm sm:text-base">Gerencie todos os membros e mantenha a base de dados atualizada</p>
         </div>
         
-        <!-- Import Results Section (Displayed only after an import) -->
-        {% if import_results %}
-        <div class="bg-white rounded-xl shadow-md p-6 mb-8">
-            <div class="flex justify-between items-center mb-4">
-                <h2 class="text-xl font-semibold text-gray-900">Resultados da Importação</h2>
-                <span class="text-sm text-gray-500">{{ import_results.timestamp }}</span>
-            </div>
-            
-            <div class="mb-4 bg-gray-50 rounded-lg p-4">
-                <div class="grid grid-cols-2 gap-4 text-center">
-                    <div class="p-3 bg-green-50 rounded-lg">
-                        <span class="text-sm text-gray-600">Adicionados</span>
-                        <p class="text-2xl font-bold text-green-600">{{ import_results.summary.added }}</p>
-                    </div>
-                    <div class="p-3 bg-yellow-50 rounded-lg">
-                        <span class="text-sm text-gray-600">Ignorados</span>
-                        <p class="text-2xl font-bold text-yellow-600">{{ import_results.summary.skipped }}</p>
-                        <p class="text-xs text-gray-500 mt-1">(CPFs existentes não são atualizados)</p>
-                    </div>
-                </div>
-            </div>
-            
-            <!-- Records are never updated, only added or skipped -->
-            
-            {% if import_results.skipped_records %}
-            <div>
-                <h3 class="text-md font-medium text-gray-900 mb-2">Registros Ignorados</h3>
-                <div class="bg-yellow-50 rounded-lg p-4 max-h-48 overflow-y-auto">
-                    <ul class="list-disc pl-5 text-sm text-gray-700 space-y-1">
-                        {% for record in import_results.skipped_records %}
-                        <li>{{ record }}</li>
-                        {% endfor %}
-                    </ul>
-                </div>
-            </div>
-            {% endif %}
-        </div>
-        {% endif %}
-        
         <!-- Members Table Section -->
         <div class="bg-white rounded-xl shadow-md p-4 sm:p-6 mb-8">
             <!-- Header with Search and Actions -->
@@ -122,17 +83,7 @@
             <div id="add-member-form-container" class="mb-6 bg-gray-50 p-4 rounded-lg hidden">
                 <h3 class="text-lg font-medium text-gray-900 mb-3">Adicionar Novo Usuário</h3>
                 
-                <div class="mb-4">
-                    <div class="flex items-center">
-                        <label class="inline-flex items-center">
-                            <input type="checkbox" name="is_cvs_member" id="is_cvs_member" class="h-4 w-4 text-green-600">
-                            <span class="ml-2 text-sm text-gray-700">É um membro do CVS?</span>
-                        </label>
-                    </div>
-                </div>
-                
                 <form id="add-user-form" action="{{ url_for('main.admin_add_member') }}" method="POST" class="space-y-4">
-                    <input type="hidden" name="member_type" value="non_registered">
                     <div class="grid grid-cols-1 gap-4">
                         <div>
                             <label for="full_name" class="block text-sm font-medium text-gray-700 mb-1">Nome Completo</label>
@@ -150,18 +101,56 @@
                                    class="block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-[#eee651] focus:border-[#eee651]">
                         </div>
                         
-                        <!-- CVS specific fields - shown conditionally with JavaScript -->
-                        <div id="cvs_fields" class="hidden">
-                            <label for="id_dav" class="block text-sm font-medium text-gray-700 mb-1">ID DAV</label>
+                        <div>
+                            <label for="id_dav" id="add-id-dav-label" class="block text-sm font-medium text-gray-700 mb-1">ID DAV <span id="add-opcional-text">(opcional)</span></label>
                             <input type="text" name="id_dav" id="id_dav"
                                    class="block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-[#eee651] focus:border-[#eee651]">
                         </div>
                     </div>
-                    <div class="flex flex-col sm:flex-row gap-2 sm:gap-3">
-                        <button type="submit" class="w-full sm:w-auto px-4 py-2 bg-[#eee651] text-[#333333] rounded-md hover:bg-[#e8da2d] focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[#eee651]">
+
+                    <div class="mt-4">
+                        <div class="flex items-center">
+                            <input type="checkbox" name="is_cvs_member" id="add_is_cvs_member" class="h-4 w-4 text-green-600 focus:ring-green-500 border-gray-300 rounded" data-initial-state="false">
+                            <label for="add_is_cvs_member" class="ml-2 text-sm transition-all" id="add-cvs-member-label">
+                                <span class="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-full bg-gray-100 text-gray-800">Membro CVS</span>
+                            </label>
+                        </div>
+                    </div>
+                    <div id="add-cvs-warning" class="mt-2 hidden">
+                        <div class="p-2 bg-amber-50 border border-amber-200 rounded-md">
+                            <p class="text-sm text-amber-700">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="inline h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                                </svg>
+                                <strong>Atenção:</strong> Uma vez salva essa alteração, este usuário não será mais membro do CVS dentro do app BMH.
+                            </p>
+                        </div>
+                    </div>
+
+                    <div class="mt-4">
+                        <div class="flex items-center">
+                            <input type="checkbox" name="is_admin" id="add_is_admin" class="h-4 w-4 text-purple-600 focus:ring-purple-500 border-gray-300 rounded" data-initial-state="false">
+                            <label for="add_is_admin" class="ml-2 text-sm transition-all" id="add-admin-label">
+                                <span class="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-full bg-gray-100 text-gray-800">Administrador</span>
+                            </label>
+                        </div>
+                    </div>
+                    <div id="add-admin-warning" class="mt-2 hidden">
+                        <div class="p-2 bg-amber-50 border border-amber-200 rounded-md">
+                            <p class="text-sm text-amber-700">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="inline h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                                </svg>
+                                <strong>Atenção:</strong> Você está dando acesso de administrador para este usuário. Ele poderá gerenciar todos os usuários e configurações do sistema.
+                            </p>
+                        </div>
+                    </div>
+
+                    <div class="flex flex-col sm:flex-row gap-2 sm:gap-3 mt-6">
+                        <button type="submit" class="w-full sm:w-auto px-4 py-2.5 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg focus:outline-none focus:ring-1 focus:ring-[#f9f7c9] shadow-sm transition-colors">
                             Adicionar Usuário
                         </button>
-                        <button type="button" id="cancel-add-user" class="w-full sm:w-auto px-4 py-2 bg-gray-200 text-gray-800 rounded-md hover:bg-gray-300 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-gray-500">
+                        <button type="button" id="cancel-add-user" class="w-full sm:w-auto px-4 py-2.5 text-sm font-medium text-[#333333] bg-gray-100 hover:bg-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-gray-200 transition-colors">
                             Cancelar
                         </button>
                     </div>
@@ -194,30 +183,31 @@
                                         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{{ member.email if member.email is defined else '-' }}</td>
                                         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
                                             {% if member.is_registered|default(false) %}
-                                                <span class="px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-blue-100 text-blue-800">Membro BMH</span>
+                                                <span class="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-full bg-blue-100 text-blue-800">Membro BMH</span>
                                             {% else %}
-                                                <span class="px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-gray-100 text-gray-800">Não Registrado</span>
+                                                <span class="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-full bg-gray-100 text-gray-800">Não Registrado</span>
                                             {% endif %}
                                             
                                             {% if member.id_dav %}
-                                                <span class="ml-1 px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-green-100 text-green-800">Membro CVS</span>
+                                                <span class="ml-1 inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-full bg-green-100 text-green-800">Membro CVS</span>
                                             {% endif %}
                                             
                                             {% if member.is_admin|default(false) %}
-                                                <span class="ml-1 px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-purple-100 text-purple-800">Admin</span>
+                                                <span class="ml-1 inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-full bg-purple-100 text-purple-800">Admin</span>
                                             {% endif %}
                                         </td>
                                         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 space-x-2">
-                                            <button type="button" class="text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] px-3 py-1 rounded-md edit-member-btn"
+                                            <button type="button" class="text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] px-3 py-1 rounded-md edit-member-btn font-medium"
                                                     data-id="{{ member.id }}"
                                                     data-name="{{ member.full_name }}"
                                                     data-cpf="{{ member.cpf }}"
                                                     data-email="{{ member.email if member.email is defined else '' }}"
-                                                    data-id-dav="{{ member.id_dav or '' }}">
+                                                    data-id-dav="{{ member.id_dav or '' }}"
+                                                    data-is-admin="{{ 'true' if member.is_admin|default(false) else 'false' }}">
                                                 Editar
                                             </button>
                                             <form action="{{ url_for('main.admin_delete_member', member_id=member.id|string) }}" method="POST" onsubmit="return confirm('Tem certeza que deseja excluir este usuário?');" class="inline">
-                                                <button type="submit" class="text-red-600 hover:text-red-900">Excluir</button>
+                                                <button type="submit" class="text-red-600 hover:text-red-900 font-medium">Excluir</button>
                                             </form>
                                         </td>
                                     </tr>
@@ -252,16 +242,17 @@
                                             <td class="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">{{ member.full_name }}</td>
                                             <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{{ member.cpf }}</td>
                                             <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 space-x-2">
-                                                <button type="button" class="text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] px-3 py-1 rounded-md edit-member-btn" 
+                                                <button type="button" class="text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] px-3 py-1 rounded-md edit-member-btn font-medium" 
                                                         data-id="{{ member.id }}"
                                                         data-name="{{ member.full_name }}"
                                                         data-cpf="{{ member.cpf }}"
                                                         data-email="{{ member.email if member.email is defined else '' }}"
-                                                        data-id-dav="{{ member.id_dav or '' }}">
+                                                        data-id-dav="{{ member.id_dav or '' }}"
+                                                        data-is-admin="{{ 'true' if member.is_admin|default(false) else 'false' }}">
                                                     Editar
                                                 </button>
                                                 <form action="{{ url_for('main.admin_delete_member', member_id=member.id) }}" method="POST" onsubmit="return confirm('Tem certeza que deseja excluir este membro?');" class="inline">
-                                                    <button type="submit" class="text-red-600 hover:text-red-900">Excluir</button>
+                                                    <button type="submit" class="text-red-600 hover:text-red-900 font-medium">Excluir</button>
                                                 </form>
                                             </td>
                                         </tr>
@@ -296,9 +287,9 @@
                                             <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{{ member.cpf }}</td>
                                             <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{{ member.email if member.email is defined else '-' }}</td>
                                             <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                                                <span class="px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-blue-100 text-blue-800">Membro BMH</span>
+                                                <span class="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-full bg-blue-100 text-blue-800">Membro BMH</span>
                                                 {% if member.is_admin|default(false) %}
-                                                    <span class="ml-1 px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-purple-100 text-purple-800">Admin</span>
+                                                    <span class="ml-1 inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-full bg-purple-100 text-purple-800">Admin</span>
                                                 {% endif %}
                                             </td>
                                         </tr>
@@ -317,59 +308,11 @@
             </div>
         </div>
         
-        <!-- Actions Section (MOVED AFTER MEMBERS TABLE) -->
-        <div class="bg-white rounded-xl shadow-md p-6 mb-8">
-            <h2 class="text-xl font-semibold text-gray-900 mb-4">Atualizar Base de Dados do CVS</h2>
-            
-            
-            <!-- CSV Upload Form -->
-            <div class="mb-6 border-b border-gray-200 pb-6">
-                <h3 class="text-lg font-medium text-gray-900 mb-3">Importar Dados via CSV/Excel</h3>
-                <form action="{{ url_for('main.admin_upload_csv') }}" method="POST" enctype="multipart/form-data" class="space-y-4">
-                    <div>
-                        <label for="csv_file" class="block text-sm font-medium text-gray-700 mb-1">
-                            Selecione um arquivo CSV ou Excel para importar
-                        </label>
-                        <input type="file" name="csv_file" id="csv_file" 
-                               class="block w-full px-3 py-2 text-sm rounded-md border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651]"
-                               accept=".csv,.xlsx,.xls" required>
-                        <p class="mt-1 text-sm text-gray-500">
-                            O arquivo deve estar no formato CSV ou Excel e deve conter pelo menos as colunas: <strong>ID DAV</strong>, <strong>CPF</strong> e <strong>Nome do Profissional</strong>. O arquivo pode conter colunas adicionais, que serão ignoradas.
-                        </p>
-                    </div>
-                    
-                    <div class="flex justify-between items-center">
-                        <button type="submit" class="px-4 py-2 bg-[#eee651] text-[#333333] rounded-md hover:bg-[#e8da2d] focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[#eee651]">
-                            Importar Dados
-                        </button>
-                        
-                        <a href="{{ url_for('main.admin_download_template') }}" class="text-blue-600 hover:text-blue-800 text-sm">
-                            Baixar modelo de CSV
-                        </a>
-                    </div>
-                </form>
-            </div>
-            
-            <!-- Instructions -->
-            <div class="bg-gray-50 rounded-lg p-4">
-                <h3 class="text-sm font-medium text-gray-700 mb-2">Instruções:</h3>
-                <ol class="list-decimal list-inside text-sm text-gray-600 space-y-1">
-                    <li>O arquivo deve conter as colunas: <strong>ID DAV</strong>, <strong>CPF</strong> e <strong>Nome do Profissional</strong>.</li>
-                    <li>O arquivo pode conter colunas adicionais, que serão ignoradas durante a importação.</li>
-                    <li>São aceitos arquivos CSV (com delimitador vírgula ou ponto-e-vírgula) ou Excel (.xlsx, .xls).</li>
-                    <li>CPFs devem estar no formato XXX.XXX.XXX-XX ou apenas números.</li>
-                    <li>O ID DAV deve ser um identificador único do sistema CVS (geralmente um UUID).</li>
-                    <li><strong>Importante:</strong> O processo apenas adicionará novos membros. Registros com CPFs já existentes serão ignorados.</li>
-                    <li>Membros existentes são identificados pelo CPF e nunca serão atualizados.</li>
-                </ol>
-            </div>
-            
-            <!-- Return to Home -->
-            <div class="mt-6 text-center">
-                <a href="{{ url_for('main.home') }}" class="text-blue-600 hover:text-blue-800">
-                    ← Voltar para o Início
-                </a>
-            </div>
+        <!-- Return to Home -->
+        <div class="mt-6 text-center">
+            <a href="{{ url_for('main.home') }}" class="text-gray-900 hover:text-gray-700">
+                ← Voltar para o Início
+            </a>
         </div>
     </div>
 </div>
@@ -377,66 +320,214 @@
 <!-- Delete All Confirmation Modal -->
 <div id="delete-all-modal" class="fixed inset-0 bg-gray-500 bg-opacity-75 flex items-center justify-center z-50 hidden">
     <div class="bg-white rounded-lg max-w-md w-full p-6">
-        <div class="mb-4">
+        <div class="mb-4" data-modal-content>
             <h3 class="text-xl font-semibold text-gray-900">Confirmar Exclusão</h3>
             <p class="text-sm text-gray-600 mt-2">
                 Você tem certeza que deseja excluir <span class="font-bold">todos os {{ total_count }} usuários</span> da base de dados? Esta ação não pode ser desfeita.
             </p>
         </div>
         <div class="flex justify-end space-x-3">
-            <button id="cancel-delete-all" class="px-4 py-2 bg-gray-200 text-gray-800 rounded hover:bg-gray-300">
+            <button data-modal-cancel class="px-4 py-2 bg-gray-200 text-gray-800 rounded hover:bg-gray-300">
                 Cancelar
             </button>
-            <button id="confirm-delete-all" class="px-4 py-2 bg-red-600 text-white rounded hover:bg-red-700">
+            <button data-modal-confirm class="px-4 py-2 bg-red-600 text-white rounded hover:bg-red-700">
                 Excluir Todos
             </button>
         </div>
     </div>
 </div>
 
+<!-- Add Member Modal -->
+<div id="add-member-modal" class="fixed inset-0 bg-gray-500 bg-opacity-75 flex items-center justify-center z-50 hidden">
+    <div class="bg-white rounded-lg max-w-xl w-full p-6">
+        <div class="flex justify-between items-center mb-4">
+            <h3 class="text-xl font-semibold text-gray-900">Adicionar Novo Usuário</h3>
+            <button type="button" data-modal-close class="text-gray-400 hover:text-gray-500">
+                <svg class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+            </button>
+        </div>
+        
+        <form id="add-user-form" action="{{ url_for('main.admin_add_member') }}" method="POST" class="space-y-4" data-modal-content>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                    <label for="full_name" class="block text-sm font-medium text-gray-700 mb-1">Nome Completo</label>
+                    <input type="text" name="full_name" id="full_name" required
+                           class="block w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651]">
+                </div>
+                <div>
+                    <label for="cpf" class="block text-sm font-medium text-gray-700 mb-1">CPF</label>
+                    <input type="text" name="cpf" id="cpf" required placeholder="000.000.000-00"
+                           class="block w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651]">
+                </div>
+                <div>
+                    <label for="email" class="block text-sm font-medium text-gray-700 mb-1">Email (opcional)</label>
+                    <input type="email" name="email" id="email"
+                           class="block w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651]">
+                </div>
+                <div>
+                    <label for="id_dav" id="add-id-dav-label" class="block text-sm font-medium text-gray-700 mb-1">ID DAV <span id="add-opcional-text">(opcional)</span></label>
+                    <input type="text" name="id_dav" id="id_dav"
+                           class="block w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651]">
+                </div>
+            </div>
+
+            <div class="mt-4">
+                <div class="flex items-center">
+                    <input type="checkbox" name="is_cvs_member" id="add_is_cvs_member" class="h-4 w-4 text-green-600 focus:ring-green-500 border-gray-300 rounded" data-initial-state="false">
+                    <label for="add_is_cvs_member" class="ml-2 text-sm transition-all" id="add-cvs-member-label">
+                        <span class="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-full bg-gray-100 text-gray-800">Membro CVS</span>
+                    </label>
+                </div>
+            </div>
+            <div id="add-cvs-warning" class="mt-2 hidden">
+                <div class="p-2 bg-amber-50 border border-amber-200 rounded-md">
+                    <p class="text-sm text-amber-700">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="inline h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                        </svg>
+                        <strong>Atenção:</strong> Uma vez salva essa alteração, este usuário não será mais membro do CVS dentro do app BMH.
+                    </p>
+                </div>
+            </div>
+
+            <div class="mt-4">
+                <div class="flex items-center">
+                    <input type="checkbox" name="is_admin" id="add_is_admin" class="h-4 w-4 text-purple-600 focus:ring-purple-500 border-gray-300 rounded" data-initial-state="false">
+                    <label for="add_is_admin" class="ml-2 text-sm transition-all" id="add-admin-label">
+                        <span class="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-full bg-gray-100 text-gray-800">Administrador</span>
+                    </label>
+                </div>
+            </div>
+            <div id="add-admin-warning" class="mt-2 hidden">
+                <div class="p-2 bg-amber-50 border border-amber-200 rounded-md">
+                    <p class="text-sm text-amber-700">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="inline h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                        </svg>
+                        <strong>Atenção:</strong> Você está dando acesso de administrador para este usuário. Ele poderá gerenciar todos os usuários e configurações do sistema.
+                    </p>
+                </div>
+            </div>
+
+            <div class="flex justify-end space-x-3 mt-6">
+                <button type="button" data-modal-cancel class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-gray-100 hover:bg-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-gray-200 transition-colors">
+                    Cancelar
+                </button>
+                <button type="submit" data-modal-confirm class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg focus:outline-none focus:ring-1 focus:ring-[#f9f7c9] shadow-sm transition-colors">
+                    Adicionar Usuário
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
 <!-- Edit Member Modal -->
 <div id="edit-member-modal" class="fixed inset-0 bg-gray-500 bg-opacity-75 flex items-center justify-center z-50 hidden">
     <div class="bg-white rounded-lg max-w-xl w-full p-6">
-        <div class="mb-4">
+        <div class="flex justify-between items-center mb-4">
             <h3 class="text-xl font-semibold text-gray-900">Editar Usuário</h3>
-            <div class="mt-2 p-2 bg-yellow-50 border border-yellow-300 rounded-md">
-                <p class="text-sm text-yellow-800">
-                    <span class="font-bold">Atenção:</span> Ao salvar, os dados atuais do usuário serão substituídos pelos novos dados informados.
-                </p>
-            </div>
+            <button type="button" data-modal-close class="text-gray-400 hover:text-gray-500">
+                <svg class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+            </button>
         </div>
         
+        <div class="mt-2 p-2 bg-yellow-50 border border-yellow-300 rounded-md">
+            <p class="text-sm text-yellow-800">
+                <span class="font-bold">Atenção:</span> Ao salvar, os dados atuais do usuário serão substituídos pelos novos dados informados.
+            </p>
+        </div>
+
         <form id="edit-member-form" action="{{ url_for('main.admin_edit_member') }}" method="POST" class="space-y-4">
-            <input type="hidden" id="edit_member_id" name="member_id">
-            
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                    <label for="edit_full_name" class="block text-sm font-medium text-gray-700 mb-1">Nome Completo</label>
-                    <input type="text" name="full_name" id="edit_full_name" required
-                           class="block w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651]">
+            <div data-modal-content>
+                <input type="hidden" id="edit_member_id" name="member_id">
+                
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                        <label for="edit_full_name" class="block text-sm font-medium text-gray-700 mb-1">Nome Completo</label>
+                        <input type="text" name="full_name" id="edit_full_name" required
+                               class="block w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651]">
+                    </div>
+                    <div>
+                        <label for="edit_cpf" class="block text-sm font-medium text-gray-700 mb-1">CPF</label>
+                        <input type="text" name="cpf" id="edit_cpf" required placeholder="000.000.000-00"
+                               class="block w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651]">
+                    </div>
+                    <div>
+                        <label for="edit_email" class="block text-sm font-medium text-gray-700 mb-1">Email (opcional)</label>
+                        <input type="email" name="email" id="edit_email"
+                               class="block w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651]">
+                    </div>
+                    <div>
+                        <label for="edit_id_dav" class="block text-sm font-medium text-gray-700 mb-1" id="id-dav-label">ID DAV <span id="opcional-text">(opcional)</span></label>
+                        <input type="text" name="id_dav" id="edit_id_dav"
+                               class="block w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651]">
+                    </div>
                 </div>
-                <div>
-                    <label for="edit_cpf" class="block text-sm font-medium text-gray-700 mb-1">CPF</label>
-                    <input type="text" name="cpf" id="edit_cpf" required placeholder="000.000.000-00"
-                           class="block w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651]">
+
+                <div class="mt-4">
+                    <div class="flex items-center">
+                        <input type="checkbox" name="is_cvs_member" id="edit_is_cvs_member" class="h-4 w-4 text-green-600 focus:ring-green-500 border-gray-300 rounded">
+                        <label for="edit_is_cvs_member" class="ml-2 text-sm transition-all" id="cvs-member-label">
+                            <span class="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-full bg-green-100 text-green-800">Membro CVS</span>
+                        </label>
+                    </div>
                 </div>
-                <div>
-                    <label for="edit_email" class="block text-sm font-medium text-gray-700 mb-1">Email (opcional)</label>
-                    <input type="email" name="email" id="edit_email"
-                           class="block w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651]">
+                <div id="cvs-warning" class="mt-2 hidden">
+                    <div class="p-2 bg-amber-50 border border-amber-200 rounded-md">
+                        <p class="text-sm text-amber-700">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="inline h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                            </svg>
+                            <strong>Atenção:</strong> Uma vez salva essa alteração, este usuário não será mais membro do CVS dentro do app BMH.
+                        </p>
+                    </div>
                 </div>
-                <div>
-                    <label for="edit_id_dav" class="block text-sm font-medium text-gray-700 mb-1">ID DAV (opcional)</label>
-                    <input type="text" name="id_dav" id="edit_id_dav"
-                           class="block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500">
+
+                <div class="mt-4">
+                    <div class="flex items-center">
+                        <input type="checkbox" name="is_admin" id="edit_is_admin" class="h-4 w-4 text-purple-600 focus:ring-purple-500 border-gray-300 rounded">
+                        <label for="edit_is_admin" class="ml-2 text-sm transition-all" id="admin-label">
+                            <span class="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-full bg-purple-100 text-purple-800">Administrador</span>
+                        </label>
+                    </div>
+                </div>
+                <div id="admin-warning" class="mt-2 hidden">
+                    <div class="p-2 bg-amber-50 border border-amber-200 rounded-md admin-new-warning">
+                        <p class="text-sm text-amber-700">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="inline h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                            </svg>
+                            <strong>Atenção:</strong> Você está dando acesso de administrador para este usuário. Ele poderá gerenciar todos os usuários e configurações do sistema.
+                        </p>
+                    </div>
+                    <div class="p-2 bg-blue-50 border border-blue-200 rounded-md admin-existing-warning hidden">
+                        <p class="text-sm text-blue-700">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="inline h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                            </svg>
+                            Este usuário já é um administrador. Para remover os privilégios de administrador, desmarque a opção acima.
+                        </p>
+                    </div>
+                    <div class="p-2 bg-amber-50 border border-amber-200 rounded-md admin-remove-warning hidden">
+                        <p class="text-sm text-amber-700">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="inline h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                            </svg>
+                            <strong>Atenção:</strong> Uma vez salva essa alteração, este usuário não será mais administrador do app BMH.
+                        </p>
+                    </div>
                 </div>
             </div>
             
             <div class="flex justify-end space-x-3 mt-6">
-                <button type="button" id="cancel-edit" class="px-4 py-2 bg-gray-200 text-gray-800 rounded hover:bg-gray-300">
+                <button type="button" data-modal-cancel class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-gray-100 hover:bg-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-gray-200 transition-colors">
                     Cancelar
                 </button>
-                <button type="submit" class="px-4 py-2 bg-[#eee651] text-[#333333] rounded-md hover:bg-[#e8da2d] focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[#eee651]">
+                <button type="submit" data-modal-confirm class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg focus:outline-none focus:ring-1 focus:ring-[#f9f7c9] shadow-sm transition-colors">
                     Salvar Alterações
                 </button>
             </div>
@@ -445,173 +536,142 @@
 </div>
 
 <!-- Scripts -->
-<script>
-document.addEventListener('DOMContentLoaded', function() {
-    // Search functionality
-    const searchInput = document.getElementById('memberSearch');
-    const rows = document.querySelectorAll('.member-row');
+<script type="module">
+    import Modal from '/static/js/components/Modal.js';
+    import LabelManager from '/static/js/components/LabelManager.js';
     
-    searchInput.addEventListener('keyup', function() {
-        const searchTerm = searchInput.value.toLowerCase();
-        
-        rows.forEach(row => {
-            // Get columns based on the row's table (different tables have different column structures)
-            let textContent = Array.from(row.children).map(cell => cell.textContent.toLowerCase()).join(' ');
-            
-            if (textContent.includes(searchTerm)) {
-                row.style.display = '';
-            } else {
-                row.style.display = 'none';
+    document.addEventListener('DOMContentLoaded', function() {
+        // Initialize delete all modal
+        const deleteAllModal = Modal.init('delete-all-modal', {
+            onConfirm: () => {
+                document.getElementById('delete-all-form').submit();
             }
         });
-    });
-    
-    // Add Member functionality
-    const addMemberBtn = document.getElementById('add-member-btn');
-    const addMemberFormContainer = document.getElementById('add-member-form-container');
-    const cancelAddUserBtn = document.getElementById('cancel-add-user');
-    const isCvsMemberCheckbox = document.getElementById('is_cvs_member');
-    const cvsFields = document.getElementById('cvs_fields');
-    
-    // Toggle add member form visibility
-    if (addMemberBtn) {
-        addMemberBtn.addEventListener('click', function() {
-            addMemberFormContainer.classList.toggle('hidden');
-        });
-    }
-    
-    // Cancel add user button
-    if (cancelAddUserBtn) {
-        cancelAddUserBtn.addEventListener('click', function() {
-            addMemberFormContainer.classList.add('hidden');
-        });
-    }
-    
-    // Toggle CVS fields based on checkbox
-    if (isCvsMemberCheckbox) {
-        isCvsMemberCheckbox.addEventListener('change', function() {
-            if (this.checked) {
-                cvsFields.classList.remove('hidden');
-                document.getElementById('id_dav').setAttribute('required', 'required');
-                // Update the form to indicate this is a CVS member
-                const form = document.getElementById('add-user-form');
-                // Create a hidden input if it doesn't exist
-                if (!form.querySelector('input[name="is_cvs_member"]')) {
-                    const hiddenInput = document.createElement('input');
-                    hiddenInput.type = 'hidden';
-                    hiddenInput.name = 'is_cvs_member';
-                    hiddenInput.value = 'true';
-                    form.appendChild(hiddenInput);
-                }
-            } else {
-                cvsFields.classList.add('hidden');
-                document.getElementById('id_dav').removeAttribute('required');
-                // Remove the hidden input if it exists
-                const hiddenInput = document.querySelector('input[name="is_cvs_member"]');
-                if (hiddenInput) {
-                    hiddenInput.remove();
-                }
-            }
-        });
-    }
-    
-    // Delete All functionality
-    const deleteAllBtn = document.getElementById('delete-all-btn');
-    const deleteAllModal = document.getElementById('delete-all-modal');
-    const cancelDeleteAllBtn = document.getElementById('cancel-delete-all');
-    const confirmDeleteAllBtn = document.getElementById('confirm-delete-all');
-    const deleteAllForm = document.getElementById('delete-all-form');
-    
-    if (deleteAllBtn) {
-        deleteAllBtn.addEventListener('click', function() {
-            deleteAllModal.classList.remove('hidden');
-        });
-    }
-    
-    if (cancelDeleteAllBtn) {
-        cancelDeleteAllBtn.addEventListener('click', function() {
-            deleteAllModal.classList.add('hidden');
-        });
-    }
-    
-    if (confirmDeleteAllBtn && deleteAllForm) {
-        confirmDeleteAllBtn.addEventListener('click', function() {
-            deleteAllForm.submit();
-        });
-    }
-    
-    // Edit Member functionality
-    const editMemberBtns = document.querySelectorAll('.edit-member-btn');
-    const editMemberModal = document.getElementById('edit-member-modal');
-    const editMemberForm = document.getElementById('edit-member-form');
-    const cancelEditBtn = document.getElementById('cancel-edit');
-    
-    // Edit member button click handlers
-    editMemberBtns.forEach(btn => {
-        btn.addEventListener('click', function() {
-            // Populate form with member data from data attributes
-            document.getElementById('edit_member_id').value = this.dataset.id;
-            document.getElementById('edit_full_name').value = this.dataset.name;
-            document.getElementById('edit_cpf').value = this.dataset.cpf;
-            document.getElementById('edit_email').value = this.dataset.email || '';
-            document.getElementById('edit_id_dav').value = this.dataset.idDav || '';
-            
-            // Show the modal
-            editMemberModal.classList.remove('hidden');
-        });
-    });
-    
-    // Cancel edit button handler
-    if (cancelEditBtn) {
-        cancelEditBtn.addEventListener('click', function() {
-            editMemberModal.classList.add('hidden');
-        });
-    }
-    
-    // Close modals if clicking outside of them
-    window.addEventListener('click', function(event) {
-        if (event.target === deleteAllModal) {
-            deleteAllModal.classList.add('hidden');
-        }
-        if (event.target === editMemberModal) {
-            editMemberModal.classList.add('hidden');
-        }
-    });
-});
 
-// Function to toggle between member types (tabs)
-function toggleMemberType(memberType) {
-    // Hide all tables
-    document.querySelectorAll('.member-table-container').forEach(container => {
-        container.classList.add('hidden');
+        // Add click handler to delete all button
+        document.getElementById('delete-all-btn').addEventListener('click', () => {
+            deleteAllModal.show();
+        });
+
+        // Initialize add modal
+        const addModal = Modal.init('add-member-modal', {
+            onConfirm: () => {
+                document.getElementById('add-user-form').submit();
+            },
+            onShow: () => {
+                // Initialize label manager when modal is shown
+                new LabelManager({
+                    cvsMemberCheckboxId: 'add_is_cvs_member',
+                    adminCheckboxId: 'add_is_admin',
+                    cvsMemberLabelId: 'add-cvs-member-label',
+                    adminLabelId: 'add-admin-label',
+                    cvsWarningId: 'add-cvs-warning',
+                    adminWarningId: 'add-admin-warning'
+                });
+            }
+        });
+
+        // Add click handler to add button
+        document.getElementById('add-member-btn').addEventListener('click', () => {
+            addModal.show();
+        });
+
+        // Initialize edit modal
+        const editModal = Modal.init('edit-member-modal', {
+            onConfirm: () => {
+                document.getElementById('edit-member-form').submit();
+            },
+            onShow: () => {
+                // Initialize label manager when modal is shown
+                editFormManager = new LabelManager({
+                    cvsMemberCheckboxId: 'edit_is_cvs_member',
+                    adminCheckboxId: 'edit_is_admin',
+                    cvsMemberLabelId: 'cvs-member-label',
+                    adminLabelId: 'admin-label',
+                    cvsWarningId: 'cvs-warning',
+                    adminWarningId: 'admin-warning'
+                });
+            }
+        });
+
+        // Edit member button click handlers
+        const editMemberBtns = document.querySelectorAll('.edit-member-btn');
+        editMemberBtns.forEach(btn => {
+            btn.addEventListener('click', function() {
+                document.getElementById('edit_member_id').value = this.dataset.id;
+                document.getElementById('edit_full_name').value = this.dataset.name;
+                document.getElementById('edit_cpf').value = this.dataset.cpf;
+                document.getElementById('edit_email').value = this.dataset.email || '';
+                document.getElementById('edit_id_dav').value = this.dataset.idDav || '';
+                
+                const isAdmin = this.dataset.isAdmin === 'true';
+                const isCvsMember = this.dataset.isCvsMember === 'true';
+                
+                const editAdminCheckbox = document.getElementById('edit_is_admin');
+                const editCvsMemberCheckbox = document.getElementById('edit_is_cvs_member');
+                
+                editAdminCheckbox.checked = isAdmin;
+                editAdminCheckbox.dataset.initialState = isAdmin;
+                
+                editCvsMemberCheckbox.checked = isCvsMember;
+                editCvsMemberCheckbox.dataset.initialState = isCvsMember;
+
+                editModal.show();
+            });
+        });
+
+        // Search functionality
+        const searchInput = document.getElementById('memberSearch');
+        const rows = document.querySelectorAll('.member-row');
+        
+        searchInput.addEventListener('keyup', function() {
+            const searchTerm = searchInput.value.toLowerCase();
+            
+            rows.forEach(row => {
+                let textContent = Array.from(row.children).map(cell => cell.textContent.toLowerCase()).join(' ');
+                
+                if (textContent.includes(searchTerm)) {
+                    row.style.display = '';
+                } else {
+                    row.style.display = 'none';
+                }
+            });
+        });
     });
-    
-    // Reset all tab styles
-    document.querySelectorAll('ul[role="tablist"] button').forEach(button => {
-        button.classList.remove('text-gray-900', 'border-[#eee651]');
-        button.classList.add('text-gray-500', 'border-transparent');
-    });
-    
-    // Show selected table and set selected tab style
-    if (memberType === 'all-members') {
-        document.getElementById('all-members-table').classList.remove('hidden');
-        document.getElementById('all-members-tab').classList.remove('text-gray-500', 'border-transparent');
-        document.getElementById('all-members-tab').classList.add('text-gray-900', 'border-[#eee651]');
-    } else if (memberType === 'cvs-members') {
-        document.getElementById('cvs-members-table').classList.remove('hidden');
-        document.getElementById('cvs-members-tab').classList.remove('text-gray-500', 'border-transparent');
-        document.getElementById('cvs-members-tab').classList.add('text-gray-900', 'border-[#eee651]');
-    } else if (memberType === 'non-cvs-members') {
-        document.getElementById('non-cvs-members-table').classList.remove('hidden');
-        document.getElementById('non-cvs-members-tab').classList.remove('text-gray-500', 'border-transparent');
-        document.getElementById('non-cvs-members-tab').classList.add('text-gray-900', 'border-[#eee651]');
+
+    // Function to toggle between member types (tabs)
+    function toggleMemberType(memberType) {
+        // Hide all tables
+        document.querySelectorAll('.member-table-container').forEach(container => {
+            container.classList.add('hidden');
+        });
+        
+        // Reset all tab styles
+        document.querySelectorAll('ul[role="tablist"] button').forEach(button => {
+            button.classList.remove('text-gray-900', 'border-[#eee651]');
+            button.classList.add('text-gray-500', 'border-transparent');
+        });
+        
+        // Show selected table and set selected tab style
+        if (memberType === 'all-members') {
+            document.getElementById('all-members-table').classList.remove('hidden');
+            document.getElementById('all-members-tab').classList.remove('text-gray-500', 'border-transparent');
+            document.getElementById('all-members-tab').classList.add('text-gray-900', 'border-[#eee651]');
+        } else if (memberType === 'cvs-members') {
+            document.getElementById('cvs-members-table').classList.remove('hidden');
+            document.getElementById('cvs-members-tab').classList.remove('text-gray-500', 'border-transparent');
+            document.getElementById('cvs-members-tab').classList.add('text-gray-900', 'border-[#eee651]');
+        } else if (memberType === 'non-cvs-members') {
+            document.getElementById('non-cvs-members-table').classList.remove('hidden');
+            document.getElementById('non-cvs-members-tab').classList.remove('text-gray-500', 'border-transparent');
+            document.getElementById('non-cvs-members-tab').classList.add('text-gray-900', 'border-[#eee651]');
+        }
+        
+        // Reset search filter when switching tabs
+        document.getElementById('memberSearch').value = '';
+        document.querySelectorAll('.member-row').forEach(row => {
+            row.style.display = '';
+        });
     }
-    
-    // Reset search filter when switching tabs
-    document.getElementById('memberSearch').value = '';
-    document.querySelectorAll('.member-row').forEach(row => {
-        row.style.display = '';
-    });
-}
 </script>
 {% endblock %}

@@ -397,103 +397,89 @@
             showLoading(cpfStatus, true);
             
             // AJAX request to verify CPF on the server
-            fetch('{{ url_for("main.verificar_cpf") }}', {
+            fetch('/verificar-cpf', {
                 method: 'POST',
                 headers: {
-                    'Content-Type': 'application/json',
-                    'X-Requested-With': 'XMLHttpRequest'
+                    'Content-Type': 'application/x-www-form-urlencoded',
                 },
-                body: JSON.stringify({ cpf: cpf })
+                body: `cpf=${cpfInput.value}`
             })
-            .then(response => {
-                if (!response.ok) {
-                    throw new Error('Network response was not ok');
-                }
-                return response.json();
-            })
+            .then(response => response.json())
             .then(data => {
-                // Always clear the loading spinner first
-                cpfStatus.classList.remove('hidden');
+                // Hide loading indicator
+                formLoading.classList.add('hidden');
                 
-                if (!data.valid) {
-                    cpfMessage.textContent = data.message || 'CPF inválido.';
-                    cpfMessage.className = 'mt-1 text-sm text-red-500';
-                    cpfStatus.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" /></svg>';
-                    return;
-                }
-                
-                // Check if user with this CPF already exists
-                if (data.user_exists) {
-                    // Set info icon
-                    cpfStatus.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-blue-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>';
-                    
-                    // Show a friendly message with login link
-                    cpfMessage.innerHTML = `
-                        <div class="bg-blue-50 border border-blue-200 rounded-md p-4 mt-2">
-                            <div class="flex">
-                                <div class="flex-shrink-0">
-                                    <svg class="h-5 w-5 text-blue-400" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">
-                                        <path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clip-rule="evenodd" />
-                                    </svg>
-                                </div>
-                                <div class="ml-3 flex-1">
-                                    <p class="text-sm text-blue-700">
-                                        Você já possui uma conta. 
-                                        <a href="{{ url_for('main.login') }}" class="font-medium underline text-blue-700 hover:text-blue-900">
-                                            Clique aqui para fazer login
-                                        </a>
-                                    </p>
-                                </div>
-                            </div>
-                        </div>
-                    `;
-                    btnStep1.disabled = true;
-                    btnStep1.classList.add('opacity-50', 'cursor-not-allowed');
-                    
-                } else if (!data.is_member) {
-                    // Not allowed to register - CPF not in our database
-                    cpfStatus.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" /></svg>';
-                    
-                    // Show error message
-                    cpfMessage.innerHTML = `
-                        <div class="bg-red-50 border border-red-200 rounded-md p-4 mt-2">
-                            <div class="flex">
-                                <div class="flex-shrink-0">
-                                    <svg class="h-5 w-5 text-red-400" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">
-                                        <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clip-rule="evenodd" />
-                                    </svg>
-                                </div>
-                                <div class="ml-3 flex-1">
-                                    <p class="text-sm text-red-700">
-                                        CPF não encontrado em nossa base. Apenas usuários previamente cadastrados podem criar conta.
-                                    </p>
-                                </div>
-                            </div>
-                        </div>
-                    `;
-                    btnStep1.disabled = true;
-                    btnStep1.classList.add('opacity-50', 'cursor-not-allowed');
-                } else {
-                    // Display validation success message
+                if (data.valid) {
+                    // Show success icon
                     cpfStatus.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-green-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" /></svg>';
-                    cpfMessage.textContent = 'CPF válido';
-                    cpfMessage.className = 'mt-1 text-sm text-green-500';
-                    btnStep1.disabled = false;
-                    btnStep1.classList.remove('opacity-50', 'cursor-not-allowed');
+                    cpfStatus.classList.remove('hidden');
+                    
+                    // Clear any previous error message
+                    cpfMessage.textContent = '';
+                    
+                    if (data.user_exists) {
+                        // Show error message if user already exists
+                        cpfMessage.textContent = 'Este CPF já está cadastrado no sistema.';
+                        cpfMessage.className = 'mt-1 text-sm text-red-500';
+                        cpfStatus.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>';
+                        return;
+                    }
+                    
+                    if (data.is_member) {
+                        // Show the CVS Member badge in its new position
+                        cvsBadge.classList.remove('hidden');
+                        
+                        // Pre-fill the full name field and make it read-only if filled
+                        if (data.full_name) {
+                            fullNameInput.value = data.full_name;
+                            fullNameInput.readOnly = true;
+                            fullNameInput.classList.add('bg-gray-50');
+                        }
+                        
+                        // Update the email field placeholder
+                        emailInput.placeholder = "Insira seu e-mail do CVS";
+                        
+                        // Store CVS member status in a hidden field for later reference
+                        const cvsMemberInput = document.createElement('input');
+                        cvsMemberInput.type = 'hidden';
+                        cvsMemberInput.name = 'is_cvs_member';
+                        cvsMemberInput.value = 'true';
+                        form.appendChild(cvsMemberInput);
+                        
+                        // Store ID DAV in a hidden field
+                        if (data.id_dav) {
+                            const idDavInput = document.createElement('input');
+                            idDavInput.type = 'hidden';
+                            idDavInput.name = 'id_dav';
+                            idDavInput.value = data.id_dav;
+                            form.appendChild(idDavInput);
+                        }
+                    }
+                    
+                    // Move to step 2
+                    showStep(2);
+                } else {
+                    // Show error message
+                    cpfMessage.textContent = data.message || 'CPF inválido. Verifique o formato.';
+                    cpfMessage.className = 'mt-1 text-sm text-red-500';
+                    
+                    // Show error icon
+                    cpfStatus.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>';
+                    cpfStatus.classList.remove('hidden');
                 }
-                
-                return data;
             })
             .catch(error => {
                 console.error('Error:', error);
+                // Hide loading indicator
+                formLoading.classList.add('hidden');
                 
-                // Clear the spinner and show error icon
-                cpfStatus.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>';
-                cpfStatus.classList.remove('hidden');
-                
-                // In case of error, show a generic message
+                // Show error message
                 cpfMessage.textContent = 'Erro ao validar CPF. Tente novamente.';
                 cpfMessage.className = 'mt-1 text-sm text-red-500';
+                
+                // Show error icon
+                cpfStatus.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>';
+                cpfStatus.classList.remove('hidden');
             });
         }
         
@@ -580,94 +566,87 @@
             formLoading.classList.remove('hidden');
             
             // AJAX request to verify CPF
-            fetch('{{ url_for("main.verificar_cpf") }}', {
+            fetch('/verificar-cpf', {
                 method: 'POST',
                 headers: {
-                    'Content-Type': 'application/json',
-                    'X-Requested-With': 'XMLHttpRequest'
+                    'Content-Type': 'application/x-www-form-urlencoded',
                 },
-                body: JSON.stringify({ cpf: cpf })
+                body: `cpf=${cpfInput.value}`
             })
-            .then(response => {
-                if (!response.ok) {
-                    throw new Error('Network response was not ok');
-                }
-                return response.json();
-            })
+            .then(response => response.json())
             .then(data => {
                 // Hide loading indicator
                 formLoading.classList.add('hidden');
                 
-                if (!data.valid) {
-                    cpfMessage.textContent = data.message || 'CPF inválido.';
-                    cpfMessage.className = 'mt-1 text-sm text-red-500';
-                    return;
-                }
-                
-                // Check if user with this CPF already exists
-                if (data.user_exists) {
-                    // User already exists, don't proceed - we already show the message
-                    return;
-                }
-                
-                // Check if CPF is in our database (exists as CVS member)
-                if (!data.is_member) {
-                    // Not allowed to register - show error message
-                    cpfMessage.innerHTML = `
-                        <div class="bg-red-50 border border-red-200 rounded-md p-4 mt-2">
-                            <div class="flex">
-                                <div class="flex-shrink-0">
-                                    <svg class="h-5 w-5 text-red-400" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">
-                                        <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clip-rule="evenodd" />
-                                    </svg>
-                                </div>
-                                <div class="ml-3 flex-1">
-                                    <p class="text-sm text-red-700">
-                                        CPF não encontrado em nossa base. Apenas usuários previamente cadastrados podem criar conta.
-                                    </p>
-                                </div>
-                            </div>
-                        </div>
-                    `;
-                    return;
-                }
-                
-                // If it's a CVS member, show the badge and fill in the data
-                if (data.is_member) {
-                    // Show the CVS Member badge in its new position
-                    cvsBadge.classList.remove('hidden');
+                if (data.valid) {
+                    // Show success icon
+                    cpfStatus.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-green-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" /></svg>';
+                    cpfStatus.classList.remove('hidden');
                     
-                    // Pre-fill the full name field and make it read-only if filled
-                    if (data.full_name) {
-                        fullNameInput.value = data.full_name;
-                        fullNameInput.readOnly = true;
-                        fullNameInput.classList.add('bg-gray-50');
+                    // Clear any previous error message
+                    cpfMessage.textContent = '';
+                    
+                    if (data.user_exists) {
+                        // Show error message if user already exists
+                        cpfMessage.textContent = 'Este CPF já está cadastrado no sistema.';
+                        cpfMessage.className = 'mt-1 text-sm text-red-500';
+                        cpfStatus.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>';
+                        return;
                     }
                     
-                    // Update the email field placeholder
-                    emailInput.placeholder = "Insira seu e-mail do CVS";
+                    if (data.is_member) {
+                        // Show the CVS Member badge in its new position
+                        cvsBadge.classList.remove('hidden');
+                        
+                        // Pre-fill the full name field and make it read-only if filled
+                        if (data.full_name) {
+                            fullNameInput.value = data.full_name;
+                            fullNameInput.readOnly = true;
+                            fullNameInput.classList.add('bg-gray-50');
+                        }
+                        
+                        // Update the email field placeholder
+                        emailInput.placeholder = "Insira seu e-mail do CVS";
+                        
+                        // Store CVS member status in a hidden field for later reference
+                        const cvsMemberInput = document.createElement('input');
+                        cvsMemberInput.type = 'hidden';
+                        cvsMemberInput.name = 'is_cvs_member';
+                        cvsMemberInput.value = 'true';
+                        form.appendChild(cvsMemberInput);
+                        
+                        // Store ID DAV in a hidden field
+                        if (data.id_dav) {
+                            const idDavInput = document.createElement('input');
+                            idDavInput.type = 'hidden';
+                            idDavInput.name = 'id_dav';
+                            idDavInput.value = data.id_dav;
+                            form.appendChild(idDavInput);
+                        }
+                    }
                     
-                    // Store CVS member status in a hidden field for later reference
-                    const cvsMemberInput = document.createElement('input');
-                    cvsMemberInput.type = 'hidden';
-                    cvsMemberInput.name = 'is_cvs_member';
-                    cvsMemberInput.value = 'true';
-                    form.appendChild(cvsMemberInput);
+                    // Move to step 2
+                    showStep(2);
+                } else {
+                    // Show error message
+                    cpfMessage.textContent = data.message || 'CPF inválido. Verifique o formato.';
+                    cpfMessage.className = 'mt-1 text-sm text-red-500';
+                    
+                    // Show error icon
+                    cpfStatus.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>';
+                    cpfStatus.classList.remove('hidden');
                 }
-                
-                // Move to step 2
-                showStep(2);
             })
             .catch(error => {
                 console.error('Error:', error);
                 // Hide loading indicator
                 formLoading.classList.add('hidden');
                 
-                // In case of error, show a message
+                // Show error message
                 cpfMessage.textContent = 'Erro ao validar CPF. Tente novamente.';
                 cpfMessage.className = 'mt-1 text-sm text-red-500';
                 
-                // Show error icon in status
+                // Show error icon
                 cpfStatus.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>';
                 cpfStatus.classList.remove('hidden');
             });

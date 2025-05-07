@@ -3,37 +3,22 @@
 <div class="min-h-screen bg-gradient-to-b from-gray-50 to-gray-100 py-6 px-4">
   <div class="max-w-4xl mx-auto">
     <!-- Welcome Header with Animated Sun/Moon -->
-    <div class="bg-white rounded-2xl shadow-sm p-6 mb-6">
-      <div class="flex items-center">
-        <div id="timeIcon" class="w-14 h-14 rounded-full bg-[#eee651] flex items-center justify-center mr-4 relative overflow-hidden">
-          <!-- Sun Animation -->
-          <div id="sunAnimation" class="absolute inset-0 flex items-center justify-center">
-            <div class="sun-circle w-10 h-10 bg-[#eee651] rounded-full"></div>
-            <div class="sun-ray origin-center absolute w-full h-full">
-              <div class="h-1 w-3 bg-[#eee651] absolute top-1/2 left-1/2 transform -translate-y-1/2"></div>
+    <div class="bg-white rounded-2xl border border-gray-200 shadow-lg p-6 mb-6 mt-8">
+        <div class="flex items-center">
+            <div id="timeIcon" class="w-14 h-14 mr-4 flex items-center justify-center">
+                <img src="{{ url_for('static', filename='images/greetings/sun-icon.png') }}" alt="Sun Icon" class="h-10 w-auto">
             </div>
-            <div class="sun-ray origin-center absolute w-full h-full" style="transform: rotate(45deg)">
-              <div class="h-1 w-3 bg-[#eee651] absolute top-1/2 left-1/2 transform -translate-y-1/2"></div>
+            <div>
+                <h1 class="text-xl text-[#333333] font-medium">{{ get_greeting(format_first_name(session.get('full_name', ''))) }}</h1>
+                <p class="text-[#333333] text-sm">O que você gostaria de fazer hoje?</p>
             </div>
-            <div class="sun-ray origin-center absolute w-full h-full" style="transform: rotate(90deg)">
-              <div class="h-1 w-3 bg-[#eee651] absolute top-1/2 left-1/2 transform -translate-y-1/2"></div>
-            </div>
-            <div class="sun-ray origin-center absolute w-full h-full" style="transform: rotate(135deg)">
-              <div class="h-1 w-3 bg-[#eee651] absolute top-1/2 left-1/2 transform -translate-y-1/2"></div>
-            </div>
-          </div>
         </div>
-        <div>
-          <h1 class="text-xl text-[#333333] font-medium">{{ get_greeting(format_first_name(session.get('full_name', ''))) }}</h1>
-          <p class="text-[#333333] text-sm">O que você gostaria de fazer hoje?</p>
-        </div>
-      </div>
     </div>
 
     <!-- Main Content Area -->
     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
       <!-- Box 1: Dashboard -->
-      <div class="bg-white rounded-2xl shadow-sm overflow-hidden hover:shadow-md transition-shadow duration-300">
+      <div class="bg-white rounded-2xl border border-gray-200 shadow-lg overflow-hidden hover:shadow-xl transition-shadow duration-300">
         <div class="flex">
           <div class="p-6 flex-1">
             <h2 class="text-lg text-[#333333] mb-2 font-medium">Dashboard</h2>
@@ -60,7 +45,7 @@
       </div>
 
       <!-- Box 2: Avaliações -->
-      <div class="bg-white rounded-2xl shadow-sm overflow-hidden">
+      <div class="bg-white rounded-2xl border border-gray-200 shadow-lg overflow-hidden hover:shadow-xl transition-shadow duration-300">
         <div class="flex">
           <div class="p-6 flex-1">
             <h2 class="text-lg text-[#333333] mb-2 font-medium">Avaliações</h2>
@@ -86,99 +71,22 @@
       </div>
         
       {% if session.get('is_admin') %}
-      <!-- Admin Box -->
-      <div class="md:col-span-2 bg-white rounded-2xl shadow-sm p-6 mt-2">
-        <div class="flex items-center mb-4">
-          <div class="w-10 h-10 rounded-full bg-[#eee651]/20 flex items-center justify-center mr-4">
-            <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-[#333333]" viewBox="0 0 20 20" fill="currentColor">
-              <path fill-rule="evenodd" d="M11.49 3.17c-.38-1.56-2.6-1.56-2.98 0a1.532 1.532 0 01-2.286.948c-1.372-.836-2.942.734-2.106 2.106.54.886.061 2.042-.947 2.287-1.561.379-1.561 2.6 0 2.978a1.532 1.532 0 01.947 2.287c-.836 1.372.734 2.942 2.106 2.106a1.532 1.532 0 012.287.947c.379 1.561 2.6 1.561 2.978 0a1.533 1.533 0 012.287-.947c1.372.836 2.942-.734 2.106-2.106a1.533 1.533 0 01.947-2.287c1.561-.379 1.561-2.6 0-2.978a1.532 1.532 0 01-.947-2.287c.836-1.372-.734-2.942-2.106-2.106a1.532 1.532 0 01-2.287-.947zM10 13a3 3 0 100-6 3 3 0 000 6z" clip-rule="evenodd" />
-            </svg>
-          </div>
-          <h2 class="text-lg text-[#333333] font-medium">Ferramentas de Administração</h2>
-        </div>
-        <p class="text-[#333333] text-sm mb-6 ml-14">
-          Acesse o painel de controle para funções administrativas.
-        </p>
-        
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <!-- CVS Database Management Button -->
-          <a href="{{ url_for('main.admin_cvs_database') }}" 
-             class="flex items-center justify-between px-5 py-4 bg-white border border-gray-100 hover:bg-gray-50 rounded-xl transition-colors duration-300">
+      <!-- Admin Link -->
+      <a href="{{ url_for('main.admin_settings') }}" 
+         class="md:col-span-2 flex items-center justify-between px-5 py-4 bg-white rounded-2xl border border-gray-200 shadow-lg hover:shadow-xl transition-shadow duration-300 mt-2">
             <div class="flex items-center">
-              <div class="w-10 h-10 rounded-full bg-[#eee651]/20 flex items-center justify-center mr-3">
+              <div class="w-10 h-10 rounded-full bg-[#eee651]/20 flex items-center justify-center">
                 <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-[#333333]" viewBox="0 0 20 20" fill="currentColor">
-                  <path d="M3 12v3c0 1.657 3.134 3 7 3s7-1.343 7-3v-3c0 1.657-3.134 3-7 3s-7-1.343-7-3z" />
-                  <path d="M3 7v3c0 1.657 3.134 3 7 3s7-1.343 7-3V7c0 1.657-3.134 3-7 3S3 8.657 3 7z" />
-                  <path d="M17 5c0 1.657-3.134 3-7 3S3 6.657 3 5s3.134-3 7-3 7 1.343 7 3z" />
+                  <path fill-rule="evenodd" d="M11.49 3.17c-.38-1.56-2.6-1.56-2.98 0a1.532 1.532 0 01-2.286.948c-1.372-.836-2.942.734-2.106 2.106.54.886.061 2.042-.947 2.287-1.561.379-1.561 2.6 0 2.978a1.532 1.532 0 01.947 2.287c-.836 1.372.734 2.942 2.106 2.106a1.532 1.532 0 012.287.947c.379 1.561 2.6 1.561 2.978 0a1.533 1.533 0 012.287-.947c1.372.836 2.942-.734 2.106-2.106a1.533 1.533 0 01.947-2.287c1.561-.379 1.561-2.6 0-2.978a1.532 1.532 0 01-.947-2.287c.836-1.372-.734-2.942-2.106-2.106a1.532 1.532 0 01-2.287-.947zM10 13a3 3 0 100-6 3 3 0 000 6z" clip-rule="evenodd" />
                 </svg>
               </div>
-              <span class="text-sm font-medium text-[#333333]">Database Manager</span>
+              <span class="text-sm font-medium text-[#333333]">Configurações</span>
             </div>
             <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-gray-400" viewBox="0 0 20 20" fill="currentColor">
               <path fill-rule="evenodd" d="M7.293 14.707a1 1 0 010-1.414L10.586 10 7.293 6.707a1 1 0 011.414-1.414l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414 0z" clip-rule="evenodd" />
             </svg>
           </a>
-          
-          <!-- Email Test Button -->
-          <a href="{{ url_for('main.admin_test_email') }}" 
-             class="flex items-center justify-between px-5 py-4 bg-white border border-gray-100 hover:bg-gray-50 rounded-xl transition-colors duration-300">
-            <div class="flex items-center">
-              <div class="w-10 h-10 rounded-full bg-[#eee651]/20 flex items-center justify-center mr-3">
-                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-[#333333]" viewBox="0 0 20 20" fill="currentColor">
-                  <path d="M2.003 5.884L10 9.882l7.997-3.998A2 2 0 0016 4H4a2 2 0 00-1.997 1.884z" />
-                  <path d="M18 8.118l-8 4-8-4V14a2 2 0 002 2h12a2 2 0 002-2V8.118z" />
-                </svg>
-              </div>
-              <span class="text-sm font-medium text-[#333333]">Testar Envio de Email</span>
-            </div>
-            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-gray-400" viewBox="0 0 20 20" fill="currentColor">
-              <path fill-rule="evenodd" d="M7.293 14.707a1 1 0 010-1.414L10.586 10 7.293 6.707a1 1 0 011.414-1.414l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414 0z" clip-rule="evenodd" />
-            </svg>
-          </a>
-        </div>
-      </div>
       {% endif %}
-    </div>
-    
-    <!-- Quick Actions (Mobile Visible) -->
-    <div class="fixed bottom-0 left-0 right-0 bg-white shadow-lg rounded-t-2xl p-2 md:hidden">
-      <div class="flex justify-around">
-        <a href="#" class="flex flex-col items-center p-2">
-          <div class="w-6 h-6 flex items-center justify-center">
-            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-[#eee651]" viewBox="0 0 20 20" fill="currentColor">
-              <path d="M10.707 2.293a1 1 0 00-1.414 0l-7 7a1 1 0 001.414 1.414L4 10.414V17a1 1 0 001 1h2a1 1 0 001-1v-2a1 1 0 011-1h2a1 1 0 011 1v2a1 1 0 001 1h2a1 1 0 001-1v-6.586l.293.293a1 1 0 001.414-1.414l-7-7z" />
-            </svg>
-          </div>
-          <span class="text-xs text-[#333333] mt-1">Home</span>
-        </a>
-        
-        <a href="#" class="flex flex-col items-center p-2">
-          <div class="w-6 h-6 flex items-center justify-center">
-            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-gray-400" viewBox="0 0 20 20" fill="currentColor">
-              <path fill-rule="evenodd" d="M5 3a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2V5a2 2 0 00-2-2H5zm0 2h10v7h-2l-1 2H8l-1-2H5V5z" clip-rule="evenodd" />
-            </svg>
-          </div>
-          <span class="text-xs text-[#333333] mt-1">Messages</span>
-        </a>
-        
-        <a href="#" class="flex flex-col items-center p-2">
-          <div class="w-6 h-6 flex items-center justify-center">
-            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-gray-400" viewBox="0 0 20 20" fill="currentColor">
-              <path fill-rule="evenodd" d="M11.49 3.17c-.38-1.56-2.6-1.56-2.98 0a1.532 1.532 0 01-2.286.948c-1.372-.836-2.942.734-2.106 2.106.54.886.061 2.042-.947 2.287-1.561.379-1.561 2.6 0 2.978a1.532 1.532 0 01.947 2.287c-.836 1.372.734 2.942 2.106 2.106a1.532 1.532 0 012.287.947c.379 1.561 2.6 1.561 2.978 0a1.533 1.533 0 012.287-.947c1.372.836 2.942-.734 2.106-2.106a1.533 1.533 0 01.947-2.287c1.561-.379 1.561-2.6 0-2.978a1.532 1.532 0 01-.947-2.287c.836-1.372-.734-2.942-2.106-2.106a1.532 1.532 0 01-2.287-.947zM10 13a3 3 0 100-6 3 3 0 000 6z" clip-rule="evenodd" />
-            </svg>
-          </div>
-          <span class="text-xs text-[#333333] mt-1">Settings</span>
-        </a>
-        
-        <a href="#" class="flex flex-col items-center p-2">
-          <div class="w-6 h-6 flex items-center justify-center">
-            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-gray-400" viewBox="0 0 20 20" fill="currentColor">
-              <path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-6-3a2 2 0 11-4 0 2 2 0 014 0zm-2 4a5 5 0 00-4.546 2.916A5.986 5.986 0 0010 16a5.986 5.986 0 004.546-2.084A5 5 0 0010 11z" clip-rule="evenodd" />
-            </svg>
-          </div>
-          <span class="text-xs text-[#333333] mt-1">Profile</span>
-        </a>
-      </div>
     </div>
   </div>
 </div>
@@ -191,6 +99,40 @@
 
 .sun-ray {
   animation: sunRayRotate 10s linear infinite;
+}
+
+/* Icon Transitions */
+#timeIcon {
+  position: relative;
+  overflow: hidden;
+  width: 40px;  /* Same as h-10 */
+  height: 40px; /* Same as h-10 */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#timeIcon img {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  opacity: 0;
+  transition: all 1s ease-in-out;
+  height: 40px;
+  width: auto;
+  max-width: none;
+  object-fit: contain;
+}
+
+#timeIcon img.visible {
+  opacity: 1;
+  transform: translate(-50%, -50%);
+}
+
+#timeIcon img.exit {
+  opacity: 0;
+  transform: translate(-50%, 50%);
 }
 
 @keyframes sunRayRotate {
@@ -206,26 +148,106 @@
 </style>
 
 <script>
-// Time-based icon function
 document.addEventListener('DOMContentLoaded', function() {
-  // Get current hour to determine time of day
-  const currentHour = new Date().getHours();
-  const iconElement = document.getElementById('timeIcon');
-  
-  // Change icon based on time
-  if (currentHour >= 18 || currentHour < 5) {
-    // Night icon (6pm - 5am)
-    iconElement.classList.remove('bg-[#eee651]');
-    iconElement.classList.add('bg-[#333333]');
+    function getTimeIcon() {
+        const currentHour = new Date().getHours();
+        if (currentHour >= 18 || currentHour < 6) {
+            return {
+                src: "{{ url_for('static', filename='images/greetings/moon-icon.png') }}",
+                alt: "Moon Icon",
+                period: "night"
+            };
+        } else if (currentHour >= 12) {
+            return {
+                src: "{{ url_for('static', filename='images/greetings/sun-clouds-icon.png') }}",
+                alt: "Sun with Clouds Icon",
+                period: "afternoon"
+            };
+        } else {
+            return {
+                src: "{{ url_for('static', filename='images/greetings/sun-icon.png') }}",
+                alt: "Sun Icon",
+                period: "morning"
+            };
+        }
+    }
+
+    function updateIcon(iconElement, newIcon, animate = false) {
+        if (animate) {
+            // Remove existing icon with animation
+            const existingImg = iconElement.querySelector('img');
+            if (existingImg) {
+                existingImg.classList.add('exit');
+                setTimeout(() => {
+                    existingImg.remove();
+                }, 1000);
+            }
+            
+            // Add new icon with animation
+            const iconHtml = `<img src="${newIcon.src}" alt="${newIcon.alt}" class="w-auto">`;
+            iconElement.insertAdjacentHTML('beforeend', iconHtml);
+            
+            const newImg = iconElement.querySelector('img:not(.exit)');
+            if (newImg) {
+                newImg.onload = function() {
+                    setTimeout(() => {
+                        newImg.classList.add('visible');
+                    }, 50);
+                };
+            }
+        } else {
+            // Initial load - no animation
+            const iconHtml = `<img src="${newIcon.src}" alt="${newIcon.alt}" class="w-auto visible">`;
+            iconElement.innerHTML = iconHtml;
+        }
+    }
+
+    const iconElement = document.getElementById('timeIcon');
+    let currentPeriod = null;
     
-    // Replace sun with moon
-    const sunAnimation = document.getElementById('sunAnimation');
-    sunAnimation.innerHTML = `
-      <div class="w-8 h-8 bg-[#333333] rounded-full relative overflow-hidden">
-        <div class="absolute w-10 h-10 bg-white rounded-full" style="top: -4px; right: -6px;"></div>
-      </div>
-    `;
-  }
+    // Initial load without animation
+    const initialIcon = getTimeIcon();
+    updateIcon(iconElement, initialIcon, false);
+    currentPeriod = initialIcon.period;
+
+    // Calculate time until next period change
+    function scheduleNextUpdate() {
+        const now = new Date();
+        const currentHour = now.getHours();
+        let nextChangeHour;
+        
+        if (currentHour >= 18 || currentHour < 6) {
+            nextChangeHour = 6; // Night -> Morning
+        } else if (currentHour >= 12) {
+            nextChangeHour = 18; // Afternoon -> Night
+        } else {
+            nextChangeHour = 12; // Morning -> Afternoon
+        }
+        
+        // If we're past today's nextChangeHour, schedule for tomorrow
+        if (currentHour >= nextChangeHour && (nextChangeHour !== 6)) {
+            nextChangeHour += 24;
+        }
+        
+        const nextChange = new Date();
+        nextChange.setHours(nextChangeHour, 0, 0, 0);
+        
+        // Calculate milliseconds until next change
+        const timeUntilChange = nextChange - now;
+        
+        // Schedule the update
+        setTimeout(() => {
+            const newIcon = getTimeIcon();
+            if (newIcon.period !== currentPeriod) {
+                updateIcon(iconElement, newIcon, true);
+                currentPeriod = newIcon.period;
+            }
+            scheduleNextUpdate(); // Schedule next update
+        }, timeUntilChange);
+    }
+
+    // Start scheduling updates
+    scheduleNextUpdate();
 });
 </script>
 {% endblock %}
