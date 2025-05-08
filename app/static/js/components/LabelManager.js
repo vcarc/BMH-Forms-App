@@ -29,17 +29,30 @@ export default class LabelManager {
             this.adminRemoveWarning = this.adminWarning.querySelector(this.options.adminRemoveWarningClass);
         }
 
+        // Set initial states based on checkbox values
+        if (this.cvsMemberCheckbox) {
+            this.cvsMemberCheckbox.dataset.initialState = this.cvsMemberCheckbox.checked.toString();
+        }
+        if (this.adminCheckbox) {
+            this.adminCheckbox.dataset.initialState = this.adminCheckbox.checked.toString();
+        }
+
+        // Bind the update methods to this instance
+        this.updateLabels = this.updateLabels.bind(this);
+        this.updateCvsLabel = this.updateCvsLabel.bind(this);
+        this.updateAdminLabel = this.updateAdminLabel.bind(this);
+
         this.setupEventListeners();
         this.updateLabels(); // Initial update
     }
 
     setupEventListeners() {
         if (this.cvsMemberCheckbox) {
-            this.cvsMemberCheckbox.addEventListener('change', () => this.updateLabels());
+            this.cvsMemberCheckbox.addEventListener('change', this.updateLabels);
         }
         
         if (this.adminCheckbox) {
-            this.adminCheckbox.addEventListener('change', () => this.updateLabels());
+            this.adminCheckbox.addEventListener('change', this.updateLabels);
         }
     }
 
