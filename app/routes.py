@@ -2015,37 +2015,69 @@ def admin_cvs_database():
                 'id_dav': None,
                 'cpf': user.cpf,
                 'full_name': user.full_name,
-                'email': user.email,
-                'is_registered': True,
+                'email': user.email,  # Keep as None if no email
+                'is_registered': user.password_hash is not None,  # Only registered if they have a password
                 'is_admin': user.is_admin
             }
             registered_users.append(registered_user)
     
-    # Create a list of unregistered CVS members (in CSV but no account yet)
-    unregistered_members = []
+    # Convert CVS members to dictionaries with proper registration status
+    cvs_members_list = []
     for cvs_member in cvs_members:
-        # Check if this CVS member has a user account
+        user = User.query.filter_by(cpf=cvs_member.cpf).first()
+        cvs_member_dict = {
+            'id': cvs_member.id,
+            'id_dav': cvs_member.id_dav,
+            'cpf': cvs_member.cpf,
+            'full_name': cvs_member.full_name,
+            'is_registered': user is not None and user.password_hash is not None,  # Only registered if they have a password
+            'is_cvs': True,
+            'is_admin': user.is_admin if user else False,
+            'email': user.email if user else None  # Keep as None if no user or no email
+        }
+        cvs_members_list.append(cvs_member_dict)
+    
+    # Combine both lists for the "All Members" tab
+    all_members = []
+    
+    # Add registered users first
+    for user in User.query.order_by(User.full_name).all():
+        cvs_member = CVSMember.query.filter_by(cpf=user.cpf).first()
+        member_dict = {
+            'id': f"user_{user.id}" if not cvs_member else str(cvs_member.id),
+            'id_dav': cvs_member.id_dav if cvs_member else None,
+            'cpf': user.cpf,
+            'full_name': user.full_name,
+            'email': user.email,  # Keep as None if no email
+            'is_registered': user.password_hash is not None,
+            'is_cvs': bool(cvs_member and cvs_member.id_dav),
+            'is_admin': user.is_admin
+        }
+        all_members.append(member_dict)
+    
+    # Add CVS members that don't have user accounts
+    for cvs_member in cvs_members:
         user = User.query.filter_by(cpf=cvs_member.cpf).first()
         if not user:
-            # This is a CVS member without a user account
-            cvs_member_dict = {
+            member_dict = {
                 'id': cvs_member.id,
                 'id_dav': cvs_member.id_dav,
                 'cpf': cvs_member.cpf,
                 'full_name': cvs_member.full_name,
+                'email': None,  # No email for CVS members without user accounts
                 'is_registered': False,
-                'is_cvs': True
+                'is_cvs': True,
+                'is_admin': False
             }
-            unregistered_members.append(cvs_member_dict)
+            all_members.append(member_dict)
     
-    # Combine both lists for the "All Members" tab (registered users and CVS members)
-    all_members = registered_users + cvs_members
+    # Sort the combined list by full_name
+    all_members.sort(key=lambda x: x['full_name'].lower())
     
     # Get counts
     cvs_members_count = len(cvs_members)
     registered_users_count = len(registered_users)
-    unregistered_count = len(unregistered_members)
-    total_count = cvs_members_count + registered_users_count
+    total_count = len(all_members)
     
     # Get import results from session if available, then remove from session
     import_results = session.pop('import_results', None)
@@ -2053,12 +2085,10 @@ def admin_cvs_database():
     return render_template('admin/cvs_database.html', 
                            cvs_members=cvs_members,
                            registered_users=registered_users,
-                           unregistered_members=unregistered_members,
                            all_members=all_members,
                            total_count=total_count,
                            cvs_members_count=cvs_members_count,
                            registered_users_count=registered_users_count,
-                           unregistered_count=unregistered_count,
                            import_results=import_results)
 
 @main.route('/admin/upload-csv', methods=['POST'])
@@ -2158,32 +2188,45 @@ def admin_download_template():
 @admin_required
 def admin_delete_member(member_id):
     """Delete a user from the database (could be a CVSMember or a User)"""
+    success = False
+    message = ''
+    
     # First check if the ID is prefixed with "user_" (for system users)
     if str(member_id).startswith("user_"):
         # Extract the numeric part
         try:
             user_id = int(member_id.replace("user_", ""))
             user = User.query.get_or_404(user_id)
+            user_name = user.full_name  # Store name before deletion
             
             db.session.delete(user)
             db.session.commit()
-            flash(f'Usuário registrado "{user.full_name}" excluído com sucesso.', 'success')
+            success = True
+            message = f'Usuário {user_name} excluído com sucesso!'
         except Exception as e:
             db.session.rollback()
-            flash(f'Erro ao excluir usuário: {str(e)}', 'error')
+            message = f'Erro ao excluir usuário: {str(e)}'
     else:
         # Regular CVS member
         try:
             member_id_int = int(member_id)
             member = CVSMember.query.get_or_404(member_id_int)
+            member_name = member.full_name  # Store name before deletion
             
             db.session.delete(member)
             db.session.commit()
-            flash(f'Usuário "{member.full_name}" excluído com sucesso.', 'success')
+            success = True
+            message = f'Usuário {member_name} excluído com sucesso!'
         except Exception as e:
             db.session.rollback()
-            flash(f'Erro ao excluir usuário: {str(e)}', 'error')
-        
+            message = f'Erro ao excluir usuário: {str(e)}'
+    
+    # Check if it's an AJAX request
+    if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+        return jsonify({'success': success, 'message': message})
+    
+    # For regular requests, flash the message and redirect
+    flash(message, 'success' if success else 'error')
     return redirect(url_for('main.admin_cvs_database'))
 
 @main.route('/admin/delete-all-members', methods=['POST'])
@@ -2198,7 +2241,7 @@ def admin_delete_all_members():
         CVSMember.query.delete()
         db.session.commit()
         
-        flash(f'Todos os usuários não registrados ({count}) foram excluídos com sucesso.', 'success')
+        flash(f'Todos os usuários pré registrados ({count}) foram excluídos com sucesso.', 'success')
     except Exception as e:
         db.session.rollback()
         flash(f'Erro ao excluir usuários: {str(e)}', 'error')
@@ -2569,32 +2612,33 @@ def admin_add_member():
             flash('CPF inválido. Por favor, verifique o formato.', 'error')
             return redirect(url_for('main.admin_cvs_database'))
         
-        # Check if member with this CPF already exists
+        # Check if member with this CPF already exists in either table
         existing_member = CVSMember.query.filter_by(cpf=cpf_validation['cpf']).first()
-        if existing_member:
+        existing_user = User.query.filter_by(cpf=cpf_validation['cpf']).first()
+        
+        if existing_member or existing_user:
             flash(f'Um usuário com o CPF {cpf_validation["cpf"]} já existe na base de dados.', 'error')
             return redirect(url_for('main.admin_cvs_database'))
         
-        # Create new member
-        new_member = CVSMember(
-            full_name=full_name,
-            cpf=cpf_validation['cpf'],
-            email=email if email else None,
-            id_dav=id_dav if is_cvs_member else None
-        )
-        
-        db.session.add(new_member)
-        
-        # If email is provided, create a User account as well
-        if email:
-            new_user = User(
+        # Create new CVS member only if is_cvs_member is True
+        if is_cvs_member:
+            new_member = CVSMember(
                 full_name=full_name,
                 cpf=cpf_validation['cpf'],
-                email=email,
-                is_cvs_member=is_cvs_member,
-                is_admin=is_admin  # Set admin status from form
+                id_dav=id_dav
             )
-            db.session.add(new_user)
+            db.session.add(new_member)
+        
+        # Always create a User entry - email is optional
+        new_user = User(
+            full_name=full_name,
+            cpf=cpf_validation['cpf'],
+            email=email,  # This can be None
+            is_cvs_member=is_cvs_member,
+            is_admin=is_admin,
+            password_hash=None  # Explicitly set to None to indicate not registered
+        )
+        db.session.add(new_user)
         
         db.session.commit()
         
@@ -2604,7 +2648,7 @@ def admin_add_member():
         if is_admin:
             member_status.append("administrador")
         if not member_status:
-            member_status.append("não registrado")
+            member_status.append("Pré Registrado")
             
         status_text = " e ".join(member_status)
         flash(f'Usuário {full_name} adicionado como {status_text} com sucesso!', 'success')
@@ -2618,7 +2662,6 @@ def admin_add_member():
 @main.route('/admin/edit-member', methods=['POST'])
 @admin_required
 def admin_edit_member():
-    """Edit an existing user - either a CVSMember or a User."""
     try:
         member_id = request.form.get('member_id')
         full_name = request.form.get('full_name')
@@ -2660,17 +2703,29 @@ def admin_edit_member():
             user.is_admin = is_admin  # Update admin status
             user.is_cvs_member = is_cvs_member  # Update CVS member status
             
-            # If user is no longer a CVS member, remove their ID DAV
-            if not is_cvs_member:
-                # Check if there's a CVS member entry and update it
-                cvs_member = CVSMember.query.filter_by(cpf=formatted_cpf).first()
-                if cvs_member:
-                    cvs_member.id_dav = None
+            # Handle CVS member status
+            cvs_member = CVSMember.query.filter_by(cpf=formatted_cpf).first()
+            if is_cvs_member:
+                if not cvs_member:
+                    # Create new CVS member entry
+                    cvs_member = CVSMember(
+                        full_name=full_name,
+                        cpf=formatted_cpf,
+                        id_dav=id_dav
+                    )
+                    db.session.add(cvs_member)
+                else:
+                    # Update existing CVS member
+                    cvs_member.full_name = full_name
+                    cvs_member.id_dav = id_dav
+            elif cvs_member and not is_cvs_member:
+                # Remove CVS member entry if exists and user is no longer a CVS member
+                db.session.delete(cvs_member)
             
             db.session.commit()
             
             status_changes = []
-            if is_cvs_member != user.is_cvs_member:
+            if is_cvs_member != user.is_cvs_member and id_dav:  # Only count as status change if ID DAV is provided
                 status_changes.append("status CVS atualizado")
             if is_admin != user.is_admin:
                 status_changes.append("privilégios de administrador atualizados")
@@ -2696,7 +2751,6 @@ def admin_edit_member():
             # Update member data
             member.full_name = full_name
             member.cpf = formatted_cpf
-            member.email = email if email else None
             member.id_dav = id_dav if is_cvs_member else None
             
             # For CVS members, we need to check if they have a User account to update admin status
@@ -2704,11 +2758,25 @@ def admin_edit_member():
             if user:
                 user.is_admin = is_admin
                 user.is_cvs_member = is_cvs_member
+                user.email = email if email else user.email  # Update email if provided
+            elif email:  # If no user exists but email is provided, create a new user
+                new_user = User(
+                    full_name=full_name,
+                    cpf=formatted_cpf,
+                    email=email,
+                    is_admin=is_admin,
+                    is_cvs_member=is_cvs_member
+                )
+                db.session.add(new_user)
+            
+            # If no longer a CVS member, remove the CVS member entry
+            if not is_cvs_member:
+                db.session.delete(member)
             
             db.session.commit()
             
             status_changes = []
-            if is_cvs_member != bool(member.id_dav):
+            if is_cvs_member != bool(member.id_dav) and id_dav:  # Only count as status change if ID DAV is provided
                 status_changes.append("status CVS atualizado")
             if user and is_admin != user.is_admin:
                 status_changes.append("privilégios de administrador atualizados")
