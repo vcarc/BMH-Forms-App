@@ -12,3 +12,6 @@ __pycache__/
 # Ignore environment files
 .env
 logs/
+
+# Ignore Flask session files (temporary user data)
+flask_session/
