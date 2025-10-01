@@ -1,4 +1,4 @@
-Flask==2.2.3
+Flask==2.2.5
 Werkzeug==2.2.3
 requests==2.26.0
 boto3==1.26.137
@@ -16,7 +16,15 @@ flask-migrate
 gspread==6.0.2
 plotly
 kaleido
+markupsafe>=2.0.0
 # PDF generation
-pdfkit==1.0.0
-WeasyPrint==64.1
+pyppeteer==1.0.2
 Flask-Limiter==3.5.0
+Flask-Caching==2.1.0
+redis==5.0.1
+Flask-APScheduler==1.13.1
+pytz==2023.3
+
+# Testing
+pytest==7.4.0
+pytest-flask==1.2.0

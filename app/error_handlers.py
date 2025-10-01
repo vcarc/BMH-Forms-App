@@ -1,0 +1,143 @@
+from flask import render_template, jsonify, request, current_app
+import logging
+
+def get_error_config(error_code):
+    """Get error configuration for different error codes"""
+    error_configs = {
+        '400': {
+            'error_title': 'Algo deu errado',
+            'error_message': 'Não conseguimos processar sua solicitação. Verifique os dados e tente novamente.'
+        },
+        '403': {
+            'error_title': 'Acesso restrito',
+            'error_message': 'Você não tem permissão para acessar esta página no momento.'
+        },
+        '404': {
+            'error_title': 'Página não encontrada',
+            'error_message': 'A página que você está procurando não existe ou foi movida para outro local.'
+        },
+        '429': {
+            'error_title': 'Muitas tentativas',
+            'error_message': 'Você fez muitas tentativas recentemente. Aguarde alguns minutos antes de tentar novamente.'
+        },
+        '500': {
+            'error_title': 'Erro interno',
+            'error_message': 'Algo não funcionou como esperado. Nossa equipe foi notificada e está trabalhando na solução.'
+        },
+        '503': {
+            'error_title': 'Serviço temporariamente indisponível',
+            'error_message': 'Estamos fazendo uma manutenção rápida. Tente novamente em alguns minutos.'
+        }
+    }
+    
+    return error_configs.get(str(error_code), {
+        'error_title': 'Erro inesperado',
+        'error_message': 'Algo não funcionou como esperado. Tente novamente ou entre em contato com o suporte.'
+    })
+
+def register_error_handlers(app):
+    """Register all error handlers for the application"""
+    
+    @app.errorhandler(404)
+    def not_found(error):
+        """Handle 404 Not Found errors"""
+        if request.path.startswith('/api/'):
+            return jsonify({
+                'error': 'Not found',
+                'message': 'The requested resource was not found'
+            }), 404
+        
+        config = get_error_config('404')
+        return render_template('errors/error.html', 
+                             error_code='404',
+                             **config), 404
+    
+    @app.errorhandler(403)
+    def forbidden(error):
+        """Handle 403 Forbidden errors"""
+        if request.path.startswith('/api/'):
+            return jsonify({
+                'error': 'Forbidden',
+                'message': 'You do not have permission to access this resource'
+            }), 403
+        
+        config = get_error_config('403')
+        return render_template('errors/error.html', 
+                             error_code='403',
+                             **config), 403
+    
+    @app.errorhandler(500)
+    def internal_error(error):
+        """Handle 500 Internal Server errors"""
+        # Log the error for debugging
+        current_app.logger.error(f'Internal server error: {error}', exc_info=True)
+        
+        if request.path.startswith('/api/'):
+            return jsonify({
+                'error': 'Internal server error',
+                'message': 'An unexpected error occurred'
+            }), 500
+        
+        config = get_error_config('500')
+        return render_template('errors/error.html', 
+                             error_code='500',
+                             **config), 500
+    
+    @app.errorhandler(429)
+    def rate_limit_exceeded(error):
+        """Handle 429 Too Many Requests errors (rate limiting)"""
+        if request.path.startswith('/api/'):
+            return jsonify({
+                'error': 'Rate limit exceeded',
+                'message': 'Too many requests. Please try again later.'
+            }), 429
+        
+        config = get_error_config('429')
+        return render_template('errors/error.html', 
+                             error_code='429',
+                             **config), 429
+    
+    @app.errorhandler(400)
+    def bad_request(error):
+        """Handle 400 Bad Request errors"""
+        if request.path.startswith('/api/'):
+            return jsonify({
+                'error': 'Bad request',
+                'message': 'The request was invalid'
+            }), 400
+        
+        config = get_error_config('400')
+        return render_template('errors/error.html', 
+                             error_code='400',
+                             **config), 400
+    
+    # Handle database connection errors
+    @app.errorhandler(Exception)
+    def handle_exception(error):
+        """Handle unexpected exceptions"""
+        current_app.logger.error(f'Unhandled exception: {error}', exc_info=True)
+        
+        # Check if it's a database connection error
+        if 'connection' in str(error).lower() or 'database' in str(error).lower():
+            if request.path.startswith('/api/'):
+                return jsonify({
+                    'error': 'Database connection error',
+                    'message': 'Service temporarily unavailable'
+                }), 503
+            
+            config = get_error_config('503')
+            return render_template('errors/error.html', 
+                                 error_code='503',
+                                 **config), 503
+        
+        # For all other exceptions, return 500
+        if request.path.startswith('/api/'):
+            return jsonify({
+                'error': 'Internal server error',
+                'message': 'An unexpected error occurred'
+            }), 500
+        
+        config = get_error_config('500')
+        return render_template('errors/error.html', 
+                             error_code='500',
+                             **config), 500 

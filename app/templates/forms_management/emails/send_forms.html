@@ -1,0 +1,23 @@
+{% extends "emails/base_email.html" %}
+
+{% block greeting_continuation %}, tudo bem?{% endblock %}
+
+{% block email_content %}
+<p>Conforme conversamos, estou enviando {{ 'os formulários' if form_count > 1 else 'o formulário' }} {{ 'das avaliações' if form_count > 1 else 'da avaliação' }} para você preencher.</p>
+
+<p style="text-align: left; padding-top: 10px; padding-bottom: 10px;">
+    <a href="{{ form_link }}" style="display: inline-block; background-color: #eee651; color: #333333; padding: 12px 24px; text-decoration: none; border-radius: 4px; font-weight: bold;">
+        Clique aqui
+    </a>
+</p>
+
+<p>Caso tenha alguma dúvida durante o processo, fique à vontade para entrar em contato.</p>
+{% endblock %}
+
+{% block email_footer %}
+<hr style="border: none; border-top: 1px solid #eee;">
+<p style="font-size: 12px; color: #666;">
+    Atenciosamente,<br>
+    {{ professional_name }}
+</p>
+{% endblock %} 

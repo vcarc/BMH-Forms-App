@@ -1,0 +1,655 @@
+/**
+ * FormSPA Component - Main SPA Orchestrator
+ * Updated for session-based navigation with clean URLs
+ * Follows the established app architecture pattern (like DatabaseManager, DashboardManager)
+ * Orchestrates all form SPA functionality
+ */
+
+import { NavigationComponent } from './NavigationComponent.js';
+import { FlashMessages } from './FlashMessages.js';
+import { FlashDisplay } from '../utils/flashDisplay.js';
+import { ProgressTracker } from '../progressTracker.js';
+import { FormHelpers } from '../utils/formHelpers.js';
+
+export class FormSPA {
+    constructor() {
+        this.config = {
+            urls: {
+                saveAnswer: null, // Will be set dynamically
+                complete: null,   // Will be set dynamically
+                loadQuestion: null, // Will be set dynamically
+                loadIntro: null // Will be set dynamically
+            }
+        };
+        
+        this.components = {
+            navigation: null,
+            flashMessages: null,
+            progress: null
+        };
+        
+        this.state = {
+            formName: null
+        };
+        
+        this.init();
+    }
+
+    /**
+     * Initialize all functionality
+     */
+    init() {
+        try {
+            this.initializeState();
+            this.initializeComponents();
+            this.initializeEventListeners();
+            this.setupUrls();
+            
+            // Initialize page-specific components based on current URL
+            this.initializePageSpecificComponents();
+            
+            console.log('FormSPA: Initialization complete');
+        } catch (error) {
+            console.error('FormSPA: Initialization error:', error);
+        }
+    }
+
+    /**
+     * Initialize state from URL and meta tags
+     * Updated for session-based navigation - no longer needs URL parameters
+     */
+    initializeState() {
+        // Extract form name from URL path or meta tag
+        const pathSegments = window.location.pathname.split('/');
+        this.state.formName = pathSegments[1] || document.querySelector('meta[name="form-name"]')?.content;
+        
+        console.log('FormSPA: State initialized', this.state);
+    }
+
+    /**
+     * Initialize reusable components
+     */
+    initializeComponents() {
+        // console.log('DEBUG: FormSPA.initializeComponents - Starting component initialization');
+        
+        // Flash Messages
+        // console.log('DEBUG: FormSPA.initializeComponents - Creating FlashMessages instance');
+        this.components.flashMessages = new FlashMessages();
+        // console.log('DEBUG: FormSPA.initializeComponents - Calling handleFlashMessages');
+        this.components.flashMessages.handleFlashMessages();
+        
+        // Progress Tracker
+        this.components.progress = new ProgressTracker();
+        
+        // Navigation Component
+        this.components.navigation = new NavigationComponent();
+        
+        // console.log('DEBUG: FormSPA.initializeComponents - All components initialized');
+    }
+
+    /**
+     * Setup event listeners for component communication
+     */
+    initializeEventListeners() {
+        // Handle form submission events from NavigationComponent
+        document.addEventListener('formSubmit', (event) => {
+            this.handleFormSubmit(event.detail);
+        });
+
+        // Handle navigation events from NavigationComponent
+        document.addEventListener('navigateToQuestion', (event) => {
+            this.handleNavigation(event.detail);
+        });
+
+        // Handle intro loading events
+        document.addEventListener('loadIntro', (event) => {
+            this.handleLoadIntro(event.detail);
+        });
+
+        // Handle question loading events
+        document.addEventListener('loadQuestion', (event) => {
+            this.handleLoadQuestion(event.detail);
+        });
+
+        // Handle flash message events
+        document.addEventListener('showFlashMessage', (event) => {
+            this.components.flashMessages.addFlashMessage(
+                event.detail.message, 
+                event.detail.category
+            );
+        });
+
+        console.log('FormSPA: Event listeners initialized');
+    }
+
+    /**
+     * Setup dynamic URLs based on form name
+     * Updated for clean URLs without parameters
+     */
+    setupUrls() {
+        this.config.urls.saveAnswer = `/${this.state.formName}/save-answer`;
+        this.config.urls.complete = `/${this.state.formName}/complete`;
+        this.config.urls.loadQuestion = `/${this.state.formName}/question`;
+        this.config.urls.loadIntro = `/${this.state.formName}/intro`;
+    }
+
+    /**
+     * Initialize page-specific components based on current URL
+     */
+    initializePageSpecificComponents() {
+        const path = window.location.pathname;
+        
+        if (path.includes('/intro')) {
+            // We're on an intro page, initialize intro components
+            console.log('FormSPA: Initializing intro page components');
+            this.initializeIntroEventListeners();
+        } else if (path.includes('/question')) {
+            // We're on a question page, initialize question components
+            console.log('FormSPA: Initializing question page components');
+            this.initializeQuestionComponents();
+        }
+    }
+
+    /**
+     * Handle form submission
+     */
+    async handleFormSubmit(detail) {
+        console.log('FormSPA: Form submission received:', detail);
+        const { answer, questionId } = detail;
+        const isLastQuestion = document.getElementById('is-last-question').value === 'true';
+        
+        try {
+            // Save answer via AJAX
+            const saved = await this.saveAnswer(questionId, answer);
+            if (!saved) return;
+            
+            // Save to local state
+            
+            // Navigate to next question or complete form
+            if (isLastQuestion) {
+                await this.completeForm();
+            } else {
+                this.components.navigation.navigateToQuestion(questionId + 1);
+            }
+        } catch (error) {
+            console.error('FormSPA: Form submission error:', error);
+            this.showError('Erro ao processar formulário. Tente novamente.');
+        }
+    }
+
+    /**
+     * Handle navigation to different questions
+     */
+    handleNavigation(detail) {
+        console.log('FormSPA: Navigation event received:', detail);
+        this.components.navigation.navigateToQuestion(detail.questionNumber);
+    }
+
+    /**
+     * Handle loading question content
+     */
+    async handleLoadQuestion(detail) {
+        try {
+            await this.loadQuestion(detail.questionNumber);
+        } catch (error) {
+            console.error('FormSPA: Question loading error:', error);
+            this.showError('Erro ao carregar questão. Tente novamente.');
+        }
+    }
+
+    /**
+     * Handle loading intro content
+     */
+    async handleLoadIntro(detail) {
+        try {
+            await this.loadIntro();
+        } catch (error) {
+            console.error('FormSPA: Intro loading error:', error);
+            this.showError('Erro ao carregar página inicial. Tente novamente.');
+        }
+    }
+
+    /**
+     * Save answer to server
+     * Updated to not send token/prof parameters - session handles authentication
+     */
+    async saveAnswer(questionId, answer) {
+        try {
+            // Get token and prof from meta tags for SPA navigation
+            const token = document.querySelector('meta[name="token"]')?.content;
+            const prof = document.querySelector('meta[name="professional-id"]')?.content;
+            
+            console.log('FormSPA: Saving answer...', { questionId, answer });
+            
+            // Build URL with required parameters
+            const url = token && prof 
+                ? `${this.config.urls.saveAnswer}?token=${token}&prof=${prof}`
+                : this.config.urls.saveAnswer;
+                
+            const response = await fetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    question_id: questionId,
+                    answer: parseInt(answer)
+                })
+            });
+            
+            if (!response.ok) {
+                const error = await response.json();
+                // Use FlashDisplay for server responses
+                if (error.flash_message) {
+                    FlashDisplay.show(error.flash_message, error.flash_category || 'error');
+                } else {
+                    FlashDisplay.show(error.error || 'Erro ao salvar resposta', 'error');
+                }
+                return false;
+            }
+            return true;
+        } catch (error) {
+            console.error('FormSPA: Save answer error:', error);
+            FlashDisplay.show('Erro ao salvar resposta. Tente novamente.', 'error');
+            return false;
+        }
+    }
+
+    /**
+     * Load question content via AJAX
+     * Updated for clean URLs without parameters
+     */
+    async loadQuestion(questionNumber) {
+        try {
+            // Get token and prof from meta tags for SPA navigation
+            const token = document.querySelector('meta[name="token"]')?.content;
+            const prof = document.querySelector('meta[name="professional-id"]')?.content;
+            
+            // Build URL with required parameters
+            const url = token && prof 
+                ? `${this.config.urls.loadQuestion}/${questionNumber}?token=${token}&prof=${prof}`
+                : `${this.config.urls.loadQuestion}/${questionNumber}`;
+                
+            const response = await fetch(url);
+            if (!response.ok) throw new Error('Failed to load question');
+            
+            const html = await response.text();
+            const parser = new DOMParser();
+            const doc = parser.parseFromString(html, 'text/html');
+            
+            // Update question content
+            this.updateQuestionContent(doc);
+            
+            // Update form state
+            this.updateFormState(doc);
+            
+            // Update progress
+            this.updateProgress(questionNumber);
+            
+            // Update navigation state
+            this.updateNavigationState(doc);
+            
+        } catch (error) {
+            throw error;
+        }
+    }
+
+    /**
+     * Load intro content via AJAX
+     */
+    async loadIntro() {
+        try {
+            console.log('FormSPA: Loading intro content from:', this.config.urls.loadIntro);
+            
+            // Get token and prof from meta tags for SPA navigation
+            const token = document.querySelector('meta[name="token"]')?.content;
+            const prof = document.querySelector('meta[name="professional-id"]')?.content;
+            
+            // Check if we're explicitly showing intro (voltar button)
+            const urlParams = new URLSearchParams(window.location.search);
+            const showIntro = urlParams.get('show_intro') === 'true';
+            
+            // Build URL with required parameters
+            let url = token && prof 
+                ? `${this.config.urls.loadIntro}?token=${token}&prof=${prof}&spa_navigation=true`
+                : `${this.config.urls.loadIntro}?spa_navigation=true`;
+                
+            // Add show_intro parameter if present
+            if (showIntro) {
+                url += '&show_intro=true';
+            }
+                
+            const response = await fetch(url, { method: 'GET' });
+            if (!response.ok) throw new Error('Failed to load intro');
+            
+            const html = await response.text();
+            console.log('FormSPA: Intro HTML loaded, length:', html.length);
+            
+            const parser = new DOMParser();
+            const doc = parser.parseFromString(html, 'text/html');
+            
+            // Update intro content
+            this.updateIntroContent(doc);
+            
+        } catch (error) {
+            console.error('FormSPA: Load intro error:', error);
+            throw error;
+        }
+    }
+
+    /**
+     * Update question content from loaded HTML
+     */
+    updateQuestionContent(doc) {
+        // Get the main content container from the loaded question page
+        const newContent = doc.querySelector('.py-16.px-4.flex-grow');
+        const currentContent = document.querySelector('.py-16.px-4.flex-grow');
+        
+        if (newContent && currentContent) {
+            // Replace the entire content area
+            currentContent.innerHTML = newContent.innerHTML;
+        }
+        
+        // Re-initialize question-specific components
+        this.initializeQuestionComponents();
+    }
+
+    /**
+     * Update intro content from loaded HTML
+     */
+    updateIntroContent(doc) {
+        console.log('FormSPA: Updating intro content...');
+        
+        // Get the main content container from the loaded intro page
+        const newContent = doc.querySelector('.py-16.px-4.flex-grow');
+        const currentContent = document.querySelector('.py-16.px-4.flex-grow');
+        
+        console.log('FormSPA: New content found:', !!newContent);
+        console.log('FormSPA: Current content found:', !!currentContent);
+        
+        // Debug: Check if the new content has the start button
+        if (newContent) {
+            const newStartButton = newContent.querySelector('#start-button');
+            console.log('FormSPA: Start button in new content:', !!newStartButton);
+            if (newStartButton) {
+                console.log('FormSPA: New start button text:', newStartButton.textContent.trim());
+            }
+        }
+        
+        if (newContent && currentContent) {
+            // Replace the entire content area
+            currentContent.innerHTML = newContent.innerHTML;
+            console.log('FormSPA: Intro content updated successfully');
+            
+            // Debug: Check if start button exists after replacement
+            const startButtonAfterReplace = document.getElementById('start-button');
+            console.log('FormSPA: Start button after replace:', !!startButtonAfterReplace);
+        } else {
+            console.error('FormSPA: Failed to find content containers for intro update');
+        }
+        
+        // Update page title
+        const newTitle = doc.querySelector('title');
+        const currentTitle = document.querySelector('title');
+        if (newTitle && currentTitle) {
+            currentTitle.textContent = newTitle.textContent;
+        }
+        
+        // Update any form-specific styling
+        this.updateIntroStyling(doc);
+        
+        // Re-initialize intro-specific event listeners
+        console.log('FormSPA: Calling initializeIntroEventListeners...');
+        // Use setTimeout to ensure DOM is fully updated after innerHTML replacement
+        setTimeout(() => {
+            this.initializeIntroEventListeners();
+        }, 10); // Increase timeout slightly
+    }
+
+    /**
+     * Update intro styling from loaded HTML
+     */
+    updateIntroStyling(doc) {
+        // Update CSS custom properties if they exist
+        const newStyles = doc.querySelectorAll('style');
+        const currentStyles = document.querySelectorAll('style');
+        
+        // Find and update the main styling
+        newStyles.forEach((newStyle, index) => {
+            if (index < currentStyles.length) {
+                currentStyles[index].textContent = newStyle.textContent;
+            }
+        });
+        
+        // Update root CSS variables if they exist
+        const root = document.documentElement;
+        const newRoot = doc.documentElement;
+        
+        // Copy any CSS custom properties
+        if (newRoot.style.getPropertyValue('--primary-color')) {
+            root.style.setProperty('--primary-color', newRoot.style.getPropertyValue('--primary-color'));
+        }
+        if (newRoot.style.getPropertyValue('--primary-hover-color')) {
+            root.style.setProperty('--primary-hover-color', newRoot.style.getPropertyValue('--primary-hover-color'));
+        }
+        if (newRoot.style.getPropertyValue('--primary-focus-color')) {
+            root.style.setProperty('--primary-focus-color', newRoot.style.getPropertyValue('--primary-focus-color'));
+        }
+    }
+
+    /**
+     * Initialize intro-specific event listeners
+     */
+    initializeIntroEventListeners() {
+        console.log('FormSPA: Initializing intro event listeners...');
+        
+        // Debug: Check what's actually in the DOM
+        const allButtons = document.querySelectorAll('button');
+        console.log('FormSPA: All buttons found:', allButtons.length);
+        allButtons.forEach((btn, index) => {
+            console.log(`FormSPA: Button ${index}: id="${btn.id}", text="${btn.textContent.trim()}"`);
+        });
+        
+        // Add start button event listener
+        const startButton = document.getElementById('start-button');
+        console.log('FormSPA: Start button found:', !!startButton);
+        
+        if (startButton) {
+            // Remove any existing listeners to avoid duplicates
+            startButton.replaceWith(startButton.cloneNode(true));
+            const newStartButton = document.getElementById('start-button');
+            console.log('FormSPA: New start button found:', !!newStartButton);
+            
+            newStartButton.addEventListener('click', () => {
+                console.log('FormSPA: Start button clicked!');
+                // Navigate to first question using SPA
+                const event = new CustomEvent('navigateToQuestion', {
+                    detail: { questionNumber: 1 }
+                });
+                document.dispatchEvent(event);
+            });
+            
+            console.log('FormSPA: Start button event listener attached');
+        } else {
+            console.error('FormSPA: Start button not found!');
+            // Debug: Check the actual content that was loaded
+            const introScreen = document.getElementById('intro-screen');
+            console.log('FormSPA: Intro screen found:', !!introScreen);
+            if (introScreen) {
+                console.log('FormSPA: Intro screen content:', introScreen.innerHTML.substring(0, 200));
+            }
+        }
+    }
+
+    /**
+     * Initialize question-specific components
+     */
+    initializeQuestionComponents() {
+        // Re-initialize form state
+        this.updateFormState(document);
+        
+        // Re-initialize navigation component
+        if (this.components.navigation) {
+            // Re-setup event listeners for the new form
+            const form = document.getElementById('question-form');
+            if (form) {
+                // Remove existing listeners by cloning the form
+                form.replaceWith(form.cloneNode(true));
+                const newForm = document.getElementById('question-form');
+                
+                // Add new form submission listener
+                newForm.addEventListener('submit', (e) => {
+                    this.components.navigation.handleFormSubmit(e);
+                });
+            }
+            
+            // Re-setup event listeners for the new back button
+            const backButton = document.getElementById('back-button');
+            if (backButton) {
+                // Remove existing listeners
+                backButton.replaceWith(backButton.cloneNode(true));
+                const newBackButton = document.getElementById('back-button');
+                
+                // Add new listener
+                newBackButton.addEventListener('click', (e) => {
+                    this.components.navigation.handleBackNavigation(e);
+                });
+            }
+        }
+        
+        // Update progress
+        const currentQuestion = document.getElementById('current-question');
+        if (currentQuestion) {
+            this.updateProgress(parseInt(currentQuestion.value));
+        }
+        
+        // Update navigation state
+        this.updateNavigationState(document);
+    }
+
+    /**
+     * Update form state from loaded HTML
+     */
+    updateFormState(doc) {
+        // Update form fields
+        this.updateField('#current-question', doc);
+        this.updateField('#is-last-question', doc);
+        
+        // Update progress tracker
+        const newCurrentQuestion = doc.querySelector('#current-question');
+        if (newCurrentQuestion) {
+            this.components.progress.currentQuestion = parseInt(newCurrentQuestion.value);
+        }
+        
+        const newIsLastQuestion = doc.querySelector('#is-last-question');
+        if (newIsLastQuestion) {
+            this.components.progress.isLastQuestion = newIsLastQuestion.value === 'true';
+        }
+    }
+
+    /**
+     * Update progress display
+     */
+    updateProgress(questionNumber) {
+        this.components.progress.updateProgress();
+    }
+
+    /**
+     * Update navigation state
+     */
+    updateNavigationState(doc) {
+        const newIsLastQuestion = doc.querySelector('#is-last-question');
+        if (newIsLastQuestion) {
+            const isLast = newIsLastQuestion.value === 'true';
+            this.components.navigation.updateButtonText(isLast);
+        }
+    }
+
+    /**
+     * Complete the form
+     * Updated to include token/prof parameters for validation
+     */
+    async completeForm() {
+        try {
+            console.log('FormSPA: Starting form completion...');
+            
+            // Get token and prof from meta tags for SPA navigation
+            const token = document.querySelector('meta[name="token"]')?.content;
+            const prof = document.querySelector('meta[name="professional-id"]')?.content;
+            
+            // Build URL with required parameters
+            const url = token && prof 
+                ? `${this.config.urls.complete}?token=${token}&prof=${prof}`
+                : this.config.urls.complete;
+                
+            const response = await fetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' }
+            });
+            
+            console.log('FormSPA: Response status:', response.status);
+            
+            if (response.ok) {
+                const result = await response.json();
+                console.log('FormSPA: Response result:', result);
+                
+                if (result.success) {
+                    // Use the redirect URL from the server response
+                    const redirectUrl = result.redirect_url || `/${this.state.formName}/completion`;
+                    console.log('FormSPA: Redirecting to:', redirectUrl);
+                    window.location.href = redirectUrl;
+                } else {
+                    console.error('FormSPA: Server returned error:', result.error);
+                    // Use FlashDisplay for server responses
+                    if (result.flash_message) {
+                        FlashDisplay.show(result.flash_message, result.flash_category || 'error');
+                    } else {
+                        FlashDisplay.show(result.error || 'Erro ao finalizar formulário', 'error');
+                    }
+                }
+            } else {
+                const error = await response.json();
+                console.error('FormSPA: HTTP error response:', error);
+                // Use FlashDisplay for server responses
+                if (error.flash_message) {
+                    FlashDisplay.show(error.flash_message, error.flash_category || 'error');
+                } else {
+                    FlashDisplay.show(error.error || 'Erro ao finalizar formulário', 'error');
+                }
+            }
+        } catch (error) {
+            console.error('FormSPA: Complete form error:', error);
+            FlashDisplay.show('Erro ao finalizar formulário. Tente novamente.', 'error');
+        }
+    }
+
+    /**
+     * Helper methods
+     */
+    updateField(selector, doc) {
+        const newField = doc.querySelector(selector);
+        const currentField = document.querySelector(selector);
+        if (newField && currentField) {
+            currentField.value = newField.value;
+        }
+    }
+
+    clearRadios() {
+        document.querySelectorAll('input[name="answer"]').forEach(input => {
+            input.checked = false;
+        });
+    }
+
+    preselectAnswer(doc) {
+        const newRadios = doc.querySelectorAll('input[name="answer"]');
+        newRadios.forEach((newRadio, index) => {
+            const currentRadio = document.querySelectorAll('input[name="answer"]')[index];
+            if (newRadio.checked && currentRadio) {
+                currentRadio.checked = true;
+            }
+        });
+    }
+
+    showError(message) {
+        // Use FlashDisplay for error messages
+        FlashDisplay.show(message, 'error');
+    }
+}

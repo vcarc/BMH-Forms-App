@@ -7,12 +7,20 @@ from datetime import timedelta
 load_dotenv()
 
 class Config:
-    # Flask secret key for session management
-    SECRET_KEY = 'd7e017fdcafa4e7c9a111f9c7c8c4e70b9d12e5fc2825a209c5d76a588f685dc'  # Use the secure key we generated
+    # Flask secret key for session management - NEVER hardcode in production!
+    SECRET_KEY = os.environ.get('SECRET_KEY') or os.urandom(32).hex()
 
     # API configuration (if needed)
     API_BASE_URL = os.getenv('API_BASE_URL', 'https://your-api-base-url')
     API_KEY = os.getenv('API_KEY')
+
+    # reCAPTCHA v3 configuration
+    # Site key is public and can be hardcoded or in env
+    RECAPTCHA_SITE_KEY = os.getenv('RECAPTCHA_SITE_KEY')
+    # Secret key MUST be in environment variables (never commit to code)
+    RECAPTCHA_SECRET_KEY = os.getenv('RECAPTCHA_SECRET_KEY')
+    RECAPTCHA_VERIFY_URL = 'https://www.google.com/recaptcha/api/siteverify'
+    RECAPTCHA_MINIMUM_SCORE = float(os.getenv('RECAPTCHA_MINIMUM_SCORE', '0.5'))
 
     # AWS configuration (if needed)
     AWS_ACCESS_KEY = os.getenv('AWS_ACCESS_KEY')
@@ -38,9 +46,21 @@ class Config:
     SQLALCHEMY_DATABASE_URI = os.environ.get('SQLALCHEMY_DATABASE_URI')
     SQLALCHEMY_TRACK_MODIFICATIONS = False
 
-    # Flask-Session configuration
+    # Flask-Session configuration - Use database for persistence and scalability
     SESSION_TYPE = 'sqlalchemy'
-    SESSION_SQLALCHEMY = None  # This will be set in create_app
-    PERMANENT_SESSION_LIFETIME = timedelta(hours=24)  # Add this
-    SESSION_PERMANENT = True  # Changed to True for persistent sessions
+    SESSION_SQLALCHEMY = None  # Will be set to the app's db instance in create_app
+    SESSION_PERMANENT = True
     SESSION_USE_SIGNER = True
+    PERMANENT_SESSION_LIFETIME = timedelta(hours=24)
+    SESSION_SQLALCHEMY_TABLE = 'flask_sessions'  # Custom table name
+    
+    # Flask-Caching configuration
+    CACHE_TYPE = 'RedisCache' if os.getenv('REDIS_URL') else 'SimpleCache'
+    CACHE_REDIS_URL = os.getenv('REDIS_URL', 'redis://localhost:6379/0')
+    CACHE_DEFAULT_TIMEOUT = 300  # 5 minutes default
+    CACHE_KEY_PREFIX = 'bmh_cache:'
+    
+    # Cache timeouts for different data types
+    CACHE_TIMEOUT_DATABASE_MANAGER = 180  # 3 minutes for user/member data
+    CACHE_TIMEOUT_PATIENTS = 60  # 1 minute for patient data
+    CACHE_TIMEOUT_FORM_RESULTS = 30  # 30 seconds for form results

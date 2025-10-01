@@ -1,0 +1,458 @@
+{% extends "base.html" %}
+
+{% block title %}Privacidade{% endblock %}
+
+{% block content %}
+<style>
+.content-section {
+    padding-bottom: 25px;
+}
+.accordion-button.active {
+    background-color: #f9fafb;
+}
+</style>
+
+<div class="py-16 px-4 flex-grow bg-gray-50 min-h-screen">
+    <!-- Welcome Section -->
+    <div class="text-center mb-10 w-full max-w-2xl mx-auto">
+        <h2 class="text-2xl font-semibold text-[#333333]">Privacidade</h2>
+        <p class="text-[#333333] mt-4 text-sm sm:text-base">
+            Saiba como protegemos e tratamos seus dados pessoais na plataforma 360BMH
+        </p>
+    </div>
+
+    <!-- Main Content -->
+    <div class="w-full max-w-4xl mx-auto">
+        <!-- Accordion Container -->
+        <div class="bg-white rounded-xl border border-gray-200 shadow-lg">
+            
+            <!-- Section 0 -->
+            <div class="border-b border-gray-200">
+                <button class="accordion-button active w-full px-6 py-3 text-left flex items-center justify-between hover:bg-gray-50 focus:outline-none transition-colors" data-accordion-trigger data-accordion-target="#section0">
+                    <span class="font-medium text-[#333333]">Introdução</span>
+                    <svg id="icon-section0" class="w-4 h-4 text-gray-400 transform transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24" data-accordion-icon>
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                    </svg>
+                </button>
+                <div id="section0" class="content-section px-6 pt-4">
+                    <div class="bg-gray-50 rounded-lg p-4">
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
+                            <div>
+                                <span class="font-medium text-[#333333]">Controlador:</span>
+                                <div class="text-[#333333]">Casa dos Insights LTDA</div>
+                            </div>
+                            <div>
+                                <span class="font-medium text-[#333333]">CNPJ:</span>
+                                <div class="text-[#333333]">26.727.931/0001-80</div>
+                            </div>
+                            <div>
+                                <span class="font-medium text-[#333333]">Plataforma:</span>
+                                <div class="text-[#333333]">360BMH</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Section 1 -->
+            <div class="border-b border-gray-200">
+                <button class="accordion-button w-full px-6 py-3 text-left flex items-center justify-between hover:bg-gray-50 focus:outline-none transition-colors" data-accordion-trigger data-accordion-target="#section1">
+                    <span class="font-medium text-[#333333]">Identificação do Controlador</span>
+                    <svg id="icon-section1" class="w-4 h-4 text-gray-400 transform transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24" data-accordion-icon>
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                    </svg>
+                </button>
+                <div id="section1" class="content-section hidden px-6 pt-4">
+                    <p class="text-[#333333] text-sm leading-relaxed mb-4">
+                        A 360BMH está comprometida com a proteção da privacidade e dos dados pessoais de todos os usuários, em total conformidade com a Lei Geral de Proteção de Dados (LGPD - Lei 13.709/2018).
+                    </p>
+                    <p class="text-[#333333] text-sm leading-relaxed">
+                        Esta política explica como coletamos, utilizamos, armazenamos e protegemos seus dados pessoais, com especial atenção aos dados sensíveis de saúde tratados pela plataforma.
+                    </p>
+                </div>
+            </div>
+
+            <!-- Section 2 -->
+            <div class="border-b border-gray-200">
+                <button class="accordion-button w-full px-6 py-3 text-left flex items-center justify-between hover:bg-gray-50 focus:outline-none transition-colors" data-accordion-trigger data-accordion-target="#section2">
+                    <span class="font-medium text-[#333333]">Dados Coletados</span>
+                    <svg id="icon-section2" class="w-4 h-4 text-gray-400 transform transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24" data-accordion-icon>
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                    </svg>
+                </button>
+                <div id="section2" class="content-section hidden px-6 pt-4">
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                        <div>
+                            <h4 class="font-medium text-[#333333] mb-3">Dados dos Profissionais BMH</h4>
+                            <ul class="space-y-2 text-sm text-[#333333]">
+                                <li>• Nome completo e dados de identificação</li>
+                                <li>• Informações de contato</li>
+                                <li>• Credenciais profissionais e qualificações</li>
+                                <li>• Dados de acesso e login</li>
+                                <li>• Histórico de atividades na plataforma</li>
+                            </ul>
+                        </div>
+                        <div>
+                            <h4 class="font-medium text-[#333333] mb-3">Dados dos Pacientes</h4>
+                            <p class="text-[#333333] text-sm font-medium mb-3">
+                                <span class="bg-gray-50 rounded px-2 py-1">Dados Sensíveis de Saúde</span>
+                            </p>
+                            <ul class="space-y-2 text-sm text-[#333333]">
+                                <li>• Respostas a questionários e avaliações</li>
+                                <li>• Informações de saúde mental e física</li>
+                                <li>• Dados demográficos básicos (quando informados)</li>
+                                <li>• Histórico de interações com formulários</li>
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Section 3 -->
+            <div class="border-b border-gray-200">
+                <button class="accordion-button w-full px-6 py-3 text-left flex items-center justify-between hover:bg-gray-50 focus:outline-none transition-colors" data-accordion-trigger data-accordion-target="#section3">
+                    <span class="font-medium text-[#333333]">Finalidades do Tratamento</span>
+                    <svg id="icon-section3" class="w-4 h-4 text-gray-400 transform transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24" data-accordion-icon>
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                    </svg>
+                </button>
+                <div id="section3" class="content-section hidden px-6 pt-4">
+                    <p class="text-[#333333] text-sm mb-4">Tratamos seus dados pessoais para as seguintes finalidades:</p>
+                    <div class="space-y-4">
+                        <div>
+                            <h4 class="font-medium text-[#333333] mb-2">Para Profissionais</h4>
+                            <ul class="space-y-1 text-sm text-[#333333]">
+                                <li>• Prover acesso e funcionalidades da plataforma</li>
+                                <li>• Autenticação e controle de acesso</li>
+                                <li>• Comunicações relacionadas ao serviço</li>
+                                <li>• Melhoria e desenvolvimento da plataforma</li>
+                                <li>• Cumprimento de obrigações legais</li>
+                            </ul>
+                        </div>
+                        <div>
+                            <h4 class="font-medium text-[#333333] mb-2">Para Pacientes</h4>
+                            <ul class="space-y-1 text-sm text-[#333333]">
+                                <li>• Coleta de respostas aos questionários</li>
+                                <li>• Geração de relatórios para o profissional responsável</li>
+                                <li>• Análise e processamento de dados de saúde</li>
+                                <li>• Suporte ao atendimento profissional</li>
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Section 4 -->
+            <div class="border-b border-gray-200">
+                <button class="accordion-button w-full px-6 py-3 text-left flex items-center justify-between hover:bg-gray-50 focus:outline-none transition-colors" data-accordion-trigger data-accordion-target="#section4">
+                    <span class="font-medium text-[#333333]">Base Legal</span>
+                    <svg id="icon-section4" class="w-4 h-4 text-gray-400 transform transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24" data-accordion-icon>
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                    </svg>
+                </button>
+                <div id="section4" class="content-section hidden px-6 pt-4">
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                        <div>
+                            <h4 class="font-medium text-[#333333] mb-3">Profissionais BMH</h4>
+                            <div class="bg-gray-50 rounded-lg p-3 mb-3">
+                                <p class="text-[#333333] text-sm font-medium">Execução de Contrato</p>
+                                <p class="text-[#333333] text-sm">Art. 7º, inciso V da LGPD</p>
+                            </div>
+                            <p class="text-[#333333] text-sm">
+                                O tratamento é necessário para a execução de contrato do qual o titular dos dados é parte.
+                            </p>
+                        </div>
+                        <div>
+                            <h4 class="font-medium text-[#333333] mb-3">Pacientes</h4>
+                            <div class="bg-gray-50 rounded-lg p-3 mb-3">
+                                <p class="text-[#333333] text-sm font-medium">Consentimento</p>
+                                <p class="text-[#333333] text-sm">Art. 7º, inciso I e Art. 11º, inciso I da LGPD</p>
+                            </div>
+                            <p class="text-[#333333] text-sm">
+                                Consentimento livre, informado e inequívoco para tratamento de dados pessoais e dados sensíveis de saúde.
+                            </p>
+                        </div>
+                    </div>
+                    <div class="bg-gray-50 rounded-lg p-4 mt-4">
+                        <p class="text-[#333333] text-sm">
+                            <strong>Importante:</strong> O preenchimento e envio de formulários constitui consentimento expresso para o tratamento dos dados de saúde fornecidos.
+                        </p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Section 5 -->
+            <div class="border-b border-gray-200">
+                <button class="accordion-button w-full px-6 py-3 text-left flex items-center justify-between hover:bg-gray-50 focus:outline-none transition-colors" data-accordion-trigger data-accordion-target="#section5">
+                    <span class="font-medium text-[#333333]">Compartilhamento</span>
+                    <svg id="icon-section5" class="w-4 h-4 text-gray-400 transform transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24" data-accordion-icon>
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                    </svg>
+                </button>
+                <div id="section5" class="content-section hidden px-6 pt-4">
+                    <div class="bg-gray-50 rounded-lg p-4 mb-4">
+                        <h4 class="font-medium text-[#333333] mb-2">Acesso Exclusivo</h4>
+                        <p class="text-[#333333] text-sm">
+                            Os dados dos pacientes são acessíveis exclusivamente pelo profissional responsável que enviou o questionário.
+                        </p>
+                    </div>
+                    <div class="space-y-4">
+                        <div>
+                            <h4 class="font-medium text-[#333333] mb-2">Privacidade e Confidencialidade</h4>
+                            <ul class="space-y-1 text-sm text-[#333333]">
+                                <li>• Cada profissional acessa apenas dados de seus próprios pacientes</li>
+                                <li>• Dados não são compartilhados entre profissionais</li>
+                                <li>• Sigilo profissional e ético é mantido rigorosamente</li>
+                                <li>• Controles de acesso técnicos impedem vazamentos</li>
+                            </ul>
+                        </div>
+                        <div>
+                            <h4 class="font-medium text-[#333333] mb-2">Responsabilidades</h4>
+                            <p class="text-[#333333] text-sm">
+                                O profissional que envia o questionário é responsável por obter o consentimento adequado do paciente e pela utilização ética dos dados coletados.
+                            </p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Section 6 -->
+            <div class="border-b border-gray-200">
+                <button class="accordion-button w-full px-6 py-3 text-left flex items-center justify-between hover:bg-gray-50 focus:outline-none transition-colors" data-accordion-trigger data-accordion-target="#section6">
+                    <span class="font-medium text-[#333333]">Armazenamento e Segurança</span>
+                    <svg id="icon-section6" class="w-4 h-4 text-gray-400 transform transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24" data-accordion-icon>
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                    </svg>
+                </button>
+                <div id="section6" class="content-section hidden px-6 pt-4">
+                    <p class="text-[#333333] text-sm font-medium mb-4">
+                        Não compartilhamos, vendemos ou transferimos dados pessoais para terceiros.
+                    </p>
+                    <div class="space-y-4">
+                        <div>
+                            <h4 class="font-medium text-[#333333] mb-2">Exceções Limitadas</h4>
+                            <p class="text-[#333333] text-sm mb-2">Podemos compartilhar dados apenas nos seguintes casos:</p>
+                            <ul class="space-y-1 text-sm text-[#333333]">
+                                <li>• Cumprimento de obrigações legais ou ordem judicial</li>
+                                <li>• Proteção de direitos, propriedade ou segurança</li>
+                                <li>• Prestadores de serviços técnicos (sob rigoroso controle)</li>
+                            </ul>
+                        </div>
+                        <div>
+                            <h4 class="font-medium text-[#333333] mb-2">Transferência Internacional</h4>
+                            <p class="text-[#333333] text-sm">
+                                Os dados são processados exclusivamente no Brasil. Não realizamos transferências internacionais de dados pessoais.
+                            </p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Section 7 -->
+            <div class="border-b border-gray-200">
+                <button class="accordion-button w-full px-6 py-3 text-left flex items-center justify-between hover:bg-gray-50 focus:outline-none transition-colors" data-accordion-trigger data-accordion-target="#section7">
+                    <span class="font-medium text-[#333333]">Retenção e Exclusão</span>
+                    <svg id="icon-section7" class="w-4 h-4 text-gray-400 transform transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24" data-accordion-icon>
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                    </svg>
+                </button>
+                <div id="section7" class="content-section hidden px-6 pt-4">
+                    <div class="space-y-4">
+                        <div>
+                            <h4 class="font-medium text-[#333333] mb-2">Período de Retenção</h4>
+                            <ul class="space-y-2 text-sm text-[#333333]">
+                                <li>• <strong>Dados de Profissionais:</strong> Mantidos durante a vigência do relacionamento</li>
+                                <li>• <strong>Dados de Pacientes:</strong> Conforme necessário para a finalidade terapêutica</li>
+                                <li>• <strong>Dados de Saúde:</strong> Respeitando prazos de guarda de prontuários médicos</li>
+                            </ul>
+                        </div>
+                        <div>
+                            <h4 class="font-medium text-[#333333] mb-2">Exclusão de Dados</h4>
+                            <p class="text-[#333333] text-sm mb-2">
+                                Os dados serão excluídos ou anonimizados quando:
+                            </p>
+                            <ul class="space-y-1 text-sm text-[#333333]">
+                                <li>• Finalidade do tratamento for atingida</li>
+                                <li>• Consentimento for revogado (quando aplicável)</li>
+                                <li>• Por solicitação do titular dos dados</li>
+                                <li>• Por determinação da autoridade nacional</li>
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Section 8 -->
+            <div class="border-b border-gray-200">
+                <button class="accordion-button w-full px-6 py-3 text-left flex items-center justify-between hover:bg-gray-50 focus:outline-none transition-colors" data-accordion-trigger data-accordion-target="#section8">
+                    <span class="font-medium text-[#333333]">Direitos dos Titulares</span>
+                    <svg id="icon-section8" class="w-4 h-4 text-gray-400 transform transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24" data-accordion-icon>
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                    </svg>
+                </button>
+                <div id="section8" class="content-section hidden px-6 pt-4">
+                    <p class="text-[#333333] text-sm mb-4">Conforme a LGPD, você tem os seguintes direitos sobre seus dados pessoais:</p>
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div>
+                            <h4 class="font-medium text-[#333333] mb-2">Direitos de Acesso</h4>
+                            <ul class="space-y-1 text-sm text-[#333333]">
+                                <li>• Confirmação da existência de tratamento</li>
+                                <li>• Acesso aos dados pessoais</li>
+                                <li>• Informações sobre finalidades do tratamento</li>
+                                <li>• Informações sobre compartilhamento</li>
+                            </ul>
+                        </div>
+                        <div>
+                            <h4 class="font-medium text-[#333333] mb-2">Direitos de Controle</h4>
+                            <ul class="space-y-1 text-sm text-[#333333]">
+                                <li>• Correção de dados incompletos ou incorretos</li>
+                                <li>• Exclusão de dados desnecessários</li>
+                                <li>• Revogação do consentimento</li>
+                                <li>• Oposição ao tratamento</li>
+                            </ul>
+                        </div>
+                    </div>
+                    <div class="bg-gray-50 rounded-lg p-4 mt-4">
+                        <p class="text-[#333333] text-sm">
+                            <strong>Para exercer seus direitos:</strong> Entre em contato através dos canais disponibilizados na plataforma ou com a equipe BMH.
+                        </p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Section 9 -->
+            <div class="border-b border-gray-200">
+                <button class="accordion-button w-full px-6 py-3 text-left flex items-center justify-between hover:bg-gray-50 focus:outline-none transition-colors" data-accordion-trigger data-accordion-target="#section9">
+                    <span class="font-medium text-[#333333]">Segurança dos Dados</span>
+                    <svg id="icon-section9" class="w-4 h-4 text-gray-400 transform transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24" data-accordion-icon>
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                    </svg>
+                </button>
+                <div id="section9" class="content-section hidden px-6 pt-4">
+                    <p class="text-[#333333] text-sm mb-4">
+                        Implementamos medidas técnicas e organizacionais adequadas para proteger seus dados pessoais:
+                    </p>
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div>
+                            <h4 class="font-medium text-[#333333] mb-2">Medidas Técnicas</h4>
+                            <ul class="space-y-1 text-sm text-[#333333]">
+                                <li>• Criptografia de dados em trânsito e repouso</li>
+                                <li>• Controles de acesso baseados em funções</li>
+                                <li>• Monitoramento e logs de segurança</li>
+                                <li>• Backups seguros e regulares</li>
+                            </ul>
+                        </div>
+                        <div>
+                            <h4 class="font-medium text-[#333333] mb-2">Medidas Organizacionais</h4>
+                            <ul class="space-y-1 text-sm text-[#333333]">
+                                <li>• Políticas de segurança da informação</li>
+                                <li>• Treinamento de equipes</li>
+                                <li>• Controle de acesso físico e lógico</li>
+                                <li>• Planos de resposta a incidentes</li>
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Section 10 -->
+            <div>
+                <button class="accordion-button w-full px-6 py-3 text-left flex items-center justify-between hover:bg-gray-50 focus:outline-none transition-colors" data-accordion-trigger data-accordion-target="#section10">
+                    <span class="font-medium text-[#333333]">Alterações e Contato</span>
+                    <svg id="icon-section10" class="w-4 h-4 text-gray-400 transform transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24" data-accordion-icon>
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                    </svg>
+                </button>
+                <div id="section10" class="content-section hidden px-6 pt-4">
+                    <div class="space-y-4">
+                        <div>
+                            <h4 class="font-medium text-[#333333] mb-2">Alterações na Política</h4>
+                            <p class="text-[#333333] text-sm">
+                                Esta política pode ser atualizada periodicamente. Notificaremos sobre mudanças significativas através da plataforma ou por outros meios apropriados.
+                            </p>
+                        </div>
+                        <div>
+                            <h4 class="font-medium text-[#333333] mb-2">Canais de Contato</h4>
+                            <p class="text-[#333333] text-sm mb-4">
+                                Para dúvidas sobre esta política ou exercício de direitos:
+                            </p>
+                            <div class="space-y-4">
+                                <div class="bg-gray-50 rounded-lg p-4">
+                                    <p class="text-[#333333] text-sm font-medium mb-2">Para profissionais:</p>
+                                    <ul class="space-y-1 text-sm text-[#333333] ml-3">
+                                        <li>• Entre em contato com a equipe BMH</li>
+                                    </ul>
+                                </div>
+                                <div class="bg-gray-50 rounded-lg p-4">
+                                    <p class="text-[#333333] text-sm font-medium mb-2">Para pacientes:</p>
+                                    <ul class="space-y-1 text-sm text-[#333333] ml-3">
+                                        <li>• Entre em contato com o seu profissional ou diretamente com a equipe BMH</li>
+                                    </ul>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Footer Information -->
+        <div class="bg-white rounded-xl border border-gray-200 shadow-lg p-6 mt-6">
+            <h3 class="font-medium text-[#333333] mb-2">Proteção de Dados é Prioridade</h3>
+            <p class="text-[#333333] text-sm mb-4">
+                Estamos comprometidos com a proteção de seus dados pessoais e com a transparência no tratamento das informações.
+            </p>
+            <div class="bg-gray-50 rounded-lg p-4">
+                <p class="text-[#333333] text-sm">
+                    <strong>LGPD:</strong> Esta política está em conformidade com a Lei 13.709/2018 (Lei Geral de Proteção de Dados Pessoais).
+                </p>
+            </div>
+        </div>
+
+        <!-- Last Updated Information -->
+        <div class="text-center mt-6">
+            <p class="text-gray-500 text-sm">
+                Última atualização: Agosto de 2025
+            </p>
+        </div>
+    </div>
+</div>
+
+<script>
+// Accordion functionality is now handled by TabToggle component loaded in base.html
+// TabToggle automatically detects content-section class and uses simple show/hide style
+
+// Debug TabToggle initialization
+document.addEventListener('DOMContentLoaded', () => {
+    console.log('=== DEBUGGING PRIVACY PAGE ACCORDIONS ===');
+    
+    // Check if TabToggle is loaded
+    console.log('TabToggle available:', window.TabToggle ? 'YES' : 'NO');
+    
+    // Check accordion buttons
+    const buttons = document.querySelectorAll('[data-accordion-trigger]');
+    console.log('Found accordion buttons:', buttons.length);
+    
+    buttons.forEach((btn, index) => {
+        console.log(`Button ${index}:`, {
+            trigger: btn.getAttribute('data-accordion-trigger'),
+            target: btn.getAttribute('data-accordion-target'),
+            hasInstance: !!btn.tabToggleInstance,
+            classes: Array.from(btn.classList)
+        });
+        
+        const targetId = btn.getAttribute('data-accordion-target');
+        if (targetId) {
+            const content = document.querySelector(targetId);
+            if (content) {
+                console.log(`Content ${targetId}:`, {
+                    classes: Array.from(content.classList),
+                    hidden: content.classList.contains('hidden'),
+                    visible: !content.classList.contains('hidden')
+                });
+            }
+        }
+    });
+});
+</script>
+{% endblock %} 

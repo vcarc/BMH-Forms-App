@@ -1,0 +1,218 @@
+/* Print and PDF specific styles for unified PDF generation */
+
+/* Print media query - triggers when printing or generating PDF */
+@media print {
+    /* Set page size with clean margins */
+    @page {
+        margin: 1.5cm;
+        size: A4;
+        
+        /* Custom footers */
+        @bottom-left {
+            content: "Confidencial - Uso Profissional";
+            font-size: 10px;
+            color: #666;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+        }
+        
+        @bottom-right {
+            content: "Página " counter(page) " de " counter(pages);
+            font-size: 10px;
+            color: #666;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+        }
+    }
+    
+    /* HIDE the entire fixed navigation - it's designed for web, not print */
+    .fixed-header {
+        position: static !important;
+        background: none !important;
+        box-shadow: none !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        line-height: 1 !important;
+    }
+    
+    /* Hide bottom navigation and mobile menu */
+    .quick-actions,
+    #mobile-menu {
+        display: none !important;
+    }
+    
+    /* Hide the site footer */
+    footer {
+        display: none !important;
+    }
+    
+    /* Hide menu items and user info from top navigation, but keep logo */
+    .menu-container,
+    .user-container,
+    .desktop-menu {
+        display: none !important;
+    }
+    
+    /* Ensure logo is visible and positioned correctly in print mode */
+    .logo-container {
+        display: block !important;
+        margin-bottom: 1rem !important;
+    }
+    
+    .logo-container img {
+        display: block !important;
+        max-height: 60px !important;
+        width: auto !important;
+        print-color-adjust: exact !important;
+        -webkit-print-color-adjust: exact !important;
+    }
+    
+    /* Make sure logo link doesn't break layout */
+    .logo-container a {
+        display: flex !important;
+        align-items: center !important;
+        text-decoration: none !important;
+        pointer-events: none !important;
+        cursor: default !important;
+    }
+    
+    /* Remove any link styling */
+    .logo-container a:hover,
+    .logo-container a:focus,
+    .logo-container a:active {
+        text-decoration: none !important;
+        color: inherit !important;
+    }
+    
+    /* Ensure logo text is visible in print */
+    .logo-container .flex.flex-col {
+        display: flex !important;
+        flex-direction: column !important;
+    }
+    
+    .logo-container span {
+        display: block !important;
+        color: #333 !important;
+    }
+    
+    /* Hide elements with no-print class and remove their margins */
+    .no-print {
+        display: none !important;
+        margin: 0 !important;
+        padding: 0 !important;
+    }
+    
+    /* Hide the "Resultado" title in print mode */
+    h2.text-2xl.font-semibold {
+        display: none !important;
+    }
+    
+    /* Hide interactive elements */
+    button[data-toggle-type="accordion"] {
+        display: none !important;
+    }
+    
+    /* Expand accordion content for print */
+    #responsesContent,
+    #escalaContent,
+    [data-accordion-target] + * {
+        max-height: none !important;
+        opacity: 1 !important;
+        visibility: visible !important;
+        display: block !important;
+    }
+    
+    /* Layout adjustments for print */
+    body {
+        background: white !important;
+        color: #333 !important;
+        /* Remove body padding since @page now handles margins */
+        margin: 0 !important;
+        padding: 0 !important;
+        box-sizing: border-box !important;
+        min-height: 100vh !important;
+        /* Use same font as frontend - exact Tailwind default */
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif !important;
+    }
+    
+    /* Ensure all text elements inherit proper font */
+    body *, h1, h2, h3, h4, h5, h6, p, span, div, a, button, input, textarea, select, label {
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif !important;
+    }
+    
+    /* Ensure SVG text elements (charts) use proper font */
+    svg text, svg tspan {
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif !important;
+    }
+    
+    /* Force background colors and images to print */
+    * {
+        -webkit-print-color-adjust: exact !important;
+        color-adjust: exact !important;
+        print-color-adjust: exact !important;
+        box-shadow: none !important;
+    }
+    
+    /* Ensure all images (including logo) render properly */
+    img {
+        max-width: 100% !important;
+        height: auto !important;
+        display: block !important;
+        print-color-adjust: exact !important;
+        -webkit-print-color-adjust: exact !important;
+    }
+    
+    /* Ensure content respects bottom padding */
+    .flex-grow {
+        padding-bottom: 0 !important;
+        margin-bottom: 0 !important;
+    }
+    
+    /* Make navigation containers transparent and minimal */
+    nav .max-w-7xl {
+        max-width: none !important;
+        margin: 0 !important;
+        padding: 0 !important;
+    }
+    
+    nav .flex.justify-between {
+        height: auto !important;
+        min-height: auto !important;
+    }
+    
+    /* Remove the 100px height constraint that creates the big gap */
+    nav .flex.justify-between[style*="height: 100px"] {
+        height: auto !important;
+    }
+    
+    /* Logo should be visible and flow naturally with minimal spacing */
+    .print-header {
+        margin-bottom: 0.25rem !important;
+        page-break-after: avoid;
+    }
+    
+    /* Remove the 110px top margin from main content - THIS IS THE BIG GAP! */
+    main.flex-grow {
+        margin-top: 0 !important;
+        padding-top: 10px !important;
+    }
+    
+    /* Remove all padding from content wrapper */
+    .py-16 {
+        padding: 0 !important;
+    }
+    
+    /* Also remove horizontal padding from px-4 in print mode */
+    .px-4 {
+        padding-left: 0 !important;
+        padding-right: 0 !important;
+    }
+    
+    /* Hide the gray background only */
+    .bg-gray-50 {
+        background: white !important;
+    }
+    
+    /* Ensure proper page breaks */
+    .page-break {
+        page-break-before: always;
+    }
+}

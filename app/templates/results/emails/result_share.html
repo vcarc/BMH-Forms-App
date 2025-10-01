@@ -1,0 +1,23 @@
+{% extends "emails/base_email.html" %}
+
+{% block greeting_continuation %}, tudo bem?{% endblock %}
+
+{% block email_content %}
+<p>Segue o link do resultado da avaliação {{ form_display_name }}.</p>
+
+<div style="margin-bottom: 15px; padding-top: 10px; padding-bottom: 10px;">
+    <a href="{{ share_url }}" style="display: inline-block; background-color: #eee651; color: #333333; padding: 12px 24px; text-decoration: none; border-radius: 4px; font-weight: bold;">
+        Ver Resultados
+    </a>
+</div>
+
+
+{% endblock %}
+
+{% block email_footer %}
+<hr style="border: none; border-top: 1px solid #eee;">
+<p style="font-size: 12px; color: #666;">
+    Atenciosamente,<br>
+    {{ user.full_name }}
+</p>
+{% endblock %} 

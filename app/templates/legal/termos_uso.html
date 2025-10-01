@@ -1,0 +1,324 @@
+{% extends "base.html" %}
+
+{% block title %}Termos de Uso{% endblock %}
+
+{% block content %}
+<style>
+.content-section {
+    padding-bottom: 25px;
+}
+.accordion-button.active {
+    background-color: #f9fafb;
+}
+</style>
+
+<div class="py-16 px-4 flex-grow bg-gray-50 min-h-screen">
+    <!-- Welcome Section -->
+    <div class="text-center mb-10 w-full max-w-2xl mx-auto">
+        <h2 class="text-2xl font-semibold text-[#333333]">Termos de Uso</h2>
+        <p class="text-[#333333] mt-4 text-sm sm:text-base">
+            Conheça as regras e condições para uso da plataforma 360BMH
+        </p>
+    </div>
+
+    <!-- Main Content -->
+    <div class="w-full max-w-4xl mx-auto">
+        <!-- Accordion Container -->
+        <div class="bg-white rounded-xl border border-gray-200 shadow-lg">
+            
+            <!-- Section 0 -->
+            <div class="border-b border-gray-200">
+                <button class="accordion-button active w-full px-6 py-3 text-left flex items-center justify-between hover:bg-gray-50 focus:outline-none transition-colors" data-accordion-trigger data-accordion-target="#section0">
+                    <span class="font-medium text-[#333333]">Introdução</span>
+                    <svg id="icon-section0" class="w-4 h-4 text-gray-400 transform transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24" data-accordion-icon>
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                    </svg>
+                </button>
+                <div id="section0" class="content-section px-6 pt-4">
+                    <div class="bg-gray-50 rounded-lg p-4">
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
+                            <div>
+                                <span class="font-medium text-[#333333]">Razão Social:</span>
+                                <div class="text-[#333333]">Casa dos Insights LTDA</div>
+                            </div>
+                            <div>
+                                <span class="font-medium text-[#333333]">CNPJ:</span>
+                                <div class="text-[#333333]">26.727.931/0001-80</div>
+                            </div>
+                            <div>
+                                <span class="font-medium text-[#333333]">Nome Fantasia:</span>
+                                <div class="text-[#333333]">360BMH</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Section 1 -->
+            <div class="border-b border-gray-200">
+                <button class="accordion-button w-full px-6 py-3 text-left flex items-center justify-between hover:bg-gray-50 focus:outline-none transition-colors" data-accordion-trigger data-accordion-target="#section1">
+                    <span class="font-medium text-[#333333]">Aceitação dos Termos</span>
+                    <svg id="icon-section1" class="w-4 h-4 text-gray-400 transform transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24" data-accordion-icon>
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                    </svg>
+                </button>
+                <div id="section1" class="content-section hidden px-6 pt-4">
+                    <p class="text-[#333333] text-sm leading-relaxed mb-3">
+                        A 360BMH é uma plataforma <strong>restrita e privada</strong>, destinada exclusivamente a membros e alunos do Body Mind Health (BMH) e seus respectivos pacientes.
+                    </p>
+                    <p class="text-[#333333] text-sm leading-relaxed">
+                        Esta não é uma plataforma de acesso público - o acesso é limitado a profissionais qualificados e previamente autorizados.
+                    </p>
+                </div>
+            </div>
+
+            <!-- Section 2 -->
+            <div class="border-b border-gray-200">
+                <button class="accordion-button w-full px-6 py-3 text-left flex items-center justify-between hover:bg-gray-50 focus:outline-none transition-colors" data-accordion-trigger data-accordion-target="#section2">
+                    <span class="font-medium text-[#333333]">Definições</span>
+                    <svg id="icon-section2" class="w-4 h-4 text-gray-400 transform transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24" data-accordion-icon>
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                    </svg>
+                </button>
+                <div id="section2" class="content-section hidden px-6 pt-4">
+                    <div class="space-y-4">
+                        <div>
+                            <h4 class="font-medium text-[#333333] mb-2">Para Profissionais</h4>
+                            <p class="text-[#333333] text-sm">
+                                Ao acessar e utilizar a plataforma 360BMH como profissional, você declara ter lido, compreendido e aceito integralmente estes termos e nossa política de privacidade.
+                            </p>
+                        </div>
+                        <div>
+                            <h4 class="font-medium text-[#333333] mb-2">Para Pacientes</h4>
+                            <p class="text-[#333333] text-sm mb-2">
+                                Ao preencher e enviar qualquer formulário enviado pelo seu profissional, você automaticamente:
+                            </p>
+                            <ul class="text-[#333333] text-sm space-y-1 mb-3">
+                                <li>• Aceita estes termos de uso e nossa política de privacidade</li>
+                                <li>• Consente com o tratamento de seus dados pessoais e de saúde</li>
+                            </ul>
+                            <p class="text-[#333333] text-sm font-medium">
+                                Se não concorda, não preencha os formulários e contacte seu profissional.
+                            </p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Section 3 -->
+            <div class="border-b border-gray-200">
+                <button class="accordion-button w-full px-6 py-3 text-left flex items-center justify-between hover:bg-gray-50 focus:outline-none transition-colors" data-accordion-trigger data-accordion-target="#section3">
+                    <span class="font-medium text-[#333333]">Descrição dos Serviços</span>
+                    <svg id="icon-section3" class="w-4 h-4 text-gray-400 transform transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24" data-accordion-icon>
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                    </svg>
+                </button>
+                <div id="section3" class="content-section hidden px-6 pt-4">
+                    <p class="text-[#333333] text-sm mb-4">A 360BMH oferece uma plataforma digital especializada para profissionais de saúde cadastrados:</p>
+                    <ul class="space-y-2 text-sm text-[#333333]">
+                        <li>• Criação e envio de questionários de avaliação para pacientes</li>
+                        <li>• Coleta segura de respostas através de links únicos</li>
+                        <li>• Geração de relatórios personalizados baseados nas avaliações</li>
+                        <li>• Dashboard para acompanhamento e gestão de pacientes</li>
+                        <li>• Ferramentas de análise para suporte ao atendimento profissional</li>
+                    </ul>
+                </div>
+            </div>
+
+            <!-- Section 4 -->
+            <div class="border-b border-gray-200">
+                <button class="accordion-button w-full px-6 py-3 text-left flex items-center justify-between hover:bg-gray-50 focus:outline-none transition-colors" data-accordion-trigger data-accordion-target="#section4">
+                    <span class="font-medium text-[#333333]">Requisitos de Acesso</span>
+                    <svg id="icon-section4" class="w-4 h-4 text-gray-400 transform transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24" data-accordion-icon>
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                    </svg>
+                </button>
+                <div id="section4" class="content-section hidden px-6 pt-4">
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                        <div>
+                            <h4 class="font-medium text-[#333333] mb-3">Profissionais BMH</h4>
+                            <ul class="space-y-2 text-sm text-[#333333]">
+                                <li>• Ser membro ou aluno autorizado do BMH</li>
+                                <li>• Estar previamente cadastrado na plataforma</li>
+                                <li>• Possuir qualificação profissional adequada</li>
+                                <li>• Fornecer informações verdadeiras e completas</li>
+                                <li>• Manter credenciais de acesso em sigilo</li>
+                            </ul>
+                        </div>
+                        <div>
+                            <h4 class="font-medium text-[#333333] mb-3">Pacientes</h4>
+                            <ul class="space-y-2 text-sm text-[#333333]">
+                                <li>• Acesso via links únicos enviados por profissionais</li>
+                                <li>• Consentimento implícito ao responder questionários</li>
+                                <li>• Não requer cadastro prévio na plataforma</li>
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Section 5 -->
+            <div class="border-b border-gray-200">
+                <button class="accordion-button w-full px-6 py-3 text-left flex items-center justify-between hover:bg-gray-50 focus:outline-none transition-colors" data-accordion-trigger data-accordion-target="#section5">
+                    <span class="font-medium text-[#333333]">Responsabilidades Profissionais</span>
+                    <svg id="icon-section5" class="w-4 h-4 text-gray-400 transform transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24" data-accordion-icon>
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                    </svg>
+                </button>
+                <div id="section5" class="content-section hidden px-6 pt-4">
+                    <p class="text-[#333333] text-sm mb-4">Como profissional autorizado, você se compromete a:</p>
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div>
+                            <h4 class="font-medium text-[#333333] mb-2">Uso Ético</h4>
+                            <ul class="space-y-1 text-sm text-[#333333]">
+                                <li>• Utilizar apenas para fins profissionais legítimos</li>
+                                <li>• Obter consentimento apropriado dos pacientes</li>
+                                <li>• Respeitar o sigilo profissional</li>
+                            </ul>
+                        </div>
+                        <div>
+                            <h4 class="font-medium text-[#333333] mb-2">Responsabilidade Técnica</h4>
+                            <ul class="space-y-1 text-sm text-[#333333]">
+                                <li>• Manter credenciais seguras</li>
+                                <li>• Não compartilhar acesso com terceiros</li>
+                                <li>• Reportar falhas de segurança</li>
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Section 6 -->
+            <div class="border-b border-gray-200">
+                <button class="accordion-button w-full px-6 py-3 text-left flex items-center justify-between hover:bg-gray-50 focus:outline-none transition-colors" data-accordion-trigger data-accordion-target="#section6">
+                    <span class="font-medium text-[#333333]">Uso Permitido e Proibido</span>
+                    <svg id="icon-section6" class="w-4 h-4 text-gray-400 transform transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24" data-accordion-icon>
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                    </svg>
+                </button>
+                <div id="section6" class="content-section hidden px-6 pt-4">
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                        <div>
+                            <h4 class="font-medium text-[#333333] mb-3">Uso Permitido</h4>
+                            <ul class="space-y-2 text-sm text-[#333333]">
+                                <li>• Envio de avaliações para pacientes</li>
+                                <li>• Análise de resultados para fins clínicos</li>
+                                <li>• Gestão de dados de pacientes</li>
+                                <li>• Geração de relatórios profissionais</li>
+                            </ul>
+                        </div>
+                        <div>
+                            <h4 class="font-medium text-[#333333] mb-3">Uso Proibido</h4>
+                            <ul class="space-y-2 text-sm text-[#333333]">
+                                <li>• Fins não profissionais ou comerciais não autorizados</li>
+                                <li>• Compartilhamento de acesso com terceiros</li>
+                                <li>• Vazamento de dados de pacientes</li>
+                                <li>• Interferir no funcionamento da plataforma</li>
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Section 7 -->
+            <div>
+                <button class="accordion-button w-full px-6 py-3 text-left flex items-center justify-between hover:bg-gray-50 focus:outline-none transition-colors" data-accordion-trigger data-accordion-target="#section7">
+                    <span class="font-medium text-[#333333]">Disposições Gerais</span>
+                    <svg id="icon-section7" class="w-4 h-4 text-gray-400 transform transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24" data-accordion-icon>
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                    </svg>
+                </button>
+                <div id="section7" class="content-section hidden px-6 pt-4">
+                    <div class="space-y-4">
+                        <div>
+                            <h4 class="font-medium text-[#333333] mb-2">Propriedade Intelectual</h4>
+                            <p class="text-[#333333] text-sm">
+                                Todos os direitos de propriedade intelectual sobre a plataforma são de propriedade exclusiva da Casa dos Insights LTDA ou de terceiros licenciadores.
+                            </p>
+                        </div>
+                        <div>
+                            <h4 class="font-medium text-[#333333] mb-2">Privacidade e Proteção de Dados</h4>
+                            <p class="text-[#333333] text-sm mb-2">
+                                O tratamento de dados é regido por nossa política de privacidade, em conformidade com a LGPD, com especial atenção aos dados sensíveis de saúde.
+                            </p>
+                            <a href="{{ url_for('legal.privacidade') }}" class="text-[#333333] hover:underline text-sm font-medium">
+                                Ver Política de Privacidade →
+                            </a>
+                        </div>
+                        <div>
+                            <h4 class="font-medium text-[#333333] mb-2">Suspensão de Acesso</h4>
+                            <p class="text-[#333333] text-sm">
+                                O acesso pode ser suspenso em caso de violação destes termos, uso inadequado da plataforma ou por motivos de segurança.
+                            </p>
+                        </div>
+                        <div>
+                            <h4 class="font-medium text-[#333333] mb-2">Lei Aplicável</h4>
+                            <p class="text-[#333333] text-sm">
+                                Estes termos são regidos pelas leis brasileiras. Controvérsias serão submetidas ao foro da comarca da sede da empresa.
+                            </p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Contact Information -->
+        <div class="bg-white rounded-xl border border-gray-200 shadow-lg p-6 mt-6">
+            <h3 class="font-medium text-[#333333] mb-2">Dúvidas ou Suporte Técnico?</h3>
+            <p class="text-[#333333] text-sm mb-4">
+                Entre em contato diretamente com a equipe BMH.
+            </p>
+            <div class="bg-gray-50 rounded-lg p-4">
+                <p class="text-[#333333] text-sm">
+                    <strong>Importante:</strong> O uso continuado da plataforma implica concordância com estes termos e reconhecimento de que você possui autorização para acessar esta ferramenta profissional.
+                </p>
+            </div>
+        </div>
+
+        <!-- Last Updated Information -->
+        <div class="text-center mt-6">
+            <p class="text-gray-500 text-sm">
+                Última atualização: Agosto de 2025
+            </p>
+        </div>
+    </div>
+</div>
+
+<script>
+// Accordion functionality is now handled by TabToggle component loaded in base.html
+// TabToggle automatically detects content-section class and uses simple show/hide style
+
+// Debug TabToggle initialization
+document.addEventListener('DOMContentLoaded', () => {
+    console.log('=== DEBUGGING TERMS PAGE ACCORDIONS ===');
+    
+    // Check if TabToggle is loaded
+    console.log('TabToggle available:', window.TabToggle ? 'YES' : 'NO');
+    
+    // Check accordion buttons
+    const buttons = document.querySelectorAll('[data-accordion-trigger]');
+    console.log('Found accordion buttons:', buttons.length);
+    
+    buttons.forEach((btn, index) => {
+        console.log(`Button ${index}:`, {
+            trigger: btn.getAttribute('data-accordion-trigger'),
+            target: btn.getAttribute('data-accordion-target'),
+            hasInstance: !!btn.tabToggleInstance,
+            classes: Array.from(btn.classList)
+        });
+        
+        const targetId = btn.getAttribute('data-accordion-target');
+        if (targetId) {
+            const content = document.querySelector(targetId);
+            if (content) {
+                console.log(`Content ${targetId}:`, {
+                    classes: Array.from(content.classList),
+                    hidden: content.classList.contains('hidden'),
+                    visible: !content.classList.contains('hidden')
+                });
+            }
+        }
+    });
+});
+</script>
+{% endblock %} 

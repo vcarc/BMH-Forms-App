@@ -1,0 +1,764 @@
+"""
+Form Status Service - Handles all form lifecycle operations.
+"""
+
+from typing import List, Dict, Tuple, Optional
+from datetime import datetime, timedelta
+from app.services.time_service import TimeService
+import logging
+from app.extensions import db
+from app.models import Patient, FormResult, User
+
+logger = logging.getLogger(__name__)
+
+class FormStatusService:
+    """
+    Service for handling all form status operations.
+    
+    This service encapsulates all business logic related to form lifecycle:
+    - Creating forms for patients
+    - Resending cancelled forms
+    - Cancelling forms
+    - Deleting forms
+    - Expiring old forms
+    - Cleaning up expired forms
+    """
+    
+    VALID_FORM_NAMES = ['form1', 'form2', 'form3', 'form4']
+    
+    def create_forms_for_patient(self, patient_id: int, form_names: List[str], professional_id: int) -> Tuple[bool, List[str], str]:
+        """
+        Create new form results for a patient.
+        If pending forms already exist for the same patient and form names, they will be cancelled and replaced.
+        
+        Args:
+            patient_id: The patient's database ID
+            form_names: List of form names to create
+            professional_id: The professional's database ID
+            
+        Returns:
+            Tuple of (success, form_tokens, error_message)
+        """
+        try:
+            patient = Patient.query.get(patient_id)
+            if not patient:
+                return False, [], f"Patient with ID {patient_id} not found"
+            
+            # Validate form names
+            for form_name in form_names:
+                if form_name not in self.VALID_FORM_NAMES:
+                    return False, [], f"Invalid form name: {form_name}"
+            
+            # Cancel existing pending forms for the same patient and form names
+            # This invalidates old links and replaces them with new ones
+            existing_pending_forms = FormResult.query.filter_by(
+                patient_id=patient_id,
+                professional_id=str(professional_id),
+                submission_status='pending'
+            ).filter(FormResult.form_name.in_(form_names)).all()
+            
+            cancelled_count = 0
+            for existing_form in existing_pending_forms:
+                existing_form.submission_status = 'cancelled'
+                cancelled_count += 1
+                logger.info(f"FORM_REPLACEMENT: Cancelled existing pending form {existing_form.form_name} for patient {patient_id}")
+            
+            if cancelled_count > 0:
+                logger.info(f"FORM_REPLACEMENT: Cancelled {cancelled_count} existing pending forms for patient {patient_id}")
+                logger.info(f"FORM_REPLACEMENT: Replacing forms: {form_names}")
+                for existing_form in existing_pending_forms:
+                    logger.info(f"FORM_REPLACEMENT: Cancelled form {existing_form.form_name} with token {existing_form.form_token}")
+            
+            # Create form results with individual tokens
+            current_time = TimeService.get_current_utc()
+            form_tokens = []
+            
+            for form_name in form_names:
+                # Generate unique token for each form instance
+                import secrets
+                form_token = secrets.token_urlsafe(16)
+                
+                form_result = FormResult(
+                    form_name=form_name,
+                    user_identifier=patient.email,
+                    professional_id=str(professional_id),
+                    patient_id=patient.id,
+                    submission_status='pending',
+                    created_at=current_time,
+                    form_token=form_token
+                )
+                db.session.add(form_result)
+                form_tokens.append(form_token)
+            
+            # Update patient timestamp
+            patient.last_form_sent = TimeService.get_current_utc()
+            
+            db.session.commit()
+            logger.info(f"Created {len(form_names)} forms for patient {patient_id} (replaced {cancelled_count} existing forms)")
+            return True, form_tokens, ""
+            
+        except Exception as e:
+            db.session.rollback()
+            logger.error(f"Error creating forms for patient {patient_id}: {str(e)}")
+            return False, [], str(e)
+    
+    def resend_cancelled_forms(self, form_ids: List[int], professional_id: int) -> Tuple[bool, Dict, str]:
+        """
+        Resend cancelled forms by changing their status from 'cancelled' to 'pending'.
+        If pending forms already exist for the same patient and form names, they will be cancelled and replaced.
+        Each form instance gets its own unique token.
+        
+        Args:
+            form_ids: List of form result IDs to resend
+            professional_id: The professional's database ID
+            
+        Returns:
+            Tuple of (success, result_data, error_message)
+        """
+        try:
+            resent_count = 0
+            patient = None
+            resent_forms = []
+            form_tokens = []
+            form_names_to_resend = []
+            
+            # First pass: get patient and form names to resend
+            for form_id in form_ids:
+                form_result = FormResult.query.get(form_id)
+                if form_result and str(form_result.professional_id) == str(professional_id):
+                    
+                    # Get the patient (only need to do this once)
+                    if patient is None:
+                        patient = Patient.query.get(form_result.patient_id)
+                        if not patient:
+                            return False, {}, "Patient not found"
+                    
+                    # Only resend if the form is currently cancelled
+                    if form_result.submission_status == 'cancelled':
+                        form_names_to_resend.append(form_result.form_name)
+            
+            # Cancel existing pending forms for the same patient and form names
+            # This invalidates old links and replaces them with new ones
+            if form_names_to_resend and patient:
+                existing_pending_forms = FormResult.query.filter_by(
+                    patient_id=patient.id,
+                    professional_id=str(professional_id),
+                    submission_status='pending'
+                ).filter(FormResult.form_name.in_(form_names_to_resend)).all()
+                
+                cancelled_count = 0
+                for existing_form in existing_pending_forms:
+                    existing_form.submission_status = 'cancelled'
+                    cancelled_count += 1
+                    logger.info(f"FORM_REPLACEMENT: Cancelled existing pending form {existing_form.form_name} for patient {patient.id}")
+                
+                if cancelled_count > 0:
+                    logger.info(f"FORM_REPLACEMENT: Cancelled {cancelled_count} existing pending forms for patient {patient.id}")
+                    logger.info(f"FORM_REPLACEMENT: Replacing forms: {form_names_to_resend}")
+                    for existing_form in existing_pending_forms:
+                        logger.info(f"FORM_REPLACEMENT: Cancelled form {existing_form.form_name} with token {existing_form.form_token}")
+            
+            # Second pass: resend the cancelled forms
+            for form_id in form_ids:
+                form_result = FormResult.query.get(form_id)
+                if form_result and str(form_result.professional_id) == str(professional_id):
+                    
+                    # Only resend if the form is currently cancelled
+                    if form_result.submission_status == 'cancelled':
+                        # Generate unique token for this form instance
+                        import secrets
+                        form_token = secrets.token_urlsafe(16)
+                        
+                        form_result.submission_status = 'pending'
+                        form_result.created_at = TimeService.get_current_utc()  # Update timestamp
+                        form_result.form_token = form_token  # Set individual form token
+                        
+                        resent_count += 1
+                        form_tokens.append(form_token)
+                        resent_forms.append({
+                            'id': form_result.id,
+                            'form_name': form_result.form_name,
+                            'form_token': form_token
+                        })
+            
+            if resent_count > 0:
+                # Update patient timestamp
+                patient.last_form_sent = TimeService.get_current_utc()
+                
+                db.session.commit()
+                logger.info(f"Resent {resent_count} cancelled forms for professional {professional_id} (replaced {cancelled_count if 'cancelled_count' in locals() else 0} existing forms)")
+                
+                result_data = {
+                    'resent_count': resent_count,
+                    'form_tokens': form_tokens,  # Return list of tokens
+                    'resent_forms': resent_forms,
+                    'patient_name': patient.name,
+                    'patient_email': patient.email
+                }
+                return True, result_data, ""
+            else:
+                return False, {}, "No cancelled forms found to resend"
+                
+        except Exception as e:
+            db.session.rollback()
+            logger.error(f"Error resending forms: {str(e)}")
+            return False, {}, str(e)
+    
+    def cancel_forms(self, form_ids: List[int], professional_id: int) -> Tuple[bool, Dict, str]:
+        """
+        Cancel multiple forms.
+        
+        Args:
+            form_ids: List of form result IDs to cancel
+            professional_id: The professional's database ID
+            
+        Returns:
+            Tuple of (success, result_data, error_message)
+        """
+        try:
+            cancelled_count = 0
+            cancelled_forms = []
+            
+            for form_id in form_ids:
+                form_result = FormResult.query.get(form_id)
+                if form_result and str(form_result.professional_id) == str(professional_id):
+                    if form_result.submission_status == 'pending':
+                        form_result.submission_status = 'cancelled'
+                        cancelled_count += 1
+                        cancelled_forms.append({
+                            'id': form_result.id,
+                            'form_name': form_result.form_name
+                        })
+            
+            if cancelled_count > 0:
+                db.session.commit()
+                logger.info(f"Cancelled {cancelled_count} forms for professional {professional_id}")
+                
+                result_data = {
+                    'cancelled_count': cancelled_count,
+                    'cancelled_forms': cancelled_forms
+                }
+                return True, result_data, ""
+            else:
+                return False, {}, "No forms found to cancel"
+                
+        except Exception as e:
+            db.session.rollback()
+            logger.error(f"Error cancelling forms: {str(e)}")
+            return False, {}, str(e)
+    
+    def delete_forms(self, form_ids: List[int], professional_id: int, is_admin: bool = False) -> Tuple[bool, Dict, str]:
+        """
+        Delete forms - removes records and cleans up related data.
+        
+        Args:
+            form_ids: List of form result IDs to delete
+            professional_id: The professional's database ID
+            is_admin: Whether the user is an admin
+            
+        Returns:
+            Tuple of (success, result_data, error_message)
+        """
+        try:
+            from app.models import UserResponse, OTPCode, ResultEmailLog
+            
+            deleted_info = {
+                'completed_count': 0,
+                'pending_cancelled_count': 0,
+                'total_count': 0,
+                'deleted_forms': []
+            }
+            
+            for form_id in form_ids:
+                form_result = FormResult.query.get(form_id)
+                if form_result and (str(form_result.professional_id) == str(professional_id) or is_admin):
+                    
+                    # Track the status before deletion
+                    if form_result.submission_status == 'completed':
+                        deleted_info['completed_count'] += 1
+                    else:
+                        deleted_info['pending_cancelled_count'] += 1
+                    deleted_info['total_count'] += 1
+                    deleted_info['deleted_forms'].append({
+                        'id': form_result.id,
+                        'form_name': form_result.form_name,
+                        'status': form_result.submission_status
+                    })
+                    
+                    # Delete related UserResponse records
+                    UserResponse.query.filter_by(
+                        user_identifier=form_result.user_identifier,
+                        form_name=form_result.form_name,
+                        professional_id=form_result.professional_id
+                    ).delete()
+                    
+                    # Delete related OTP codes
+                    if form_result.share_id:
+                        OTPCode.query.filter_by(share_id=form_result.share_id).delete()
+                    
+                    # Delete related email logs
+                    ResultEmailLog.query.filter_by(result_id=form_id).delete()
+                    
+                    # Delete the form result
+                    db.session.delete(form_result)
+                    
+            if deleted_info['total_count'] > 0:
+                db.session.commit()
+                logger.info(f"Deleted {deleted_info['total_count']} forms for professional {professional_id}")
+                return True, deleted_info, ""
+            else:
+                return False, {}, "No forms found to delete"
+                
+        except Exception as e:
+            db.session.rollback()
+            logger.error(f"Error deleting forms: {str(e)}")
+            return False, {}, str(e)
+    
+    def expire_old_forms(self, hours: int = 24) -> Tuple[bool, int, str]:
+        """
+        Cancel pending forms older than specified hours.
+        
+        Args:
+            hours: Number of hours after which pending forms are cancelled
+            
+        Returns:
+            Tuple of (success, cancelled_count, error_message)
+        """
+        try:
+            cutoff_time = TimeService.get_current_utc() - timedelta(hours=hours)
+            
+            expired_forms = FormResult.query.filter(
+                FormResult.submission_status == 'pending',
+                FormResult.created_at < cutoff_time
+            ).all()
+            
+            for form in expired_forms:
+                form.submission_status = 'cancelled'
+            
+            db.session.commit()
+            logger.info(f"Cancelled {len(expired_forms)} pending forms older than {hours}h")
+            return True, len(expired_forms), ""
+            
+        except Exception as e:
+            db.session.rollback()
+            logger.error(f"Error cancelling old pending forms: {str(e)}")
+            return False, 0, str(e)
+    
+    def cleanup_expired_forms(self, hours: int = 48) -> Tuple[bool, int, str]:
+        """
+        Convert expired forms to cancelled status after specified hours.
+        
+        Args:
+            hours: Number of hours after which expired forms become cancelled
+            
+        Returns:
+            Tuple of (success, converted_count, error_message)
+        """
+        try:
+            cutoff_time = TimeService.get_current_utc() - timedelta(hours=hours)
+            
+            expired_forms = FormResult.query.filter(
+                FormResult.submission_status == 'expired',
+                FormResult.created_at < cutoff_time
+            ).all()
+            
+            for form in expired_forms:
+                form.submission_status = 'cancelled'
+            
+            db.session.commit()
+            logger.info(f"Converted {len(expired_forms)} expired forms to cancelled")
+            return True, len(expired_forms), ""
+            
+        except Exception as e:
+            db.session.rollback()
+            logger.error(f"Error cleaning up expired forms: {str(e)}")
+            return False, 0, str(e)
+
+    def delete_old_cancelled_forms(self, hours: int = 48) -> Tuple[bool, int, str]:
+        """
+        Delete cancelled forms older than specified hours.
+        Also deletes related UserResponse, OTPCode, and ResultEmailLog records.
+
+        Args:
+            hours: Number of hours after which cancelled forms are deleted
+
+        Returns:
+            Tuple of (success, deleted_count, error_message)
+        """
+        try:
+            cutoff_time = TimeService.get_current_utc() - timedelta(hours=hours)
+
+            from app.models import FormResult  # already imported at top, but keep reference explicit
+            from app.models import User  # not used, but mirrors import style above
+            from app.models import Patient  # not used here, but mirrors import style above
+            from app.models import ResultEmailLog  # type: ignore
+            from app.models import OTPCode  # type: ignore
+            from app.models import UserResponse  # type: ignore
+
+            old_cancelled = FormResult.query.filter(
+                FormResult.submission_status == 'cancelled',
+                FormResult.created_at < cutoff_time
+            ).all()
+
+            deleted_count = 0
+            for form_result in old_cancelled:
+                # Delete related UserResponse records
+                UserResponse.query.filter_by(
+                    user_identifier=form_result.user_identifier,
+                    form_name=form_result.form_name,
+                    professional_id=form_result.professional_id
+                ).delete()
+
+                # Delete related OTP codes
+                if getattr(form_result, 'share_id', None):
+                    OTPCode.query.filter_by(share_id=form_result.share_id).delete()
+
+                # Delete related email logs
+                ResultEmailLog.query.filter_by(result_id=form_result.id).delete()
+
+                # Delete the form result itself
+                db.session.delete(form_result)
+                deleted_count += 1
+
+            if deleted_count > 0:
+                db.session.commit()
+                logger.info(f"Deleted {deleted_count} old cancelled forms (>{hours}h)")
+            else:
+                logger.debug("No old cancelled forms to delete")
+
+            return True, deleted_count, ""
+
+        except Exception as e:
+            db.session.rollback()
+            logger.error(f"Error deleting old cancelled forms: {str(e)}")
+            return False, 0, str(e)
+    
+    def get_patient_forms(self, patient_id: int) -> Dict[str, List[Dict]]:
+        """
+        Get all forms for a patient organized by status.
+        
+        Args:
+            patient_id: The patient's database ID
+            
+        Returns:
+            Dict with keys: 'pending', 'completed', 'cancelled', 'expired'
+            Each value is a list of form instance dictionaries with id, form_name, form_token, etc.
+        """
+        try:
+            patient = Patient.query.get(patient_id)
+            if not patient:
+                return {'pending': [], 'completed': [], 'cancelled': [], 'expired': []}
+            
+            forms = patient.form_results.all()
+            return {
+                'pending': [{'id': f.id, 'form_name': f.form_name, 'form_token': f.form_token, 'created_at': f.created_at} for f in forms if f.submission_status == 'pending'],
+                'completed': [{'id': f.id, 'form_name': f.form_name, 'form_token': f.form_token, 'created_at': f.created_at} for f in forms if f.submission_status == 'completed'],
+                'cancelled': [{'id': f.id, 'form_name': f.form_name, 'form_token': f.form_token, 'created_at': f.created_at} for f in forms if f.submission_status == 'cancelled'],
+                'expired': [{'id': f.id, 'form_name': f.form_name, 'form_token': f.form_token, 'created_at': f.created_at} for f in forms if f.submission_status == 'expired']
+            }
+            
+        except Exception as e:
+            logger.error(f"Error getting forms for patient {patient_id}: {str(e)}")
+            return {'pending': [], 'completed': [], 'cancelled': [], 'expired': []}
+    
+    def get_patient_form_names(self, patient_id: int) -> Dict[str, List[str]]:
+        """
+        Get form names for a patient organized by status (for backward compatibility).
+        
+        Args:
+            patient_id: The patient's database ID
+            
+        Returns:
+            Dict with keys: 'pending', 'completed', 'cancelled', 'expired'
+            Each value is a list of form names
+        """
+        try:
+            forms = self.get_patient_forms(patient_id)
+            return {
+                'pending': [f['form_name'] for f in forms['pending']],
+                'completed': [f['form_name'] for f in forms['completed']],
+                'cancelled': [f['form_name'] for f in forms['cancelled']],
+                'expired': [f['form_name'] for f in forms['expired']]
+            }
+        except Exception as e:
+            logger.error(f"Error getting form names for patient {patient_id}: {str(e)}")
+            return {'pending': [], 'completed': [], 'cancelled': [], 'expired': []}
+
+    def mark_form_completed(self, patient_id: int, form_name: str, form_token: str = None) -> bool:
+        """
+        Mark a specific form instance as completed for a patient.
+        
+        Args:
+            patient_id: The patient's database ID
+            form_name: The form name to mark as completed
+            form_token: The specific form instance token (optional, for backward compatibility)
+            
+        Returns:
+            True if successful, False otherwise
+        """
+        try:
+            # If form_token is provided, mark the specific form instance
+            if form_token:
+                form_result = FormResult.query.filter_by(
+                    form_token=form_token,
+                    submission_status='pending'
+                ).first()
+            else:
+                # Fallback: Find the most recent pending form (for backward compatibility)
+                form_result = FormResult.query.filter_by(
+                    patient_id=patient_id,
+                    form_name=form_name,
+                    submission_status='pending'
+                ).order_by(FormResult.created_at.desc()).first()
+            
+            if form_result:
+                form_result.submission_status = 'completed'
+                db.session.commit()
+                logger.info(f"Marked form instance {form_token or form_name} as completed for patient {patient_id}")
+                return True
+            else:
+                logger.warning(f"No pending form result found for patient {patient_id}, form {form_name}, token {form_token}")
+                return False
+                
+        except Exception as e:
+            db.session.rollback()
+            logger.error(f"Error marking form {form_name} as completed for patient {patient_id}: {str(e)}")
+            return False
+    
+    def get_next_form(self, patient_id: int, current_form_name: str = None) -> Optional[str]:
+        """
+        Get the next pending form for a patient.
+        
+        Args:
+            patient_id: The patient's database ID
+            current_form_name: The current form name (optional)
+            
+        Returns:
+            The next form name or None if no pending forms
+        """
+        try:
+            forms = self.get_patient_forms(patient_id)
+            pending_forms = forms['pending']
+            
+            if not pending_forms:
+                return None
+            
+            # If current form is specified, find the next one in sequence
+            if current_form_name:
+                form_order = ['form1', 'form2', 'form3', 'form4']
+                try:
+                    current_index = form_order.index(current_form_name)
+                    # Find the next form in the sequence that is pending
+                    for i in range(current_index + 1, len(form_order)):
+                        for pending_form in pending_forms:
+                            if pending_form['form_name'] == form_order[i]:
+                                return pending_form['form_name']
+                except ValueError:
+                    pass
+            
+            # Return the first pending form
+            return pending_forms[0]['form_name'] if pending_forms else None
+            
+        except Exception as e:
+            logger.error(f"Error getting next form for patient {patient_id}: {str(e)}")
+            return None
+    
+    def get_current_active_form(self, patient_id: int, professional_id: int) -> Optional[str]:
+        """
+        Determine which form the patient should be working on currently.
+        This method focuses on form lifecycle logic only.
+        
+        Args:
+            patient_id: The patient's database ID
+            professional_id: The professional's database ID
+            
+        Returns:
+            str: The form name the patient should be working on, or None if all completed
+        """
+        try:
+            # Get pending forms
+            forms = self.get_patient_forms(patient_id)
+            pending_forms = forms['pending']
+            
+            if not pending_forms:
+                return None
+            
+            # If only one pending form, return it
+            if len(pending_forms) == 1:
+                return pending_forms[0]['form_name']
+            
+            # For multiple forms, determine which one should be next based on form sequence
+            form_order = ['form1', 'form2', 'form3', 'form4']
+            completed_forms = forms['completed']
+            
+            # Find the first pending form that comes after the last completed form
+            for form_name in form_order:
+                if form_name in [f['form_name'] for f in pending_forms]:
+                    # This form is pending and should be the next one to work on
+                    logger.info(f"Returning {form_name} as next form in sequence")
+                    return form_name
+            
+            # Fallback: return the first pending form
+            logger.info(f"Fallback: returning first pending form {pending_forms[0]['form_name']}")
+            return pending_forms[0]['form_name']
+            
+        except Exception as e:
+            logger.error(f"Error getting current active form for patient {patient_id}: {str(e)}")
+            return None
+    
+    def get_form_progress(self, patient_id: int) -> Dict[str, int]:
+        """
+        Get form progress for a patient.
+        
+        Args:
+            patient_id: The patient's database ID
+            
+        Returns:
+            Dict with 'total', 'completed', 'pending', 'cancelled', 'expired' counts
+        """
+        try:
+            forms = self.get_patient_forms(patient_id)
+            
+            return {
+                'total': len(forms['completed']) + len(forms['pending']) + len(forms['cancelled']) + len(forms['expired']),
+                'completed': len(forms['completed']),
+                'pending': len(forms['pending']),
+                'cancelled': len(forms['cancelled']),
+                'expired': len(forms['expired'])
+            }
+            
+        except Exception as e:
+            logger.error(f"Error getting form progress for patient {patient_id}: {str(e)}")
+            return {'total': 0, 'completed': 0, 'pending': 0, 'cancelled': 0, 'expired': 0}
+    
+    def validate_form_access(self, patient_id: int, form_name: str) -> Tuple[bool, str]:
+        """
+        Validate if a patient can access a specific form.
+        
+        Args:
+            patient_id: The patient's database ID
+            form_name: The form name to validate access for
+            
+        Returns:
+            Tuple of (is_valid, error_message)
+        """
+        try:
+            # Check if patient exists
+            patient = Patient.query.get(patient_id)
+            if not patient:
+                return False, "Patient not found"
+            
+            # Check if form exists for this patient
+            form_result = FormResult.query.filter_by(
+                patient_id=patient_id,
+                form_name=form_name
+            ).first()
+            
+            if not form_result:
+                return False, "Form not found for this patient"
+            
+            # Check if form is in a valid state for access
+            if form_result.submission_status == 'completed':
+                return False, "Form already completed"
+            elif form_result.submission_status == 'cancelled':
+                return False, "Form has been cancelled"
+            elif form_result.submission_status == 'expired':
+                return False, "Form has expired"
+            elif form_result.submission_status == 'pending':
+                return True, ""
+            else:
+                return False, "Form is in an invalid state"
+                
+        except Exception as e:
+            logger.error(f"Error validating form access for patient {patient_id}, form {form_name}: {str(e)}")
+            return False, "Internal error"
+    
+    def validate_form_instance_access(self, form_token: str) -> Tuple[bool, str, Optional[Dict]]:
+        """
+        Validate if a form instance can be accessed by its token.
+        
+        Args:
+            form_token: The unique form instance token
+            
+        Returns:
+            Tuple of (is_valid, error_message, form_data)
+        """
+        try:
+            from app.models import FormResult
+            
+            # Find form instance by token
+            form_result = FormResult.get_by_form_token(form_token)
+            if not form_result:
+                return False, "Link expirado ou inválido", None
+            
+            # Check if form is pending (can be accessed) but enforce 24h timeout as a failsafe
+            if form_result.submission_status == 'pending':
+                # Failsafe: if this pending form is older than 24h, cancel it now
+                try:
+                    if form_result.created_at and (TimeService.get_current_utc() - form_result.created_at) > timedelta(hours=24):
+                        form_result.submission_status = 'cancelled'
+                        db.session.commit()
+                        return False, "Link expirado ou inválido", None
+                except Exception:
+                    # If any error during time check, fall back to allowing access check below
+                    pass
+                form_data = {
+                    'form_name': form_result.form_name,
+                    'patient_id': form_result.patient_id,
+                    'professional_id': form_result.professional_id,
+                    'user_identifier': form_result.user_identifier
+                }
+                return True, "", form_data
+            
+            # Form is completed or cancelled
+            if form_result.submission_status == 'completed':
+                return False, "Você já completou este formulário anteriormente. Não é possível refazê-lo.", None
+            elif form_result.submission_status == 'cancelled':
+                return False, "Link expirado ou inválido", None
+            else:
+                return False, "Status do formulário inválido", None
+            
+        except Exception as e:
+            logger.error(f"Error validating form instance access for token {form_token}: {str(e)}")
+            return False, "Erro interno do sistema", None
+
+    def validate_form_instance_access_for_completion(self, form_token: str) -> Tuple[bool, str, Optional[Dict]]:
+        """
+        Validate if a form instance can be accessed by its token for completion purposes.
+        This allows completed forms to be accessed for completion processing.
+        
+        Args:
+            form_token: The unique form instance token
+            
+        Returns:
+            Tuple of (is_valid, error_message, form_data)
+        """
+        try:
+            from app.models import FormResult
+            
+            # Find form instance by token
+            form_result = FormResult.get_by_form_token(form_token)
+            if not form_result:
+                return False, "Link expirado ou inválido", None
+            
+            # Allow pending and completed forms for completion
+            if form_result.submission_status in ['pending', 'completed']:
+                form_data = {
+                    'form_name': form_result.form_name,
+                    'patient_id': form_result.patient_id,
+                    'professional_id': form_result.professional_id,
+                    'user_identifier': form_result.user_identifier
+                }
+                return True, "", form_data
+            
+            # Reject cancelled or expired forms
+            if form_result.submission_status == 'cancelled':
+                return False, "Link expirado ou inválido", None
+            else:
+                return False, "Status do formulário inválido", None
+            
+        except Exception as e:
+            logger.error(f"Error validating form instance access for completion for token {form_token}: {str(e)}")
+            return False, "Erro interno do sistema", None
+    
+ 

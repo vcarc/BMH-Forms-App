@@ -3,7 +3,7 @@
 {% block title %}{{ 'Confirmação de Reenvio' if last_sent_time else 'Enviar Resultado' }}{% endblock %}
 
 {% block content %}
-<div class="py-16 px-4 flex-grow">
+<div class="py-16 px-4 flex-grow min-h-[500px]">
     <div class="text-center mb-8 w-full max-w-2xl mx-auto">
         <h2 class="text-2xl font-semibold text-[#333333]">{{ 'Confirmação de Reenvio' if last_sent_time else 'Enviar Resultado' }}</h2>
     </div>
@@ -16,8 +16,14 @@
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
                 </svg>
                 <div class="text-sm">
-                    <p class="mb-2">Este resultado já foi enviado para {{ recipient_email }}:</p>
-                    <p class="mb-2">• <span class="font-semibold">{{ form_name }}</span> em {{ last_sent_time|replace("2025", "25") }}</p>
+                    <p class="mb-2">Este resultado já foi enviado para {{ patient_email|default(recipient_email|default('')) }}:</p>
+                    <p class="mb-2">• <span class="font-semibold">{{ form_name }}</span> em 
+                        <span class="timestamp-local" 
+                              data-utc="{{ last_sent_time_utc }}" 
+                              data-format="datetime">
+                            {{ last_sent_time_utc }}
+                        </span>
+                    </p>
                     <p class="mt-4">Deseja reenviar este resultado?</p>
                 </div>
             </div>
@@ -26,11 +32,15 @@
             <form id="resendForm" class="space-y-4">
                 <div>
                     <label for="emailInput" class="block text-sm font-medium text-gray-700 mb-1">Email do paciente:</label>
-                    <input type="email" id="emailInput" name="email" value="{{ recipient_email|default('') }}" 
-                           class="w-full border rounded-lg p-2 bg-gray-50" 
+                    <input type="email" id="emailInput" name="email" value="{{ patient_email|default(recipient_email|default('')) }}" 
+                           class="w-full border rounded-lg p-2 {{ 'bg-gray-100 cursor-not-allowed' if (patient_email or recipient_email) else 'bg-white' }}" 
                            placeholder="Email do paciente" 
-                           {{ 'readonly' if recipient_email else '' }}>
-                    <p class="mt-1 text-sm text-gray-500" id="emailNotice"></p>
+                           {{ 'readonly' if (patient_email or recipient_email) else '' }}>
+                    <p class="mt-1 text-sm text-gray-500" id="emailNotice">
+                        {% if patient_email or recipient_email %}
+                            Email do paciente (não pode ser alterado)
+                        {% endif %}
+                    </p>
                 </div>
 
                 <div class="flex items-center">
@@ -96,19 +106,20 @@
                 return;
             }
 
-            submitBtn.disabled = true;
-            submitBtn.innerHTML = 'Enviando...';
-            submitBtn.classList.add('opacity-70', 'cursor-not-allowed');
+            // Use LoadingStateManager for consistent loading state
+            window.loadingStateManager.setButtonLoading(submitBtn, true, {
+                loadingText: 'Enviando...',
+                showSpinner: false
+            });
 
             const formData = {
-                result_id: this.elements.result_id.value,
                 email: this.elements.email.value,
                 force_resend: this.elements.force_resend.value === 'true',
                 submission_token: this.elements.submission_token.value,
                 attach_pdf: this.elements.attach_pdf.checked
             };
 
-            fetch('{{ url_for("main.send_result_email") }}', {
+            fetch('{{ url_for("results.send_result_email", short_id=result_id) }}', {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json'
@@ -118,25 +129,28 @@
             .then(response => response.json())
             .then(data => {
                 if (data.success) {
-                    window.location.href = '{{ url_for("main.view_result", result_id=result_id) }}';
+                    window.location.href = '{{ url_for("results.view_result", short_id=result_id) }}';
+                } else if (data.confirm_resend) {
+                    // Redirect to confirmation page if needed
+                    window.location.href = data.confirm_url;
                 } else {
-                    alert(data.error || 'Ocorreu um erro ao enviar o resultado.');
-                    submitBtn.disabled = false;
-                    submitBtn.innerHTML = '{{ 'Reenviar Resultado' if last_sent_time else 'Enviar Resultado' }}';
-                    submitBtn.classList.remove('opacity-70', 'cursor-not-allowed');
+                    // Show error and reset button
+                    window.loadingStateManager.setButtonLoading(submitBtn, false);
+                    // Redirect to show flash message
+                    window.location.reload();
                 }
             })
             .catch(error => {
                 console.error('Error:', error);
-                alert('Erro ao enviar o resultado. Por favor, tente novamente.');
-                submitBtn.disabled = false;
-                submitBtn.innerHTML = '{{ 'Reenviar Resultado' if last_sent_time else 'Enviar Resultado' }}';
-                submitBtn.classList.remove('opacity-70', 'cursor-not-allowed');
+                window.loadingStateManager.setButtonLoading(submitBtn, false);
+                // Redirect to show flash message
+                window.location.reload();
             });
         });
 
         cancelBtn.addEventListener('click', function() {
-            window.location.href = '{{ url_for("main.view_result", result_id=result_id) }}';
+            const resultId = document.querySelector('input[name="result_id"]').value;
+            window.location.href = '{{ url_for("results.view_result", short_id="") }}' + resultId;
         });
     });
 </script>

@@ -1,0 +1,106 @@
+/* Form1 - Radar Chart Styles */
+.radar-chart-container {
+    width: 100%;
+    max-width: 500px; /* Increased to accommodate labels */
+    margin: 0 auto;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    padding: 20px; /* Add padding to prevent label cutoff */
+    overflow: visible; /* Ensure labels are visible */
+}
+
+.radar-chart-svg {
+    width: 100%;
+    height: auto;
+    background: white;
+    border-radius: 8px;
+    overflow: visible; /* Ensure labels are visible */
+}
+
+/* Grid circles - light gray concentric circles */
+.grid-circle {
+    fill: none;
+    stroke: #e5e7eb; /* Light gray */
+    stroke-width: 1;
+}
+
+/* Axis lines - light gray lines from center to edge */
+.axis-line {
+    stroke: #e5e7eb; /* Light gray */
+    stroke-width: 1;
+}
+
+/* Data polygon - blue filled area */
+.data-polygon {
+    fill: rgba(59, 130, 246, 0.3); /* Light blue with transparency */
+    stroke: #3b82f6; /* Blue */
+    stroke-width: 2;
+    stroke-linejoin: round;
+}
+
+/* Data points - blue circles */
+.data-point {
+    fill: #3b82f6; /* Blue */
+    stroke: white;
+    stroke-width: 2;
+}
+
+/* Axis labels */
+.axis-label {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    font-size: 12px;
+    font-weight: 500;
+    fill: #374151; /* Dark gray */
+    text-anchor: middle;
+    dominant-baseline: middle;
+}
+
+/* Responsive design */
+@media (max-width: 768px) {
+    .radar-chart-container {
+        max-width: 400px;
+        padding: 15px;
+    }
+    
+    .axis-label {
+        font-size: 12px;
+    }
+    
+    .data-polygon {
+        stroke-width: 1.5;
+    }
+    
+    .data-point {
+        r: 3;
+        stroke-width: 1.5;
+    }
+}
+
+@media (max-width: 480px) {
+    .radar-chart-container {
+        max-width: 260px;
+        padding: 10px;
+    }
+    
+    .axis-label {
+        font-size: 11px;
+    }
+    
+    .data-polygon {
+        stroke-width: 1;
+    }
+    
+    .data-point {
+        r: 2.5;
+        stroke-width: 1;
+    }
+}
+
+/* Ensure chart is centered in its container */
+.chart-container {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    padding: 20px 0;
+}

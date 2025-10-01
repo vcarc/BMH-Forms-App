@@ -1,0 +1,301 @@
+{% extends "base.html" %}
+
+{% block title %}Scheduler Monitor{% endblock %}
+
+{% block content %}
+<div class="py-16 px-4 flex-grow min-h-[500px]">
+    <!-- Welcome Section -->
+    <div class="text-center mb-10 w-full max-w-2xl mx-auto">
+        <h2 class="text-2xl font-semibold text-[#333333]">Scheduler Monitor</h2>
+        <p class="text-[#333333] mt-4 text-sm sm:text-base">
+            Monitore e gerencie as tarefas automáticas que mantêm o sistema funcionando corretamente.
+        </p>
+    </div>
+
+    <!-- Main Content -->
+    <div class="w-full max-w-4xl mx-auto">
+        <!-- Back Navigation -->
+        <div class="mb-6">
+            <a href="{{ url_for('admin.settings') }}" class="inline-flex items-center text-[#333333] hover:underline">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mr-1" viewBox="0 0 20 20" fill="currentColor">
+                    <path fill-rule="evenodd" d="M12.707 5.293a1 1 0 010 1.414L9.414 10l3.293 3.293a1 1 0 01-1.414 1.414l-4-4a1 1 0 010-1.414l4-4a1 1 0 011.414 0z" clip-rule="evenodd" />
+                </svg>
+                Voltar para Configurações
+            </a>
+        </div>
+
+        <!-- System Health Overview -->
+        <div class="bg-white rounded-xl border border-gray-200 shadow-lg p-6 mb-6">
+            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between mb-4 gap-2">
+                <h3 class="text-lg font-semibold text-[#333333]">Status do Sistema</h3>
+                <div class="flex justify-start sm:justify-end">
+                    <span class="inline-block px-3 py-1 rounded-full text-sm font-medium bg-green-100 text-green-800">
+                        ✅ Funcionando Normalmente
+                    </span>
+                </div>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div class="text-center">
+                    <div class="text-2xl font-bold text-[#333333]">{{ jobs|length if jobs else 0 }}</div>
+                    <div class="text-sm text-gray-600">Tarefas Ativas</div>
+                </div>
+                <div class="text-center">
+                    <div class="text-2xl font-bold text-green-600">
+                        {% if jobs and jobs[0].last_run %}
+                            {{ ((now - jobs[0].last_run).total_seconds() / 3600)|round(1) }}h
+        {% else %}
+                            --
+        {% endif %}
+    </div>
+                    <div class="text-sm text-gray-600">Última Execução</div>
+            </div>
+                <div class="text-center">
+                    <div class="text-2xl font-bold text-blue-600">0</div>
+                    <div class="text-sm text-gray-600">Falhas Recentes</div>
+            </div>
+            </div>
+        </div>
+
+        <!-- Quick Actions -->
+        <div class="bg-white rounded-xl border border-gray-200 shadow-lg p-6 mb-6">
+            <h3 class="text-lg font-semibold text-[#333333] mb-4">Ações Rápidas</h3>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <form method="POST" action="{{ url_for('admin.manual_expire_forms') }}" class="inline">
+                    <button type="submit" class="w-full flex items-center justify-center p-4 border-2 border-dashed border-gray-300 rounded-lg hover:border-[#eee651] hover:bg-gray-50 transition-colors">
+                        <svg class="w-6 h-6 text-gray-400 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                        </svg>
+                        <span class="font-medium text-[#333333]">Executar Expiração de Formulários</span>
+                    </button>
+                </form>
+                <button onclick="location.reload()" class="w-full flex items-center justify-center p-4 border-2 border-dashed border-gray-300 rounded-lg hover:border-[#eee651] hover:bg-gray-50 transition-colors">
+                    <svg class="w-6 h-6 text-gray-400 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                    </svg>
+                    <span class="font-medium text-[#333333]">Atualizar Status</span>
+                </button>
+            </div>
+    </div>
+
+        <!-- Task Cards -->
+        <div class="space-y-4 mb-6">
+            <h3 class="text-lg font-semibold text-[#333333] mb-4">Tarefas do Sistema</h3>
+        
+        {% if jobs %}
+                        {% for job in jobs %}
+                <div class="bg-white rounded-xl border border-gray-200 shadow-lg p-6">
+                    <div class="flex items-center justify-between mb-4">
+                        <div class="flex items-center">
+                            <div class="w-12 h-12 rounded-full flex items-center justify-center mr-4
+                                {% if job.name == 'expire_forms' %}bg-blue-100
+                                {% elif job.name == 'cleanup_tokens' %}bg-green-100
+                                {% elif job.name == 'cleanup_security_attempts' %}bg-purple-100
+                                {% elif job.name == 'delete_old_cancelled_forms' %}bg-orange-100
+                                {% else %}bg-gray-100{% endif %}">
+                                <svg class="w-6 h-6 
+                                    {% if job.name == 'expire_forms' %}text-blue-600
+                                    {% elif job.name == 'cleanup_tokens' %}text-green-600
+                                    {% elif job.name == 'cleanup_security_attempts' %}text-purple-600
+                                    {% elif job.name == 'delete_old_cancelled_forms' %}text-orange-600
+                                    {% else %}text-gray-600{% endif %}" 
+                                    fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    {% if job.name == 'expire_forms' %}
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                                    {% elif job.name == 'cleanup_tokens' %}
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                                    {% elif job.name == 'cleanup_security_attempts' %}
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+                                    {% elif job.name == 'delete_old_cancelled_forms' %}
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                                    {% else %}
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                                    {% endif %}
+                                </svg>
+                            </div>
+                            <div class="flex-1">
+                                <h4 class="text-base sm:text-lg font-semibold text-[#333333]">
+                                    {% if job.name == 'expire_forms' %}Expiração de Formulários
+                                    {% elif job.name == 'cleanup_tokens' %}Limpeza de Tokens
+                                    {% elif job.name == 'cleanup_security_attempts' %}Limpeza de Segurança
+                                    {% elif job.name == 'delete_old_cancelled_forms' %}Remoção de Formulários Antigos
+                                    {% else %}{{ job.name }}{% endif %}
+                                </h4>
+                                <p class="text-sm text-gray-600">
+                                    {% if job.name == 'expire_forms' %}Cancela formulários pendentes automaticamente
+                                    {% elif job.name == 'cleanup_tokens' %}Remove tokens expirados do sistema
+                                    {% elif job.name == 'cleanup_security_attempts' %}Limpa registros de tentativas de segurança
+                                    {% elif job.name == 'delete_old_cancelled_forms' %}Remove formulários cancelados antigos
+                                    {% else %}Tarefa automática do sistema{% endif %}
+                                </p>
+                                <!-- Mobile-only status badge aligned with text -->
+                                <div class="block md:hidden mt-2">
+                                    <span class="inline-block px-3 py-1 rounded-full text-sm font-medium
+                                        {% if job.status == 'active' %}bg-green-100 text-green-800
+                                        {% else %}bg-red-100 text-red-800{% endif %}">
+                                        {% if job.status == 'active' %}Ativo{% else %}Pausado{% endif %}
+                                    </span>
+                                </div>
+                            </div>
+                        </div>
+                        <!-- Desktop status badge -->
+                        <span class="hidden md:flex px-3 py-1 rounded-full text-sm font-medium
+                            {% if job.status == 'active' %}bg-green-100 text-green-800
+                            {% else %}bg-red-100 text-red-800{% endif %}">
+                            {% if job.status == 'active' %}Ativo{% else %}Pausado{% endif %}
+                        </span>
+                    </div>
+                    
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
+                        <div>
+                            <div class="text-sm text-gray-600">Agendamento</div>
+                            <div class="font-medium text-[#333333]">
+                                {% if 'interval' in job.trigger|lower %}
+                                    {% set interval_str = job.trigger.split('[')[1].split(']')[0] %}
+                                    {% if ':' in interval_str %}
+                                        {% set parts = interval_str.split(':') %}
+                                        {% if parts|length == 3 %}
+                                            {% set hours = parts[0]|int %}
+                                            {% set minutes = parts[1]|int %}
+                                            {% if hours > 0 and minutes == 0 %}
+                                                A cada {{ hours }} hora{{ 's' if hours != 1 else '' }}
+                                            {% elif hours == 0 and minutes > 0 %}
+                                                A cada {{ minutes }} minuto{{ 's' if minutes != 1 else '' }}
+                                            {% elif hours > 0 and minutes > 0 %}
+                                                A cada {{ hours }}h {{ minutes }}min
+                                            {% else %}
+                                                A cada período
+                                            {% endif %}
+                                        {% else %}
+                                            A cada período
+                                        {% endif %}
+                                    {% else %}
+                                        A cada período
+                                    {% endif %}
+                                {% elif 'cron' in job.trigger|lower %}
+                                    {% if "hour='2'" in job.trigger or 'hour=2' in job.trigger %}Diariamente às 2h
+                                    {% elif "hour='3'" in job.trigger or 'hour=3' in job.trigger %}Diariamente às 3h
+                                    {% elif "hour='5'" in job.trigger or 'hour=5' in job.trigger %}Diariamente às 5h
+                                    {% else %}Diariamente{% endif %}
+                                {% else %}{{ job.trigger }}{% endif %}
+                            </div>
+                        </div>
+                        <div>
+                            <div class="text-sm text-gray-600">Última Execução</div>
+                            <div class="font-medium text-[#333333]">
+                                {% if job.last_run %}
+                                    {% set time_diff = now - job.last_run %}
+                                    {% set total_seconds = time_diff.total_seconds() %}
+                                    {% if total_seconds < 60 %}
+                                        Há {{ total_seconds|round(0)|int }} segundos
+                                    {% elif total_seconds < 3600 %}
+                                        {% set minutes = (total_seconds / 60)|round(0)|int %}
+                                        Há {{ minutes }} minuto{{ 's' if minutes != 1 else '' }}
+                                    {% elif total_seconds < 86400 %}
+                                        {% set hours = (total_seconds / 3600)|round(0)|int %}
+                                        {% set minutes = ((total_seconds % 3600) / 60)|round(0)|int %}
+                                        {% if hours == 1 and minutes == 0 %}
+                                            Há 1 hora
+                                        {% elif hours > 1 and minutes == 0 %}
+                                            Há {{ hours }} horas
+                                        {% elif hours == 1 and minutes > 0 %}
+                                            Há 1h {{ minutes }}min
+                                        {% else %}
+                                            Há {{ hours }}h {{ minutes }}min
+                                        {% endif %}
+                                    {% else %}
+                                        <span class="timestamp-local" data-utc="{{ job.last_run.isoformat() }}" data-format="datetime">{{ job.last_run.isoformat() }}</span>
+                                    {% endif %}
+                                {% else %}
+                                    Nunca executado
+                                {% endif %}
+                            </div>
+                        </div>
+                        <div>
+                            <div class="text-sm text-gray-600">Próxima Execução</div>
+                            <div class="font-medium text-[#333333]">
+                                {% if job.next_run %}
+                                    {% set time_diff = job.next_run - now %}
+                                    {% set total_seconds = time_diff.total_seconds() %}
+                                    {% if total_seconds < 0 %}
+                                        <span class="text-red-600">Atrasado</span>
+                                    {% elif total_seconds < 60 %}
+                                        Em {{ total_seconds|round(0)|int }} segundos
+                                    {% elif total_seconds < 3600 %}
+                                        {% set minutes = (total_seconds / 60)|round(0)|int %}
+                                        Em {{ minutes }} minuto{{ 's' if minutes != 1 else '' }}
+                                    {% elif total_seconds < 86400 %}
+                                        {% set hours = (total_seconds / 3600)|round(0)|int %}
+                                        {% set minutes = ((total_seconds % 3600) / 60)|round(0)|int %}
+                                        {% if hours == 1 and minutes == 0 %}
+                                            Em 1 hora
+                                        {% elif hours > 1 and minutes == 0 %}
+                                            Em {{ hours }} horas
+                                        {% elif hours == 1 and minutes > 0 %}
+                                            Em 1h {{ minutes }}min
+                                        {% else %}
+                                            Em {{ hours }}h {{ minutes }}min
+                                        {% endif %}
+                                    {% else %}
+                                        <span class="timestamp-local" data-utc="{{ job.next_run.isoformat() }}" data-format="datetime">{{ job.next_run.isoformat() }}</span>
+                                    {% endif %}
+                                {% else %}
+                                    <span class="text-gray-400">Não agendado</span>
+                                {% endif %}
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div class="flex justify-start sm:justify-end">
+                                <form method="POST" action="{{ url_for('admin.run_scheduler_job', job_id=job.id) }}" class="inline">
+                            <button type="submit" class="px-4 py-2 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg transition-colors duration-200">
+                                Executar Agora
+                                    </button>
+                                </form>
+                    </div>
+                </div>
+                        {% endfor %}
+        {% else %}
+                <div class="bg-white rounded-xl border border-gray-200 shadow-lg p-8 text-center">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-12 w-12 mx-auto text-gray-400 mb-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                    </svg>
+                    <h3 class="text-lg font-medium text-gray-600 mb-2">Nenhuma tarefa encontrada</h3>
+                    <p class="text-sm text-gray-500">As tarefas automáticas não estão configuradas ou não estão funcionando.</p>
+            </div>
+        {% endif %}
+    </div>
+
+        <!-- Task Descriptions -->
+        <div class="bg-white rounded-xl border border-gray-200 shadow-lg p-6">
+            <h3 class="text-lg font-semibold text-[#333333] mb-4">O que cada tarefa faz</h3>
+        <div class="space-y-4">
+            <div class="border-l-4 border-blue-500 pl-4">
+                    <h4 class="font-semibold text-[#333333]">expire_forms</h4>
+                    <p class="text-sm text-gray-600">Cancela automaticamente formulários que estão pendentes há mais de 24 horas e remove formulários cancelados há mais de 48 horas. Isso evita que formulários fiquem "pendurados" no sistema. Executa a cada hora.</p>
+            </div>
+            <div class="border-l-4 border-green-500 pl-4">
+                    <h4 class="font-semibold text-[#333333]">cleanup_tokens</h4>
+                    <p class="text-sm text-gray-600">Remove tokens de verificação de email e redefinição de senha expirados. Mantém o banco de dados limpo removendo dados desnecessários. Executa diariamente às 2h.</p>
+            </div>
+            <div class="border-l-4 border-purple-500 pl-4">
+                    <h4 class="font-semibold text-[#333333]">cleanup_security_attempts</h4>
+                    <p class="text-sm text-gray-600">Remove registros antigos de tentativas de login e outras atividades de segurança. Isso mantém o banco de dados otimizado e remove dados sensíveis antigos. Executa diariamente às 3h.</p>
+                </div>
+            <div class="border-l-4 border-orange-500 pl-4">
+                    <h4 class="font-semibold text-[#333333]">delete_old_cancelled_forms</h4>
+                    <p class="text-sm text-gray-600">Remove formulários cancelados há mais de 48 horas do banco de dados. Isso mantém o banco de dados limpo removendo dados antigos desnecessários. Executa diariamente às 5h.</p>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Return to Home -->
+    <div class="mt-6 text-center">
+        <a href="{{ url_for('home.home') }}" class="text-gray-900 hover:text-gray-700">
+            ← Voltar para o Início
+        </a>
+    </div>
+</div>
+{% endblock %} 
+ 
