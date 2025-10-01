@@ -15,3 +15,41 @@ logs/
 
 # Ignore Flask session files (temporary user data)
 flask_session/
+
+# Ignore Node.js dependencies
+node_modules/
+
+# Ignore temporary files
+app/static/tmp/
+*.tmp
+*.temp
+
+# Ignore backup files
+backups/
+*.backup
+Dockerfile.backup
+
+# Ignore sensitive files
+cookies.txt
+
+# Ignore IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Ignore test coverage
+.coverage
+htmlcov/
+.pytest_cache/
+
+# Ignore database files
+*.db
+*.sqlite
+*.sqlite3
+
+# Ignore compiled CSS (if using build process)
+app/static/dist/css/output.css
+
+# Ignore package-lock.json (optional - some teams prefer to track it)
+# package-lock.json
