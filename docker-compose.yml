@@ -13,9 +13,13 @@ services:
     environment:
       - FLASK_APP=app:create_app  # Specify the Flask entry point
       - FLASK_ENV=development  # Set the Flask environment
+      - SCHEDULER_API_ENABLED=true  # Enable scheduler API for monitoring
+      - SCHEDULER_TIMEZONE=UTC  # Set timezone for scheduler
     depends_on:
       db:
         condition: service_healthy  # Wait for the db service to be healthy
+      redis:
+        condition: service_healthy  # Wait for the redis service to be healthy
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:5000/"]  # Optional: Ensure the web app is responsive
       interval: 10s
@@ -58,5 +62,19 @@ services:
     depends_on:
       - db
 
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 2s
+      retries: 10
+
 volumes:
   db_data:  # Define a named volume for database persistence
+  redis_data:  # Define a named volume for Redis persistence

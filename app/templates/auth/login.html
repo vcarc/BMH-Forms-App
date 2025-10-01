@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+
+{% block title %}Login{% endblock %}
+
+{% block content %}
+<div class="py-12 px-4 flex-grow min-h-[500px]">
+    <!-- Welcome Section -->
+    <div class="text-center mb-2 w-full max-w-2xl mx-auto">
+        <!-- <h2 class="text-2xl font-semibold text-[#333333]">Olá Profissional! Seja bem-vindo!</h2> -->
+        <p class="text-[#333333] mt-4 text-sm sm:text-base">
+            <!--Faça login para gerenciar os formulários e acompanhar o progresso dos seus pacientes. -->
+        </p>
+    </div>
+    <!-- Single Box Section for Login (Narrowed) -->
+    <div class="w-full max-w-lg mx-auto px-6 py-8 grid grid-cols-1 gap-8">
+        <!-- Login Box with white background -->
+        <div class="bg-white rounded-xl border border-gray-200 p-8 shadow-lg">
+            
+            <form id="loginForm" method="POST" action="{{ url_for('auth.login') }}"
+                  {% if is_rate_limited %}
+                  data-rate-limited="true"
+                  data-remaining-minutes="{{ remaining_minutes|default(0) }}"
+                  data-remaining-seconds="{{ remaining_seconds|default(0) }}"
+                  {% endif %}
+                  {% if requires_captcha and captcha_site_key %}
+                  data-requires-captcha="true"
+                  data-captcha-site-key="{{ captcha_site_key }}"
+                  {% endif %}>
+                <div class="mt-4">
+                    <label for="email" class="block text-[#333333] text-sm font-medium">E-mail</label>
+                    <input type="email" id="email" name="email" 
+                           class="mt-2 block w-full px-4 py-3 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651]" 
+                           value="{{ prefill_email or unconfirmed_email or '' }}"
+                           {% if is_rate_limited %}disabled{% endif %}
+                           required>
+                </div>
+                <div class="mt-4">
+                    <div class="flex justify-between items-center">
+                        <label for="password" class="block text-[#333333] text-sm font-medium">Senha</label>
+                    
+                    </div>
+                    <div class="relative password-field-container">
+                        <input type="password" id="password" name="password" 
+                               class="mt-2 block w-full px-4 py-3 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651]" 
+                               {% if is_rate_limited %}disabled{% endif %}
+                               required>
+                        <button type="button" class="password-toggle-btn absolute inset-y-0 right-0 pr-3 flex items-center text-gray-500 focus:outline-none"
+                                {% if is_rate_limited %}disabled{% endif %}>
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                            </svg>
+                        </button>
+                    </div>
+                    <a href="{{ url_for('auth.forgot_password') }}{% if prefill_email %}?email={{ prefill_email }}{% endif %}" 
+                       class="block text-right text-[#333333] py-2 text-xs hover:underline">
+                        Esqueceu sua senha?
+                    </a>
+                </div>
+                
+                <!-- Hidden field for reCAPTCHA token -->
+                <input type="hidden" id="recaptchaToken" name="recaptcha_token" value="">
+                
+                <div class="mt-6">
+                    <button type="submit" id="submitBtn" 
+                            class="block w-full px-6 py-3 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg shadow-md transition-all duration-300"
+                            {% if is_rate_limited %}disabled{% endif %}>
+                        <span id="buttonText">
+                            {% if is_rate_limited %}
+                                Aguarde <span id="countdown">{{ remaining_minutes }}:{{ '%02d'|format(remaining_seconds) }}</span>
+                            {% else %}
+                                Entrar
+                            {% endif %}
+                        </span>
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+    
+    <!-- Registration Link after login container -->
+    <div class="text-center mt-1 w-full max-w-lg mx-auto">
+        <div class="text-[#333333] text-sm">
+            Não tem uma conta? 
+            <a href="{{ url_for('auth.criar_conta') }}" class="text-[#333333] text-sm hover:underline">
+                Cadastre-se
+            </a>
+        </div>
+    </div>
+</div>
+
+<!-- reCAPTCHA v3 Script -->
+{% if requires_captcha and captcha_site_key %}
+<script src="https://www.google.com/recaptcha/api.js?render={{ captcha_site_key }}"></script>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<!-- Include the password toggle JS -->
+<script src="{{ url_for('static', filename='js/components/PasswordToggle.js') }}"></script>
+
+<!-- Form submission handling with rate limiting, reCAPTCHA, and loading states -->
+<script type="module">
+    import { FormSubmissionHandler } from '/static/js/utils/formSubmissionHandler.js';
+    
+    // Initialize login form with comprehensive handling
+    FormSubmissionHandler.setupLoginForm('#loginForm');
+</script>
+{% endblock %}

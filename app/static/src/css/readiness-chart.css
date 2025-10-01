@@ -1,0 +1,181 @@
+/* Readiness Chart Styles */
+.readiness-chart-container {
+    width: 100%;
+    max-width: 800px;
+    margin: 0 auto;
+}
+
+.readiness-chart-main {
+    background: white;
+    border-radius: 12px;
+    box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+    overflow: hidden;
+    margin-bottom: 20px;
+}
+
+/* Section layout */
+.readiness-sections {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr 1fr;
+    height: 60px;
+    position: relative;
+}
+
+.readiness-section {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    padding: 8px 4px;
+}
+
+/* Section background colors matching the image */
+.readiness-section.precontemplation {
+    background-color: rgba(254, 226, 226, 0.5); /* Light pink/reddish */
+}
+
+.readiness-section.contemplation {
+    background-color: rgba(254, 249, 195, 0.5); /* Light orange/beige */
+}
+
+.readiness-section.preparation {
+    background-color: rgba(219, 234, 254, 0.5); /* Light blue */
+}
+
+.readiness-section.action {
+    background-color: rgba(220, 252, 231, 0.5); /* Light green */
+}
+
+/* Section labels */
+.section-label {
+    font-size: 12px;
+    font-weight: 600;
+    text-align: center;
+    line-height: 1.2;
+}
+
+.readiness-section.precontemplation .section-label {
+    color: #dc2626; /* Red */
+}
+
+.readiness-section.contemplation .section-label {
+    color: #d97706; /* Orange */
+}
+
+.readiness-section.preparation .section-label {
+    color: #2563eb; /* Blue */
+}
+
+.readiness-section.action .section-label {
+    color: #16a34a; /* Green */
+}
+
+/* Progress bar container */
+.progress-container {
+    height: 40px;
+    background: white;
+    position: relative;
+    display: flex;
+    align-items: center;
+    padding: 0 4px;
+}
+
+/* Progress bar */
+.progress-bar {
+    height: 24px;
+    background: #dc2626; /* Red color matching the image */
+    border-radius: 12px;
+    position: relative;
+    min-width: 24px;
+    transition: width 0.3s ease;
+}
+
+/* Progress value text */
+.progress-value {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    color: white;
+    font-weight: 600;
+    font-size: 14px;
+    white-space: nowrap;
+    z-index: 10;
+}
+
+/* Numerical scale */
+.numerical-scale {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 8px 4px;
+    background: white;
+    border-radius: 8px;
+    margin-top: 8px;
+}
+
+.scale-number {
+    font-size: 11px;
+    color: #9ca3af; /* Light gray */
+    font-weight: 500;
+    flex: 1;
+    text-align: center;
+    position: relative;
+}
+
+.scale-number.current-value {
+    color: #dc2626; /* Red color matching the progress bar */
+    font-weight: 600;
+}
+
+/* Responsive design */
+@media (max-width: 768px) {
+    .readiness-sections {
+        height: 50px;
+    }
+    
+    .section-label {
+        font-size: 10px;
+    }
+    
+    .progress-container {
+        height: 32px;
+    }
+    
+    .progress-bar {
+        height: 20px;
+    }
+    
+    .progress-value {
+        font-size: 12px;
+    }
+    
+    .scale-number {
+        font-size: 10px;
+    }
+}
+
+@media (max-width: 480px) {
+    .readiness-sections {
+        height: 45px;
+    }
+    
+    .section-label {
+        font-size: 9px;
+    }
+    
+    .progress-container {
+        height: 28px;
+    }
+    
+    .progress-bar {
+        height: 18px;
+    }
+    
+    .progress-value {
+        font-size: 11px;
+    }
+    
+    .scale-number {
+        font-size: 9px;
+    }
+} 

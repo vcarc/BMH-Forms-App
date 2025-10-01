@@ -1,0 +1,430 @@
+<!-- templates/form_selection.html -->
+{% extends "base.html" %}
+
+{% block title %}Avaliações{% endblock %}
+
+{% block content %}
+<div class="py-16 px-4 flex-grow min-h-[500px]">
+    <!-- Welcome Section -->
+    <div class="text-center mb-10 w-full max-w-2xl mx-auto">
+        <h2 class="text-2xl font-semibold text-[#333333]">Avaliações</h2>
+        <p class="text-[#333333] mt-4 text-sm sm:text-base">
+            Selecione abaixo os formulários de avaliação que deseja enviar. Você pode enviar um ou vários formulários de uma vez para pacientes já cadastrados ou registrar novos pacientes.
+        </p>
+    </div>
+
+    <!-- Form Selection Content -->
+    <div class="w-full max-w-4xl mx-auto">
+        <div class="bg-white rounded-xl border border-gray-200 shadow-lg p-6">
+            <!-- Form Type Tabs -->
+            <div class="mb-6 border-b border-gray-200" data-tab-container>
+                <ul class="flex flex-wrap -mb-px w-full" role="tablist">
+                    <li class="w-1/2 text-center">
+                        <button id="existing-patient-tab" 
+                                class="inline-block py-2 px-2 font-medium text-[#333333] border-b-2 border-[#eee651] rounded-t-lg active w-full hover:text-[#333333] hover:border-[#eee651]" 
+                                data-tab-target="existing-patient-form" 
+                                data-toggle-type="tabs"
+                                data-active-class="text-[#333333] border-[#eee651]"
+                                data-inactive-class="text-gray-500 border-transparent"
+                                type="button" 
+                                role="tab" 
+                                aria-selected="true">
+                            Paciente Existente
+                        </button>
+                    </li>
+                    <li class="w-1/2 text-center">
+                        <button id="new-patient-tab" 
+                                class="inline-block py-2 px-4 font-medium text-gray-500 hover:text-[#333333] border-b-2 border-transparent hover:border-[#eee651] rounded-t-lg w-full" 
+                                data-tab-target="new-patient-form" 
+                                data-toggle-type="tabs"
+                                data-active-class="text-[#333333] border-[#eee651]"
+                                data-inactive-class="text-gray-500 border-transparent"
+                                type="button" 
+                                role="tab" 
+                                aria-selected="false">
+                            Novo Paciente
+                        </button>
+                    </li>
+                </ul>
+            </div>
+            
+            <!-- Existing Patient Form -->
+                            <form id="existing-patient-form" method="POST" action="{{ url_for('forms_management.index') }}" class="space-y-6" data-loading-form data-loading-text="Enviando..." data-no-spinner>
+                <input type="hidden" name="form_type" value="existing_patient">
+                
+                <div>
+                    <label class="block text-sm font-medium text-[#333333] mb-2">Selecione o paciente que receberá o(s) formulário(s)</label>
+                    <div class="relative">
+                        <input type="text" id="patient-search" 
+                               class="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651]"
+                               placeholder="Digite para pesquisar pacientes..." 
+                               autocomplete="off"
+                               data-search-mode="dropdown"
+                               data-search-dropdown="patient-dropdown"
+                               data-search-select="patient-select"
+                               data-search-min-chars="2"
+                               data-search-debounce="300"
+                               data-search-fields="textContent,data-name,value"
+                               data-search-placeholder="Digite para pesquisar pacientes..."
+                               data-search-no-results="Nenhum paciente encontrado">
+                        <select id="patient-select" name="recipient_email" 
+                                class="hidden"
+                                required>
+                            <option value="">Selecione um paciente</option>
+                            {% for person in people %}
+                                <option value="{{ person.email }}" data-name="{{ person.name.lower() }}">{{ person.name }} ({{ person.email }})</option>
+                            {% endfor %}
+                        </select>
+                        <div id="patient-dropdown" class="hidden absolute z-10 w-full bg-white border border-gray-300 rounded-lg mt-1 shadow-lg max-h-60 overflow-y-auto">
+                            <!-- Patient options will be populated here by Search.js -->
+                        </div>
+                    </div>
+                </div>
+                
+                <div>
+                    <label class="block text-sm font-medium text-[#333333] mb-2">Selecione o(s) formulário(s) que deseja enviar</label>
+                    <div data-dropdown="multi" data-placeholder="Selecione formulário(s)" data-add-all="true">
+                        <div class="dropdown-container w-full h-[38px] md:overflow-hidden md:whitespace-nowrap px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651] flex items-center cursor-pointer">
+                            <div class="flex flex-wrap md:flex-nowrap items-center gap-2 flex-1 overflow-hidden">
+                                <span class="text-content text-gray-400">Selecione formulário(s)</span>
+                            </div>
+                            <svg class="h-4 w-4 text-gray-400 transform transition-transform duration-200 flex-shrink-0 ml-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
+                            </svg>
+                        </div>
+                        <div class="dropdown-options hidden absolute z-10 w-full bg-white border border-gray-300 rounded-lg mt-1 shadow-lg max-h-60 overflow-y-auto">
+                            <div class="p-2 text-sm hover:bg-gray-100 cursor-pointer h-[38px] flex items-center" data-value="form1">Escala de Estágios de Mudança</div>
+                            <div class="p-2 text-sm hover:bg-gray-100 cursor-pointer h-[38px] flex items-center" data-value="form2">Roda da Saúde</div>
+                            <div class="p-2 text-sm hover:bg-gray-100 cursor-pointer h-[38px] flex items-center" data-value="form3">Rastreamento Metabólico</div>
+                            <div class="p-2 text-sm hover:bg-gray-100 cursor-pointer h-[38px] flex items-center" data-value="form4">DASS-21</div>
+                            <div class="p-2 text-sm text-center border-t border-gray-200 bg-gray-50 hover:bg-gray-100 cursor-pointer h-[38px] flex items-center justify-center font-medium text-[#333333] add-all-btn">Adicionar Todos</div>
+                        </div>
+                        <select name="forms" required style="display: none;">
+                            <option value="form1">Escala de Estágios de Mudança</option>
+                            <option value="form2">Roda da Saúde</option>
+                            <option value="form3">Rastreamento Metabólico</option>
+                            <option value="form4">DASS-21</option>
+                        </select>
+                    </div>
+                </div>
+                
+                <button type="submit" 
+                        class="w-full sm:w-auto px-4 py-2 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg shadow-sm transition-all duration-300">
+                    Enviar
+                </button>
+                
+                <!-- Debug section -->
+                <!-- <div id="debug-info" class="mt-4 p-2 bg-gray-100 rounded text-xs" style="display: none;">
+                    <p><strong>Selected forms:</strong> <span id="debug-selected"></span></p>
+                    <p><strong>Form count:</strong> <span id="debug-count"></span></p>
+                </div>
+                
+                <div class="mt-2 space-x-2">
+                    <button type="button" id="test-multi-select" class="px-4 py-2 text-sm bg-blue-500 text-white rounded">
+                        Test: Set All Forms
+                    </button>
+                    <button type="button" id="test-dropdown-add-all" class="px-4 py-2 text-sm bg-green-500 text-white rounded">
+                        Test: Trigger Add All
+                    </button>
+                    <button type="button" id="test-dropdown-debug" class="px-4 py-2 text-sm bg-purple-500 text-white rounded">
+                        Test: Debug Dropdown
+                    </button>
+                    <button type="button" id="test-form-submit" class="px-4 py-2 text-sm bg-red-500 text-white rounded">
+                        Test: Submit Form
+                    </button>
+                </div> -->
+            </form>
+            
+            <!-- New Patient Form -->
+                            <form id="new-patient-form" method="POST" action="{{ url_for('forms_management.index') }}" class="hidden space-y-6" data-loading-form data-loading-text="Enviando..." data-no-spinner>
+                <input type="hidden" name="form_type" value="new_patient">
+                
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                        <label class="block text-sm font-medium text-[#333333] mb-2">Nome Completo do Paciente</label>
+                        <input type="text" 
+                               name="patient_name" 
+                               class="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651]" 
+                               required
+                               placeholder="Ex: João Silva Oliveira">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-[#333333] mb-2">E-mail do Paciente</label>
+                        <input type="email" 
+                               name="patient_email" 
+                               class="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651]" 
+                               pattern="[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$"
+                               placeholder="exemplo@email.com"
+                               title="Por favor, insira um endereço de e-mail válido (exemplo@email.com)"
+                               required>
+                    </div>
+                </div>
+                
+                <div>
+                    <label class="block text-sm font-medium text-[#333333] mb-2">Selecione o(s) formulário(s) que deseja enviar</label>
+                    <div data-dropdown="multi" data-placeholder="Selecione formulário(s)" data-add-all="true">
+                        <div class="dropdown-container w-full h-[38px] md:overflow-hidden md:whitespace-nowrap px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651] flex items-center cursor-pointer">
+                            <div class="flex flex-wrap md:flex-nowrap items-center gap-2 flex-1 overflow-hidden">
+                                <span class="text-content text-gray-400">Selecione formulário(s)</span>
+                            </div>
+                            <svg class="h-4 w-4 text-gray-400 transform transition-transform duration-200 flex-shrink-0 ml-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
+                            </svg>
+                        </div>
+                        <div class="dropdown-options hidden absolute z-10 w-full bg-white border border-gray-300 rounded-lg mt-1 shadow-lg max-h-60 overflow-y-auto">
+                            <div class="p-2 text-sm hover:bg-gray-100 cursor-pointer h-[38px] flex items-center" data-value="form1">Escala de Estágios de Mudança</div>
+                            <div class="p-2 text-sm hover:bg-gray-100 cursor-pointer h-[38px] flex items-center" data-value="form2">Roda da Saúde</div>
+                            <div class="p-2 text-sm hover:bg-gray-100 cursor-pointer h-[38px] flex items-center" data-value="form3">Rastreamento Metabólico</div>
+                            <div class="p-2 text-sm hover:bg-gray-100 cursor-pointer h-[38px] flex items-center" data-value="form4">DASS-21</div>
+                            <div class="p-2 text-sm text-center border-t border-gray-200 bg-gray-50 hover:bg-gray-100 cursor-pointer h-[38px] flex items-center justify-center font-medium text-[#333333] add-all-btn">Adicionar Todos</div>
+                        </div>
+                        <select name="forms" required style="display: none;">
+                            <option value="form1">Escala de Estágios de Mudança</option>
+                            <option value="form2">Roda da Saúde</option>
+                            <option value="form3">Rastreamento Metabólico</option>
+                            <option value="form4">DASS-21</option>
+                        </select>
+                    </div>
+                </div>
+                
+                <button type="submit" 
+                        class="w-full sm:w-auto px-4 py-2 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg shadow-sm transition-all duration-300">
+                    Cadastrar e Enviar Formulário(s)
+                </button>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- JavaScript for Form Switching -->
+<script>
+    document.addEventListener('DOMContentLoaded', function() {
+        // Initialize TabToggle (using global instance from base.html)
+        if (window.TabToggle) {
+            window.TabToggle.initializeAll();
+        }
+        
+        // Debug: Show selected forms
+        // function updateDebugInfo() {
+        //     const debugInfo = document.getElementById('debug-info');
+        //     const debugSelected = document.getElementById('debug-selected');
+        //     const debugCount = document.getElementById('debug-count');
+        //     
+        //     if (debugInfo && debugSelected && debugCount) {
+        //         // Get the currently active form
+        //         const activeForm = document.querySelector('form:not(.hidden)');
+        //         const formsSelect = activeForm ? activeForm.querySelector('select[name="forms"]') : null;
+        //         
+        //         if (formsSelect) {
+        //             // Try multiple ways to get selected options
+        //             const allOptions = Array.from(formsSelect.options);
+        //             const selectedOptionsFromDOM = allOptions.filter(opt => opt.selected || opt.hasAttribute('selected')).map(opt => opt.value);
+        //             
+        //             // Also try to get from data attribute (set by dropdown)
+        //             const dataSelectedValues = formsSelect.getAttribute('data-selected-values');
+        //             let selectedOptionsFromData = [];
+        //             if (dataSelectedValues) {
+        //                 try {
+        //                     selectedOptionsFromData = JSON.parse(dataSelectedValues);
+        //                 } catch (e) {
+        //                     console.log('Debug: Failed to parse data-selected-values:', e);
+        //                 }
+        //             }
+        //             
+        //             // Also check for hidden inputs (new approach)
+        //             const hiddenInputs = activeForm.querySelectorAll('input[name="forms"]');
+        //             const selectedOptionsFromHiddenInputs = Array.from(hiddenInputs).map(input => input.value);
+        //             
+        //             // Use hidden inputs if available, otherwise fall back to data attribute, then DOM
+        //             const selectedOptions = selectedOptionsFromHiddenInputs.length > 0 ? selectedOptionsFromHiddenInputs : 
+        //                                   (selectedOptionsFromData.length > 0 ? selectedOptionsFromData : selectedOptionsFromDOM);
+        //             
+        //             debugSelected.textContent = selectedOptions.join(', ');
+        //             debugCount.textContent = selectedOptions.length;
+        //             debugInfo.style.display = 'block';
+        //             console.log('Debug: Updated debug info - Active form:', activeForm.id, 'Selected:', selectedOptions);
+        //             console.log('Debug: From DOM:', selectedOptionsFromDOM);
+        //             console.log('Debug: From data attribute:', selectedOptionsFromData);
+        //             console.log('Debug: From hidden inputs:', selectedOptionsFromHiddenInputs);
+        //             console.log('Debug: All options:', allOptions.map(opt => ({ value: opt.value, selected: opt.selected, hasSelectedAttr: opt.hasAttribute('selected') })));
+        //         }
+        //     }
+        // }
+        // 
+        // // Initial update after 1 second
+        // setTimeout(updateDebugInfo, 1000);
+        // 
+        // // Watch for changes to all select elements
+        // function setupObservers() {
+        //     const formsSelects = document.querySelectorAll('select[name="forms"]');
+        //     formsSelects.forEach(formsSelect => {
+        //         const observer = new MutationObserver(updateDebugInfo);
+        //         observer.observe(formsSelect, { 
+        //             childList: true, 
+        //             subtree: true, 
+        //             attributes: true,
+        //             attributeFilter: ['selected']
+        //         });
+        //         
+        //         // Listen for custom dropdown update event
+        //         formsSelect.addEventListener('dropdownUpdated', function(event) {
+        //             console.log('Template: Received dropdownUpdated event:', event.detail);
+        //             updateDebugInfo();
+        //         });
+        //     });
+        // }
+        // 
+        // // Setup observers for all forms
+        // setupObservers();
+        
+        // Debug form submission
+        // document.querySelectorAll('form').forEach(form => {
+        //     form.addEventListener('submit', function(event) {
+        //         console.log('Form submission started for:', form.id);
+        //         
+        //         // Get the dropdown instance for this form
+        //         const dropdownWrapper = form.querySelector('[data-dropdown="multi"]');
+        //         if (dropdownWrapper && dropdownWrapper.dropdownInstance) {
+        //             console.log('Found dropdown instance, syncing state...');
+        //             // Force update the select element before submission
+        //             dropdownWrapper.dropdownInstance.updateMultiSelectElement();
+        //             console.log('Dropdown state synced');
+        //             
+        //             // Check if we need to prevent default and manually submit
+        //             const formData = new FormData(form);
+        //             const forms = formData.getAll('forms');
+        //             console.log('Form submission debug (after sync):');
+        //             console.log('- Form ID:', form.id);
+        //             console.log('- Forms submitted:', forms);
+        //             console.log('- Form data entries:');
+        //             for (let [key, value] of formData.entries()) {
+        //                 console.log('  ', key, ':', value);
+        //             }
+        //             
+        //             // Log the form submission for debugging
+        //             console.log('Form submission proceeding with', forms.length, 'forms');
+        //         } else {
+        //             const formData = new FormData(form);
+        //             const forms = formData.getAll('forms');
+        //             console.log('Form submission debug (no dropdown):');
+        //             console.log('- Form ID:', form.id);
+        //             console.log('- Forms submitted:', forms);
+        //             console.log('- Form data entries:');
+        //             for (let [key, value] of formData.entries()) {
+        //                 console.log('  ', key, ':', value);
+        //             }
+        //         }
+        //         
+        //         // Don't prevent submission, just log
+        //     });
+        // });
+        
+        // Test button functionality
+        // document.getElementById('test-multi-select')?.addEventListener('click', function() {
+        //     // Get the currently active form
+        //     const activeForm = document.querySelector('form:not(.hidden)');
+        //     const formsSelect = activeForm ? activeForm.querySelector('select[name="forms"]') : null;
+        //     
+        //     if (formsSelect) {
+        //         // Clear existing options
+        //         formsSelect.innerHTML = '';
+        //         
+        //         // Add all forms
+        //         const allForms = ['form1', 'form2', 'form3', 'form4'];
+        //         allForms.forEach(form => {
+        //             const option = document.createElement('option');
+        //             option.value = form;
+        //             option.selected = true;
+        //             option.setAttribute('selected', 'selected'); // Also set the attribute
+        //             formsSelect.appendChild(option);
+        //         });
+        //         
+        //         // Update debug info
+        //         updateDebugInfo();
+        //         
+        //         console.log('Test: Manually set all forms in', activeForm.id);
+        //     }
+        // });
+        // 
+        // // Test dropdown Add All functionality
+        // document.getElementById('test-dropdown-add-all')?.addEventListener('click', function() {
+        //     const activeForm = document.querySelector('form:not(.hidden)');
+        //     const dropdownWrapper = activeForm ? activeForm.querySelector('[data-dropdown="multi"]') : null;
+        //     
+        //     if (dropdownWrapper && dropdownWrapper.dropdownInstance) {
+        //         console.log('Test: Triggering Add All via dropdown instance');
+        //         dropdownWrapper.dropdownInstance.selectAllOptions();
+        //     } else {
+        //         console.log('Test: Dropdown instance not found');
+        //     }
+        // });
+        // 
+        // // Test dropdown debug
+        // document.getElementById('test-dropdown-debug')?.addEventListener('click', function() {
+        //     const activeForm = document.querySelector('form:not(.hidden)');
+        //     const dropdownWrapper = activeForm ? activeForm.querySelector('[data-dropdown="multi"]') : null;
+        //     
+        //     if (dropdownWrapper && dropdownWrapper.dropdownInstance) {
+        //         console.log('Test: Dropdown debug info:');
+        //         console.log('- Instance:', dropdownWrapper.dropdownInstance);
+        //         console.log('- Type:', dropdownWrapper.dropdownInstance.type);
+        //         console.log('- Selected values:', dropdownWrapper.dropdownInstance.state.selectedValues);
+        //         console.log('- Selected items:', dropdownWrapper.dropdownInstance.state.selectedItems);
+        //         console.log('- Elements:', dropdownWrapper.dropdownInstance.elements);
+        //     } else {
+        //         console.log('Test: Dropdown instance not found');
+        //     }
+        // });
+        // 
+        // // Test form submission
+        // document.getElementById('test-form-submit')?.addEventListener('click', function() {
+        //     const activeForm = document.querySelector('form:not(.hidden)');
+        //     if (activeForm) {
+        //         console.log('Test: About to submit form:', activeForm.id);
+        //         
+        //         // Get the dropdown instance
+        //         const dropdownWrapper = activeForm.querySelector('[data-dropdown="multi"]');
+        //         if (dropdownWrapper && dropdownWrapper.dropdownInstance) {
+        //         console.log('Test: Found dropdown instance, syncing state...');
+        //         console.log('Test: Current hidden inputs before sync:', activeForm.querySelectorAll('input[name="forms"]').length);
+        //         dropdownWrapper.dropdownInstance.updateMultiSelectElement();
+        //         console.log('Test: Current hidden inputs after sync:', activeForm.querySelectorAll('input[name="forms"]').length);
+        //         console.log('Test: Dropdown state synced');
+        //         }
+        //         
+        //         // Create FormData to see what would be sent
+        //         const formData = new FormData(activeForm);
+        //         console.log('Test: Form data that would be sent:');
+        //         for (let [key, value] of formData.entries()) {
+        //             console.log('  ', key, ':', value);
+        //         }
+        //         
+        //         // Also check the select element directly
+        //         const formsSelect = activeForm.querySelector('select[name="forms"]');
+        //         if (formsSelect) {
+        //             console.log('Test: Select element options:');
+        //             Array.from(formsSelect.options).forEach((opt, index) => {
+        //                 console.log(`  Option ${index}: value="${opt.value}", selected=${opt.selected}, hasSelectedAttr=${opt.hasAttribute('selected')}`);
+        //             });
+        //         }
+        //         
+        //         // Check for hidden inputs
+        //         const hiddenInputs = activeForm.querySelectorAll('input[name="forms"]');
+        //         console.log('Test: Hidden inputs:');
+        //         hiddenInputs.forEach((input, index) => {
+        //             console.log(`  Input ${index}: value="${input.value}"`);
+        //         });
+        //         
+        //         // Don't actually submit, just log
+        //         console.log('Test: Form submission test completed');
+        //     }
+        // });
+    });
+</script>
+{% endblock %}
+
+{% block scripts %}
+<!-- Load required components -->
+<script src="{{ url_for('static', filename='js/components/Dropdown.js') }}"></script>
+<!-- Search.js is now loaded globally and auto-initializes -->
+{% endblock %}

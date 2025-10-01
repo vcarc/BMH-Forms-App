@@ -16,20 +16,29 @@ FROM python:3.9-slim
 # Set the working directory inside the container
 WORKDIR /app
 
-# Install system dependencies for WeasyPrint, wkhtmltopdf, and plotly/kaleido
+# Install system dependencies for Chromium (Puppeteer), plotly/kaleido
 RUN apt-get update && apt-get install -y \
     build-essential \
     libcairo2 \
     libpango-1.0-0 \
     libpangocairo-1.0-0 \
-    libgdk-pixbuf2.0-0 \
+    libgdk-pixbuf-xlib-2.0-0 \
     libffi-dev \
     shared-mime-info \
-    wkhtmltopdf \
     fonts-liberation \
-    # Additional dependencies for plotly/kaleido
+    # Additional dependencies for plotly/kaleido and healthcheck
     wget \
     unzip \
+    curl \
+    # Chromium and dependencies for Puppeteer
+    chromium \
+    chromium-driver \
+    fonts-noto-color-emoji \
+    libxss1 \
+    libappindicator3-1 \
+    libnss3 \
+    libgbm1 \
+    libasound2 \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
@@ -57,6 +66,10 @@ EXPOSE 5001
 # Set environment variables for Flask
 ENV FLASK_APP=app
 ENV FLASK_ENV=development
+
+# Set Puppeteer to use system Chromium
+ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true
+ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
 
 # Run the Flask app
 CMD ["flask", "run", "--host=0.0.0.0"]

@@ -31,7 +31,7 @@
                         </h2>
                         {% if next_form %}
                         <p class="font-normal text-[#333333] fade-in text-center">
-                            Você acabou de completar a avaliação: <strong>{{ title }}</strong>. <br>
+                            Você acabou de completar a avaliação: <strong>{{ title }}</strong>.<br>
                             Clique no botão abaixo para prosseguir para a próxima avaliação.
                         </p>
                         {% else %}
@@ -43,7 +43,7 @@
                     
                     <!-- Button with consistent styling -->
                     <div class="pt-2 fade-in">
-                        {% if next_form %}
+                        {% if next_form and next_form_url %}
                         <a href="{{ next_form_url }}"
                            id="next-form-button"
                            class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-[{{ primary_color|default('#eee651') }}] hover:bg-[{{ hover_color|default('#e8da2d') }}] rounded-lg focus:outline-none focus:ring-1 focus:ring-[{{ focus_color|default('#f9f7c9') }}] shadow-sm transition-colors">
@@ -59,6 +59,11 @@
                             Continuar para {{ next_form_name }}
                             {% endif %}
                         </a>
+                        {% elif next_form and not next_form_url %}
+                        <!-- Debug: Show error when next_form exists but no URL -->
+                        <div class="text-red-500 text-sm">
+                            Erro: Próximo formulário encontrado ({{ next_form }}) mas URL não foi gerada.
+                        </div>
                         {% endif %}
                     </div>
                 </div>
@@ -71,49 +76,19 @@
 {% block scripts %}
 <script>
     document.addEventListener('DOMContentLoaded', function() {
-        // Get URL parameters to identify which form session's data to clear
-        const urlParams = new URLSearchParams(window.location.search);
-        const tokenParam = urlParams.get('token');
-        const profParam = urlParams.get('prof');
-        const formSessionId = `{{ form_name }}_${tokenParam || ''}${profParam || ''}`;
-        
-        // Prepare next form if one exists
-        {% if next_form %}
-        // Configure next form's localStorage entry if needed
-        const nextFormSessionId = `{{ next_form }}_${tokenParam || ''}${profParam || ''}`;
-        
-        // Make sure next form has localStorage initialized
-        if (!localStorage.getItem(`${nextFormSessionId}_answers`)) {
-            localStorage.setItem(`${nextFormSessionId}_answers`, JSON.stringify({}));
-            console.log('Next form localStorage initialized');
-        }
-        
-        // Ensure next button has from_complete parameter
-        const nextButton = document.getElementById('next-form-button');
-        if (nextButton) {
-            let nextUrl = nextButton.href;
-            // Check if URL already has parameters
-            if (nextUrl.includes('?')) {
-                // Add from_complete=true if it doesn't exist
-                if (!nextUrl.includes('from_complete=true')) {
-                    nextUrl += '&from_complete=true';
-                }
-            } else {
-                // Add from_complete=true as first parameter
-                nextUrl += '?from_complete=true';
-            }
-            nextButton.href = nextUrl;
-            console.log('Updated next form URL with from_complete parameter:', nextUrl);
-        }
-        {% endif %}
+        // Debug template variables
+        // console.log('DEBUG: next_form = {{ next_form }}');
+        // console.log('DEBUG: next_form_url = {{ next_form_url }}');
+        // console.log('DEBUG: next_form_name = {{ next_form_name }}');
         
         // Clear the localStorage data for this form session
         try {
             // Remove the specific form answers from localStorage
+            const formSessionId = `{{ form_name }}_session`;
             localStorage.removeItem(`${formSessionId}_answers`);
-            console.log('Form data cleared from localStorage successfully');
+            // console.log('Form data cleared from localStorage successfully');
         } catch (error) {
-            console.error('Error clearing form data from localStorage:', error);
+            // console.error('Error clearing form data from localStorage:', error);
         }
     });
 </script>

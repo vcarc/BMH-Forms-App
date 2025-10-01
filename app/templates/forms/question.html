@@ -5,13 +5,15 @@
 {% block head %}
 <!-- Add form name meta tag for JavaScript -->
 <meta name="form-name" content="{{ form_name }}">
+<meta name="token" content="{{ token }}">
+<meta name="professional-id" content="{{ professional_id }}">
 {% endblock %}
 
 {% block content %}
 <div class="py-16 px-4 flex-grow">
     <div class="w-full max-w-xl mx-auto relative">
         <!-- Error Message Container - Positioned above the form -->
-        <div id="error-message-container" class="absolute -top-14 left-0 right-0 z-50"></div>
+        <div id="error-message-container" class="absolute -top-14 left-0 right-0 z-10"></div>
 
         <div class="bg-white/80 backdrop-blur-lg rounded-xl border border-gray-200 shadow-lg">
             <div class="p-6 sm:p-10">
@@ -36,47 +38,10 @@
                     </div>
                 </div>
 
-                <!-- Flash Messages -->
-                <div class="relative">
-                    <div id="flash-messages">
-                        {% with messages = get_flashed_messages(with_categories=true) %}
-                            {% if messages %}
-                                {% for category, message in messages %}
-                                    <div class="absolute w-full sm:w-auto sm:max-w-7xl px-4 sm:mx-auto" style="top: 0; left: 50%; transform: translateX(-50%);">
-                                        <div class="flash-message px-4 py-3 rounded-lg text-sm border shadow-md w-full
-                                            {{ 'bg-green-100 text-green-700 border-green-200' if category == 'success' else 
-                                               'bg-yellow-100 text-yellow-700 border-yellow-200' if category == 'warning' else 
-                                               'bg-blue-100 text-blue-700 border-blue-200' if category == 'info' else
-                                               'bg-red-100 text-red-700 border-red-200' }}">
-                                            {{ message }}
-                                        </div>
-                                    </div>
-                                {% endfor %}
-                            {% endif %}
-                        {% endwith %}
-                    </div>
-                </div>
-
-                {% set prof_id = request.args.get('prof') %}
-                {% set token = request.args.get('token') %}
-                
-                <form method="POST" id="question-form" class="space-y-6" action="{{ request.url }}">
+                <form method="POST" id="question-form" class="space-y-6">
                     <input type="hidden" id="total-questions" value="{{ total_questions }}">
                     <input type="hidden" id="current-question" value="{{ question_number }}">
                     <input type="hidden" id="is-last-question" value="{{ 'true' if question_number == total_questions else 'false' }}">
-                    
-                    <!-- Add hidden fields for token and prof_id from all possible sources -->
-                    {% if prof_id %}
-                    <input type="hidden" name="prof" value="{{ prof_id }}">
-                    {% elif request.args.get('prof') %}
-                    <input type="hidden" name="prof" value="{{ request.args.get('prof') }}">
-                    {% endif %}
-                    
-                    {% if token %}
-                    <input type="hidden" name="token" value="{{ token }}">
-                    {% elif request.args.get('token') %}
-                    <input type="hidden" name="token" value="{{ request.args.get('token') }}">
-                    {% endif %}
                     
                     <!-- Question Box with Fixed Height -->
                     <div class="question-container">
@@ -92,7 +57,7 @@
                             </div>
                             {% endif %}
                             
-                            <h2 id="question-text" class="text-base sm:text-lg font-normal text-[#333333] text-center px-4 sm:px-6 pt-6">
+                            <h2 id="question-text" class="text-base sm:text-lg font-normal text-[#333333] text-center sm:px-2 pt-6">
                                 {% if question is mapping %}
                                     {{ question.text }}
                                 {% else %}
@@ -103,7 +68,7 @@
                     
                         <!-- Rating Scale -->
                         <div class="space-y-4">
-                            <div class="grid grid-cols-5 gap-2 sm:gap-3 px-2 sm:px-6">
+                            <div class="grid grid-cols-5 gap-2 sm:gap-3 px-2 sm:px-2">
                                 {% for value in range(1, 6) %}
                                 <div class="flex flex-col items-center relative group">
                                     <input type="radio" 
@@ -134,39 +99,21 @@
                     <div class="flex justify-between items-center pt-10">
                         <div id="back-button-container">
                             {% if first_question or question_number == 1 %}
-                                <!-- Always link back to intro for first question -->
-                                {% if prof_id and token %}
-                                <a href="{{ url_for(form_name + '.intro', prof=prof_id, token=token) }}"
-                                   id="back-button"
-                                   data-is-intro="true"
-                                   class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-gray-100 hover:bg-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-gray-200 transition-colors">
+                                <!-- Back to intro button (handled by SPA) -->
+                                <button type="button"
+                                       id="back-button"
+                                       data-is-intro="true"
+                                       class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-gray-100 hover:bg-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-gray-200 transition-colors">
                                     Voltar
-                                </a>
-                                {% else %}
-                                <a href="{{ url_for(form_name + '.intro') }}"
-                                   id="back-button"
-                                   data-is-intro="true"
-                                   class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-gray-100 hover:bg-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-gray-200 transition-colors">
-                                    Voltar
-                                </a>
-                                {% endif %}
+                                </button>
                             {% elif prev_question %}
-                                <!-- Link to previous question for all other questions -->
-                                {% if prof_id and token %}
-                                <a href="{{ url_for(form_name + '.question', question_id=prev_question, prof=prof_id, token=token) }}"
-                                   id="back-button"
-                                   data-is-intro="false"
-                                   class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-gray-100 hover:bg-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-gray-200 transition-colors">
+                                <!-- Back to previous question button (handled by SPA) -->
+                                <button type="button"
+                                       id="back-button"
+                                       data-is-intro="false"
+                                       class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-gray-100 hover:bg-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-gray-200 transition-colors">
                                     Voltar
-                                </a>
-                                {% else %}
-                                <a href="{{ url_for(form_name + '.question', question_id=prev_question) }}"
-                                   id="back-button"
-                                   data-is-intro="false"
-                                   class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-gray-100 hover:bg-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-gray-200 transition-colors">
-                                    Voltar
-                                </a>
-                                {% endif %}
+                                </button>
                             {% else %}
                                 <div></div>
                             {% endif %}
@@ -188,20 +135,23 @@
     </div>
 </div>
 
-<!-- Module imports -->
+<!-- Load FlashMessages first -->
+<script type="module" src="/static/js/components/FlashMessages.js"></script>
+
+<!-- FormSPA Orchestrator -->
 <script type="module">
-    import { FormInitializer } from '/static/js/formInit.js';
+import { FormSPA } from '/static/js/components/FormSPA.js';
+
+document.addEventListener('DOMContentLoaded', () => {
+    // Set custom CSS properties
+    const root = document.documentElement;
+    root.style.setProperty('--primary-color', '{{ primary_color|default("#eee651") }}');
+    root.style.setProperty('--primary-hover-color', '{{ hover_color|default("#e8da2d") }}');
+    root.style.setProperty('--primary-focus-color', '{{ focus_color|default("#f9f7c9") }}');
     
-    // Initialize the form when DOM is loaded
-    document.addEventListener('DOMContentLoaded', () => {
-        // Set custom CSS properties from server-side variables
-        const root = document.documentElement;
-        root.style.setProperty('--primary-color', '{{ primary_color|default("#eee651") }}');
-        root.style.setProperty('--primary-hover-color', '{{ hover_color|default("#e8da2d") }}');
-        root.style.setProperty('--primary-focus-color', '{{ focus_color|default("#f9f7c9") }}');
-        
-        new FormInitializer();
-    });
+    // Initialize FormSPA orchestrator
+    new FormSPA();
+});
 </script>
 
 <style>

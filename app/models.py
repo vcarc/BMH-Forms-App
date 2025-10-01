@@ -1,10 +1,15 @@
-from app import db, login_manager
-from app import models
+from app.extensions import db
+from flask_login import LoginManager, UserMixin
 from werkzeug.security import generate_password_hash, check_password_hash
-from flask_login import UserMixin
 from datetime import datetime
 import json
 import uuid
+from datetime import timedelta
+
+# TimeService will be imported lazily to avoid circular imports
+
+# Initialize login manager here
+login_manager = LoginManager()
 
 @login_manager.user_loader
 def load_user(id):
@@ -14,16 +19,15 @@ class User(UserMixin, db.Model):
     """User model for authentication and professional information."""
     
     id = db.Column(db.Integer, primary_key=True)
-    email = db.Column(db.String(120), unique=True, nullable=False)
+    email = db.Column(db.String(120), unique=True, nullable=True)
     cpf = db.Column(db.String(14), unique=True, nullable=False)
     full_name = db.Column(db.String(150), nullable=False)
     password_hash = db.Column(db.String(256))
     is_cvs_member = db.Column(db.Boolean, default=False)
     is_admin = db.Column(db.Boolean, default=False)
     is_confirmed = db.Column(db.Boolean, default=False)
-    confirmation_token = db.Column(db.String(100), nullable=True)
-    token_expiration = db.Column(db.DateTime, nullable=True)
-    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    created_at = db.Column(db.DateTime, default=lambda: __import__('app.services.time_service', fromlist=['TimeService']).TimeService.get_current_utc())
+    is_preregistered = db.Column(db.Boolean, default=False)
     
     def set_password(self, password):
         self.password_hash = generate_password_hash(password)
@@ -53,6 +57,67 @@ class User(UserMixin, db.Model):
     def __repr__(self):
         return f'<User {self.email}>'
 
+class EmailVerificationToken(db.Model):
+    """Model for storing email verification tokens separately from password reset tokens"""
+    __tablename__ = 'email_verification_tokens'
+    
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
+    token = db.Column(db.String(100), nullable=False, unique=True)
+    created_at = db.Column(db.DateTime, default=lambda: __import__('app.services.time_service', fromlist=['TimeService']).TimeService.get_current_utc())
+    expires_at = db.Column(db.DateTime, nullable=False)
+    is_used = db.Column(db.Boolean, default=False)
+    used_at = db.Column(db.DateTime, nullable=True)
+    
+    # Relationship to user
+    user = db.relationship('User', backref='email_verification_tokens')
+    
+    def __init__(self, user_id, token, expires_at):
+        self.user_id = user_id
+        self.token = token
+        self.expires_at = expires_at
+    
+    def is_valid(self):
+        """Check if token is valid (not expired and not used)"""
+        return not self.is_used and __import__('app.services.time_service', fromlist=['TimeService']).TimeService.get_current_utc() < self.expires_at
+    
+    def mark_as_used(self):
+        """Mark token as used"""
+        self.is_used = True
+        self.used_at = __import__('app.services.time_service', fromlist=['TimeService']).TimeService.get_current_utc()
+        db.session.commit()
+    
+    @classmethod
+    def cleanup_expired_tokens(cls, days_to_keep=30):
+        """Remove expired or used tokens older than specified days"""
+        cutoff_date = __import__('app.services.time_service', fromlist=['TimeService']).TimeService.get_current_utc() - timedelta(days=days_to_keep)
+        expired_tokens = cls.query.filter(
+            db.or_(
+                cls.expires_at < __import__('app.services.time_service', fromlist=['TimeService']).TimeService.get_current_utc(),  # Expired tokens
+                cls.is_used == True,  # Used tokens
+                cls.created_at < cutoff_date  # Old tokens
+            )
+        ).all()
+        
+        for token in expired_tokens:
+            db.session.delete(token)
+        
+        if expired_tokens:
+            db.session.commit()
+        
+        return len(expired_tokens)
+    
+    @classmethod
+    def invalidate_user_tokens(cls, user_id):
+        """Invalidate all email verification tokens for a user"""
+        tokens = cls.query.filter_by(user_id=user_id, is_used=False).all()
+        for token in tokens:
+            token.mark_as_used()
+        return len(tokens)
+    
+    def __repr__(self):
+        return f'<EmailVerificationToken {self.id} for user {self.user_id}>'
+
 class FormResult(db.Model):
     __tablename__ = 'form_result'
     
@@ -62,102 +127,138 @@ class FormResult(db.Model):
     result_data = db.Column(db.Text)  # Added result_data field
     user_identifier = db.Column(db.String(255), nullable=False)  # email or other identifier
     professional_id = db.Column(db.String(50))  # ID of the professional who administered the form
-    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    created_at = db.Column(db.DateTime, default=lambda: __import__('app.services.time_service', fromlist=['TimeService']).TimeService.get_current_utc())
     share_token = db.Column(db.String(100), nullable=True, unique=True)
     share_id = db.Column(db.String(36), nullable=True, unique=True)  # New UUID field
     last_email_sent = db.Column(db.DateTime, nullable=True)
     submission_status = db.Column(db.String(20), default='pending')  # Values: 'pending', 'completed', 'cancelled'
     recipient_email = db.Column(db.String(255), nullable=True)  # Email of the intended recipient
     
+    short_id = db.Column(db.String(8), unique=True, nullable=False, index=True)  # URL-friendly short identifier
+    
+    # NEW: Add patient_id field for clean architecture
+    patient_id = db.Column(db.Integer, db.ForeignKey('patient.id'), nullable=True)
+    
+    # NEW: Add form_token field for individual form instance tokens
+    form_token = db.Column(db.String(100), nullable=True, unique=True)
+    
     # Add relationship to email log
     email_logs = db.relationship('ResultEmailLog', backref='form_result', lazy=True)
     
-    @property
-    def form_data_dict(self):
-        """Get form_data as a dictionary"""
-        if not self.form_data:
-            return None
-        try:
-            return json.loads(self.form_data)
-        except json.JSONDecodeError:
-            return None
-            
-    @form_data_dict.setter
-    def form_data_dict(self, value):
-        """Set form_data from a dictionary"""
-        if value is None:
-            self.form_data = None
-        else:
-            self.form_data = json.dumps(value)
-            
-    @property
-    def result_data_dict(self):
-        """Get result_data as a dictionary"""
-        if not self.result_data:
-            return None
-        try:
-            return json.loads(self.result_data)
-        except json.JSONDecodeError:
-            return None
-            
-    @result_data_dict.setter
-    def result_data_dict(self, value):
-        """Set result_data from a dictionary"""
-        if value is None:
-            self.result_data = None
-        else:
-            self.result_data = json.dumps(value)
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        if not self.short_id:
+            self.short_id = self.generate_short_id()
     
-    def generate_share_id(self):
-        """Generate a new UUID for sharing"""
-        self.share_id = str(uuid.uuid4())
-        return self.share_id
+    def generate_short_id(self):
+        """Generate a unique 8-character short ID for URL-friendly identifiers"""
+        import secrets
+        import hashlib
+        
+        while True:
+            timestamp = str(int(__import__('app.services.time_service', fromlist=['TimeService']).TimeService.get_current_utc().timestamp()))
+            random_data = secrets.token_hex(4)
+            combined = f"{timestamp}{random_data}"
+            hash_obj = hashlib.sha256(combined.encode()).hexdigest()
+            short_id = hash_obj[:8]
+            
+            # Check if this short_id already exists
+            if not FormResult.query.filter_by(short_id=short_id).first():
+                return short_id
     
     @classmethod
-    def check_and_cancel_expired_forms(cls):
-        """
-        Automatically check and update status of expired forms.
-        Forms that have been pending for more than 24 hours are marked as cancelled.
-        Forms that have been cancelled for more than 48 hours are deleted.
-        This should be called from a scheduled task or before form processing.
-        """
-        try:
-            from datetime import timedelta
+    def get_by_short_id(cls, short_id):
+        """Get a FormResult by its short_id"""
+        return cls.query.filter_by(short_id=short_id).first()
+    
+    @classmethod
+    def get_by_form_token(cls, form_token):
+        """Get FormResult by its unique form token."""
+        return cls.query.filter_by(form_token=form_token).first()
+    
+    def get_form_answers(self):
+        from app.models import UserResponse
+        import json
+        
+        # Try to get answers from UserResponse table first (new approach)
+        # Use form_token if available to get specific form instance answers
+        query = UserResponse.query.filter_by(
+            user_identifier=self.user_identifier,
+            form_name=self.form_name,
+            professional_id=self.professional_id
+        )
+        
+        # If this FormResult has a form_token, filter by it to get specific instance answers
+        if self.form_token:
+            query = query.filter_by(form_token=self.form_token)
+        
+        responses = query.all()
+        
+        if responses:
+            answers = {}
+            for response in responses:
+                answers[str(response.question_id)] = response.answer
+            return answers
+        
+        # Fallback: try to get answers from old JSON data (for forms completed before JSON removal)
+        if self.form_data:
+            try:
+                # Try parsing as JSON first
+                return json.loads(self.form_data)
+            except (json.JSONDecodeError, TypeError):
+                # If not JSON, return empty dict
+                return {}
+        
+        # Also check if result_data contains form answers (some old forms stored everything there)
+        if self.result_data:
+            try:
+                # Try parsing as JSON first
+                result_json = json.loads(self.result_data)
+            except (json.JSONDecodeError, TypeError):
+                try:
+                    # Try parsing as Python dictionary
+                    import ast
+                    result_json = ast.literal_eval(self.result_data)
+                except (ValueError, SyntaxError):
+                    result_json = None
             
-            # Calculate cutoff times
-            cutoff_time_24h = datetime.utcnow() - timedelta(hours=24)
-            cutoff_time_48h = datetime.utcnow() - timedelta(hours=48)
-            
-            # Find all pending forms older than 24 hours
-            expired_forms = cls.query.filter(
-                cls.submission_status == 'pending',
-                cls.created_at < cutoff_time_24h
-            ).all()
-            
-            # Update their status to 'cancelled'
-            for form in expired_forms:
-                form.submission_status = 'cancelled'
-            
-            # Find all cancelled forms older than 48 hours
-            forms_to_delete = cls.query.filter(
-                cls.submission_status == 'cancelled',
-                cls.created_at < cutoff_time_48h
-            ).all()
-            
-            # Delete forms that have been cancelled for more than 48 hours
-            for form in forms_to_delete:
-                db.session.delete(form)
-            
-            # Commit all changes at once
-            if expired_forms or forms_to_delete:
-                db.session.commit()
-                print(f"Cancelled {len(expired_forms)} expired forms, deleted {len(forms_to_delete)} old cancelled forms")
-            
-            return len(expired_forms), len(forms_to_delete)
-        except Exception as e:
-            db.session.rollback()
-            print(f"Error processing expired forms: {str(e)}")
-            return 0, 0
+            if result_json:
+                # Look for form answers in various places in the result_data
+                if 'form_data' in result_json:
+                    return result_json['form_data']
+                elif 'answers' in result_json:
+                    return result_json['answers']
+                # For form1, we can reconstruct answers from subscale_scores
+                elif 'scores' in result_json and 'subscale_scores' in result_json['scores']:
+                    return self._reconstruct_form1_answers(result_json['scores']['subscale_scores'])
+        
+        return {}
+    
+    def _reconstruct_form1_answers(self, subscale_scores):
+        """Reconstruct form1 answers from subscale scores for backward compatibility"""
+        answers = {}
+        question_num = 1
+        
+        # Reconstruct answers from subscale scores
+        # The original form1 has questions mapped to subscales
+        for subscale, scores in subscale_scores.items():
+            for score in scores:
+                answers[str(question_num)] = str(score)
+                question_num += 1
+        
+        return answers
+    
+    def get_result_summary(self):
+        """Get result summary (simple string or basic data, no JSON)"""
+        if not self.result_data:
+            return None
+        return self.result_data  # Just return as simple text
+    
+    def generate_share_id(self):
+        """Generate a unique share ID for this form result"""
+        import uuid
+        self.share_id = str(uuid.uuid4())
+        return self.share_id
     
     def __repr__(self):
         return f'<FormResult {self.id}: {self.form_name} for {self.user_identifier}>'
@@ -168,7 +269,7 @@ class ResultEmailLog(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     result_id = db.Column(db.Integer, db.ForeignKey('form_result.id'), nullable=False)
     email = db.Column(db.String(128), nullable=False)
-    sent_at = db.Column(db.DateTime, default=datetime.utcnow)
+    sent_at = db.Column(db.DateTime, default=lambda: __import__('app.services.time_service', fromlist=['TimeService']).TimeService.get_current_utc())
     professional_id = db.Column(db.String(128), nullable=False)
     
     def __repr__(self):
@@ -179,7 +280,7 @@ class CVSMember(db.Model):
     id_dav = db.Column(db.String(50), nullable=True)  # To store the ID DAV from the CSV
     cpf = db.Column(db.String(14), unique=True, nullable=False)
     full_name = db.Column(db.String(150), nullable=False)
-    last_updated = db.Column(db.DateTime, default=datetime.utcnow)
+    last_updated = db.Column(db.DateTime, default=lambda: __import__('app.services.time_service', fromlist=['TimeService']).TimeService.get_current_utc())
     imported = db.Column(db.Boolean, default=True)
     
     def __repr__(self):
@@ -198,83 +299,10 @@ class Patient(db.Model):
     email = db.Column(db.String(120), nullable=False)
     professional_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
     last_form_sent = db.Column(db.DateTime)
-    last_form1_sent = db.Column(db.DateTime)  # Escala de Estágios de Mudança
-    last_form2_sent = db.Column(db.DateTime)  # Roda da Saúde
-    last_form3_sent = db.Column(db.DateTime)  # Rastreamento Metabólico
-    last_form4_sent = db.Column(db.DateTime)  # DASS-21
     form_token = db.Column(db.String(100), nullable=True)
-    forms_in_progress = db.Column(db.Text, nullable=True)  # JSON list of forms in order they should be completed
-    forms_completed = db.Column(db.Text, nullable=True)    # JSON list of completed forms
-    all_forms_completed = db.Column(db.Boolean, nullable=False, default=False)
     
-    def get_completed_forms(self):
-        """Get list of completed form names"""
-        if not self.forms_completed:
-            return []
-        try:
-            return json.loads(self.forms_completed)
-        except json.JSONDecodeError:
-            return []
-    
-    def get_forms_in_progress(self):
-        """Get list of forms in progress in their original selection order"""
-        if not self.forms_in_progress:
-            return []
-        try:
-            return json.loads(self.forms_in_progress)
-        except json.JSONDecodeError:
-            return []
-    
-    def get_next_form(self):
-        """Get the next form that needs to be completed"""
-        completed = self.get_completed_forms()
-        in_progress = self.get_forms_in_progress()
-        
-        for form in in_progress:
-            if form not in completed:
-                return form
-        return None
-    
-    def get_form_progress(self):
-        """Get current form completion progress"""
-        completed = self.get_completed_forms()
-        in_progress = self.get_forms_in_progress()
-        
-        if not in_progress:
-            return {'current': 0, 'total': 0}
-            
-        return {
-            'current': len(completed),
-            'total': len(in_progress),
-            'is_complete': len(completed) == len(in_progress)
-        }
-    
-    def mark_form_completed(self, form_name):
-        """Mark a form as completed and update progress"""
-        completed = self.get_completed_forms()
-        in_progress = self.get_forms_in_progress()
-        
-        if form_name not in completed and form_name in in_progress:
-            completed.append(form_name)
-            self.forms_completed = json.dumps(completed)
-            
-            # Check if all forms are completed
-            if len(completed) == len(in_progress):
-                self.all_forms_completed = True
-            
-            db.session.add(self)
-            db.session.commit()
-            
-            return True
-        return False
-    
-    def reset_form_state(self, selected_forms):
-        """Reset form state with new selected forms"""
-        self.forms_completed = json.dumps([])
-        self.forms_in_progress = json.dumps(selected_forms)
-        self.all_forms_completed = False
-        db.session.add(self)
-        db.session.commit()
+    # NEW: Add relationship to FormResult
+    form_results = db.relationship('FormResult', backref='patient', lazy='dynamic')
     
     def __repr__(self):
         return f'<Patient {self.name}>'
@@ -286,9 +314,10 @@ class UserResponse(db.Model):
     question_id = db.Column(db.Integer, nullable=False)
     answer = db.Column(db.String(128), nullable=False)
     professional_id = db.Column(db.String(128), nullable=True)
-
+    form_token = db.Column(db.String(100), nullable=True)  # Link to specific form instance
+    
     def __repr__(self):
-        return f'<UserResponse {self.user_identifier} - {self.form_name} - Q{self.question_id}>'
+        return f'<UserResponse {self.user_identifier}:{self.form_name}:{self.question_id}>'
 
 class OTPCode(db.Model):
     __tablename__ = 'otp_codes'
@@ -297,15 +326,115 @@ class OTPCode(db.Model):
     share_id = db.Column(db.String(36), db.ForeignKey('form_result.share_id'))
     code = db.Column(db.String(6), nullable=False)
     email = db.Column(db.String(255), nullable=False)
-    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    created_at = db.Column(db.DateTime, default=lambda: __import__('app.services.time_service', fromlist=['TimeService']).TimeService.get_current_utc())
     expires_at = db.Column(db.DateTime, nullable=False)
     is_used = db.Column(db.Boolean, default=False)
     
     def is_valid(self):
         """Check if OTP is still valid"""
-        return not self.is_used and datetime.utcnow() <= self.expires_at
+        return not self.is_used and __import__('app.services.time_service', fromlist=['TimeService']).TimeService.get_current_utc() <= self.expires_at
         
     def mark_as_used(self):
         """Mark OTP as used"""
         self.is_used = True
         db.session.commit()
+
+class PasswordResetToken(db.Model):
+    """Model for storing password reset tokens securely in database"""
+    __tablename__ = 'password_reset_tokens'
+    
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
+    token_hash = db.Column(db.String(256), nullable=False, unique=True)  # Store hash, not plain token
+    created_at = db.Column(db.DateTime, default=lambda: __import__('app.services.time_service', fromlist=['TimeService']).TimeService.get_current_utc())
+    expires_at = db.Column(db.DateTime, nullable=False)
+    is_used = db.Column(db.Boolean, default=False)
+    used_at = db.Column(db.DateTime, nullable=True)
+    
+    # Relationship to user
+    user = db.relationship('User', backref='password_reset_tokens')
+    
+    def __init__(self, user_id, token_hash, expires_at):
+        self.user_id = user_id
+        self.token_hash = token_hash
+        self.expires_at = expires_at
+    
+    def is_valid(self):
+        """Check if token is valid (not used and not expired)"""
+        return not self.is_used and __import__('app.services.time_service', fromlist=['TimeService']).TimeService.get_current_utc() < self.expires_at
+    
+    def mark_as_used(self):
+        """Mark token as used"""
+        self.is_used = True
+        self.used_at = __import__('app.services.time_service', fromlist=['TimeService']).TimeService.get_current_utc()
+        db.session.commit()
+    
+    @classmethod
+    def cleanup_expired_tokens(cls):
+        """Remove expired tokens from database"""
+        expired_tokens = cls.query.filter(
+            cls.expires_at < __import__('app.services.time_service', fromlist=['TimeService']).TimeService.get_current_utc()
+        ).all()
+        
+        for token in expired_tokens:
+            db.session.delete(token)
+        
+        db.session.commit()
+        return len(expired_tokens)
+    
+    @classmethod
+    def invalidate_user_tokens(cls, user_id):
+        """Invalidate all existing tokens for a user"""
+        tokens = cls.query.filter_by(user_id=user_id, is_used=False).all()
+        for token in tokens:
+            token.mark_as_used()
+        return len(tokens)
+    
+    def __repr__(self):
+        return f'<PasswordResetToken {self.id} for User {self.user_id}>'
+
+class SecurityAttempt(db.Model):
+    """Security attempt tracking for database-based rate limiting"""
+    __tablename__ = 'security_attempts'
+    
+    id = db.Column(db.Integer, primary_key=True)
+    email = db.Column(db.String(120), nullable=False, index=True)
+    attempt_type = db.Column(db.String(20), nullable=False)  # 'login', 'forgot_password'
+    attempted_at = db.Column(db.DateTime, default=lambda: __import__('app.services.time_service', fromlist=['TimeService']).TimeService.get_current_utc(), index=True)
+    was_successful = db.Column(db.Boolean, default=False)
+    attempt_count = db.Column(db.Integer, nullable=False)  # Track which attempt number this was
+    
+    @classmethod
+    def cleanup_old_attempts(cls, days_to_keep=30):
+        """Remove attempts older than specified days to prevent database bloat"""
+        cutoff_date = __import__('app.services.time_service', fromlist=['TimeService']).TimeService.get_current_utc() - timedelta(days=days_to_keep)
+        
+        old_attempts = cls.query.filter(
+            cls.attempted_at < cutoff_date
+        ).all()
+        
+        for attempt in old_attempts:
+            db.session.delete(attempt)
+        
+        if old_attempts:
+            db.session.commit()
+            print(f"Cleaned up {len(old_attempts)} old security attempts")
+        
+        return len(old_attempts)
+    
+    def __repr__(self):
+        return f'<SecurityAttempt {self.email} - {self.attempt_type} - #{self.attempt_count}>'
+
+
+class APSchedulerJob(db.Model):
+    """Model for APScheduler jobs table to ensure it's created with our custom last_run_time column."""
+    
+    __tablename__ = 'apscheduler_jobs'
+    
+    id = db.Column(db.String(191), primary_key=True)
+    next_run_time = db.Column(db.Float, nullable=True)
+    job_state = db.Column(db.LargeBinary, nullable=False)
+    last_run_time = db.Column(db.DateTime, nullable=True)  # Our custom column for tracking execution history
+    
+    def __repr__(self):
+        return f'<APSchedulerJob {self.id}>'

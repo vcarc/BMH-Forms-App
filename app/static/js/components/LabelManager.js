@@ -1,4 +1,4 @@
-export default class LabelManager {
+class LabelManager {
     constructor(options = {}) {
         this.options = {
             cvsMemberCheckboxId: options.cvsMemberCheckboxId,
@@ -126,4 +126,12 @@ export default class LabelManager {
             }
         }
     }
+}
+
+// Make LabelManager available globally
+window.LabelManager = LabelManager;
+
+// Export for module systems if available
+if (typeof module !== 'undefined' && module.exports) {
+    module.exports = LabelManager;
 } 

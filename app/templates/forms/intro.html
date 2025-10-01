@@ -2,13 +2,20 @@
 
 {% block title %}{{ title }}{% endblock %}
 
+{% block head %}
+<!-- Add form name meta tag for JavaScript -->
+<meta name="form-name" content="{{ form_name }}">
+<meta name="token" content="{{ token }}">
+<meta name="professional-id" content="{{ professional_id }}">
+{% endblock %}
+
 {% block content %}
 <div class="py-16 px-4 flex-grow">
     <div class="w-full max-w-xl mx-auto">
         <div class="bg-white/80 backdrop-blur-lg rounded-xl border border-gray-200 shadow-lg">
             <div class="p-10 sm:p-14">
 
-                <div class="space-y-6">
+                <div id="intro-screen" class="space-y-6">
                     <!-- Title and accent line -->
                     <div class="text-center">
                         <h1 class="text-xl sm:text-xl font-normal text-[#333333] mb-3 space-x-10">
@@ -16,12 +23,14 @@
                         </h1>
                         <div class="w-20 h-0.5 bg-[{{ primary_color|default('#eee651') }}] mx-auto rounded-full"></div>
                     </div>
+                    
+
 
                     <!-- Description Box with Fixed Height (similar to question box) -->
                     <div class="min-h-[180px] flex items-center justify-center mb-8">
-                        <p class="text-sm sm:text-base font-normal text-[#333333] text-center px-4 sm:px-6">
-                            {{ description }}
-                        </p>
+                        <div class="text-sm sm:text-base font-normal text-[#333333] text-center sm:px-2">
+                            {{ description | safe }}
+                        </div>
                     </div>
                     
                     <!-- Time to complete -->
@@ -29,62 +38,70 @@
                         <span class="text-sm text-gray-500">{{ completion_time|default('5 minutos para completar') }}</span>
                     </div>
 
-                    <!-- Start Button (matching the navigation style) -->
+                    <!-- Start Button (handled by SPA) -->
                     <div class="flex justify-center items-center">
-                        {% set prof_id = request.args.get('prof') %}
-                        {% set token = request.args.get('token') %}
-                        
-                        {% if prof_id and token %}
-                            <a href="{{ url_for(form_name + '.question', question_id=1, prof=prof_id, token=token) }}"
+                        <button type="button"
                                id="start-button"
                                class="px-6 py-2.5 text-sm font-medium text-[#333333] bg-[{{ primary_color|default('#eee651') }}] hover:bg-[{{ hover_color|default('#e8da2d') }}] rounded-lg focus:outline-none focus:ring-1 focus:ring-[{{ focus_color|default('#f9f7c9') }}] shadow-sm transition-colors">
-                                Iniciar Questionário <span class="ml-1 group-hover:translate-x-1">→</span>
-                            </a>
-                        {% else %}
-                            <a href="{{ url_for(form_name + '.question', question_id=1) }}"
-                               id="start-button"
-                               class="px-6 py-2.5 text-sm font-medium text-[#333333] bg-[{{ primary_color|default('#eee651') }}] hover:bg-[{{ hover_color|default('#e8da2d') }}] rounded-lg focus:outline-none focus:ring-1 focus:ring-[{{ focus_color|default('#f9f7c9') }}] shadow-sm transition-colors">
-                                Iniciar Questionário <span class="ml-1 group-hover:translate-x-1">→</span>
-                            </a>
-                        {% endif %}
+                            Iniciar Questionário <span class="ml-1 group-hover:translate-x-1">→</span>
+                        </button>
                     </div>
                 </div>
+
+
             </div>
         </div>
     </div>
 </div>
 
-<script>
-    document.addEventListener('DOMContentLoaded', function() {
-        // Get URL parameters to create a unique session ID for this form
-        const urlParams = new URLSearchParams(window.location.search);
-        const tokenParam = urlParams.get('token');
-        const profParam = urlParams.get('prof');
-        const formSessionId = `{{ form_name }}_${tokenParam || ''}${profParam || ''}`;
-        
-        // We don't display saved progress information on the intro page
-        
-        // Add click handler to the start button to prepare localStorage
-        const startButton = document.getElementById('start-button');
-        if (startButton) {
-            startButton.addEventListener('click', function() {
-                // Initialize localStorage if it doesn't exist
-                try {
-                    if (!localStorage.getItem(`${formSessionId}_answers`)) {
-                        localStorage.setItem(`${formSessionId}_answers`, JSON.stringify({}));
-                        console.log('Form localStorage initialized');
-                    }
-                } catch (error) {
-                    console.error('Error initializing form localStorage:', error);
-                }
-            });
-        }
-    });
+<!-- Load FlashMessages first -->
+<script type="module" src="/static/js/components/FlashMessages.js"></script>
+
+<!-- FormSPA Orchestrator -->
+<script type="module">
+import { FormSPA } from '/static/js/components/FormSPA.js';
+
+document.addEventListener('DOMContentLoaded', () => {
+    // Set custom CSS properties
+    const root = document.documentElement;
+    root.style.setProperty('--primary-color', '{{ primary_color|default("#eee651") }}');
+    root.style.setProperty('--primary-hover-color', '{{ hover_color|default("#e8da2d") }}');
+    root.style.setProperty('--primary-focus-color', '{{ focus_color|default("#f9f7c9") }}');
+    
+    // Initialize FormSPA orchestrator
+    new FormSPA();
+});
 </script>
 
 <style>
+    :root {
+        --primary-color: {{ primary_color|default('#eee651') }};
+        --primary-hover-color: {{ hover_color|default('#e8da2d') }};
+        --primary-focus-color: {{ focus_color|default('#f9f7c9') }};
+    }
+    
+    .bg-primary { background-color: var(--primary-color); }
+    .bg-primary-hover { background-color: var(--primary-hover-color); }
+    .bg-primary-focus { background-color: var(--primary-focus-color); }
+    .border-primary { border-color: var(--primary-color); }
+    .text-primary { color: var(--primary-color); }
+    .focus\:ring-primary-focus:focus { --tw-ring-color: var(--primary-focus-color); }
+    
+    .dot-answered {
+        background-color: var(--primary-color) !important;
+    }
+    
+    .dot-current {
+        background-color: var(--primary-color) !important;
+        border: 2px solid var(--primary-hover-color) !important;
+    }
+    
+    .dot-unanswered {
+        background-color: #d1d5db !important;
+    }
+    
     /* Optional: Animation for arrow on hover */
-    a:hover span {
+    button:hover span {
         transition: transform 0.2s ease;
         transform: translateX(3px);
     }

@@ -1,0 +1,253 @@
+{% extends "base.html" %}
+
+{% block title %}Verificar Acesso{% endblock %}
+
+{% block content %}
+<div class="py-16 px-4 flex-grow min-h-[500px]">
+    <!-- Welcome Section -->
+    <div class="text-center mb-10 w-full max-w-2xl mx-auto">
+        <h2 class="text-2xl font-semibold text-[#333333]">Verificar Acesso</h2>
+        <p class="text-[#333333] mt-4 text-sm sm:text-base">
+            Para acessar o resultado, precisamos verificar seu email.
+        </p>
+    </div>
+
+    <!-- Single Box Section for Verification (Narrowed) -->
+    <div class="w-full max-w-lg mx-auto px-6 py-8 grid grid-cols-1 gap-8">
+        <!-- Verification Box with white background -->
+        <div class="bg-white rounded-xl border border-gray-200 p-8 shadow-lg">
+            <!-- Email Verification Form -->
+            <form id="emailForm" class="space-y-6" style="display: block;">
+                <div class="mt-4">
+                    <label for="email" class="block text-[#333333] text-sm font-medium">Email</label>
+                    <input type="email" id="email" name="email" required
+                           class="mt-2 block w-full px-4 py-3 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651]"
+                           placeholder="Digite seu email">
+                </div>
+
+                <div class="mt-6">
+                    <button type="submit" id="verifyEmailBtn"
+                            class="block w-full px-6 py-3 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg shadow-md transition-all duration-300 relative">
+                        <span class="inline-flex items-center">
+                            <svg id="verifyEmailSpinner" class="animate-spin -ml-1 mr-3 h-5 w-5 text-[#333333] hidden" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                            </svg>
+                            <span id="verifyEmailText">Verificar Email</span>
+                        </span>
+                    </button>
+                </div>
+            </form>
+
+            <!-- OTP Verification Form (initially hidden) -->
+            <form id="otpForm" class="space-y-6" style="display: none;">
+                <div class="mt-4">
+                    <label for="otp" class="block text-[#333333] text-sm font-medium">
+                        Código de Verificação
+                    </label>
+                    <input type="text" id="otp" name="otp" required maxlength="6"
+                           class="mt-2 block w-full px-4 py-3 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651]"
+                           placeholder="Digite o código de 6 dígitos">
+                    <p class="mt-2 text-sm text-gray-500">
+                        Digite o código que enviamos para seu email.
+                    </p>
+                </div>
+
+                <div class="mt-6">
+                    <button type="submit" id="verifyCodeBtn"
+                            class="block w-full px-6 py-3 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg shadow-md transition-all duration-300 relative">
+                        <span class="inline-flex items-center">
+                            <svg id="verifyCodeSpinner" class="animate-spin -ml-1 mr-3 h-5 w-5 text-[#333333] hidden" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                            </svg>
+                            <span id="verifyCodeText">Verificar Código</span>
+                        </span>
+                    </button>
+                </div>
+
+                <div class="mt-4 text-center">
+                    <button type="button" id="resendOtp"
+                            class="text-[#333333] text-sm font-medium hover:underline disabled:opacity-50 disabled:cursor-not-allowed disabled:no-underline">
+                        <span id="resendText">Reenviar código</span>
+                        <span id="countdownText" class="text-gray-500 ml-1 hidden"></span>
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script type="module">
+import { FlashDisplay } from '/static/js/utils/flashDisplay.js';
+
+document.addEventListener('DOMContentLoaded', function() {
+    const emailForm = document.getElementById('emailForm');
+    const otpForm = document.getElementById('otpForm');
+    const resendOtpButton = document.getElementById('resendOtp');
+    const verifyEmailBtn = document.getElementById('verifyEmailBtn');
+    const verifyCodeBtn = document.getElementById('verifyCodeBtn');
+    const verifyEmailSpinner = document.getElementById('verifyEmailSpinner');
+    const verifyCodeSpinner = document.getElementById('verifyCodeSpinner');
+    const verifyEmailText = document.getElementById('verifyEmailText');
+    const verifyCodeText = document.getElementById('verifyCodeText');
+    const resendText = document.getElementById('resendText');
+    const countdownText = document.getElementById('countdownText');
+    let verifiedEmail = '';
+    let countdownInterval;
+
+    function startCountdown() {
+        let timeLeft = 60;
+        resendOtpButton.disabled = true;
+        countdownText.classList.remove('hidden');
+        
+        if (countdownInterval) {
+            clearInterval(countdownInterval);
+        }
+
+        function updateCountdown() {
+            if (timeLeft > 0) {
+                const minutes = Math.floor(timeLeft / 60);
+                const seconds = timeLeft % 60;
+                countdownText.textContent = `(${minutes}:${seconds.toString().padStart(2, '0')})`;
+                timeLeft--;
+            } else {
+                clearInterval(countdownInterval);
+                resendOtpButton.disabled = false;
+                countdownText.classList.add('hidden');
+                resendText.textContent = 'Reenviar código';
+            }
+        }
+
+        updateCountdown();
+        countdownInterval = setInterval(updateCountdown, 1000);
+    }
+
+    emailForm.addEventListener('submit', async function(e) {
+        e.preventDefault();
+        const email = document.getElementById('email').value;
+        verifiedEmail = email;
+        
+        window.loadingStateManager.setLoadingState(verifyEmailBtn, verifyEmailSpinner, verifyEmailText, true, 'Enviando...');
+        
+        try {
+            const response = await fetch(`/request-otp/{{ share_id }}`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/x-www-form-urlencoded',
+                    'X-Requested-With': 'XMLHttpRequest'
+                },
+                body: `email=${encodeURIComponent(email)}`
+            });
+            
+            if (response.redirected) {
+                window.location.href = response.url;
+                return;
+            }
+
+            const data = await response.json();
+            if (data.success) {
+                emailForm.style.display = 'none';
+                otpForm.style.display = 'block';
+                startCountdown();
+            } else {
+                // Use FlashDisplay utility instead of dynamic container creation
+                const isError = data.error.includes('não autorizado') || 
+                              data.error.includes('inválido') || 
+                              data.error.includes('expirado');
+                const message = data.error === 'Sessão expirada. Verifique novamente.' ? 
+                    'Sessão expirada. Verifique seu acesso novamente.' : 
+                    data.error || 'Erro ao enviar código. Por favor, tente novamente.';
+                
+                FlashDisplay.show(message, isError ? 'error' : 'success');
+            }
+        } catch (error) {
+            console.error('Error:', error);
+            window.location.reload();
+        } finally {
+            window.loadingStateManager.setLoadingState(verifyEmailBtn, verifyEmailSpinner, verifyEmailText, false);
+        }
+    });
+
+    otpForm.addEventListener('submit', async function(e) {
+        e.preventDefault();
+        const otp = document.getElementById('otp').value;
+        
+        window.loadingStateManager.setLoadingState(verifyCodeBtn, verifyCodeSpinner, verifyCodeText, true, 'Verificando...');
+        
+        try {
+            const response = await fetch(`/verify-share/{{ share_id }}`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/x-www-form-urlencoded',
+                    'X-Requested-With': 'XMLHttpRequest'
+                },
+                body: `email=${encodeURIComponent(verifiedEmail)}&otp=${encodeURIComponent(otp)}`
+            });
+            
+            if (response.redirected) {
+                window.location.href = response.url;
+                return;
+            }
+            
+            const data = await response.json();
+            if (data.success) {
+                window.location.href = `/view-shared-result/{{ share_id }}`;
+            } else {
+                // Use FlashDisplay utility instead of dynamic container creation
+                const isError = data.error.includes('não autorizado') || 
+                              data.error.includes('inválido') || 
+                              data.error.includes('expirado');
+                const message = data.error === 'Sessão expirada. Verifique novamente.' ? 
+                    'Sessão expirada. Verifique seu acesso novamente.' : 
+                    data.error || 'Erro ao verificar o código. Por favor, tente novamente.';
+                
+                FlashDisplay.show(message, isError ? 'error' : 'success');
+                
+                // Clear the OTP input
+                document.getElementById('otp').value = '';
+            }
+        } catch (error) {
+            console.error('Error:', error);
+            // Only reload on server error
+            window.location.reload();
+        } finally {
+            window.loadingStateManager.setLoadingState(verifyCodeBtn, verifyCodeSpinner, verifyCodeText, false);
+        }
+    });
+
+    resendOtpButton.addEventListener('click', async function() {
+        if (resendOtpButton.disabled) {
+            return;
+        }
+        
+        try {
+            const response = await fetch(`/request-otp/{{ share_id }}`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/x-www-form-urlencoded',
+                    'X-Requested-With': 'XMLHttpRequest'
+                },
+                body: `email=${encodeURIComponent(verifiedEmail)}`
+            });
+            
+            if (response.redirected) {
+                window.location.href = response.url;
+                return;
+            }
+            
+            const data = await response.json();
+            if (data.success) {
+                startCountdown();
+            }
+        } catch (error) {
+            console.error('Error:', error);
+            window.location.reload();
+        }
+    });
+});
+</script>
+{% endblock %} 

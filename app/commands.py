@@ -3,7 +3,7 @@ import pandas as pd
 import re
 from flask.cli import with_appcontext
 from app import db
-from app.models import CVSMember, User
+from app.models import CVSMember, User, FormResult, EmailVerificationToken, PasswordResetToken, SecurityAttempt
 from datetime import datetime
 
 @click.command('import-cvs-members')
@@ -109,23 +109,23 @@ def import_cvs_members_command(file_path, sheet):
                 result["added"] += 1
                 click.echo(f"Added: {name_value} ({formatted_cpf})")
         
+        # Commit all changes
         db.session.commit()
         
         # Print summary
-        click.echo(f"\nImport summary:")
+        click.echo(f"\nImport completed:")
         click.echo(f"Added: {result['added']}")
         click.echo(f"Updated: {result['updated']}")
         click.echo(f"Skipped: {result['skipped']}")
         
-        if result["skipped_records"]:
-            click.echo("\nSkipped records:")
-            for record in result["skipped_records"]:
-                click.echo(record)
-        
-        return result
+        if result['skipped_records']:
+            click.echo(f"\nSkipped records:")
+            for record in result['skipped_records']:
+                click.echo(f"  - {record}")
+                
     except Exception as e:
-        click.echo(f"Error: {str(e)}")
-        return None
+        db.session.rollback()
+        click.echo(f"Error during import: {str(e)}")
 
 @click.command('list-cvs-members')
 @click.option('--limit', default=10, help='Number of members to display')
@@ -138,35 +138,32 @@ def list_cvs_members_command(limit):
         click.echo("No CVS members found in the database.")
         return
     
-    click.echo(f"{'CPF':<15} {'Name':<30} {'Email':<30}")
-    click.echo("-" * 75)
+    click.echo(f"Showing {len(members)} CVS members:")
+    click.echo("-" * 80)
     
     for member in members:
-        click.echo(f"{member.cpf:<15} {member.full_name[:30]:<30} {member.email[:30]:<30}")
-    
-    total = CVSMember.query.count()
-    if total > limit:
-        click.echo(f"\nShowing {limit} of {total} total members.")
-
+        click.echo(f"ID: {member.id}")
+        click.echo(f"Name: {member.full_name}")
+        click.echo(f"CPF: {member.cpf}")
+        if member.id_dav:
+            click.echo(f"ID DAV: {member.id_dav}")
+        click.echo(f"Last Updated: {member.last_updated}")
+        click.echo("-" * 80)
 
 @click.command('make-admin')
 @click.argument('email')
 @with_appcontext
 def make_admin_command(email):
-    """Make a user an admin by email."""
+    """Make a user an admin."""
     user = User.query.filter_by(email=email).first()
     
     if not user:
         click.echo(f"User with email {email} not found.")
         return
-        
-    if user.is_admin:
-        click.echo(f"User {user.full_name} ({email}) is already an admin.")
-        return
     
     user.is_admin = True
     db.session.commit()
-    click.echo(f"User {user.full_name} ({email}) is now an admin.")
+    click.echo(f"User {email} is now an admin.")
 
 @click.command('list-admins')
 @with_appcontext
@@ -177,16 +174,164 @@ def list_admins_command():
     if not admins:
         click.echo("No admin users found.")
         return
-        
-    click.echo(f"{'Email':<30} {'Name':<30}")
-    click.echo("-" * 60)
     
+    click.echo("Admin users:")
     for admin in admins:
-        click.echo(f"{admin.email:<30} {admin.full_name:<30}")
+        click.echo(f"- {admin.email} ({admin.full_name})")
+
+@click.command('cleanup-duplicate-forms')
+@with_appcontext
+def cleanup_duplicate_forms_command():
+    """Clean up duplicate form results."""
+    try:
+        # Find duplicates based on user_identifier, form_name, and professional_id
+        duplicates = db.session.execute("""
+            SELECT user_identifier, form_name, professional_id, COUNT(*) as count
+            FROM form_result
+            GROUP BY user_identifier, form_name, professional_id
+            HAVING COUNT(*) > 1
+        """).fetchall()
+        
+        if not duplicates:
+            click.echo("No duplicate forms found.")
+            return
+        
+        total_deleted = 0
+        for duplicate in duplicates:
+            user_identifier, form_name, professional_id, count = duplicate
+            
+            # Get all records for this combination
+            records = FormResult.query.filter_by(
+                user_identifier=user_identifier,
+                form_name=form_name,
+                professional_id=professional_id
+            ).order_by(FormResult.created_at.desc()).all()
+            
+            # Keep the most recent one, delete the rest
+            for record in records[1:]:
+                db.session.delete(record)
+                total_deleted += 1
+            
+            click.echo(f"Cleaned up {count-1} duplicates for {user_identifier} - {form_name}")
+        
+        db.session.commit()
+        click.echo(f"Total duplicates removed: {total_deleted}")
+        
+    except Exception as e:
+        db.session.rollback()
+        click.echo(f"Error during cleanup: {str(e)}")
+
+@click.command('expire-forms')
+@with_appcontext
+def expire_forms_command():
+    """Manually expire forms that have been pending for more than 24 hours."""
+    try:
+        from app.services.form_status_service import FormStatusService
+        service = FormStatusService()
+        success, expired_count, error = service.expire_old_forms(hours=24)
+        if success:
+            click.echo(f"Expired {expired_count} forms using FormStatusService")
+        else:
+            click.echo(f"Error expiring forms: {error}")
+    except Exception as e:
+        click.echo(f"Error: {str(e)}")
+
+@click.command('cleanup-tokens')
+@with_appcontext
+def cleanup_tokens_command():
+    """Clean up expired email verification and password reset tokens."""
+    try:
+        email_tokens = EmailVerificationToken.cleanup_expired_tokens()
+        password_tokens = PasswordResetToken.cleanup_expired_tokens()
+        click.echo(f"Cleaned {email_tokens} email verification tokens, {password_tokens} password reset tokens")
+    except Exception as e:
+        click.echo(f"Error: {str(e)}")
+
+@click.command('cleanup-security-attempts')
+@with_appcontext
+def cleanup_security_attempts_command():
+    """Clean up old security attempt records."""
+    try:
+        cleaned_count = SecurityAttempt.cleanup_old_attempts()
+        click.echo(f"Cleaned {cleaned_count} old security attempt records")
+    except Exception as e:
+        click.echo(f"Error: {str(e)}")
+
+@click.command('list-scheduler-jobs')
+@with_appcontext
+def list_scheduler_jobs_command():
+    """List all scheduled jobs."""
+    from app.extensions import scheduler
+    
+    jobs = scheduler.get_jobs()
+    if not jobs:
+        click.echo("No scheduled jobs found.")
+        return
+    
+    click.echo("Scheduled jobs:")
+    for job in jobs:
+        next_run = getattr(job, 'next_run_time', 'Not scheduled')
+        click.echo(f"- {job.id}: {job.func.__name__} (next run: {next_run})")
+
+@click.command('run-scheduler-job')
+@click.argument('job_id')
+@with_appcontext
+def run_scheduler_job_command(job_id):
+    """Manually run a specific scheduled job."""
+    from app.extensions import scheduler
+    
+    try:
+        job = scheduler.get_job(job_id)
+        if not job:
+            click.echo(f"Job '{job_id}' not found.")
+            return
+        
+        click.echo(f"Running job: {job_id}")
+        job.func()
+        click.echo(f"Job '{job_id}' completed successfully.")
+    except Exception as e:
+        click.echo(f"Error running job '{job_id}': {str(e)}")
+
+@click.command('migrate-patient-ids')
+@with_appcontext
+def migrate_patient_ids_command():
+    """Migrate existing FormResult records to have patient_id"""
+    from app.models import FormResult, Patient
+    
+    # Get all FormResults without patient_id
+    form_results = FormResult.query.filter_by(patient_id=None).all()
+    
+    migrated_count = 0
+    error_count = 0
+    
+    for form_result in form_results:
+        try:
+            # Find patient by email (user_identifier)
+            patient = Patient.query.filter_by(email=form_result.user_identifier).first()
+            
+            if patient:
+                form_result.patient_id = patient.id
+                migrated_count += 1
+            else:
+                click.echo(f"Warning: No patient found for email {form_result.user_identifier}")
+                error_count += 1
+                
+        except Exception as e:
+            click.echo(f"Error migrating FormResult {form_result.id}: {e}")
+            error_count += 1
+    
+    db.session.commit()
+    click.echo(f"Migration complete: {migrated_count} migrated, {error_count} errors")
 
 def register_commands(app):
     app.cli.add_command(import_cvs_members_command)
     app.cli.add_command(list_cvs_members_command)
     app.cli.add_command(make_admin_command)
     app.cli.add_command(list_admins_command)
-    # Removed update_from_google_sheet_command (no longer needed)
+    app.cli.add_command(cleanup_duplicate_forms_command)
+    app.cli.add_command(expire_forms_command)
+    app.cli.add_command(cleanup_tokens_command)
+    app.cli.add_command(cleanup_security_attempts_command)
+    app.cli.add_command(list_scheduler_jobs_command)
+    app.cli.add_command(run_scheduler_job_command)
+    app.cli.add_command(migrate_patient_ids_command)

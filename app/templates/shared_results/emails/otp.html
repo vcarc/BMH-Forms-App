@@ -1,0 +1,21 @@
+{% extends "emails/base_email.html" %}
+
+{% block greeting_continuation %},{% endblock %}
+
+{% block email_content %}
+<p>Seu código de verificação para acessar os resultados é:</p>
+
+<div style="margin: 20px 0; padding: 15px; background-color: #f5f5f5; border-radius: 4px; text-align: center;">
+    <h1 style="margin: 0; color: #333333; letter-spacing: 5px;">{{ otp }}</h1>
+</div>
+
+<p>Este código expira em 10 minutos.</p>
+{% endblock %}
+
+{% block email_footer %}
+<hr style="border: none; border-top: 1px solid #eee;">
+<p style="font-size: 12px; color: #666;">
+    Atenciosamente,<br>
+    Equipe 360BMH
+</p>
+{% endblock %} 

@@ -1,0 +1,169 @@
+"""Scheduled tasks for the application."""
+
+from app.extensions import scheduler, db
+from app.models import FormResult, EmailVerificationToken, PasswordResetToken, SecurityAttempt
+from apscheduler.jobstores.sqlalchemy import SQLAlchemyJobStore  # Add this import
+from apscheduler.events import EVENT_JOB_EXECUTED, EVENT_JOB_ERROR
+# SimpleFormStateManager removed - using FormStatusService instead
+from datetime import timedelta  # Keep timedelta for scheduler configuration
+import logging
+import os
+
+logger = logging.getLogger(__name__)
+
+def job_execution_listener(event):
+    """Event listener to update last_run_time when jobs complete execution."""
+    try:
+        if event.code == EVENT_JOB_EXECUTED:
+            # Update the last_run_time in the database
+            from app.services.time_service import TimeService
+            from sqlalchemy import text
+            
+            with db.engine.connect() as conn:
+                conn.execute(text(
+                    "UPDATE apscheduler_jobs SET last_run_time = :last_run_time WHERE id = :job_id"
+                ), {
+                    'last_run_time': TimeService.get_current_utc(),
+                    'job_id': event.job_id
+                })
+                conn.commit()
+            
+            logger.debug(f"Updated last_run_time for job: {event.job_id}")
+            
+        elif event.code == EVENT_JOB_ERROR:
+            logger.error(f"Job {event.job_id} failed with exception: {event.exception}")
+            
+    except Exception as e:
+        logger.error(f"Error in job execution listener: {str(e)}")
+
+def init_scheduler(app):
+    """Initialize the scheduler with all tasks."""
+    
+    # Configure scheduler with persistent job store BEFORE initializing
+    app.config['SCHEDULER_JOBSTORES'] = {
+        'default': SQLAlchemyJobStore(url=app.config['SQLALCHEMY_DATABASE_URI'])
+    }
+    
+    # Configure scheduler
+    scheduler.init_app(app)
+    
+    # Add event listener to track job execution
+    scheduler.add_listener(job_execution_listener, EVENT_JOB_EXECUTED | EVENT_JOB_ERROR)
+    
+    # Configure scheduler settings for Docker environment
+    app.config['SCHEDULER_API_ENABLED'] = os.getenv('SCHEDULER_API_ENABLED', 'true').lower() == 'true'
+    app.config['SCHEDULER_TIMEZONE'] = os.getenv('SCHEDULER_TIMEZONE', 'UTC')
+    
+    # Add jobs
+    scheduler.add_job(
+        id='expire_forms',
+        func=expire_forms_task,
+        trigger='interval',
+        hours=1,  # Run every hour
+        replace_existing=True,
+        max_instances=1  # Prevent multiple instances running simultaneously
+    )
+    
+    scheduler.add_job(
+        id='cleanup_tokens',
+        func=cleanup_tokens_task,
+        trigger='cron',
+        hour=2,  # Run at 2 AM daily
+        replace_existing=True,
+        max_instances=1
+    )
+    
+    scheduler.add_job(
+        id='cleanup_security_attempts',
+        func=cleanup_security_attempts_task,
+        trigger='cron',
+        hour=3,  # Run at 3 AM daily
+        replace_existing=True,
+        max_instances=1
+    )
+    
+    # Removed cleanup_expired_forms job: now we cancel directly at 24h
+
+    scheduler.add_job(
+        id='delete_old_cancelled_forms',
+        func=delete_old_cancelled_forms_task,
+        trigger='cron',
+        hour=5,  # Run at 5 AM daily
+        replace_existing=True,
+        max_instances=1
+    )
+    
+    # Start the scheduler
+    try:
+        scheduler.start()
+        logger.info("Scheduler started successfully with tasks: expire_forms, cleanup_tokens, cleanup_security_attempts, delete_old_cancelled_forms")
+    except Exception as e:
+        logger.error(f"Failed to start scheduler: {str(e)}")
+        # Don't raise the exception - allow the app to start even if scheduler fails
+
+def expire_forms_task():
+    """Expire forms older than 24 hours."""
+    try:
+        with scheduler.app.app_context():
+            # Use FormStatusService to expire old forms
+            from app.services.form_status_service import FormStatusService
+            service = FormStatusService()
+            success, expired_count, error = service.expire_old_forms(hours=24)
+            
+            if success and expired_count > 0:
+                logger.info(f"Form expiration task: Expired {expired_count} forms")
+            elif success:
+                logger.debug("Form expiration task: No forms to expire")
+            else:
+                logger.error(f"Form expiration task error: {error}")
+    except Exception as e:
+        logger.error(f"Error in expire_forms_task: {str(e)}")
+
+def cleanup_tokens_task():
+    """Clean up expired email verification and password reset tokens."""
+    try:
+        with scheduler.app.app_context():
+            # Clean up email verification tokens
+            email_tokens_cleaned = EmailVerificationToken.cleanup_expired_tokens()
+            
+            # Clean up password reset tokens
+            password_tokens_cleaned = PasswordResetToken.cleanup_expired_tokens()
+            
+            if email_tokens_cleaned > 0 or password_tokens_cleaned > 0:
+                logger.info(f"Token cleanup task: Cleaned {email_tokens_cleaned} email tokens, {password_tokens_cleaned} password tokens")
+            else:
+                logger.debug("Token cleanup task: No tokens to clean")
+    except Exception as e:
+        logger.error(f"Error in cleanup_tokens_task: {str(e)}")
+
+def cleanup_security_attempts_task():
+    """Clean up old security attempt records."""
+    try:
+        with scheduler.app.app_context():
+            cleaned_count = SecurityAttempt.cleanup_old_attempts()
+            if cleaned_count > 0:
+                logger.info(f"Security attempts cleanup task: Cleaned {cleaned_count} old records")
+            else:
+                logger.debug("Security attempts cleanup task: No records to clean")
+    except Exception as e:
+        logger.error(f"Error in cleanup_security_attempts_task: {str(e)}")
+
+# Removed cleanup_expired_forms_task: no longer needed
+
+def delete_old_cancelled_forms_task():
+    """Delete cancelled forms older than 48 hours."""
+    try:
+        with scheduler.app.app_context():
+            from app.services.form_status_service import FormStatusService
+            service = FormStatusService()
+            success, deleted_count, error = service.delete_old_cancelled_forms(hours=48)
+
+            if success and deleted_count > 0:
+                logger.info(f"Old cancelled forms deletion: Deleted {deleted_count} forms")
+            elif success:
+                logger.debug("Old cancelled forms deletion: No forms to delete")
+            else:
+                logger.error(f"Old cancelled forms deletion error: {error}")
+    except Exception as e:
+        logger.error(f"Error in delete_old_cancelled_forms_task: {str(e)}")
+ 

@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html>
+<body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
+    <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
+        <h2 style="color: #333;">Olá {{ patient_name }},</h2>
+        <p>Você recebeu {{ 'os seguintes formulários' if form_names|length > 1 else 'o seguinte formulário' }} de avaliação do profissional {{ professional_name }}:</p>
+        <ul style="list-style-type: none; padding-left: 0;">
+            {% for name, link in form_data %}
+            <li style="margin-bottom: 10px;"><strong>{{ name }}</strong>: <a href="{{ link }}" style="color: #0066cc;">Acessar formulário</a></li>
+            {% endfor %}
+        </ul>
+        <p>Por favor, complete {{ 'os formulários' if form_names|length > 1 else 'o formulário' }} o mais breve possível.</p>
+        <p>Atenciosamente,<br>Equipe BMH Forms</p>
+    </div>
+</body>
+</html> 

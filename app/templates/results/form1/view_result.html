@@ -1,0 +1,270 @@
+{% extends "results/base_view_result.html" %}
+
+{% block head %}
+{{ super() }}
+<!-- Form1 specific CSS -->
+<link rel="stylesheet" href="{{ url_for('static', filename='css/forms/form1/readiness-chart.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/forms/form1/radar-chart.css') }}">
+{% endblock %}
+
+{% block additional_info %}
+{% if score_data %}
+<div>
+    <p class="text-sm text-gray-600">Estágio:</p>
+    <p class="font-medium">
+        <span class="px-2 py-1 text-xs font-medium rounded-full 
+        {% if score_data.stage == 'Pré-Contemplação' %}
+            stage-precontemplation
+        {% elif score_data.stage == 'Contemplação' %}
+            stage-contemplation
+        {% elif score_data.stage == 'Preparação / Manutenção' %}
+            stage-preparation
+        {% elif score_data.stage == 'Ação' %}
+            stage-action
+        {% else %}
+            stage-default
+        {% endif %}
+        ">
+            {{ score_data.stage }}
+        </span>
+    </p>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block result_content %}
+{% if score_data %}
+<div class="max-w-4xl mx-auto space-y-6">
+    <!-- Readiness Score -->
+    <div class="bg-white rounded-xl border border-gray-200 p-6 shadow-lg">
+        <h3 class="font-semibold text-[#333333] mb-4">Pontuação de Prontidão</h3>
+        <div class="mb-6 text-center bg-gray-50 rounded-lg p-6">
+            <div class="font-bold mb-2 text-lg
+                {% if score_data.stage == 'Pré-Contemplação' %}
+                    text-red-500
+                {% elif score_data.stage == 'Contemplação' %}
+                    text-orange-500
+                {% elif score_data.stage == 'Preparação / Manutenção' %}
+                    text-blue-500
+                {% elif score_data.stage == 'Ação' %}
+                    text-green-500
+                {% else %}
+                    text-gray-500
+                {% endif %}
+            ">{{ format_readiness_score(score_data.readiness_score) }}</div>
+            <div class="text-sm text-gray-600">Pontuação atual na fase de {{ score_data.stage }}</div>
+        </div>
+        
+        <!-- Custom Readiness Chart -->
+        <div id="readiness-chart" class="mt-2" data-score="{{ score_data.readiness_score }}"></div>
+        
+        <div class="mt-4">
+            <p class="text-sm text-gray-700">
+                Esta pontuação é calculada somando as médias de Contemplação, Ação e Manutenção e subtraindo a média de Pré-Contemplação.
+            </p>
+        </div>
+    </div>
+    
+    <!-- Subscale Scores -->
+    <div class="bg-white rounded-xl border border-gray-200 p-6 shadow-lg">
+        <h3 class="font-semibold text-[#333333] mb-4">Pontuações por Sub-escala</h3>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
+            <div>
+                <p class="text-sm text-gray-700 font-medium">Pré-Contemplação: <span class="font-semibold">{{ score_data.subscale_means.precontemplation | round(2) }}</span></p>
+                <p class="text-xs text-gray-500 mt-1">O indivíduo não reconhece que tem um problema ou necessidade de mudança.</p>
+            </div>
+            <div>
+                <p class="text-sm text-gray-700 font-medium">Contemplação: <span class="font-semibold">{{ score_data.subscale_means.contemplation | round(2) }}</span></p>
+                <p class="text-xs text-gray-500 mt-1">O indivíduo reconhece que tem um problema e está considerando fazer algo sobre isso.</p>
+            </div>
+            <div>
+                <p class="text-sm text-gray-700 font-medium">Ação: <span class="font-semibold">{{ score_data.subscale_means.action | round(2) }}</span></p>
+                <p class="text-xs text-gray-500 mt-1">O indivíduo está ativamente trabalhando para mudar um comportamento específico.</p>
+            </div>
+            <div>
+                <p class="text-sm text-gray-700 font-medium">Manutenção: <span class="font-semibold">{{ score_data.subscale_means.maintenance | round(2) }}</span></p>
+                <p class="text-xs text-gray-500 mt-1">O indivíduo trabalha para prevenir recaídas e consolidar ganhos.</p>
+            </div>
+        </div>
+        
+        <!-- Radar Chart -->
+        <div id="radar-chart" class="mt-6 chart-container"></div>
+    </div>
+</div>
+
+<div class="max-w-4xl mx-auto mt-6">
+    <div class="bg-white rounded-xl border border-gray-200 p-6 shadow-lg">
+        <div class="mb-4">
+            <h3 class="font-semibold text-[#333333] mb-2">Respostas Individuais</h3>
+            <p class="text-sm text-gray-700">Clique no botão abaixo para visualizar todas as respostas individuais.</p>
+        </div>
+        
+        <button class="flex items-center justify-between w-full bg-gray-100 rounded-lg p-3 hover:bg-gray-200 transition-colors"
+                data-toggle-type="accordion"
+                data-accordion-target="#responsesContent"
+                data-accordion-style="complex">
+            <span class="text-sm font-medium text-gray-700">Ver respostas individuais</span>
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 transform transition-transform duration-200" viewBox="0 0 20 20" fill="currentColor">
+                <path fill-rule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clip-rule="evenodd" />
+            </svg>
+        </button>
+        
+        <div id="responsesContent" class="mt-4 overflow-hidden transition-all duration-300 max-h-0 opacity-0 invisible">
+            <div class="space-y-4">
+                {% for i in range(1, 33) %}
+                <div class="bg-gray-50 rounded-lg p-3 shadow-sm
+                    {% if i|string in form_data %}
+                        {% set question_id = i|string %}
+                        {% set categories = [] %}
+                        {% if question_id|int in subscale_mapping.precontemplation %}
+                            {% set categories = categories + ['precontemplation'] %}
+                        {% endif %}
+                        {% if question_id|int in subscale_mapping.contemplation %}
+                            {% set categories = categories + ['contemplation'] %}
+                        {% endif %}
+                        {% if question_id|int in subscale_mapping.action %}
+                            {% set categories = categories + ['action'] %}
+                        {% endif %}
+                        {% if question_id|int in subscale_mapping.maintenance %}
+                            {% set categories = categories + ['maintenance'] %}
+                        {% endif %}
+                        
+                        {% if question_id|int in omit_questions %}
+                            border-l-4 border-gray-300
+                        {% elif 'precontemplation' in categories %}
+                            border-l-4 border-precontemplation
+                        {% elif 'contemplation' in categories %}
+                            border-l-4 border-contemplation
+                        {% elif 'action' in categories %}
+                            border-l-4 border-action
+                        {% elif 'maintenance' in categories %}
+                            border-l-4 border-preparation
+                        {% else %}
+                            border-l-4 border-gray-300
+                        {% endif %}
+                    {% else %}
+                        border-l-4 border-gray-300
+                    {% endif %}
+                ">
+                    <div class="flex justify-between items-start">
+                        <h4 class="text-sm font-normal text-gray-800 w-3/4 md:w-85">{{ i }}. {{ questions[i-1] | safe }}</h4>
+                        {% if i|string in form_data %}
+                            {% set question_id = i|string %}
+                            {% set categories = [] %}
+                            {% if question_id|int in subscale_mapping.precontemplation %}
+                                {% set categories = categories + ['precontemplation'] %}
+                            {% endif %}
+                            {% if question_id|int in subscale_mapping.contemplation %}
+                                {% set categories = categories + ['contemplation'] %}
+                            {% endif %}
+                            {% if question_id|int in subscale_mapping.action %}
+                                {% set categories = categories + ['action'] %}
+                            {% endif %}
+                            {% if question_id|int in subscale_mapping.maintenance %}
+                                {% set categories = categories + ['maintenance'] %}
+                            {% endif %}
+                            
+                            {% if question_id|int in omit_questions %}
+                                <span class="px-2 py-1 text-xs font-medium rounded-full whitespace-nowrap bg-gray-200 text-gray-800">Omitida</span>
+                            {% elif 'precontemplation' in categories %}
+                                <span class="px-2 py-1 text-xs font-medium rounded-full whitespace-nowrap stage-precontemplation">Pré-Contemplação</span>
+                            {% elif 'contemplation' in categories %}
+                                <span class="px-2 py-1 text-xs font-medium rounded-full whitespace-nowrap stage-contemplation">Contemplação</span>
+                            {% elif 'action' in categories %}
+                                <span class="px-2 py-1 text-xs font-medium rounded-full whitespace-nowrap stage-action">Ação</span>
+                            {% elif 'maintenance' in categories %}
+                                <span class="px-2 py-1 text-xs font-medium rounded-full whitespace-nowrap stage-preparation">Manutenção</span>
+                            {% endif %}
+                        {% endif %}
+                    </div>
+                    <p class="mt-2 text-sm text-gray-700">Resposta: {{ form_data.get(i|string, '') }}</p>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Sobre a Escala Section -->
+<div class="max-w-4xl mx-auto mt-6">
+    <div class="bg-white rounded-xl border border-gray-200 p-6 shadow-lg">
+        <div class="mb-4">
+            <h3 class="font-semibold text-[#333333] mb-2">Sobre a Escala</h3>
+            <p class="text-sm text-gray-700">Clique no botão abaixo para visualizar informações sobre a escala utilizada.</p>
+        </div>
+        
+        <button class="flex items-center justify-between w-full bg-gray-100 rounded-lg p-3 hover:bg-gray-200 transition-colors"
+                data-toggle-type="accordion"
+                data-accordion-target="#escalaContent"
+                data-accordion-style="complex">
+            <span class="text-sm font-medium text-gray-700">Ver informações sobre a escala</span>
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 transform transition-transform duration-200" viewBox="0 0 20 20" fill="currentColor">
+                <path fill-rule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clip-rule="evenodd" />
+            </svg>
+        </button>
+        
+        <div id="escalaContent" class="mt-4 overflow-hidden transition-all duration-300 max-h-0 opacity-0 invisible">
+            <div class="bg-gray-50 rounded-lg p-4">
+                <p class="text-sm text-gray-700 mb-2">
+                    McConnaughy, Prochaska e Velicer (1983) desenvolveram a escala de estágios de mudança (EEM), instrumento de autorrelato constituído por 32 afirmações
+                    (distribuídas igualmente em quatro grupos de oito itens) que se destinam a avaliar os estágios de pré-contemplação, contemplação, ação e manutenção. As respostas são atribuídas a partir de uma escala de tipo Likert com cinco pontos, em que 1 equivale a
+                    "discordo totalmente", e 5, a "concordo totalmente". Essa escala foi adaptada para o
+                    português (PACE, 1999) e conta com um estudo de validação na realidade brasileira
+                    (YOSHIDA; PRIMI; PACE, 2003).
+                </p>
+                <p class="text-xs text-gray-600 italic">
+                    Fonte: Santos, Adriana Carvalho dos, Enéas, Maria Leonor Espinosa, & Yoshida, Elisa Medici Pizão. (2012). Estágios de mudança: correlação entre duas formas de avaliação. Psicologia: teoria e prática, 14(3), 134-
+                    139. Recuperado em 28 de março de 2024, de http://pepsic.bvsalud.org/scielo.php?script=sci_arttext&pid=S1516-36872012000300011&lng=pt&tlng=pt.; Yoshida, E. M. P., Primi, R., & Pace, R. (2003). Validade da escala de estágios de mudança. Estudos De Psicologia (campinas), 20(3), 7-21. https://doi.org/10.1590/S0103-166X2003000300001
+                </p>
+            </div>
+        </div>
+    </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block result_scripts %}
+{% if score_data %}
+<!-- Custom Readiness Chart -->
+<script type="module">
+    import ReadinessChart from "{{ url_for('static', filename='js/components/forms/form1/ReadinessChart.js') }}";
+    
+    document.addEventListener('DOMContentLoaded', function() {
+        // Initialize custom readiness chart
+        const readinessChartContainer = document.getElementById('readiness-chart');
+        if (readinessChartContainer) {
+            const score = readinessChartContainer.dataset.score;
+            console.log('Initializing chart with score:', score);
+            new ReadinessChart('readiness-chart', score);
+        } else {
+            console.error('Readiness chart container not found');
+        }
+    });
+</script>
+
+<!-- Custom Radar Chart -->
+<script type="module">
+    import RadarChart from "{{ url_for('static', filename='js/components/forms/form1/RadarChart.js') }}";
+    
+    document.addEventListener('DOMContentLoaded', function() {
+        // Initialize custom radar chart
+        const radarChartContainer = document.getElementById('radar-chart');
+        if (radarChartContainer && {{ score_data.subscale_means | tojson | safe }}) {
+            const subscaleData = {{ score_data.subscale_means | tojson | safe }};
+            console.log('Initializing radar chart with data:', subscaleData);
+            new RadarChart('radar-chart', subscaleData);
+        } else {
+            console.error('Radar chart container not found or no data available');
+        }
+    });
+</script>
+<script>
+    // Initialize TabToggle for accordion functionality
+    document.addEventListener('DOMContentLoaded', function() {
+        if (typeof TabToggle !== 'undefined') {
+            TabToggle.initializeAll();
+        }
+    });
+</script>
+{% endif %}
+{% endblock %}

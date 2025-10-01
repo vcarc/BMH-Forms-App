@@ -1,0 +1,517 @@
+{% extends "base.html" %}
+
+{% block title %}Database Manager{% endblock %}
+
+{% block content %}
+<div class="py-16 px-4 flex-grow min-h-[500px]">
+    <div class="max-w-6xl mx-auto">
+        <!-- Header Section -->
+        <div class="text-center mb-8">
+            <h1 class="text-xl sm:text-2xl font-semibold text-[#333333]">Database Manager</h1>
+            <p class="text-[#333333] mt-2 sm:mt-4 text-sm sm:text-base">Gerencie todos os membros e mantenha a base de dados atualizada</p>
+        </div>
+
+        <!-- Back Navigation -->
+        <div class="mb-6">
+            <a href="{{ url_for('admin.settings') }}" class="inline-flex items-center text-[#333333] hover:underline">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mr-1" viewBox="0 0 20 20" fill="currentColor">
+                    <path fill-rule="evenodd" d="M12.707 5.293a1 1 0 010 1.414L9.414 10l3.293 3.293a1 1 0 01-1.414 1.414l-4-4a1 1 0 010-1.414l4-4a1 1 0 011.414 0z" clip-rule="evenodd" />
+                </svg>
+                Voltar para Configurações
+            </a>
+        </div>
+        
+        <!-- Members Table Section -->
+        <div class="bg-white rounded-xl border border-gray-200 shadow-lg p-4 sm:p-6 mb-8">
+            <!-- Header with Search and Actions -->
+            <div class="flex flex-col space-y-4 sm:space-y-0 sm:flex-row sm:justify-between sm:items-center mb-6">
+                <!-- Title and Action Buttons -->
+                <div class="flex flex-col space-y-4 sm:space-y-0 sm:flex-row sm:items-center">
+                    <h2 class="text-lg sm:text-xl font-semibold text-gray-900">Usuários ({{ total_count }})</h2>
+                    
+                    <div class="flex flex-wrap gap-2 sm:ml-4">
+                        <button type="button" 
+                                class="inline-flex items-center px-2 py-1.5 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-md shadow-sm"
+                                data-action="add-member">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
+                            </svg>
+                            Adicionar Usuário
+                        </button>
+                        
+                        {% if total_count > 0 %}
+                        <form action="{{ url_for('admin.delete_all_members') }}" method="POST" id="delete-all-form" class="inline">
+                            <button type="button" 
+                                    class="px-3 py-1.5 text-sm bg-red-600 text-white rounded-md hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
+                                    data-action="delete-all">
+                                Excluir Usuários
+                            </button>
+                        </form>
+                        {% endif %}
+                    </div>
+                </div>
+                
+                <!-- Search Box -->
+                <div class="w-full sm:w-auto">
+                    <div class="relative">
+                        <input type="text" id="memberSearch" 
+                               placeholder="Buscar por nome ou CPF" 
+                               class="w-full sm:w-64 px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-[#eee651] focus:border-[#eee651]"
+                               data-search-mode="filter"
+                               data-search-target="members-tables-container"
+                               data-search-debounce="300"
+                               data-search-placeholder="Buscar por nome ou CPF">
+                        <div class="absolute inset-y-0 right-0 flex items-center pr-3 pointer-events-none">
+                            <svg class="h-5 w-5 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+                            </svg>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- Member Type Tabs -->
+            <div class="mb-6 border-b border-gray-200" data-tab-container>
+                <ul class="flex flex-nowrap -mb-px" role="tablist">
+                    <li class="mr-2 whitespace-nowrap">
+                        <button type="button"
+                           id="all-members-tab" 
+                                data-toggle-type="tabs"
+                                data-tab-target="all-members-table"
+                                data-active-class="text-gray-900 border-[#eee651]"
+                                data-inactive-class="text-gray-500 border-transparent hover:text-gray-700 hover:border-[#eee651]"
+                           class="inline-block py-2 px-3 sm:px-4 text-sm sm:text-base font-medium {% if member_type == 'all' %}text-gray-900 border-[#eee651]{% else %}text-gray-500 border-transparent hover:text-gray-700 hover:border-[#eee651]{% endif %} border-b-2 rounded-t-lg">
+                            Todos ({{ total_count }})
+                        </button>
+                    </li>
+                    <li class="mr-2 whitespace-nowrap">
+                        <button type="button"
+                           id="cvs-members-tab" 
+                                data-toggle-type="tabs"
+                                data-tab-target="cvs-members-table"
+                                data-active-class="text-gray-900 border-[#eee651]"
+                                data-inactive-class="text-gray-500 border-transparent hover:text-gray-700 hover:border-[#eee651]"
+                           class="inline-block py-2 px-3 sm:px-4 text-sm sm:text-base font-medium {% if member_type == 'cvs' %}text-gray-900 border-[#eee651]{% else %}text-gray-500 border-transparent hover:text-gray-700 hover:border-[#eee651]{% endif %} border-b-2 rounded-t-lg">
+                            CVS ({{ cvs_members_count }})
+                        </button>
+                    </li>
+                    <li class="mr-2 whitespace-nowrap">
+                        <button type="button"
+                           id="non-cvs-members-tab" 
+                                data-toggle-type="tabs"
+                                data-tab-target="non-cvs-members-table"
+                                data-active-class="text-gray-900 border-[#eee651]"
+                                data-inactive-class="text-gray-500 border-transparent hover:text-gray-700 hover:border-[#eee651]"
+                           class="inline-block py-2 px-3 sm:px-4 text-sm sm:text-base font-medium {% if member_type == 'registered' %}text-gray-900 border-[#eee651]{% else %}text-gray-500 border-transparent hover:text-gray-700 hover:border-[#eee651]{% endif %} border-b-2 rounded-t-lg">
+                            BMH ({{ registered_users_count }})
+                        </button>
+                    </li>
+                </ul>
+            </div>
+            
+            <!-- Add Member Form (Hidden by default) -->
+            <div id="add-member-form-container" class="mb-6 bg-gray-50 p-4 rounded-lg hidden">
+                <h3 class="text-lg font-medium text-gray-900 mb-3">Adicionar Novo Usuário</h3>
+                <p class="text-sm text-gray-600">Use o botão "Adicionar Usuário" acima para abrir o formulário.</p>
+            </div>
+            
+            <!-- Tables Container with Horizontal Scroll on Mobile -->
+            <div class="overflow-x-auto -mx-4 sm:mx-0" id="members-tables-container">
+                <div class="inline-block min-w-full align-middle">
+                    <!-- All Members Table -->
+                    <div id="all-members-table" class="member-table-container {% if member_type == 'all' %}{% else %}hidden{% endif %}">
+                        <table class="min-w-full divide-y divide-gray-200 table-fixed">
+                            <thead class="bg-gray-50">
+                                <tr>
+                                    <th scope="col" class="w-20 px-2 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">ID DAV</th>
+                                    <th scope="col" class="w-48 px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Nome</th>
+                                    <th scope="col" class="w-32 px-2 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">CPF</th>
+                                    <th scope="col" class="w-56 px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Email</th>
+                                    <th scope="col" class="w-32 px-2 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status CVS</th>
+                                    <th scope="col" class="w-24 px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Ações</th>
+                                </tr>
+                            </thead>
+                            <tbody class="bg-white divide-y divide-gray-200" id="allMembersTableBody">
+                                {% if all_members %}
+                                    {% for member in all_members %}
+                                    <tr class="member-row all-member" data-cvs="{{ 'true' if member.id_dav else 'false' }}">
+                                        <td class="w-20 px-2 py-3 text-sm text-gray-500">{{ (member.id_dav or '-')[:8] }}{% if member.id_dav and member.id_dav|length > 8 %}...{% endif %}</td>
+                                        <td class="w-48 px-3 py-3 text-sm font-medium text-gray-900">{{ member.full_name }}</td>
+                                        <td class="w-32 px-2 py-3 text-sm text-gray-500">{{ member.cpf }}</td>
+                                                                                <td class="w-56 px-4 py-3 text-sm text-gray-500">{{ (member.email or '-')[:25] }}{% if member.email and member.email|length > 25 %}...{% endif %}</td>
+                                        <td class="w-32 px-2 py-3 text-sm text-gray-500">
+                                            <div class="space-y-1">
+                                            {% if member.is_registered|default(false) %}
+                                                    <div class="block">
+                                                <span class="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-full bg-blue-100 text-blue-800">Membro BMH</span>
+                                                    </div>
+                                            {% else %}
+                                                    <div class="block">
+                                                <span class="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-full bg-gray-100 text-gray-800">Pré Registrado</span>
+                                                    </div>
+                                            {% endif %}
+                                            
+                                            {% if member.id_dav %}
+                                                    <div class="block">
+                                                        <span class="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-full bg-green-100 text-green-800">Membro CVS</span>
+                                                    </div>
+                                            {% endif %}
+                                            
+                                            {% if member.is_admin|default(false) %}
+                                                    <div class="block">
+                                                        <span class="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-full bg-purple-100 text-purple-800">Admin</span>
+                                                    </div>
+                                            {% endif %}
+                                            </div>
+                                        </td>
+                                        <td class="w-24 px-4 py-3 text-sm text-gray-500">
+                                            <div class="space-y-2 w-full">
+                                                <div class="block">
+                                                    <button type="button" class="w-full text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] px-3 py-1 rounded-md font-medium"
+                                                    data-action="edit-member"
+                                                    data-id="{{ member.id }}"
+                                                    data-name="{{ member.full_name }}"
+                                                    data-cpf="{{ member.cpf }}"
+                                                    data-email="{{ member.email or '' }}"
+                                                    data-id-dav="{{ member.id_dav or '' }}"
+                                                    data-is-admin="{{ 'true' if member.is_admin|default(false) else 'false' }}"
+                                                    data-is-cvs-member="{{ 'true' if member.is_cvs|default(false) else 'false' }}">
+                                                Editar
+                                            </button>
+                                                </div>
+                                                <div class="block">
+                                                    <button type="button" class="w-full inline-flex items-center justify-center px-3 py-1 font-medium text-white bg-red-600 hover:bg-red-700 rounded-md transition-colors duration-200"
+                                                    data-action="delete-member"
+                                                    data-id="{{ member.id }}"
+                                                    data-name="{{ member.full_name }}">
+                                                Excluir
+                                            </button>
+                                                </div>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                    {% endfor %}
+                                {% else %}
+                                    <tr>
+                                        <td colspan="6" class="px-2 py-3 text-sm text-gray-500 text-center">
+                                            Nenhum membro encontrado. Importe dados utilizando o formulário abaixo.
+                                        </td>
+                                    </tr>
+                                {% endif %}
+                            </tbody>
+                        </table>
+                    </div>
+                    
+                    <!-- CVS Members Table -->
+                    <div id="cvs-members-table" class="member-table-container {% if member_type == 'cvs' %}{% else %}hidden{% endif %}">
+                        <table class="min-w-full divide-y divide-gray-200 table-fixed">
+                            <thead class="bg-gray-50">
+                                <tr>
+                                    <th scope="col" class="w-24 px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">ID DAV</th>
+                                    <th scope="col" class="w-60 px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Nome</th>
+                                    <th scope="col" class="w-36 px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">CPF</th>
+                                    <th scope="col" class="w-24 px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Ações</th>
+                                </tr>
+                            </thead>
+                            <tbody class="bg-white divide-y divide-gray-200" id="cvsMembersTableBody">
+                                {% if cvs_members %}
+                                    {% for member in cvs_members %}
+                                        <tr class="member-row cvs-member" data-cvs="true">
+                                            <td class="w-24 px-3 py-3 text-sm text-gray-500">{{ member.id_dav[:8] }}{% if member.id_dav|length > 8 %}...{% endif %}</td>
+                                            <td class="w-60 px-4 py-3 text-sm font-medium text-gray-900">{{ member.full_name }}</td>
+                                            <td class="w-36 px-3 py-3 text-sm text-gray-500">{{ member.cpf }}</td>
+                                                                                        <td class="w-24 px-4 py-3 text-sm text-gray-500">
+                                                <div class="space-y-2 w-full">
+                                                    <div class="block">
+                                                        <button type="button" class="w-full text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] px-3 py-1 rounded-md font-medium"
+                                                        data-action="edit-member"
+                                                        data-id="{{ member.id }}"
+                                                        data-name="{{ member.full_name }}"
+                                                        data-cpf="{{ member.cpf }}"
+                                                        data-email="{{ member.email }}"
+                                                        data-id-dav="{{ member.id_dav or '' }}"
+                                                        data-is-admin="{{ 'true' if member.is_admin|default(false) else 'false' }}"
+                                                        data-is-cvs-member="true">
+                                                    Editar
+                                                </button>
+                                                    </div>
+                                                    <div class="block">
+                                                        <button type="button" class="w-full inline-flex items-center justify-center px-3 py-1 font-medium text-white bg-red-600 hover:bg-red-700 rounded-md transition-colors duration-200"
+                                                        data-action="delete-member"
+                                                        data-id="{{ member.id }}"
+                                                        data-name="{{ member.full_name }}">
+                                                    Excluir
+                                                </button>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    {% endfor %}
+                                {% else %}
+                                    <tr>
+                                        <td colspan="4" class="px-3 py-3 text-sm text-gray-500 text-center">
+                                            Nenhum membro CVS encontrado. Importe dados utilizando o formulário abaixo.
+                                        </td>
+                                    </tr>
+                                {% endif %}
+                            </tbody>
+                        </table>
+                    </div>
+                    
+                    <!-- Registered BMH Members Table -->
+                    <div id="non-cvs-members-table" class="member-table-container {% if member_type == 'registered' %}{% else %}hidden{% endif %}">
+                        <table class="min-w-full divide-y divide-gray-200 table-fixed">
+                            <thead class="bg-gray-50">
+                                <tr>
+                                    <th scope="col" class="w-60 px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Nome</th>
+                                    <th scope="col" class="w-32 px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">CPF</th>
+                                    <th scope="col" class="w-56 px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Email</th>
+                                    <th scope="col" class="w-24 px-2 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Tipo</th>
+                                    <th scope="col" class="w-24 px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Ações</th>
+                                </tr>
+                            </thead>
+                            <tbody class="bg-white divide-y divide-gray-200" id="nonCvsMembersTableBody">
+                                {% if registered_users %}
+                                    {% for member in registered_users %}
+                                        <tr class="member-row non-cvs-member" data-cvs="false">
+                                                                                        <td class="w-60 px-4 py-3 text-sm font-medium text-gray-900">{{ member.full_name }}</td>
+                                            <td class="w-32 px-3 py-3 text-sm text-gray-500">{{ member.cpf }}</td>
+                                            <td class="w-56 px-4 py-3 text-sm text-gray-500">{{ (member.email or '-')[:25] }}{% if member.email and member.email|length > 25 %}...{% endif %}</td>
+                                            <td class="w-24 px-2 py-3 text-sm text-gray-500">
+                                                <div class="space-y-1">
+                                                    <div class="block">
+                                                <span class="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-full bg-blue-100 text-blue-800">Membro BMH</span>
+                                                    </div>
+                                                {% if member.is_admin|default(false) %}
+                                                        <div class="block">
+                                                            <span class="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-full bg-purple-100 text-purple-800">Admin</span>
+                                                        </div>
+                                                {% endif %}
+                                                </div>
+                                            </td>
+                                            <td class="w-24 px-4 py-3 text-sm text-gray-500">
+                                                <div class="space-y-2 w-full">
+                                                    <div class="block">
+                                                        <button type="button" class="w-full text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] px-3 py-1 rounded-md font-medium"
+                                                        data-action="edit-member"
+                                                        data-id="{{ member.id }}"
+                                                        data-name="{{ member.full_name }}"
+                                                        data-cpf="{{ member.cpf }}"
+                                                        data-email="{{ member.email or '' }}"
+                                                        data-id-dav=""
+                                                        data-is-admin="{{ 'true' if member.is_admin|default(false) else 'false' }}"
+                                                        data-is-cvs-member="false">
+                                                    Editar
+                                                </button>
+                                                    </div>
+                                                    <div class="block">
+                                                        <button type="button" class="w-full inline-flex items-center justify-center px-3 py-1 font-medium text-white bg-red-600 hover:bg-red-700 rounded-md transition-colors duration-200"
+                                                        data-action="delete-member"
+                                                        data-id="{{ member.id }}"
+                                                        data-name="{{ member.full_name }}">
+                                                    Excluir
+                                                </button>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    {% endfor %}
+                                {% else %}
+                                    <tr>
+                                        <td colspan="5" class="px-3 py-3 text-sm text-gray-500 text-center">
+                                            Nenhum membro BMH encontrado.
+                                        </td>
+                                    </tr>
+                                {% endif %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+        
+        <!-- Patients Database Section -->
+        <div class="bg-white rounded-xl border border-gray-200 shadow-lg p-4 sm:p-6 mb-8">
+            <div class="flex flex-col space-y-4 sm:space-y-0 sm:flex-row sm:justify-between sm:items-center mb-6">
+                <div>
+                    <h2 class="text-lg sm:text-xl font-semibold text-gray-900">
+                        Base de Dados de Pacientes ({{ total_patients_count }})
+                    </h2>
+                    <p class="text-sm text-gray-600 mt-1">Pacientes cadastrados por profissionais</p>
+                </div>
+                
+                <!-- Search for patients -->
+                <div class="w-full sm:w-auto">
+                    <div class="relative">
+                        <input type="text" id="patientSearch" 
+                               placeholder="Buscar paciente ou profissional..." 
+                               class="w-full sm:w-64 px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-[#eee651] focus:border-[#eee651]"
+                               data-search-mode="filter"
+                               data-search-target="patients-container"
+                               data-search-debounce="0"
+                               data-search-placeholder="Buscar paciente ou profissional..."
+                               data-search-accordion-expand="true">
+                        <div class="absolute inset-y-0 right-0 flex items-center pr-3 pointer-events-none">
+                            <svg class="h-5 w-5 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+                            </svg>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            
+            {% if patients_by_professional %}
+            <!-- Patients grouped by professional -->
+            <div class="space-y-4" id="patients-container">
+                {% for prof_id, prof_data in patients_by_professional.items() %}
+                <div class="border border-gray-200 rounded-lg overflow-hidden">
+                    <!-- Professional Header (Clickable) -->
+                    <div class="bg-gray-50 px-4 py-3 border-b border-gray-200 cursor-pointer hover:bg-gray-100 transition-colors duration-200"
+                         data-toggle-type="accordion"
+                         data-accordion-target="#patients-{{ prof_id }}"
+                         data-accordion-style="database-manager"
+                         data-on-open="databaseManagerHandleAccordionOpen"
+                         data-lazy-load="true">
+                        <!-- Mobile Layout -->
+                        <div class="sm:hidden">
+                        <div class="flex justify-between items-center">
+                                <div class="flex-1 min-w-0 pr-3">
+                                    <h3 class="font-medium text-gray-900 truncate">{{ prof_data.professional_name }}</h3>
+                                    <p class="text-sm text-gray-600 truncate">{{ prof_data.professional_email }}</p>
+                                    <span class="text-sm text-gray-500 mt-1 block">{{ prof_data.patient_count }} paciente{{ 's' if prof_data.patient_count != 1 else '' }}</span>
+                                </div>
+                                <div class="flex items-center space-x-2 flex-shrink-0">
+                                    <button type="button" 
+                                            class="text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] px-3 py-1.5 rounded-md text-sm font-medium transition-colors whitespace-nowrap"
+                                            data-action="view-details"
+                                            data-professional-id="{{ prof_id }}">
+                                        Ver Detalhes
+                                    </button>
+                                    <svg class="h-5 w-5 transform transition-transform duration-200 text-gray-500 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
+                                    </svg>
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <!-- Desktop Layout -->
+                        <div class="hidden sm:flex sm:justify-between sm:items-center">
+                            <div class="flex-1 min-w-0">
+                                <h3 class="font-medium text-gray-900 truncate">{{ prof_data.professional_name }}</h3>
+                                <p class="text-sm text-gray-600 truncate">{{ prof_data.professional_email }}</p>
+                            </div>
+                            <div class="flex items-center space-x-4 flex-shrink-0">
+                                <span class="text-sm text-gray-500 whitespace-nowrap">{{ prof_data.patient_count }} paciente{{ 's' if prof_data.patient_count != 1 else '' }}</span>
+                                <button type="button" 
+                                        class="text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] px-3 py-1.5 rounded-md text-sm font-medium transition-colors whitespace-nowrap"
+                                        data-action="view-details"
+                                        data-professional-id="{{ prof_id }}">
+                                    Ver Detalhes
+                                </button>
+                                <svg class="h-5 w-5 transform transition-transform duration-200 text-gray-500 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
+                                    </svg>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <!-- Patients Table (Collapsible - Lazy Loaded via AJAX) -->
+                    <div id="patients-{{ prof_id }}" 
+                         class="patients-content overflow-visible transition-all duration-300 max-h-0 opacity-0 invisible"
+                         data-professional-id="{{ prof_id }}"
+                         data-loaded="false">
+                        <div class="p-4">
+                            <div class="text-center py-4">
+                                <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-[#eee651] mx-auto"></div>
+                                <p class="mt-2 text-sm text-gray-600">Carregando dados dos pacientes...</p>
+                                                </div>
+                        </div>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+            {% else %}
+            <!-- Empty State -->
+            <div class="text-center py-12">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-16 w-16 text-gray-400 mx-auto mb-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />
+                </svg>
+                <h3 class="text-lg font-medium text-gray-900 mb-2">Nenhum paciente cadastrado</h3>
+                <p class="text-gray-500">Não há pacientes cadastrados no sistema ainda.</p>
+            </div>
+            {% endif %}
+        </div>
+        
+        <!-- Return to Home -->
+        <div class="mt-6 text-center">
+            <a href="{{ url_for('home.home') }}" class="text-gray-900 hover:text-gray-700">
+                ← Voltar para o Início
+            </a>
+        </div>
+    </div>
+</div>
+
+
+
+
+
+
+
+
+
+<!-- Patient Details Modal -->
+<div id="patient-details-modal" class="fixed inset-0 bg-gray-500 bg-opacity-75 flex items-center justify-center z-50 hidden">
+    <div class="bg-white rounded-lg max-w-2xl w-full mx-2 sm:mx-4 max-h-[95vh] sm:max-h-[90vh] overflow-hidden">
+        <!-- Modal Header -->
+        <div class="flex justify-between items-start p-4 sm:p-6 border-b border-gray-200">
+            <div class="flex-1 min-w-0 pr-4">
+                <h3 class="text-lg sm:text-xl font-semibold text-gray-900 truncate" id="modal-professional-name">Pacientes de [Professional]</h3>
+                <p class="text-sm text-gray-600 truncate" id="modal-professional-email">[Email]</p>
+                <p class="text-xs text-gray-500 mt-1" id="modal-patient-count">[N] pacientes cadastrados</p>
+            </div>
+            <button type="button" 
+                    class="text-gray-400 hover:text-gray-500 flex-shrink-0" 
+                    data-modal-close="patient-details-modal">
+                <svg class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+            </button>
+        </div>
+        
+        <!-- Modal Body -->
+        <div class="p-4 sm:p-6 overflow-y-auto max-h-[calc(95vh-140px)] sm:max-h-[calc(90vh-140px)]">
+            <div id="patients-list-container">
+                <!-- Patient details will be loaded here -->
+            </div>
+        </div>
+        
+        <!-- Modal Footer -->
+        <div class="flex flex-col space-y-2 sm:flex-row sm:justify-between sm:items-center sm:space-y-0 p-4 sm:p-6 border-t border-gray-200">
+            <button type="button" class="w-full sm:w-auto px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 transition-colors text-sm hidden"
+                    data-action="delete-all-patients">
+                Excluir Todos os Pacientes
+            </button>
+            <button type="button" 
+                    class="w-full sm:w-auto px-4 py-2 bg-gray-200 text-gray-800 rounded-lg hover:bg-gray-300"
+                    data-modal-close="patient-details-modal">
+                Fechar
+            </button>
+        </div>
+    </div>
+</div>
+
+
+{% endblock %}
+
+{% block scripts %}
+<!-- Load required components (not already loaded in base.html) -->
+<script type="module" src="{{ url_for('static', filename='js/components/modal/Modal.js') }}"></script>
+<script type="module" src="{{ url_for('static', filename='js/components/modal/ModalDelete.js') }}"></script>
+<script type="module" src="{{ url_for('static', filename='js/components/modal/ModalForm.js') }}"></script>
+<script type="module" src="{{ url_for('static', filename='js/components/modal/ModalMember.js') }}"></script>
+<script src="{{ url_for('static', filename='js/components/LabelManager.js') }}"></script>
+<script src="{{ url_for('static', filename='js/components/Search.js') }}"></script>
+<script src="{{ url_for('static', filename='js/components/PatientCard.js') }}"></script>
+<!-- Load Database Manager page-specific JavaScript -->
+<script src="{{ url_for('static', filename='js/pages/databaseManager.js') }}"></script>
+{% endblock %}

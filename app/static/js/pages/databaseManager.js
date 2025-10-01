@@ -1,0 +1,1171 @@
+/**
+ * Database Manager Page JavaScript
+ * Handles member management, patient details, modals, and search functionality
+ * Follows established app architecture with single class pattern
+ */
+
+// ===========================================
+// DEBUG CONFIGURATION
+// ===========================================
+const DEBUG_MODE = true; // Set to false to disable all debug logging
+
+// Debug utility function
+const debug = {
+    log: (...args) => {
+        if (DEBUG_MODE) {
+            console.log('[DEBUG]', ...args);
+        }
+    },
+    error: (...args) => {
+        if (DEBUG_MODE) {
+            console.error('[DEBUG ERROR]', ...args);
+        }
+    },
+    warn: (...args) => {
+        if (DEBUG_MODE) {
+            console.warn('[DEBUG WARN]', ...args);
+        }
+    },
+    info: (...args) => {
+        if (DEBUG_MODE) {
+            console.info('[DEBUG INFO]', ...args);
+        }
+    }
+};
+
+class DatabaseManager {
+    constructor() {
+        debug.log('DatabaseManager: Constructor called');
+        this.state = {
+            currentProfessionalId: null,
+            patientToDelete: null,
+            professionalIdForDelete: null
+        };
+        
+        this.components = {
+            flashMessages: null,
+            search: {},
+            modals: {}
+        };
+        
+        this.config = {
+            urls: {
+                patientsData: '/admin/patients-data',
+                patientsDataTable: '/admin/patients-data-table',
+                deletePatient: '/admin/delete-patient',
+                deleteAllPatients: '/admin/delete-all-patients',
+                deleteMember: '/admin/excluir-membro'
+            }
+        };
+        
+        this.init();
+    }
+
+    /**
+     * Initialize all functionality
+     */
+    init() {
+        debug.log('DatabaseManager: init() called');
+        try {
+            this.initializeComponents();
+            debug.log('DatabaseManager: Components initialized');
+        this.initializeModals();
+            debug.log('DatabaseManager: Modals initialized');
+            this.initializeEventListeners();
+            debug.log('DatabaseManager: Event listeners initialized');
+            this.exposeGlobalMethods();
+            debug.log('DatabaseManager: All initialization complete');
+            
+            // Debug: Check if delete-all button exists
+            this.debugDeleteAllButton();
+        } catch (error) {
+            debug.error('DatabaseManager: Initialization error:', error);
+        }
+    }
+
+    /**
+     * Initialize reusable components
+     */
+    initializeComponents() {
+        debug.log('DatabaseManager: Initializing components');
+        // Tab System
+        if (window.TabToggle) {
+            window.TabToggle.initializeAll();
+            debug.log('DatabaseManager: TabToggle initialized');
+            
+            // Set initial active tab based on current member_type
+            this.setInitialActiveTab();
+        }
+
+        // Search Components
+        if (window.Search) {
+            const memberSearch = document.getElementById('memberSearch');
+            if (memberSearch) {
+                this.components.search.member = new window.Search(memberSearch);
+                debug.log('DatabaseManager: Member search component initialized');
+            }
+
+            const patientSearch = document.querySelector('[data-search-target="patients-container"]');
+            if (patientSearch) {
+                this.components.search.patient = new window.Search(patientSearch);
+                debug.log('DatabaseManager: Patient search component initialized');
+            }
+        }
+
+        // Timestamp Converter
+        if (window.TimestampConverter) {
+            new window.TimestampConverter();
+            debug.log('DatabaseManager: TimestampConverter initialized');
+        }
+    }
+
+    /**
+     * Initialize all modals with enhanced confirmation logic
+     */
+    initializeModals() {
+        debug.log('DatabaseManager: Initializing modals');
+        if (!window.Modal) {
+            debug.warn('DatabaseManager: Modal component not available');
+            return;
+        }
+
+        // Delete modals now use dynamic Modal.showDeleteModal() instead of HTML templates
+
+        // Add member modal now uses dynamic Modal.showFormModal() - no initialization needed
+
+        // Edit member modal now uses dynamic Modal.showFormModal() - no initialization needed
+
+                // Patient details modal (display only - no confirm/cancel actions)
+        this.components.modals.patientDetails = window.Modal.init('patient-details-modal');
+        debug.log('DatabaseManager: Patient details modal initialized');
+
+                // Patient deletion modals now use dynamic Modal.showDeleteModal() approach
+
+            // Initialize Modal event delegation
+            window.Modal.initEventDelegation();
+            debug.log('DatabaseManager: Modal event delegation initialized');
+        }
+
+    /**
+     * Initialize all event listeners using data attributes
+     */
+    initializeEventListeners() {
+        debug.log('DatabaseManager: Initializing event listeners');
+        // DEBUG: Add super early click listener to track all clicks
+        document.addEventListener('click', (e) => {
+            if (e.target.textContent && e.target.textContent.includes('Excluir Usuários')) {
+                debug.log('DatabaseManager: EARLY CAPTURE - Delete-all button clicked!', e.target);
+                debug.log('DatabaseManager: Event defaultPrevented:', e.defaultPrevented);
+                debug.log('DatabaseManager: Event cancelBubble:', e.cancelBubble);
+            }
+        }, true); // Capture phase - runs before anyone else
+        
+        // Use event delegation with capture phase for higher priority over TabToggle
+        document.addEventListener('click', (e) => this.handleGlobalClick(e), true);
+        document.addEventListener('tabChanged', () => this.handleTabChange());
+        
+        // Initialize accordion states - TabToggle will handle the interaction
+        this.initializeAccordions();
+        debug.log('DatabaseManager: Event listeners initialized');
+    }
+
+    /**
+     * Handle global click events using data attributes
+     */
+    handleGlobalClick(e) {
+        // Debug all clicks to see what's happening
+        if (e.target.textContent && e.target.textContent.includes('Excluir')) {
+            debug.log('DatabaseManager: Click detected on element containing "Excluir":', e.target);
+            debug.log('DatabaseManager: Element data-action:', e.target.getAttribute('data-action'));
+            debug.log('DatabaseManager: Element classes:', e.target.className);
+        }
+        
+        const target = e.target.closest('[data-action]');
+        if (!target) {
+            // Only log if it's potentially the delete button
+            if (e.target.textContent && e.target.textContent.includes('Excluir Usuários')) {
+                debug.log('DatabaseManager: "Excluir Usuários" clicked but no data-action found:', e.target);
+            }
+            return;
+        }
+
+        // Check if click is inside a modal - if so, don't interfere
+        const modalElement = e.target.closest('#dynamic-delete-modal, #dynamic-form-modal, #dynamic-member-modal, .modal, [role="dialog"]');
+        if (modalElement) {
+            debug.log('DatabaseManager: Click inside modal, ignoring to let modal handle it');
+            return; // Let the modal handle its own events
+        }
+
+        // Always stop propagation for data-action elements to prevent conflicts
+        e.stopPropagation();
+        
+        const action = target.getAttribute('data-action');
+        
+        debug.log('DatabaseManager: Button action:', action, 'Target:', target);
+        
+        switch (action) {
+            case 'add-member':
+                debug.log('DatabaseManager: Showing add member modal');
+                this.showAddMemberModal();
+                break;
+            case 'delete-all':
+                debug.log('DatabaseManager: Showing delete all modal');
+                this.showDeleteAllModal();
+                break;
+            case 'edit-member':
+                this.showEditMemberModal(target);
+                break;
+            case 'delete-member':
+                this.showDeleteMemberModal(target);
+                break;
+            case 'view-details':
+                e.preventDefault();
+                const professionalId = target.getAttribute('data-professional-id');
+                this.showPatientDetailsModal(professionalId);
+                break;
+            case 'delete-patient':
+                e.preventDefault();
+                const patientId = target.getAttribute('data-patient-id');
+                const patientName = target.getAttribute('data-patient-name');
+                this.showDeletePatientModal(patientId, patientName);
+                break;
+            case 'delete-all-patients':
+                e.preventDefault();
+                const profId = target.getAttribute('data-professional-id');
+                const profName = target.getAttribute('data-professional-name');
+                this.showDeleteAllPatientsModal(profId, profName);
+                break;
+        }
+    }
+
+    /**
+     * Handle tab change events
+     */
+    handleTabChange() {
+        debug.log('DatabaseManager: Tab changed');
+        if (this.components.search.member) {
+            this.components.search.member.clear();
+        }
+    }
+
+    /**
+     * Initialize accordion functionality - TabToggle handles the interactions
+     */
+    initializeAccordions() {
+        debug.log('DatabaseManager: Initializing accordions');
+        // TabToggle's database-manager style will handle the initial state
+        // Just ensure all patient content sections are properly initialized
+        document.querySelectorAll('.patients-content').forEach(content => {
+            // TabToggle will manage the display state
+            content.style.maxHeight = '0px';
+            content.style.opacity = '0';
+            content.style.visibility = 'hidden';
+        });
+        debug.log('DatabaseManager: Accordions initialized');
+    }
+
+    /**
+     * Set initial active tab based on URL parameters or default
+     */
+    setInitialActiveTab() {
+        debug.log('DatabaseManager: Setting initial active tab');
+        // Get member_type from URL parameters or use 'all' as default
+        const urlParams = new URLSearchParams(window.location.search);
+        const memberType = urlParams.get('type') || 'all';
+        
+        let activeTabId;
+        let activeContentId;
+        
+        // Map member type to tab and content IDs
+        switch (memberType) {
+            case 'cvs':
+                activeTabId = 'cvs-members-tab';
+                activeContentId = 'cvs-members-table';
+                break;
+            case 'registered':
+                activeTabId = 'non-cvs-members-tab';
+                activeContentId = 'non-cvs-members-table';
+                break;
+            default:
+                activeTabId = 'all-members-tab';
+                activeContentId = 'all-members-table';
+        }
+        
+        debug.log('DatabaseManager: Setting active tab:', { memberType, activeTabId, activeContentId });
+        
+        // Hide all tabs and content
+        const allTabs = document.querySelectorAll('[data-toggle-type="tabs"]');
+        const allContent = document.querySelectorAll('.member-table-container');
+        
+        allTabs.forEach(tab => {
+            tab.classList.remove('text-gray-900', 'border-[#eee651]');
+            tab.classList.add('text-gray-500', 'border-transparent');
+        });
+        
+        allContent.forEach(content => {
+            content.classList.add('hidden');
+        });
+        
+        // Activate the correct tab and content
+        const activeTab = document.getElementById(activeTabId);
+        const activeContent = document.getElementById(activeContentId);
+        
+        if (activeTab && activeContent) {
+            activeTab.classList.remove('text-gray-500', 'border-transparent');
+            activeTab.classList.add('text-gray-900', 'border-[#eee651]');
+            activeContent.classList.remove('hidden');
+            debug.log('DatabaseManager: Active tab set successfully');
+        } else {
+            debug.warn('DatabaseManager: Could not find active tab or content elements');
+        }
+    }
+
+    /**
+     * Handle accordion open callback from TabToggle - supports lazy loading
+     * Called with { targetId, content } parameters from TabToggle
+     */
+    async handleAccordionOpen({ targetId, content }) {
+        if (!content) return;
+        
+        debug.log('DatabaseManager: Accordion opened:', { targetId });
+        
+            const professionalId = content.getAttribute('data-professional-id');
+            const isLoaded = content.getAttribute('data-loaded') === 'true';
+            
+        // Find the trigger element to check if lazy loading is enabled
+        const trigger = document.querySelector(`[data-accordion-target="${targetId}"]`);
+        const lazyLoad = trigger ? trigger.getAttribute('data-lazy-load') === 'true' : false;
+        
+        debug.log('DatabaseManager: Accordion details:', { professionalId, isLoaded, lazyLoad });
+        
+        // Load data if needed and lazy loading is enabled
+        if (lazyLoad && !isLoaded && professionalId) {
+            debug.log('DatabaseManager: Loading patient data for accordion');
+            await this.loadPatientDataTable(professionalId, content);
+        }
+    }
+
+    // ===========================================
+    // MEMBER MANAGEMENT METHODS
+    // ===========================================
+
+    /**
+     * Show add member modal using consolidated Modal.showMemberModal()
+     */
+    showAddMemberModal() {
+        debug.log('DatabaseManager: showAddMemberModal called');
+        
+        try {
+            const ModalClass = window.Modal || Modal;
+            
+            if (!ModalClass || !ModalClass.showMemberModal) {
+                debug.error('Modal.showMemberModal not available');
+                return;
+            }
+            
+            ModalClass.showMemberModal({
+                mode: 'add',
+                memberData: {}, // Empty data for new member
+                onSubmit: (data) => {
+                    debug.log('DatabaseManager: Add member submitted:', data);
+                },
+                onCancel: () => {
+                    debug.log('DatabaseManager: Add member cancelled');
+                }
+            });
+            
+            debug.log('DatabaseManager: Add member modal shown successfully');
+        } catch (error) {
+            debug.error('Error showing add member modal:', error);
+        }
+    }
+
+    /**
+     * Show delete all users modal using dynamic Modal.showDeleteModal()
+     */
+    showDeleteAllModal() {
+        debug.log('DatabaseManager: showDeleteAllModal() called');
+        try {
+            // Try window.Modal first, fallback to Modal
+            const ModalClass = window.Modal || Modal;
+            debug.log('DatabaseManager: ModalClass found:', ModalClass);
+            
+            if (!ModalClass || !ModalClass.showDeleteModal) {
+                debug.error('Modal.showDeleteModal not available', { ModalClass, showDeleteModal: ModalClass?.showDeleteModal });
+                return;
+            }
+            
+            debug.log('DatabaseManager: About to call ModalClass.showDeleteModal');
+            
+            ModalClass.showDeleteModal({
+                title: 'Excluir Usuários Não-Administradores',
+                description: 'Esta ação irá remover permanentemente todos os usuários não-administradores e seus dados associados (pacientes, resultados de formulários e registros de email).',
+                extraWarning: 'Contas de administrador e seus dados serão preservados.',
+                onConfirm: () => {
+                    debug.log('DatabaseManager: Modal confirmed, submitting form');
+                    const form = document.getElementById('delete-all-form');
+                    debug.log('DatabaseManager: Form found:', form);
+                    if (form) {
+                        form.submit();
+            } else {
+                        debug.error('DatabaseManager: delete-all-form not found');
+                    }
+                }
+            });
+            
+            debug.log('DatabaseManager: Modal.showDeleteModal called successfully');
+        } catch (error) {
+            debug.error('Error showing delete modal:', error);
+        }
+    }
+
+    /**
+     * Show edit member modal
+     */
+    showEditMemberModal(button) {
+        // Extract member data from button attributes
+        const memberData = {
+            id: button.dataset.id,
+            name: button.dataset.name,
+            cpf: button.dataset.cpf,
+            email: button.dataset.email || '',
+            idDav: button.dataset.idDav || '',
+            isAdmin: button.dataset.isAdmin === 'true',
+            isCvsMember: button.dataset.isCvsMember === 'true'
+        };
+        
+        debug.log('DatabaseManager: showEditMemberModal called for:', memberData);
+        
+        try {
+            const ModalClass = window.Modal || Modal;
+            
+            if (!ModalClass || !ModalClass.showMemberModal) {
+                debug.error('Modal.showMemberModal not available');
+                return;
+            }
+            
+            ModalClass.showMemberModal({
+                mode: 'edit',
+                memberData: memberData,
+                onSubmit: (data) => {
+                    debug.log('DatabaseManager: Edit member submitted:', data);
+                },
+                onCancel: () => {
+                    debug.log('DatabaseManager: Edit member cancelled');
+                }
+            });
+            
+            debug.log('DatabaseManager: Edit member modal shown successfully');
+        } catch (error) {
+            debug.error('Error showing edit member modal:', error);
+        }
+    }
+
+    /**
+     * Show delete member modal using dynamic Modal.showDeleteModal()
+     */
+    showDeleteMemberModal(button) {
+        const memberId = button.dataset.id;
+        const memberName = button.dataset.name;
+        
+        debug.log('DatabaseManager: showDeleteMemberModal called for:', { memberId, memberName });
+        
+        try {
+            const ModalClass = window.Modal || Modal;
+            
+            if (!ModalClass || !ModalClass.showDeleteModal) {
+                debug.error('Modal.showDeleteModal not available for delete member');
+                return;
+            }
+            
+            ModalClass.showDeleteModal({
+                title: 'Excluir Usuário',
+                description: `Tem certeza que deseja excluir ${memberName}? Todos os dados do usuário, incluindo pacientes e resultados de formulários, serão removidos permanentemente.`,
+                extraWarning: 'Esta operação não pode ser desfeita.',
+                onConfirm: () => {
+                    debug.log('DatabaseManager: Member delete confirmed, submitting form');
+                    // Submit the delete form or make AJAX call
+        const form = document.createElement('form');
+        form.method = 'POST';
+                    form.action = `/admin/excluir-membro/${memberId}`;
+                    
+                    form.appendChild(document.createElement('input'));
+        document.body.appendChild(form);
+        form.submit();
+                }
+            });
+            
+            debug.log('DatabaseManager: Delete member modal shown successfully');
+        } catch (error) {
+            debug.error('Error showing delete member modal:', error);
+        }
+    }
+
+    // Removed handleDeleteMemberConfirmation - now handled by enhanced Modal.js
+
+    // Removed handleEditMemberConfirmation - now handled by enhanced Modal.js with custom validation
+
+    // Removed handleDeleteAllConfirmation - now handled by enhanced Modal.js
+
+    /**
+     * Delete member via form submission
+     */
+    deleteMember(memberId) {
+        debug.log('DatabaseManager: Deleting member:', memberId);
+        const form = document.createElement('form');
+        form.method = 'POST';
+        form.action = `${this.config.urls.deleteMember}/${memberId}`;
+        document.body.appendChild(form);
+        form.submit();
+    }
+
+    // LabelManager initialization is now handled directly in ModalMember.js
+    // when the member modal is created dynamically
+
+    // ===========================================
+    // PATIENT DETAILS MODAL METHODS
+    // ===========================================
+
+    /**
+     * Show patient details modal
+     */
+    async showPatientDetailsModal(professionalId) {
+        debug.log('DatabaseManager: showPatientDetailsModal called for:', professionalId);
+        this.state.currentProfessionalId = professionalId;
+        
+        // Reset modal content - with null checks
+        const modalProfName = document.getElementById('modal-professional-name');
+        const modalProfEmail = document.getElementById('modal-professional-email');
+        const modalPatientCount = document.getElementById('modal-patient-count');
+        const container = document.getElementById('patients-list-container');
+        
+        if (modalProfName) modalProfName.textContent = 'Carregando...';
+        if (modalProfEmail) modalProfEmail.textContent = '';
+        if (modalPatientCount) modalPatientCount.textContent = '';
+        if (container) container.innerHTML = this.getLoadingHTML();
+        
+        // Show modal using Modal.js API
+        this.components.modals.patientDetails.show();
+        
+        // Load patient data
+        await this.loadPatientData(professionalId);
+    }
+
+    /**
+     * Load patient data via AJAX
+     */
+    async loadPatientData(professionalId) {
+        debug.log('DatabaseManager: Loading patient data for:', professionalId);
+        try {
+            const response = await fetch(`${this.config.urls.patientsData}/${professionalId}`);
+            const data = await response.json();
+        
+            if (data.success) {
+                debug.log('DatabaseManager: Patient data loaded successfully');
+                this.displayPatientData(data);
+        } else {
+                debug.error('DatabaseManager: Failed to load patient data');
+                this.showPatientDataError('Erro ao carregar dados dos pacientes');
+            }
+        } catch (error) {
+            debug.error('Error loading patient data:', error);
+            this.showPatientDataError(`Erro de conexão: ${error.message}`);
+        }
+    }
+
+    /**
+     * Display patient data in modal
+     */
+    displayPatientData(data) {
+        debug.log('DatabaseManager: Displaying patient data:', data);
+        // Update modal header - with null checks
+        const modalProfName = document.getElementById('modal-professional-name');
+        const modalProfEmail = document.getElementById('modal-professional-email');
+        const modalPatientCount = document.getElementById('modal-patient-count');
+        
+        if (modalProfName) modalProfName.textContent = `Pacientes de ${data.professional.name}`;
+        if (modalProfEmail) modalProfEmail.textContent = data.professional.email;
+        if (modalPatientCount) modalPatientCount.textContent = 
+            `${data.patients.length} paciente${data.patients.length !== 1 ? 's' : ''} cadastrado${data.patients.length !== 1 ? 's' : ''}`;
+        
+        // Setup delete all button
+        const deleteAllBtn = document.getElementById('delete-all-patients-btn');
+        if (deleteAllBtn) {
+        if (data.patients.length > 0) {
+            deleteAllBtn.classList.remove('hidden');
+            deleteAllBtn.setAttribute('data-professional-id', data.professional.id);
+            deleteAllBtn.setAttribute('data-professional-name', data.professional.name);
+        } else {
+            deleteAllBtn.classList.add('hidden');
+            }
+        }
+        
+        // Display patients
+        const container = document.getElementById('patients-list-container');
+        if (!container) return;
+        
+        if (data.patients.length === 0) {
+            container.innerHTML = this.getEmptyStateHTML();
+            return;
+        }
+        
+        container.innerHTML = this.generatePatientsHTML(data.patients);
+        
+        // Initialize timestamp converter for new content
+        if (window.TimestampConverter) {
+            new window.TimestampConverter();
+    }
+}
+
+/**
+     * Generate HTML for patients list using PatientCard component
+     */
+    generatePatientsHTML(patients) {
+        debug.log('DatabaseManager: Generating patients HTML for:', patients.length, 'patients');
+        if (!window.PatientCard) {
+            debug.error('PatientCard component not loaded');
+            return '<div class="text-center py-8 text-red-600">Error: PatientCard component not found</div>';
+        }
+
+        const patientCards = patients.map(patient => {
+            // Create a copy of patient data to avoid modifying original
+            const patientData = {
+                ...patient,
+                form_results: this.generateFormResultsHTML(patient.form_results)
+            };
+            return window.PatientCard.render(patientData);
+        }).join('');
+        
+        return `<div class="space-y-4">${patientCards}</div>`;
+    }
+
+    /**
+     * Generate HTML for form results
+     */
+    generateFormResultsHTML(formResults) {
+        debug.log('DatabaseManager: Generating form results HTML for:', formResults.length, 'results');
+        if (formResults.length === 0) {
+            return '<p class="text-sm text-gray-500 text-center py-4">Nenhum formulário enviado ainda</p>';
+        }
+        
+        let html = `
+            <h4 class="text-sm font-medium text-gray-900 mb-3">Histórico de Formulários</h4>
+            <div class="space-y-2">
+        `;
+        
+        formResults.forEach(result => {
+            const statusClass = result.submission_status === 'completed' 
+                ? 'bg-green-100 text-green-800'
+                : result.submission_status === 'cancelled'
+                    ? 'bg-red-100 text-red-800'
+                    : 'bg-yellow-100 text-yellow-800';
+            
+            const statusText = result.submission_status === 'completed'
+                ? 'Concluído'
+                : result.submission_status === 'cancelled'
+                    ? 'Cancelado'
+                    : 'Pendente';
+            
+            html += `
+                <div class="flex justify-between items-center py-2 px-3 bg-gray-50 rounded-lg">
+                    <div>
+                        <span class="font-medium text-gray-900">${result.form_name_display}</span>
+                        <span class="text-sm text-gray-500 ml-2 timestamp-local" data-utc="${result.created_at}" data-format="datetime">${result.created_at}</span>
+                    </div>
+                    <span class="px-3 py-1 text-xs rounded-full font-medium ${statusClass}">${statusText}</span>
+                </div>
+            `;
+        });
+        
+        html += '</div>';
+        return html;
+    }
+
+    /**
+     * Show delete patient modal using dynamic Modal.showDeleteModal()
+     */
+    showDeletePatientModal(patientId, patientName) {
+        debug.log('DatabaseManager: showDeletePatientModal called for:', { patientId, patientName });
+        try {
+            const ModalClass = window.Modal || Modal;
+            
+            if (!ModalClass || !ModalClass.showDeleteModal) {
+                debug.error('Modal.showDeleteModal not available');
+                return;
+            }
+            
+            ModalClass.showDeleteModal({
+                title: 'Excluir Paciente',
+                description: `Excluir o paciente ${patientName}? Todos os dados e histórico de formulários serão removidos permanentemente.`,
+                onConfirm: () => {
+                    this.deletePatientById(patientId);
+                }
+            });
+        } catch (error) {
+            debug.error('Error showing delete patient modal:', error);
+    }
+}
+
+/**
+     * Show delete all patients modal using dynamic Modal.showDeleteModal()
+     */
+    showDeleteAllPatientsModal(professionalId, professionalName) {
+        debug.log('DatabaseManager: showDeleteAllPatientsModal called for:', { professionalId, professionalName });
+        try {
+            const ModalClass = window.Modal || Modal;
+            
+            if (!ModalClass || !ModalClass.showDeleteModal) {
+                debug.error('Modal.showDeleteModal not available');
+                return;
+            }
+            
+            ModalClass.showDeleteModal({
+                title: 'Excluir Todos os Pacientes',
+                description: `Excluir TODOS os pacientes de ${professionalName}? Todo o histórico e dados serão perdidos permanentemente.`,
+                onConfirm: () => {
+                    this.deleteAllPatientsForProfessional(professionalId);
+                }
+            });
+        } catch (error) {
+            debug.error('Error showing delete all patients modal:', error);
+        }
+    }
+
+    /**
+     * Delete patient by ID via AJAX
+     */
+    async deletePatientById(patientId) {
+        if (!patientId) return;
+        
+        debug.log('DatabaseManager: Deleting patient by ID:', patientId);
+        try {
+            const response = await fetch(`${this.config.urls.deletePatient}/${patientId}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' }
+            });
+            const data = await response.json();
+            
+            if (data.success) {
+                debug.log('DatabaseManager: Patient deleted successfully');
+                this.showPatientDetailsModal(this.state.currentProfessionalId); // Refresh modal
+                setTimeout(() => window.location.reload(), 1000);
+            } else {
+                debug.error('DatabaseManager: Failed to delete patient');
+                // Error will be handled by Flask flash message in the response
+                window.location.reload();
+            }
+        } catch (error) {
+            debug.error('Error deleting patient:', error);
+            // Error will be handled by Flask flash message in the response
+            window.location.reload();
+        }
+    }
+
+    /**
+     * Delete all patients for a professional via AJAX
+     */
+    async deleteAllPatientsForProfessional(professionalId) {
+        if (!professionalId) return;
+        
+        debug.log('DatabaseManager: Deleting all patients for professional:', professionalId);
+        try {
+            const response = await fetch(`${this.config.urls.deleteAllPatients}/${professionalId}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' }
+            });
+            const data = await response.json();
+            
+            if (data.success) {
+                debug.log('DatabaseManager: All patients deleted successfully');
+                this.hidePatientDetailsModal();
+                setTimeout(() => window.location.reload(), 1000);
+            } else {
+                debug.error('DatabaseManager: Failed to delete all patients');
+                // Error will be handled by Flask flash message in the response
+                window.location.reload();
+            }
+        } catch (error) {
+            debug.error('Error deleting all patients:', error);
+            // Error will be handled by Flask flash message in the response
+            window.location.reload();
+        }
+        
+        this.state.professionalIdForDelete = null;
+    }
+
+    /**
+     * Hide patient details modal
+     */
+    hidePatientDetailsModal() {
+        debug.log('DatabaseManager: Hiding patient details modal');
+        if (this.components.modals.patientDetails) {
+            this.components.modals.patientDetails.hide();
+        }
+    }
+
+    /**
+     * Show error in patient data area
+     */
+    showPatientDataError(message) {
+        debug.error('DatabaseManager: Showing patient data error:', message);
+        document.getElementById('patients-list-container').innerHTML = `
+            <div class="text-center py-8 text-red-600">
+                <p>Erro: ${message}</p>
+                <button onclick="window.location.reload()" class="mt-2 text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] px-3 py-1 rounded text-sm">
+                    Tentar Novamente
+                </button>
+            </div>
+        `;
+    }
+
+    // ===========================================
+    // ACCORDION METHODS (TabToggle Integration)
+    // ===========================================
+
+    /**
+     * Load patient data table for accordion
+     */
+    async loadPatientDataTable(professionalId, contentElement, page = 1) {
+        debug.log('DatabaseManager: Loading patient data table for:', { professionalId, page });
+        try {
+            const response = await fetch(`${this.config.urls.patientsDataTable}/${professionalId}?page=${page}`);
+            
+            if (!response.ok) {
+                throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+            }
+            
+            const data = await response.json();
+            
+            if (data.success) {
+                debug.log('DatabaseManager: Patient data table loaded successfully');
+                const tableHTML = this.buildPatientTableHTML(data.patients, data.professional, data.pagination);
+                contentElement.innerHTML = tableHTML;
+                contentElement.setAttribute('data-loaded', 'true');
+                
+                // Convert timestamps in newly loaded content
+        if (window.TimestampConverter) {
+            new window.TimestampConverter();
+        }
+            } else {
+                debug.warn('DatabaseManager: Patient data table load failed');
+                contentElement.innerHTML = this.getEmptyStateHTML();
+            }
+        } catch (error) {
+            debug.error('Error loading patient data:', error);
+            contentElement.innerHTML = `
+                <div class="p-4 text-center">
+                    <p class="text-red-600">Erro de conexão: ${error.message}</p>
+                    <button onclick="window.location.reload()" class="mt-2 text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] px-3 py-1 rounded text-sm">
+                        Tentar Novamente
+                                </button>
+                </div>
+            `;
+        }
+    }
+
+    /**
+     * Build patient table HTML for accordion
+     */
+    buildPatientTableHTML(patients, professional, pagination) {
+        debug.log('DatabaseManager: Building patient table HTML for:', { patientsCount: patients?.length, professional, pagination });
+        if (!patients || patients.length === 0) {
+            return this.getEmptyStateHTML();
+        }
+
+        let tableHTML = `
+            <div class="overflow-x-auto">
+                <table class="min-w-full divide-y divide-gray-200">
+                    <thead class="bg-gray-50">
+                        <tr>
+                            <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Paciente</th>
+                            <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Email</th>
+                            <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Último Envio</th>
+                            <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Progresso</th>
+                            <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Atividade</th>
+                        </tr>
+                    </thead>
+                    <tbody class="bg-white divide-y divide-gray-200">
+        `;
+
+        patients.forEach(patient => {
+            const progressWidth = patient.forms_total_count > 0 
+                ? Math.round((patient.forms_completed_count / patient.forms_total_count) * 100)
+                : 0;
+            
+            const progressClass = progressWidth === 0 ? 'w-0' 
+                : progressWidth === 100 ? 'w-full'
+                : progressWidth >= 75 ? 'w-3/4'
+                : progressWidth >= 50 ? 'w-1/2'
+                : progressWidth >= 25 ? 'w-1/4'
+                : 'w-1/3';
+
+            tableHTML += `
+                <tr class="patient-row hover:bg-gray-50 transition-colors duration-200" 
+                    data-patient-name="${patient.name.toLowerCase()}" 
+                    data-professional-name="${professional.name.toLowerCase()}">
+                    <td class="px-4 py-3 text-sm font-medium text-gray-900">${patient.name}</td>
+                    <td class="px-4 py-3 text-sm text-gray-500">${patient.email}</td>
+                    <td class="px-4 py-3 text-sm text-gray-500">
+                        ${patient.last_form_sent 
+                            ? `<span class="timestamp-local" data-utc="${patient.last_form_sent}" data-format="datetime">${patient.last_form_sent}</span>`
+                            : '-'
+                        }
+                    </td>
+                    <td class="px-4 py-3 text-sm text-gray-500">
+                        <div class="flex items-center">
+                            <span class="mr-2">${patient.forms_completed_count}/${patient.forms_total_count}</span>
+                            ${patient.forms_total_count > 0 
+                                ? `<div class="w-16 bg-gray-200 rounded-full h-2">
+                                     <div class="bg-[#eee651] h-2 rounded-full ${progressClass}"></div>
+                                   </div>`
+                                : ''
+                            }
+                    </div>
+                    </td>
+                    <td class="px-4 py-3 text-sm text-gray-500">
+                        ${patient.latest_activity 
+                            ? `<span class="timestamp-local" data-utc="${patient.latest_activity}" data-format="datetime">${patient.latest_activity}</span>`
+                            : '<span class="text-gray-400">Nenhuma</span>'
+                        }
+                    </td>
+                </tr>
+            `;
+        });
+        
+        tableHTML += `
+                    </tbody>
+                </table>
+            </div>
+        `;
+
+        // Add simple pagination if there are multiple pages
+        if (pagination && pagination.total_pages > 1) {
+            tableHTML += `
+                <div class="flex items-center justify-between px-4 py-3 bg-white border-t border-gray-200">
+                    <div class="text-sm text-gray-700">
+                        Mostrando ${((pagination.current_page - 1) * pagination.per_page) + 1} 
+                        até ${Math.min(pagination.current_page * pagination.per_page, pagination.total_patients)} 
+                        de ${pagination.total_patients} pacientes
+                    </div>
+                    <div class="flex space-x-2">
+                        ${pagination.has_prev 
+                            ? `<button onclick="window.databaseManager.loadPatientDataTable(${professional.id}, document.getElementById('patients-${professional.id}'), ${pagination.prev_num})" 
+                                 class="px-3 py-1 text-sm bg-gray-200 hover:bg-gray-300 rounded">Anterior</button>`
+                            : ''
+                        }
+                        <span class="px-3 py-1 text-sm text-gray-700">Página ${pagination.current_page} de ${pagination.total_pages}</span>
+                        ${pagination.has_next 
+                            ? `<button onclick="window.databaseManager.loadPatientDataTable(${professional.id}, document.getElementById('patients-${professional.id}'), ${pagination.next_num})" 
+                                 class="px-3 py-1 text-sm bg-gray-200 hover:bg-gray-300 rounded">Próximo</button>`
+                            : ''
+                        }
+                    </div>
+                </div>
+            `;
+        }
+
+        return tableHTML;
+    }
+
+    // ===========================================
+    // UTILITY METHODS
+    // ===========================================
+
+    /**
+     * Get loading HTML
+     */
+    getLoadingHTML() {
+        return `
+            <div class="text-center py-8">
+                <div class="animate-spin rounded-full h-12 w-12 border-b-2 border-[#eee651] mx-auto"></div>
+                <p class="mt-4 text-gray-600">Carregando dados dos pacientes...</p>
+            </div>
+        `;
+    }
+
+    /**
+     * Get empty state HTML
+     */
+    getEmptyStateHTML() {
+        return `
+            <div class="p-8 text-center">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-12 w-12 text-gray-400 mx-auto mb-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />
+                </svg>
+                <h3 class="text-lg font-medium text-gray-900 mb-2">Nenhum paciente cadastrado</h3>
+                <p class="text-gray-500">Este profissional ainda não cadastrou pacientes.</p>
+            </div>
+        `;
+    }
+
+    // Removed clearAddMemberForm - now using built-in Modal.clearModalForm
+
+
+
+    /**
+     * Clear error styling from edit member form when modal is closed
+     */
+    clearEditMemberFormErrors() {
+        debug.log('DatabaseManager: Clearing edit member form errors');
+        const form = document.getElementById('edit-member-form');
+        if (form) {
+            // Clear any validation error styling
+            const inputs = form.querySelectorAll('input, select, textarea');
+            inputs.forEach(input => {
+                input.classList.remove('border-red-500', 'border-red-300');
+            });
+        }
+    }
+
+    // LabelManager initialization moved to ModalMember.js
+
+    /**
+     * Expose methods globally for compatibility and TabToggle integration
+     */
+    exposeGlobalMethods() {
+        debug.log('DatabaseManager: Exposing global methods');
+        // Make instance available globally for pagination callbacks and TabToggle
+        window.databaseManager = this;
+        
+        // Expose specific methods that might be called from HTML/TabToggle
+        window.loadPatientDataTable = (professionalId, element, page) => 
+            this.loadPatientDataTable(professionalId, element, page);
+            
+        // Make accordion callback available for TabToggle (called from data-on-open attribute)
+        window.databaseManagerHandleAccordionOpen = (params) => 
+            this.handleAccordionOpen(params);
+    }
+
+    /**
+     * Debug method to check delete-all button
+     */
+    debugDeleteAllButton() {
+        debug.log('DatabaseManager: Debugging delete-all button...');
+        
+        // Check if button exists
+        const deleteAllButton = document.querySelector('[data-action="delete-all"]');
+        debug.log('DatabaseManager: Delete-all button found:', deleteAllButton);
+        
+        if (deleteAllButton) {
+            debug.log('DatabaseManager: Button text:', deleteAllButton.textContent);
+            debug.log('DatabaseManager: Button disabled:', deleteAllButton.disabled);
+            debug.log('DatabaseManager: Button style.display:', deleteAllButton.style.display);
+            debug.log('DatabaseManager: Button offsetParent:', deleteAllButton.offsetParent);
+            debug.log('DatabaseManager: Button data-action:', deleteAllButton.getAttribute('data-action'));
+            
+            // Test manual click
+            debug.log('DatabaseManager: Testing manual click...');
+            deleteAllButton.addEventListener('click', (e) => {
+                debug.log('DatabaseManager: Manual click listener triggered!', e);
+            });
+            
+            // Check if anything is covering the button
+            const rect = deleteAllButton.getBoundingClientRect();
+            const elementAtPoint = document.elementFromPoint(
+                rect.left + rect.width / 2, 
+                rect.top + rect.height / 2
+            );
+            debug.log('DatabaseManager: Element at button center:', elementAtPoint);
+            debug.log('DatabaseManager: Is element the button?', elementAtPoint === deleteAllButton);
+            debug.log('DatabaseManager: Is element inside button?', deleteAllButton.contains(elementAtPoint));
+            
+            // Check CSS properties that might block clicks
+            const computedStyle = window.getComputedStyle(deleteAllButton);
+            debug.log('DatabaseManager: Button pointer-events:', computedStyle.pointerEvents);
+            debug.log('DatabaseManager: Button z-index:', computedStyle.zIndex);
+            debug.log('DatabaseManager: Button position:', computedStyle.position);
+            debug.log('DatabaseManager: Button display:', computedStyle.display);
+            debug.log('DatabaseManager: Button visibility:', computedStyle.visibility);
+            
+            // Try to force fix the pointer events
+            if (computedStyle.pointerEvents === 'none') {
+                debug.log('DatabaseManager: FIXING pointer-events: none issue!');
+                deleteAllButton.style.pointerEvents = 'auto';
+            }
+            
+            // Check button position details
+            debug.log('DatabaseManager: Button getBoundingClientRect():', rect);
+            debug.log('DatabaseManager: Window size:', { width: window.innerWidth, height: window.innerHeight });
+            debug.log('DatabaseManager: Button in viewport?', 
+                rect.left >= 0 && rect.top >= 0 && 
+                rect.right <= window.innerWidth && rect.bottom <= window.innerHeight);
+            
+            // Check parent elements
+            let parent = deleteAllButton.parentElement;
+            let level = 0;
+            while (parent && level < 5) {
+                const parentStyle = window.getComputedStyle(parent);
+                debug.log(`DatabaseManager: Parent ${level} (${parent.tagName}):`, {
+                    overflow: parentStyle.overflow,
+                    pointerEvents: parentStyle.pointerEvents,
+                    position: parentStyle.position,
+                    zIndex: parentStyle.zIndex
+                });
+                parent = parent.parentElement;
+                level++;
+            }
+            
+            // Add multiple event listeners as backup
+            deleteAllButton.onclick = (e) => {
+                debug.log('DatabaseManager: Direct onclick triggered!');
+                e.preventDefault();
+                e.stopPropagation();
+                this.showDeleteAllModal();
+            };
+            
+            deleteAllButton.addEventListener('mousedown', (e) => {
+                debug.log('DatabaseManager: Mousedown triggered!');
+                e.preventDefault();
+                e.stopPropagation();
+                this.showDeleteAllModal();
+            });
+            
+            deleteAllButton.addEventListener('touchstart', (e) => {
+                debug.log('DatabaseManager: Touchstart triggered!');
+                e.preventDefault();
+                e.stopPropagation();
+                this.showDeleteAllModal();
+            });
+            
+            // Try making button more "clickable" by adjusting CSS
+            deleteAllButton.style.position = 'relative';
+            deleteAllButton.style.pointerEvents = 'auto';
+            // Removed z-index override - let it use natural stacking like add user button
+            
+            debug.log('DatabaseManager: Added multiple event listeners and force CSS');
+            
+            // Add keyboard shortcut as workaround - press 'D' to delete all
+            document.addEventListener('keydown', (e) => {
+                if (e.key.toLowerCase() === 'd' && e.ctrlKey) {
+                    e.preventDefault();
+                    debug.log('DatabaseManager: Keyboard shortcut triggered delete-all');
+                    this.showDeleteAllModal();
+                }
+            });
+            
+            debug.log('DatabaseManager: WORKAROUND - Press Ctrl+D to delete all users');
+        } else {
+            debug.log('DatabaseManager: Button not found! Checking form...');
+            const form = document.getElementById('delete-all-form');
+            debug.log('DatabaseManager: Delete-all form found:', form);
+            
+            if (form) {
+                debug.log('DatabaseManager: Form innerHTML:', form.innerHTML);
+            }
+        }
+    }
+}
+
+// Initialize when DOM is ready
+document.addEventListener('DOMContentLoaded', () => {
+    debug.log('DatabaseManager: DOM loaded, initializing...');
+    try {
+        const manager = new DatabaseManager();
+        debug.log('DatabaseManager: Successfully initialized', manager);
+    } catch (error) {
+        debug.error('DatabaseManager: Initialization failed', error);
+    }
+});
+
+// Make class available globally for debugging
+window.DatabaseManager = DatabaseManager; 
