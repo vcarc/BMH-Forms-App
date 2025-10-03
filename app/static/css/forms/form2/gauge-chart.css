@@ -1,0 +1,219 @@
+/* Form2 - Gauge Chart Styles */
+.gauge-chart-container {
+    width: 100%;
+    max-width: 100%;
+    margin: 0;
+}
+
+.gauge-chart-main {
+    background: #f9fafb;
+    border-radius: 12px;
+    overflow: hidden;
+    margin-bottom: 20px;
+    position: relative;
+    padding: 30px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+}
+
+/* Gauge background */
+.gauge-background {
+    position: relative;
+    width: 230px;
+    height: 230px;
+    margin-bottom: 0;
+    transform: translateY(25px); /* Move gauge down to create overlap with legend */
+}
+
+.gauge-svg {
+    width: 100%;
+    height: 100%;
+}
+
+/* Gauge arcs */
+.gauge-bg-arc {
+    opacity: 0.3;
+}
+
+.gauge-progress-arc {
+    transition: stroke-dashoffset 1.5s ease-in-out;
+    filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.1));
+}
+
+/* Score display */
+.gauge-score-display {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    text-align: center;
+    z-index: 10;
+}
+
+.gauge-score-value {
+    font-size: 41px;
+    font-weight: 700;
+    line-height: 1;
+    margin-bottom: 4px;
+    transition: color 0.3s ease;
+}
+
+.gauge-score-label {
+    font-size: 14px;
+    color: #6b7280;
+    font-weight: 500;
+}
+
+/* Current Result Description */
+.current-result-description {
+    width: 100%;
+    margin: 0 0 20px 0;
+    display: flex;
+    justify-content: center;
+}
+
+.current-result-description .description-item {
+    background-color: white;
+    border-radius: 8px;
+    padding: 12px;
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+    width: fit-content;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.current-result-description .description-text {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: unset;
+    line-height: 1.4;
+    text-align: center;
+    font-size: 14px;
+}
+
+/* Detailed descriptions */
+.gauge-descriptions {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    width: 100%;
+    margin-top: 5px;
+}
+
+.description-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 0;
+    background-color: transparent;
+    border-radius: 8px;
+    border: 2px solid transparent;
+}
+
+.description-item.current-result {
+    border: 2px solid;
+}
+
+.description-dot {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    flex-shrink: 0;
+}
+
+.description-text {
+    font-size: 13px;
+    color: #374151;
+    line-height: 1.4;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: unset;
+}
+
+.description-text strong {
+    color: #1f2937;
+    font-weight: 600;
+}
+
+/* Responsive design */
+@media (max-width: 768px) {
+    .gauge-chart-main {
+        padding: 20px;
+    }
+    
+    .gauge-background {
+        width: 184px;
+        height: 184px;
+        margin-bottom: 0;
+        transform: translateY(20px); /* Proportional transform for tablet */
+    }
+    
+    .gauge-score-value {
+        font-size: 28px;
+    }
+    
+    .gauge-score-label {
+        font-size: 12px;
+    }
+    
+    .gauge-descriptions {
+        gap: 4px;
+    }
+    
+    .description-item {
+        padding: 6px 0;
+        gap: 8px;
+    }
+    
+    .description-text {
+        font-size: 14px;
+        line-height: 1.4;
+    }
+    
+    .current-result-description .description-text {
+        font-size: 15px;
+        line-height: 1.4;
+    }
+}
+
+@media (max-width: 480px) {
+    .gauge-chart-main {
+        padding: 15px;
+    }
+    
+    .gauge-background {
+        width: 161px;
+        height: 161px;
+        margin-bottom: 0;
+        transform: translateY(18px); /* Proportional transform for mobile */
+    }
+    
+    .gauge-score-value {
+        font-size: 24px;
+    }
+    
+    .gauge-score-label {
+        font-size: 11px;
+    }
+    
+    .gauge-descriptions {
+        gap: 3px;
+    }
+    
+    .description-item {
+        padding: 8px 0;
+        gap: 10px;
+    }
+    
+    .description-text {
+        font-size: 13px;
+        line-height: 1.4;
+    }
+    
+    .current-result-description .description-text {
+        font-size: 14px;
+        line-height: 1.4;
+    }
+}

@@ -1,0 +1,86 @@
+// CategoryBarChart Component for Form2
+class CategoryBarChart {
+    constructor(containerId, categoryData) {
+        this.containerId = containerId;
+        this.categoryData = categoryData; // Object with category scores
+        this.maxScore = 15; // Maximum score per category (3 questions * 5 points)
+        this.init();
+    }
+
+    init() {
+        const container = document.getElementById(this.containerId);
+        if (!container) {
+            return;
+        }
+
+        container.innerHTML = this.generateHTML();
+        this.animateBars();
+        this.makeResponsive();
+    }
+
+    generateHTML() {
+        const categories = [
+            { key: 'ambiente_fisico', name: 'Ambiente Físico', color: '#ef4444', description: 'Segurança, organização e contato com a natureza' },
+            { key: 'nutricao_estilo_vida', name: 'Nutrição e Estilo de Vida', color: '#f59e0b', description: 'Alimentação equilibrada, peso saudável e energia no dia a dia' },
+            { key: 'bem_estar_mental_emocional', name: 'Bem-Estar Mental e Emocional', color: '#eab308', description: 'Humor, equilíbrio e como você lida com o estresse' },
+            { key: 'realizacao_proposito', name: 'Realização e Propósito', color: '#3b82f6', description: 'Sentido de vida, metas claras e apoio das pessoas próximas' },
+            { key: 'atividade_fisica_fitness', name: 'Atividade Física e Fitness', color: '#10b981', description: 'Exercício, disposição e satisfação com o corpo' },
+            { key: 'sono_repouso', name: 'Sono e Repouso', color: '#8b5cf6', description: 'Dormir bem, descansar e recuperar as energias' }
+        ];
+
+        return `
+            <div class="category-bar-chart-container">
+                <div class="category-bars">
+                    ${categories.map(category => {
+                        const score = this.categoryData[category.key] || 0;
+                        const percentage = (score / this.maxScore) * 100;
+                        return `
+                            <div class="category-bar-item">
+                                <div class="category-label">
+                                    <span class="category-name">${category.name}</span>
+                                    <span class="category-score">${score}/${this.maxScore}</span>
+                                </div>
+                                <div class="category-description">${category.description}</div>
+                                <div class="bar-container">
+                                    <div class="bar-background"></div>
+                                    <div class="bar-fill" 
+                                         style="width: 0%; background-color: ${category.color};"
+                                         data-target-width="${percentage}%">
+                                    </div>
+                                </div>
+                            </div>
+                        `;
+                    }).join('')}
+                </div>
+            </div>
+        `;
+    }
+
+    animateBars() {
+        // Animate each bar fill
+        const barFills = document.querySelectorAll('.bar-fill');
+        barFills.forEach((bar, index) => {
+            const targetWidth = bar.dataset.targetWidth;
+            setTimeout(() => {
+                bar.style.transition = 'width 1.2s ease-out';
+                bar.style.width = targetWidth;
+            }, index * 150); // Staggered animation
+        });
+    }
+
+    makeResponsive() {
+        // Add responsive behavior
+        const container = document.querySelector('.category-bar-chart-container');
+        if (!container) return;
+
+        const resizeObserver = new ResizeObserver(() => {
+            // Recalculate if needed
+            this.animateBars();
+        });
+        
+        resizeObserver.observe(container);
+    }
+}
+
+// Export for local use in form2 results
+export default CategoryBarChart;
