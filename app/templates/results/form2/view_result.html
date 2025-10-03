@@ -5,6 +5,53 @@
 <!-- Form2 specific CSS -->
 <link rel="stylesheet" href="{{ url_for('static', filename='css/forms/form2/gauge-chart.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/forms/form2/category-bar-chart.css') }}">
+<style>
+  /* Form2 category border colors */
+  .border-ambiente-fisico {
+    border-left-color: rgb(34, 197, 94) !important; /* Green */
+  }
+  .border-nutricao-estilo-vida {
+    border-left-color: rgb(249, 115, 22) !important; /* Orange */
+  }
+  .border-bem-estar-mental-emocional {
+    border-left-color: rgb(147, 51, 234) !important; /* Purple */
+  }
+  .border-realizacao-proposito {
+    border-left-color: rgb(59, 130, 246) !important; /* Blue */
+  }
+  .border-atividade-fisica-fitness {
+    border-left-color: rgb(239, 68, 68) !important; /* Red */
+  }
+  .border-sono-repouso {
+    border-left-color: rgb(99, 102, 241) !important; /* Indigo */
+  }
+  
+  /* Form2 category label colors - more specific selectors */
+  span.label-ambiente-fisico {
+    background-color: #dcfce7 !important; /* Green-100 */
+    color: #166534 !important; /* Green-800 */
+  }
+  span.label-nutricao-estilo-vida {
+    background-color: #fed7aa !important; /* Orange-200 */
+    color: #9a3412 !important; /* Orange-800 */
+  }
+  span.label-bem-estar-mental-emocional {
+    background-color: #e9d5ff !important; /* Purple-200 */
+    color: #6b21a8 !important; /* Purple-800 */
+  }
+  span.label-realizacao-proposito {
+    background-color: #dbeafe !important; /* Blue-200 */
+    color: #1e40af !important; /* Blue-800 */
+  }
+  span.label-atividade-fisica-fitness {
+    background-color: #fecaca !important; /* Red-200 */
+    color: #991b1b !important; /* Red-800 */
+  }
+  span.label-sono-repouso {
+    background-color: #c7d2fe !important; /* Indigo-200 */
+    color: #3730a3 !important; /* Indigo-800 */
+  }
+</style>
 {% endblock %}
 
 {% block result_content %}
@@ -58,8 +105,41 @@
         <div id="responsesContent" class="mt-4 overflow-hidden transition-all duration-300 max-h-0 opacity-0 invisible">
             <div class="space-y-4">
                 {% for i in range(1, questions|length + 1) %}
-                <div class="bg-gray-50 rounded-lg p-3 shadow-sm border-l-4 border-blue-400">
-                    <h4 class="text-sm font-normal text-gray-800 w-3/4 md:w-85">{{ i }}. {{ questions[i-1] | safe }}</h4>
+                <div class="bg-gray-50 rounded-lg p-3 shadow-sm border-l-4
+                    {% if i >= 1 and i <= 3 %}
+                        border-ambiente-fisico
+                    {% elif i >= 4 and i <= 6 %}
+                        border-nutricao-estilo-vida
+                    {% elif i >= 7 and i <= 9 %}
+                        border-bem-estar-mental-emocional
+                    {% elif i >= 10 and i <= 12 %}
+                        border-realizacao-proposito
+                    {% elif i >= 13 and i <= 15 %}
+                        border-atividade-fisica-fitness
+                    {% elif i >= 16 and i <= 18 %}
+                        border-sono-repouso
+                    {% else %}
+                        border-gray-300
+                    {% endif %}
+                ">
+                    <div class="flex justify-between items-start">
+                        <h4 class="text-sm font-normal text-gray-800 w-3/4 md:w-85">{{ i }}. {{ questions[i-1] | safe }}</h4>
+                        {% if i|string in form_data %}
+                            {% if i >= 1 and i <= 3 %}
+                                <span class="px-2 py-1 text-xs font-medium rounded-full whitespace-nowrap" style="background-color: #dcfce7; color: rgb(34, 197, 94);">Ambiente Físico</span>
+                            {% elif i >= 4 and i <= 6 %}
+                                <span class="px-2 py-1 text-xs font-medium rounded-full whitespace-nowrap" style="background-color: #fed7aa; color: rgb(249, 115, 22);">Nutrição & Estilo de Vida</span>
+                            {% elif i >= 7 and i <= 9 %}
+                                <span class="px-2 py-1 text-xs font-medium rounded-full whitespace-nowrap" style="background-color: #e9d5ff; color: rgb(147, 51, 234);">Bem-Estar Mental & Emocional</span>
+                            {% elif i >= 10 and i <= 12 %}
+                                <span class="px-2 py-1 text-xs font-medium rounded-full whitespace-nowrap" style="background-color: #dbeafe; color: rgb(59, 130, 246);">Realização e Propósito</span>
+                            {% elif i >= 13 and i <= 15 %}
+                                <span class="px-2 py-1 text-xs font-medium rounded-full whitespace-nowrap" style="background-color: #fecaca; color: rgb(239, 68, 68);">Atividade Física e Fitness</span>
+                            {% elif i >= 16 and i <= 18 %}
+                                <span class="px-2 py-1 text-xs font-medium rounded-full whitespace-nowrap" style="background-color: #c7d2fe; color: rgb(99, 102, 241);">Sono e Repouso</span>
+                            {% endif %}
+                        {% endif %}
+                    </div>
                     <p class="mt-2 text-sm text-gray-700">Resposta: {{ form_data.get(i|string, '') }}</p>
                 </div>
                 {% endfor %}
@@ -217,7 +297,8 @@
             const categoryChartContainer = document.getElementById('category-chart');
             if (categoryChartContainer && {{ score_data.category_scores | tojson | safe }}) {
                 const categoryData = {{ score_data.category_scores | tojson | safe }};
-                new CategoryBarChart('category-chart', categoryData);
+                const isPrintMode = {{ is_print_mode | tojson | safe }};
+                new CategoryBarChart('category-chart', categoryData, isPrintMode);
             } else {
             }
         });

@@ -1,0 +1,210 @@
+"""
+ResultTemplateService - Centralized service for preparing form result template variables.
+Eliminates code duplication across different result viewing functions.
+"""
+
+from flask import url_for, session
+from app.models import Patient, User
+from app import db
+
+
+class ResultTemplateService:
+    """Service for preparing template variables for form result views."""
+    
+    # Form display name mapping
+    FORM_DISPLAY_NAMES = {
+        'form1': 'Escala de Estágios de Mudança',
+        'form2': 'Roda da Saúde', 
+        'form3': 'Rastreamento Metabólico',
+        'form4': 'DASS-21'
+    }
+    
+    @staticmethod
+    def get_form_display_name(form_name):
+        """Get standardized form display name."""
+        return ResultTemplateService.FORM_DISPLAY_NAMES.get(form_name, form_name.capitalize())
+    
+    @staticmethod
+    def prepare_template_vars(result, patient_name, professional_name, 
+                            is_shared_view=False, is_print_mode=False, 
+                            include_share_url=False, user_id=None, form_result_obj=None):
+        """
+        Prepare template variables for any result view.
+        
+        Args:
+            result: Dictionary with form result data
+            patient_name: Name of the patient
+            professional_name: Name of the professional
+            is_shared_view: Whether this is a shared view (affects template behavior)
+            is_print_mode: Whether this is for PDF generation
+            include_share_url: Whether to include share URL in template vars
+            user_id: Current user ID (for permission checks)
+            form_result_obj: FormResult object (for share URL generation)
+        
+        Returns:
+            Dictionary with all template variables needed for result rendering
+        """
+        form_name = result['form_name']
+        
+        # Base template variables
+        template_vars = {
+            'result': result,
+            'patient_name': patient_name,
+            'professional_name': professional_name,
+            'form_display_name': ResultTemplateService.get_form_display_name(form_name),
+            'form_data': result['form_data'] if result['form_data'] else {},
+            'is_shared_view': is_shared_view,
+            'is_print_mode': is_print_mode
+        }
+        
+        # Add form-specific processing
+        ResultTemplateService._add_form_specific_vars(template_vars, form_name, result)
+        
+        # Add share URL if requested and user has permission
+        if include_share_url and form_result_obj and user_id:
+            ResultTemplateService._add_share_url(template_vars, form_result_obj, user_id)
+        
+        # Add patient email if available
+        if not is_shared_view:
+            ResultTemplateService._add_patient_email(template_vars, result)
+        
+        return template_vars
+    
+    @staticmethod
+    def _add_form_specific_vars(template_vars, form_name, result):
+        """Add form-specific template variables and processing."""
+        
+        if form_name == 'form1':
+            ResultTemplateService._process_form1(template_vars, result)
+        elif form_name == 'form2':
+            ResultTemplateService._process_form2(template_vars, result)
+        elif form_name == 'form3':
+            ResultTemplateService._process_form3(template_vars, result)
+        elif form_name == 'form4':
+            ResultTemplateService._process_form4(template_vars, result)
+    
+    @staticmethod
+    def _process_form1(template_vars, result):
+        """Process form1 (Escala de Estágios de Mudança) specific variables."""
+        from app.blueprints.forms.form1.questions import QUESTIONS
+        from app.blueprints.forms.form1.scoring import QUESTION_MAPPING, OMIT_QUESTIONS, process_responses
+        from app.blueprints.forms.utils import format_readiness_score
+        
+        template_vars.update({
+            'questions': QUESTIONS,
+            'subscale_mapping': QUESTION_MAPPING,
+            'omit_questions': OMIT_QUESTIONS,
+            'format_readiness_score': format_readiness_score
+        })
+        
+        if result['form_data']:
+            latest_result_data = process_responses(result['form_data'])
+            template_vars.update({
+                'score_data': latest_result_data['scores'],
+                'radar_chart_data': latest_result_data.get('radar_chart', '{}'),
+                'subscale_means': latest_result_data.get('scores', {})
+            })
+        else:
+            template_vars.update({
+                'score_data': None,
+                'radar_chart_data': '{}',
+                'subscale_means': {}
+            })
+    
+    @staticmethod
+    def _process_form2(template_vars, result):
+        """Process form2 (Roda da Saúde) specific variables."""
+        from app.blueprints.forms.form2.questions import QUESTIONS
+        from app.blueprints.forms.form2.scoring import process_responses
+        
+        template_vars.update({
+            'questions': QUESTIONS
+        })
+        
+        if result['form_data']:
+            latest_result_data = process_responses(result['form_data'])
+            template_vars.update({
+                'score_data': latest_result_data['scores'],
+                'category_chart_data': latest_result_data.get('category_chart', '{}'),
+                'gauge_chart_data': latest_result_data.get('gauge_chart', '{}')
+            })
+        else:
+            template_vars.update({
+                'score_data': None,
+                'category_chart_data': '{}',
+                'gauge_chart_data': '{}'
+            })
+    
+    @staticmethod
+    def _process_form3(template_vars, result):
+        """Process form3 (Rastreamento Metabólico) specific variables."""
+        from app.blueprints.forms.form3.questions import QUESTIONS
+        
+        template_vars.update({
+            'questions': QUESTIONS
+        })
+    
+    @staticmethod
+    def _process_form4(template_vars, result):
+        """Process form4 (DASS-21) specific variables."""
+        from app.blueprints.forms.form4.questions import QUESTIONS
+        
+        template_vars.update({
+            'questions': QUESTIONS
+        })
+    
+    @staticmethod
+    def _add_share_url(template_vars, form_result_obj, user_id):
+        """Add share URL if user has permission."""
+        is_professional = str(user_id) == form_result_obj.professional_id
+        is_admin = session.get('is_admin', False)
+        
+        if is_professional or is_admin:
+            if not form_result_obj.share_id:
+                form_result_obj.generate_share_id()
+                db.session.commit()
+            
+            share_url = url_for('shared_results.verify_share', share_id=form_result_obj.share_id, _external=True)
+            template_vars["share_url"] = share_url
+    
+    @staticmethod
+    def _add_patient_email(template_vars, result):
+        """Add patient email if available."""
+        patient = Patient.query.filter_by(
+            email=result['user_identifier'],
+            professional_id=result['professional_id']
+        ).first()
+        
+        if patient:
+            template_vars['patient_email'] = patient.email
+    
+    @staticmethod
+    def get_patient_and_professional_info(result, form_result_obj=None):
+        """
+        Get patient and professional information for a result.
+        
+        Args:
+            result: Dictionary with form result data
+            form_result_obj: FormResult object (optional, for patient lookup)
+        
+        Returns:
+            Tuple of (patient_name, professional_name)
+        """
+        # Get patient information
+        patient = None
+        if form_result_obj and form_result_obj.patient_id:
+            patient = Patient.query.get(form_result_obj.patient_id)
+        
+        if not patient and result['user_identifier']:
+            patient = Patient.query.filter_by(
+                email=result['user_identifier'],
+                professional_id=result['professional_id']
+            ).first()
+        
+        patient_name = patient.name if patient else result['user_identifier']
+        
+        # Get professional information
+        professional = User.query.get(result['professional_id']) if result['professional_id'] else None
+        professional_name = professional.full_name if professional else "Não especificado"
+        
+        return patient_name, professional_name
