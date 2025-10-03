@@ -93,60 +93,17 @@ def download_result_pdf(short_id):
         flash('Você não tem permissão para acessar este resultado.', 'error')
         return redirect(url_for('dashboard.index'))
     
-    # Get patient info using the new patient_id relationship
-    patient = None
-    if form_result.patient_id:
-        patient = Patient.query.get(form_result.patient_id)
-    patient_name = patient.name if patient else result['user_identifier']
+    # Use the centralized service to prepare template variables
+    from app.services.result_template_service import ResultTemplateService
     
-    # Get form name and display name
-    form_name = result['form_name']
-    form_display_names = {
-        'form1': 'Escala de Estágios de Mudança',
-        'form2': 'Roda da Saúde',
-        'form3': 'Rastreamento Metabólico',
-        'form4': 'DASS-21'
-    }
-    form_display_name = form_display_names.get(form_name, form_name.capitalize())
+    patient_name, professional_name = ResultTemplateService.get_patient_and_professional_info(result, form_result)
     
-    # Prepare template variables
-    template_vars = {
-        'result': result,
-        'patient_name': patient_name,
-        'form_name': form_name,
-        'form_display_name': form_display_name,
-        'form_data': result['form_data'] if result['form_data'] else {}
-    }
-    
-    # Handle form-specific processing
-    if form_name == 'form1':
-        from app.blueprints.forms.form1.questions import QUESTIONS
-        from app.blueprints.forms.form1.scoring import QUESTION_MAPPING, OMIT_QUESTIONS, process_responses
-        from app.blueprints.forms.utils import format_readiness_score
-        
-        if result['form_data']:
-            latest_result_data = process_responses(result['form_data'])
-            template_vars.update({
-                'questions': QUESTIONS,
-                'score_data': latest_result_data['scores'],
-                'subscale_mapping': QUESTION_MAPPING,
-                'omit_questions': OMIT_QUESTIONS,
-                'radar_chart_data': latest_result_data.get('radar_chart', '{}'),
-                'subscale_means': latest_result_data.get('scores', {}),  # Add missing subscale_means
-                'format_readiness_score': format_readiness_score
-            })
-    elif form_name == 'form2':
-        from app.blueprints.forms.form2.questions import QUESTIONS
-        template_vars['questions'] = QUESTIONS
-    elif form_name == 'form3':
-        from app.blueprints.forms.form3.questions import QUESTIONS
-        template_vars['questions'] = QUESTIONS
-    elif form_name == 'form4':
-        from app.blueprints.forms.form4.questions import QUESTIONS
-        template_vars['questions'] = QUESTIONS
+    # Note: PDF generation doesn't need the full template processing since it uses Puppeteer
+    # to load the actual result page with print_mode=1, but we keep this for consistency
+    form_display_name = ResultTemplateService.get_form_display_name(result['form_name'])
     
     # Generate PDF using Puppeteer (loads the frontend page with ?print_mode=1)
-    print(f"[PDF DEBUG] Starting PDF generation for form: {form_name}")
+    print(f"[PDF DEBUG] Starting PDF generation for form: {result['form_name']}")
     print(f"[PDF DEBUG] Result data keys: {list(result.keys()) if result else 'None'}")
     
     try:
@@ -318,117 +275,28 @@ def view_result(short_id):
         # For internal requests, we still need user_id for later use
         user_id = result.get('professional_id')
         
-    # Get the patient information using the new patient_id relationship
-    patient = None
-    if form_result.patient_id:
-        patient = Patient.query.get(form_result.patient_id)
+    # Use the centralized service to prepare template variables
+    from app.services.result_template_service import ResultTemplateService
     
-    # Set patient name
-    patient_name = patient.name if patient else result['user_identifier']
+    patient_name, professional_name = ResultTemplateService.get_patient_and_professional_info(result, form_result)
     
-    # Get form name for template selection
-    form_name = result['form_name']
+    template_vars = ResultTemplateService.prepare_template_vars(
+        result=result,
+        patient_name=patient_name,
+        professional_name=professional_name,
+        is_shared_view=False,
+        is_print_mode=is_print_mode,
+        include_share_url=not is_internal_request,
+        user_id=user_id,
+        form_result_obj=form_result
+    )
     
-    # Prepare template variables
-    template_vars = {
-        'result': result,
-        'patient_name': patient_name,
-        'form_name': form_name,
-        'is_shared_view': False,
-        'is_print_mode': is_print_mode,
-        'token': None,
-        'form_data': result['form_data'] or {}  # Add form_data to template variables
-    }
-    
-    # Add form display name
-    if form_name == 'form1':
-        template_vars['form_display_name'] = 'Escala de Estágios de Mudança'
-    elif form_name == 'form2':
-        template_vars['form_display_name'] = 'Roda da Saúde'
-    elif form_name == 'form3':
-        template_vars['form_display_name'] = 'Rastreamento Metabólico'
-    elif form_name == 'form4':
-        template_vars['form_display_name'] = 'DASS-21'
-    else:
-        template_vars['form_display_name'] = form_name.capitalize()
-    
-    # Handle form-specific processing
-    if form_name == 'form1':
-        from app.blueprints.forms.form1.questions import QUESTIONS
-        from app.blueprints.forms.form1.scoring import QUESTION_MAPPING, OMIT_QUESTIONS, process_responses
-        from app.blueprints.forms.utils import format_readiness_score
-        
-        # Always provide required template variables for form1
-        template_vars.update({
-            'questions': QUESTIONS,
-            'subscale_mapping': QUESTION_MAPPING,
-            'omit_questions': OMIT_QUESTIONS,
-            'format_readiness_score': format_readiness_score
-        })
-        
-        if result['form_data']:
-            latest_result_data = process_responses(result['form_data'])
-            template_vars.update({
-                'score_data': latest_result_data['scores'],
-            })
-        else:
-            # Provide empty score_data if form_data is missing
-            template_vars.update({
-                'score_data': None,
-            })
-    elif form_name == 'form2':
-        from app.blueprints.forms.form2.questions import QUESTIONS
-        from app.blueprints.forms.form2.scoring import process_responses
-        
-        # Always provide required template variables for form2
-        template_vars.update({
-            'questions': QUESTIONS
-        })
-        
-        if result['form_data']:
-            print(f"[FORM2 DEBUG] Processing form data: {result['form_data']}")
-            latest_result_data = process_responses(result['form_data'])
-            print(f"[FORM2 DEBUG] Processed result data: {latest_result_data}")
-            template_vars.update({
-                'score_data': latest_result_data['scores'],
-                'category_chart_data': latest_result_data.get('category_chart', '{}'),
-                'gauge_chart_data': latest_result_data.get('gauge_chart', '{}')
-            })
-        else:
-            # Provide empty score_data if form_data is missing
-            template_vars.update({
-                'score_data': None,
-                'category_chart_data': '{}',
-                'gauge_chart_data': '{}'
-            })
-    elif form_name == 'form3':
-        from app.blueprints.forms.form3.questions import QUESTIONS
-        template_vars['questions'] = QUESTIONS
-    elif form_name == 'form4':
-        from app.blueprints.forms.form4.questions import QUESTIONS
-        template_vars['questions'] = QUESTIONS
-    
-    # Add share URL if user has permission (skip for internal requests)
-    if not is_internal_request:
-        is_professional = str(user_id) == result.get('professional_id')
-        is_admin = session.get('is_admin', False)
-    else:
-        is_professional = False
-        is_admin = False
-    
-    if is_professional or is_admin:
-        if not form_result.share_id:
-            form_result.generate_share_id()
-            db.session.commit()
-        
-        share_url = url_for('shared_results.verify_share', share_id=form_result.share_id, _external=True)
-        template_vars["share_url"] = share_url
-    # Add patient email if available
-    if patient:
-        template_vars['patient_email'] = patient.email
+    # Add form_name for template selection
+    template_vars['form_name'] = result['form_name']
+    template_vars['token'] = None
     
     # Return the form-specific result template
-    return render_template(f'results/{form_name}/view_result.html', **template_vars)
+    return render_template(f'results/{result["form_name"]}/view_result.html', **template_vars)
 
 @bp.route('/regenerate-share-token/<short_id>', methods=['POST'])
 def regenerate_share_token(short_id):

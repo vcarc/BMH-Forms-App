@@ -6,17 +6,9 @@ from .pdf_utils import generate_pdf_attachment_from_url
 
 def send_result_email_with_pdf(recipient_email, result, user, share_url, attach_pdf=False):
     """Send result link via email to patient with optional PDF attachment."""
-    # Get form display name
-    if result['form_name'] == 'form1':
-        form_display_name = 'Escala de Estágios de Mudança'
-    elif result['form_name'] == 'form2':
-        form_display_name = 'Roda da Saúde'
-    elif result['form_name'] == 'form3':
-        form_display_name = 'Rastreamento Metabólico'
-    elif result['form_name'] == 'form4':
-        form_display_name = 'DASS-21'
-    else:
-        form_display_name = result['form_name'].capitalize()
+    # Use centralized service for form display name
+    from app.services.result_template_service import ResultTemplateService
+    form_display_name = ResultTemplateService.get_form_display_name(result['form_name'])
     
     # Find the patient associated with this result
     patient = Patient.query.filter_by(email=result['user_identifier']).first()
@@ -24,15 +16,6 @@ def send_result_email_with_pdf(recipient_email, result, user, share_url, attach_
     
     # Get patient first name for email personalization
     patient_first_name = patient.name.split()[0] if patient and patient.name else ''
-    
-    # Get form display name
-    form_names = {
-        'form1': 'Escala de Estágios de Mudança',
-        'form2': 'Roda da Saúde',
-        'form3': 'Rastreamento Metabólico',
-        'form4': 'DASS-21'
-    }
-    form_display_name = form_names.get(result['form_name'], result['form_name'])
     
     # Render email template
     html_body = render_template('results/emails/result_share.html',
@@ -74,5 +57,3 @@ def send_result_email_with_pdf(recipient_email, result, user, share_url, attach_
                      html_body=html_body,
                      attachments=[pdf_attachment] if pdf_attachment else None,
                      reply_to=user.email if user else None)
-
- 

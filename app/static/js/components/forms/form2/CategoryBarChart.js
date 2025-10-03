@@ -1,9 +1,11 @@
 // CategoryBarChart Component for Form2
 class CategoryBarChart {
-    constructor(containerId, categoryData) {
+    constructor(containerId, categoryData, isPrintMode = false) {
         this.containerId = containerId;
         this.categoryData = categoryData; // Object with category scores
         this.maxScore = 15; // Maximum score per category (3 questions * 5 points)
+        this.animationTriggered = false; // Track if animation has been triggered
+        this.isPrintMode = isPrintMode; // Whether we're in print mode (PDF generation)
         this.init();
     }
 
@@ -14,7 +16,16 @@ class CategoryBarChart {
         }
 
         container.innerHTML = this.generateHTML();
-        this.animateBars();
+        
+        if (this.isPrintMode) {
+            // In print mode (PDF generation), animate immediately
+            this.animationTriggered = true;
+            this.animateBars();
+        } else {
+            // Normal web mode, use intersection observer
+            this.setupIntersectionObserver();
+        }
+        
         this.makeResponsive();
     }
 
@@ -44,7 +55,7 @@ class CategoryBarChart {
                                 <div class="bar-container">
                                     <div class="bar-background"></div>
                                     <div class="bar-fill" 
-                                         style="width: 0%; background-color: ${category.color};"
+                                         style="width: ${this.isPrintMode ? percentage : 0}%; background-color: ${category.color}; transition: none;"
                                          data-target-width="${percentage}%">
                                     </div>
                                 </div>
@@ -54,6 +65,28 @@ class CategoryBarChart {
                 </div>
             </div>
         `;
+    }
+
+    setupIntersectionObserver() {
+        const container = document.getElementById(this.containerId);
+        if (!container) return;
+
+        const observer = new IntersectionObserver((entries) => {
+            entries.forEach(entry => {
+                if (entry.isIntersecting) {
+                    // Chart is now visible, trigger animation
+                    this.animationTriggered = true;
+                    this.animateBars();
+                    // Stop observing once animation is triggered
+                    observer.unobserve(entry.target);
+                }
+            });
+        }, {
+            threshold: 0.3, // Trigger when 30% of the chart is visible
+            rootMargin: '0px 0px -50px 0px' // Start animation slightly before fully visible
+        });
+
+        observer.observe(container);
     }
 
     animateBars() {
@@ -74,8 +107,10 @@ class CategoryBarChart {
         if (!container) return;
 
         const resizeObserver = new ResizeObserver(() => {
-            // Recalculate if needed
-            this.animateBars();
+            // Only recalculate if animation has already been triggered
+            if (this.animationTriggered) {
+                this.animateBars();
+            }
         });
         
         resizeObserver.observe(container);
