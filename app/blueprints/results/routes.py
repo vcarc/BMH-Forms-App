@@ -378,7 +378,29 @@ def view_result(short_id):
             })
     elif form_name == 'form2':
         from app.blueprints.forms.form2.questions import QUESTIONS
-        template_vars['questions'] = QUESTIONS
+        from app.blueprints.forms.form2.scoring import process_responses
+        
+        # Always provide required template variables for form2
+        template_vars.update({
+            'questions': QUESTIONS
+        })
+        
+        if result['form_data']:
+            print(f"[FORM2 DEBUG] Processing form data: {result['form_data']}")
+            latest_result_data = process_responses(result['form_data'])
+            print(f"[FORM2 DEBUG] Processed result data: {latest_result_data}")
+            template_vars.update({
+                'score_data': latest_result_data['scores'],
+                'category_chart_data': latest_result_data.get('category_chart', '{}'),
+                'gauge_chart_data': latest_result_data.get('gauge_chart', '{}')
+            })
+        else:
+            # Provide empty score_data if form_data is missing
+            template_vars.update({
+                'score_data': None,
+                'category_chart_data': '{}',
+                'gauge_chart_data': '{}'
+            })
     elif form_name == 'form3':
         from app.blueprints.forms.form3.questions import QUESTIONS
         template_vars['questions'] = QUESTIONS
