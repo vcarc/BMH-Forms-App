@@ -21,6 +21,16 @@ class RadarChart {
 
         console.log('Container found, generating radar chart...');
         container.innerHTML = this.generateHTML();
+        
+        if (this.isPrintMode) {
+            // In print mode (PDF generation), animate immediately
+            this.animationTriggered = true;
+            this.animateRadarChart();
+        } else {
+            // Normal web mode, use intersection observer
+            this.setupIntersectionObserver();
+        }
+        
         this.makeResponsive();
     }
 
@@ -55,25 +65,29 @@ class RadarChart {
         // Generate labels
         const labels = this.generateLabels(axes);
 
+        // Expand viewBox on mobile to accommodate labels positioned outside the chart
+        const isMobile = size < 300;
+        const viewBoxPadding = isMobile ? 20 : 0; // Extra padding for mobile labels
+        const viewBoxSize = size + (viewBoxPadding * 2);
+        const viewBoxOffset = -viewBoxPadding;
+        
         return `
-            <div class="radar-chart-container">
-                <svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" class="radar-chart-svg">
-                    <!-- Grid circles -->
-                    ${gridCircles}
-                    
-                    <!-- Axes lines -->
-                    ${axesLines}
-                    
-                    <!-- Data polygon -->
-                    ${dataPolygon}
-                    
-                    <!-- Data points -->
-                    ${dataPointsElements}
-                    
-                    <!-- Labels -->
-                    ${labels}
-                </svg>
-            </div>
+            <svg width="${size}" height="${size}" viewBox="${viewBoxOffset} ${viewBoxOffset} ${viewBoxSize} ${viewBoxSize}" class="radar-chart-svg">
+                <!-- Grid circles -->
+                ${gridCircles}
+                
+                <!-- Axes lines -->
+                ${axesLines}
+                
+                <!-- Data polygon -->
+                ${dataPolygon}
+                
+                <!-- Data points -->
+                ${dataPointsElements}
+                
+                <!-- Labels -->
+                ${labels}
+            </svg>
         `;
     }
 
@@ -120,12 +134,15 @@ class RadarChart {
 
     generateDataPolygon(dataPoints) {
         const points = dataPoints.map(point => `${point.x},${point.y}`).join(' ');
-        return `<polygon points="${points}" class="data-polygon" />`;
+        const initialOpacity = this.isPrintMode ? '1' : '0';
+        const initialTransform = this.isPrintMode ? 'scale(1)' : 'scale(0)';
+        return `<polygon points="${points}" class="data-polygon" style="opacity: ${initialOpacity}; transform: ${initialTransform}; transform-origin: ${this.center}px ${this.center}px;" />`;
     }
 
     generateDataPointsElements(dataPoints) {
-        return dataPoints.map(point => 
-            `<circle cx="${point.x}" cy="${point.y}" r="4" class="data-point" />`
+        const initialOpacity = this.isPrintMode ? '1' : '0';
+        return dataPoints.map((point, index) => 
+            `<circle cx="${point.x}" cy="${point.y}" r="4" class="data-point" style="opacity: ${initialOpacity};" data-delay="${index * 200}" />`
         ).join('');
     }
 
@@ -142,7 +159,7 @@ class RadarChart {
             "Pré-Contemplação": 30, // Original y=20, axis end y=50. Offset = 50-20=30
             "Contemplação": 70,     // Original x=420, axis end x=350. Offset = 420-350=70
             "Ação": 30,             // Original y=380, axis end y=350. Offset = 380-350=30
-            "Manutenção": 60        // Original x=-10, axis end x=50. Offset = 50-(-10)=60
+            "Manutenção": 65        // Updated to 65px distance
         };
 
         return axes.map(axis => {
@@ -157,29 +174,44 @@ class RadarChart {
             labelX = center + Math.cos(axis.angle) * labelDistance;
             labelY = center + Math.sin(axis.angle) * labelDistance;
 
-            // Special handling for labels on mobile
+            // Special handling for labels on mobile - position outside container edges
             if (isMobile) {
+                const sidePadding = 25; // 25px for left and right labels
+                const topBottomPadding = 0; // 0px for top and bottom labels
+                
                 if (axis.angle === Math.PI && axis.label === "Manutenção") {
-                    labelX = -22; // Fixed position for mobile
+                    // Left label - 20px to the left of container edge
+                    labelX = -20;
                 } else if (axis.angle === 0 && axis.label === "Contemplação") {
-                    labelX = 240; // Fixed position for mobile
+                    // Right label - 25px to the right of container edge
+                    labelX = this.size + 25;
                 } else if (axis.angle === -Math.PI / 2 && axis.label === "Pré-Contemplação") {
-                    labelY = 8; // Fixed position for mobile
+                    // Top label - 15px outside the chart
+                    labelY = center - radius - 15; // 15px outside the chart
                 } else if (axis.angle === Math.PI / 2 && axis.label === "Ação") {
-                    labelY = 210; // Fixed position for mobile
+                    // Bottom label - 18px outside the chart
+                    labelY = center + radius + 18; // 18px outside the chart
                 }
             }
 
             // Adjust text anchor and dominant baseline based on angle to align text correctly
             if (axis.angle === -Math.PI / 2) { // Top - Pré-Contemplação
                 textAnchor = "middle";
-                dominantBaseline = "baseline"; // Aligns text baseline to the y-coordinate
+                if (isMobile) {
+                    dominantBaseline = "hanging"; // On mobile, align text top to the y-coordinate
+                } else {
+                    dominantBaseline = "baseline"; // Aligns text baseline to the y-coordinate
+                }
             } else if (axis.angle === 0) { // Right - Contemplação
                 textAnchor = "start"; // Text starts at the x-coordinate
                 dominantBaseline = "middle";
             } else if (axis.angle === Math.PI / 2) { // Bottom - Ação
                 textAnchor = "middle";
-                dominantBaseline = "hanging"; // Aligns text top to the y-coordinate
+                if (isMobile) {
+                    dominantBaseline = "baseline"; // On mobile, align text baseline to the y-coordinate
+                } else {
+                    dominantBaseline = "hanging"; // Aligns text top to the y-coordinate
+                }
             } else if (axis.angle === Math.PI) { // Left - Manutenção
                 textAnchor = "end"; // Text ends at the x-coordinate
                 dominantBaseline = "middle";
@@ -203,12 +235,61 @@ class RadarChart {
         return labels[key] || key;
     }
 
+    setupIntersectionObserver() {
+        const container = document.getElementById(this.containerId);
+        if (!container) return;
+
+        const observer = new IntersectionObserver((entries) => {
+            entries.forEach(entry => {
+                if (entry.isIntersecting) {
+                    // Chart is now visible, trigger animation
+                    this.animationTriggered = true;
+                    this.animateRadarChart();
+                    // Stop observing once animation is triggered
+                    observer.unobserve(entry.target);
+                }
+            });
+        }, {
+            threshold: 0.3, // Trigger when 30% of the chart is visible
+            rootMargin: '0px 0px -50px 0px' // Start animation slightly before fully visible
+        });
+
+        observer.observe(container);
+    }
+
+    animateRadarChart() {
+        // Animate the data polygon
+        const dataPolygon = document.querySelector('.data-polygon');
+        if (dataPolygon) {
+            setTimeout(() => {
+                dataPolygon.style.transition = 'opacity 0.8s ease-out, transform 1.2s ease-out';
+                dataPolygon.style.opacity = '1';
+                dataPolygon.style.transform = 'scale(1)';
+            }, 200);
+        }
+
+        // Animate the data points with staggered timing (fade in only)
+        // Wait for polygon animation to complete (200ms delay + 1200ms duration = 1400ms total)
+        const dataPoints = document.querySelectorAll('.data-point');
+        dataPoints.forEach((point, index) => {
+            const delay = parseInt(point.dataset.delay) || (index * 200);
+            setTimeout(() => {
+                point.style.transition = 'opacity 0.6s ease-out';
+                point.style.opacity = '1';
+            }, 1400 + delay); // Start after polygon animation is completely done
+        });
+    }
+
     makeResponsive() {
         const container = document.querySelector('.radar-chart-container');
         if (!container) return;
 
         const resizeObserver = new ResizeObserver(() => {
             this.adjustSize();
+            // Re-trigger animation if it was already triggered
+            if (this.animationTriggered) {
+                this.animateRadarChart();
+            }
         });
         
         resizeObserver.observe(container);

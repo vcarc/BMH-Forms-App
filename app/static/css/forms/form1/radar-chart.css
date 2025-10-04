@@ -1,12 +1,12 @@
 /* Form1 - Radar Chart Styles */
 .radar-chart-container {
     width: 100%;
-    max-width: 500px; /* Increased to accommodate labels */
+    max-width: 400px; /* Reduced from 500px */
     margin: 0 auto;
     display: flex;
     justify-content: center;
     align-items: center;
-    padding: 20px; /* Add padding to prevent label cutoff */
+    padding: 20px 20px 20px 20px; /* Add 20px top padding for desktop, keep sides and bottom */
     overflow: visible; /* Ensure labels are visible */
 }
 
@@ -49,7 +49,7 @@
 /* Axis labels */
 .axis-label {
     font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-    font-size: 12px;
+    font-size: 14px;
     font-weight: 500;
     fill: #374151; /* Dark gray */
     text-anchor: middle;
@@ -59,8 +59,8 @@
 /* Responsive design */
 @media (max-width: 768px) {
     .radar-chart-container {
-        max-width: 400px;
-        padding: 15px;
+        max-width: 300px;
+        padding: 0 15px 15px 15px; /* Remove top padding, keep sides and bottom */
     }
     
     .axis-label {
@@ -79,12 +79,12 @@
 
 @media (max-width: 480px) {
     .radar-chart-container {
-        max-width: 260px;
-        padding: 10px;
+        max-width: 275px;
+        padding: 0 10px 10px 10px; /* Remove top padding, keep sides and bottom */
     }
     
     .axis-label {
-        font-size: 11px;
+        font-size: 12px;
     }
     
     .data-polygon {
@@ -102,5 +102,5 @@
     display: flex;
     justify-content: center;
     align-items: center;
-    padding: 20px 0;
+    padding: 0 0 20px 0; /* Remove top padding, keep bottom padding */
 }
