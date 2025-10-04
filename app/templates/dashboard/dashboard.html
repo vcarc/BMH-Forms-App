@@ -218,7 +218,7 @@
 
         <!-- Results Section -->
         <div class="space-y-4">
-            {% if not results %}
+            {% if not grouped_patients %}
                 <div class="text-center py-8 bg-white rounded-xl border border-gray-200 shadow-lg">
                     <svg xmlns="http://www.w3.org/2000/svg" class="h-12 w-12 mx-auto text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
@@ -230,27 +230,8 @@
                     </a>
                 </div>
             {% else %}
-                <!-- Group results by patient -->
-                {% set grouped_results = {} %}
-                {% for result in results %}
-                    {% if result.user_identifier not in grouped_results %}
-                        {% set _ = grouped_results.update({result.user_identifier: {
-                            'name': result.patient_name,
-                            'tests': [],
-                            'last_activity': result.created_at,
-                            'id': result.user_identifier
-                        }}) %}
-                    {% endif %}
-                    {% set _ = grouped_results[result.user_identifier]['tests'].append(result) %}
-                    
-                    <!-- Update last activity if this result is newer -->
-                    {% if result.created_at > grouped_results[result.user_identifier]['last_activity'] %}
-                        {% set _ = grouped_results[result.user_identifier].update({'last_activity': result.created_at}) %}
-                    {% endif %}
-                {% endfor %}
-                
-                <!-- Render each patient's card -->
-                {% for patient_id, patient_data in grouped_results.items() %}
+                <!-- Render each patient's card (pre-processed by service layer) -->
+                {% for patient_data in grouped_patients %}
                     <!-- Patient Card -->
                     <div class="bg-white rounded-xl border border-gray-200 shadow-lg overflow-hidden">
                         <!-- Patient Header -->
@@ -296,16 +277,7 @@
                         <!-- Patient Tests -->
                         <div id="client-tests-patient-{{ loop.index }}" class="border-t border-gray-200 overflow-visible transition-all duration-300 max-h-0 opacity-0 invisible"
                              style="max-height: 0; opacity: 0;">
-                            {% set tests_by_date = {} %}
-                            {% for test in patient_data.tests %}
-                                {% set test_date = time_service.format_datetime(test.created_at, 'date-full') %}
-                                {% if test_date not in tests_by_date %}
-                                    {% set _ = tests_by_date.update({test_date: []}) %}
-                                {% endif %}
-                                {% set _ = tests_by_date[test_date].append(test) %}
-                            {% endfor %}
-                            
-                            {% for date in tests_by_date|sort(reverse=true) %}
+                            {% for date in patient_data.sorted_dates %}
                                 <div class="px-4 py-3 bg-gray-50 border-b border-gray-200">
                                     <div class="flex items-center justify-between">
                                         <h4 class="text-sm font-medium text-gray-600">
@@ -315,7 +287,7 @@
                                         <!-- Check if any forms for this date are pending -->
                                         {% set pending_forms = [] %}
                                         {% set cancelled_forms = [] %}
-                                        {% for test in tests_by_date[date] %}
+                                        {% for test in patient_data.tests_by_date[date] %}
                                             {% if test.status == 'pending' %}
                                                 {% set _ = pending_forms.append(test.id) %}
                                             {% elif test.status == 'cancelled' %}
@@ -359,7 +331,7 @@
                                     </div>
                                 </div>
                                 <div class="divide-y divide-gray-200">
-                                    {% for test in tests_by_date[date] %}
+                                    {% for test in patient_data.tests_by_date[date] %}
                                         <div class="p-4 hover:bg-gray-50 transition-colors duration-200">
                                             <div class="flex items-center justify-between">
                                                 <div class="flex items-center space-x-3">
