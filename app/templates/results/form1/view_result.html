@@ -39,7 +39,7 @@
     <div class="bg-white rounded-xl border border-gray-200 p-6 shadow-lg">
         <h3 class="font-semibold text-[#333333] mb-4">Pontuação de Prontidão</h3>
         <div class="mb-6 text-center bg-gray-50 rounded-lg p-6">
-            <div class="font-bold mb-2 text-lg
+            <div id="readiness-score-display" class="font-bold mb-2 text-lg
                 {% if score_data.stage == 'Pré-Contemplação' %}
                     text-red-500
                 {% elif score_data.stage == 'Contemplação' %}
@@ -68,7 +68,7 @@
     <!-- Subscale Scores -->
     <div class="bg-white rounded-xl border border-gray-200 p-6 shadow-lg">
         <h3 class="font-semibold text-[#333333] mb-4">Pontuações por Sub-escala</h3>
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-2 md:gap-4 mb-2 md:mb-6">
             <div>
                 <p class="text-sm text-gray-700 font-medium">Pré-Contemplação: <span class="font-semibold">{{ score_data.subscale_means.precontemplation | round(2) }}</span></p>
                 <p class="text-xs text-gray-500 mt-1">O indivíduo não reconhece que tem um problema ou necessidade de mudança.</p>
@@ -88,7 +88,7 @@
         </div>
         
         <!-- Radar Chart -->
-        <div id="radar-chart" class="mt-6 chart-container"></div>
+        <div id="radar-chart" class="radar-chart-container"></div>
     </div>
 </div>
 
@@ -189,15 +189,15 @@
 <div class="max-w-4xl mx-auto mt-6">
     <div class="bg-white rounded-xl border border-gray-200 p-6 shadow-lg">
         <div class="mb-4">
-            <h3 class="font-semibold text-[#333333] mb-2">Sobre a Escala</h3>
-            <p class="text-sm text-gray-700">Clique no botão abaixo para visualizar informações sobre a escala utilizada.</p>
+            <h3 class="font-semibold text-[#333333] mb-2">Sobre a Escala de Estágios de Mudança</h3>
+            <p class="text-sm text-gray-700">Clique no botão abaixo para visualizar informações sobre a Escala de Estágios de Mudança.</p>
         </div>
         
         <button class="flex items-center justify-between w-full bg-gray-100 rounded-lg p-3 hover:bg-gray-200 transition-colors"
                 data-toggle-type="accordion"
                 data-accordion-target="#escalaContent"
                 data-accordion-style="complex">
-            <span class="text-sm font-medium text-gray-700">Ver informações sobre a escala</span>
+            <span class="text-sm font-medium text-gray-700">Ver informações</span>
             <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 transform transition-transform duration-200" viewBox="0 0 20 20" fill="currentColor">
                 <path fill-rule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clip-rule="evenodd" />
             </svg>
@@ -205,17 +205,42 @@
         
         <div id="escalaContent" class="mt-4 overflow-hidden transition-all duration-300 max-h-0 opacity-0 invisible">
             <div class="bg-gray-50 rounded-lg p-4">
-                <p class="text-sm text-gray-700 mb-2">
-                    McConnaughy, Prochaska e Velicer (1983) desenvolveram a escala de estágios de mudança (EEM), instrumento de autorrelato constituído por 32 afirmações
-                    (distribuídas igualmente em quatro grupos de oito itens) que se destinam a avaliar os estágios de pré-contemplação, contemplação, ação e manutenção. As respostas são atribuídas a partir de uma escala de tipo Likert com cinco pontos, em que 1 equivale a
-                    "discordo totalmente", e 5, a "concordo totalmente". Essa escala foi adaptada para o
-                    português (PACE, 1999) e conta com um estudo de validação na realidade brasileira
-                    (YOSHIDA; PRIMI; PACE, 2003).
-                </p>
-                <p class="text-xs text-gray-600 italic">
-                    Fonte: Santos, Adriana Carvalho dos, Enéas, Maria Leonor Espinosa, & Yoshida, Elisa Medici Pizão. (2012). Estágios de mudança: correlação entre duas formas de avaliação. Psicologia: teoria e prática, 14(3), 134-
-                    139. Recuperado em 28 de março de 2024, de http://pepsic.bvsalud.org/scielo.php?script=sci_arttext&pid=S1516-36872012000300011&lng=pt&tlng=pt.; Yoshida, E. M. P., Primi, R., & Pace, R. (2003). Validade da escala de estágios de mudança. Estudos De Psicologia (campinas), 20(3), 7-21. https://doi.org/10.1590/S0103-166X2003000300001
-                </p>
+                <div class="flex flex-col md:flex-row items-start gap-4">
+                    <div class="flex-1">
+                        <p class="text-sm text-gray-700 mb-4">
+                            A Escala de Estágios de Mudança, desenvolvida por McConnaughy, Prochaska e Velicer (1983), é baseada no Modelo Transteórico de Mudança de Comportamento. Este modelo reconhece que a mudança é um processo que ocorre através de estágios distintos, cada um com suas próprias características e necessidades.
+                        </p>
+                        
+                        <h4 class="text-base font-semibold text-gray-800 mb-3">
+                            Os Quatro Estágios de Mudança:
+                        </h4>
+                        <div class="space-y-2 mb-4">
+                            <p class="text-sm text-gray-700">
+                                • <strong>Pré-Contemplação:</strong> Neste estágio, a pessoa não reconhece que tem um problema ou não está considerando mudanças. Pode estar resistente ou defensiva em relação ao problema.
+                            </p>
+                            <p class="text-sm text-gray-700">
+                                • <strong>Contemplação:</strong> A pessoa reconhece que tem um problema e está considerando fazer mudanças, mas ainda não está pronta para agir. Pode estar ambivalente sobre a mudança.
+                            </p>
+                            <p class="text-sm text-gray-700">
+                                • <strong>Ação:</strong> A pessoa está ativamente fazendo mudanças em seu comportamento. Este é um período de alta motivação e esforço consciente para modificar hábitos.
+                            </p>
+                            <p class="text-sm text-gray-700">
+                                • <strong>Manutenção:</strong> A pessoa mantém as mudanças positivas por um período prolongado. O foco está em prevenir recaídas e consolidar os novos comportamentos.
+                            </p>
+                        </div>
+                        
+                        <h4 class="text-base font-semibold text-gray-800 mb-3">
+                            Como a Escala Funciona:
+                        </h4>
+                        <p class="text-sm text-gray-700 mb-4">
+                            A escala utiliza 32 afirmações distribuídas igualmente entre os quatro estágios (8 itens por estágio). Cada afirmação é avaliada em uma escala Likert de 1 a 5 pontos, onde 1 = "Discordo Totalmente" e 5 = "Concordo Totalmente". Sua pontuação indica em qual estágio você se encontra atualmente.
+                        </p>
+                        
+                        <p class="text-xs text-gray-600 italic mt-4">
+                            Fonte: McConnaughy, E. A., Prochaska, J. O., & Velicer, W. F. (1983). Stages of change in psychotherapy: Measurement and sample profiles. Psychotherapy: Theory, Research & Practice, 20(3), 368-375. Adaptação brasileira: Yoshida, E. M. P., Primi, R., & Pace, R. (2003). Validade da escala de estágios de mudança. Estudos De Psicologia (campinas), 20(3), 7-21.
+                        </p>
+                    </div>
+                </div>
             </div>
         </div>
     </div>
@@ -234,8 +259,9 @@
         const readinessChartContainer = document.getElementById('readiness-chart');
         if (readinessChartContainer) {
             const score = readinessChartContainer.dataset.score;
+            const isPrintMode = {{ is_print_mode | tojson | safe }};
             console.log('Initializing chart with score:', score);
-            new ReadinessChart('readiness-chart', score);
+            new ReadinessChart('readiness-chart', score, isPrintMode);
         } else {
             console.error('Readiness chart container not found');
         }
@@ -251,8 +277,9 @@
         const radarChartContainer = document.getElementById('radar-chart');
         if (radarChartContainer && {{ score_data.subscale_means | tojson | safe }}) {
             const subscaleData = {{ score_data.subscale_means | tojson | safe }};
+            const isPrintMode = {{ is_print_mode | tojson | safe }};
             console.log('Initializing radar chart with data:', subscaleData);
-            new RadarChart('radar-chart', subscaleData);
+            new RadarChart('radar-chart', subscaleData, isPrintMode);
         } else {
             console.error('Radar chart container not found or no data available');
         }
