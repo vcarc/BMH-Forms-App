@@ -1,4 +1,4 @@
-/* Form2 - Gauge Chart Styles */
+/* Universal Gauge Chart Styles - Used by all forms */
 .gauge-chart-container {
     width: 100%;
     max-width: 100%;
@@ -65,6 +65,40 @@
     font-weight: 500;
 }
 
+/* Gauge labels - for forms that show Bom/Ruim labels */
+.gauge-label {
+    position: absolute;
+    text-align: center;
+    z-index: 5;
+}
+
+.gauge-label-left {
+    bottom: 55px;
+    left: 0;
+    transform: translateX(5px);
+    padding-bottom: 10px;
+}
+
+.gauge-label-right {
+    bottom: 55px;
+    right: 0;
+    transform: translateX(-5px);
+    padding-bottom: 10px;
+}
+
+.gauge-label-text {
+    font-size: 12px;
+    font-weight: 500;
+    color: #a1a1aa;
+    text-transform: uppercase;
+}
+
+.gauge-label-value {
+    font-size: 12px;
+    font-weight: 400;
+    color: #9E9E9E;
+}
+
 /* Current Result Description */
 .current-result-description {
     width: 100%;
@@ -79,9 +113,28 @@
     padding: 12px;
     box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
     width: fit-content;
+    max-width: 615px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0;
+}
+
+/* Score title and dot container for inline display */
+.score-title-container {
     display: flex;
     align-items: center;
     gap: 8px;
+}
+
+.current-result-description .description-dot {
+    margin-right: 0;
+}
+
+.description-score-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: #1f2937;
 }
 
 .current-result-description .description-text {
@@ -91,6 +144,7 @@
     line-height: 1.4;
     text-align: center;
     font-size: 14px;
+    margin-top: 4px;
 }
 
 /* Detailed descriptions */
@@ -102,11 +156,36 @@
     margin-top: 5px;
 }
 
+/* Desktop: 2x2 grid layout for legend items */
+@media (min-width: 769px) {
+    .gauge-descriptions {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        grid-template-rows: auto auto;
+        gap: 8px;
+        margin-top: 5px;
+    }
+    
+    .gauge-descriptions-title {
+        grid-column: 1 / -1;
+        margin-bottom: 8px;
+    }
+}
+
+.gauge-descriptions-title {
+    font-size: 16px;
+    font-weight: 600;
+    color: #1f2937;
+    margin: 0 0 12px 0;
+    text-align: left;
+}
+
 .description-item {
     display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 4px 0;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    padding: 2px 0;
     background-color: transparent;
     border-radius: 8px;
     border: 2px solid transparent;
@@ -124,7 +203,7 @@
 }
 
 .description-text {
-    font-size: 13px;
+    font-size: 14px;
     color: #374151;
     line-height: 1.4;
     white-space: normal;
@@ -137,6 +216,19 @@
     font-weight: 600;
 }
 
+/* Score scale title container for detailed descriptions */
+.score-scale-title-container {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.description-score-scale-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: #1f2937;
+}
+
 /* Responsive design */
 @media (max-width: 768px) {
     .gauge-chart-main {
@@ -144,10 +236,16 @@
     }
     
     .gauge-background {
-        width: 184px;
-        height: 184px;
+        width: 185px;
+        height: 185px;
         margin-bottom: 0;
         transform: translateY(20px); /* Proportional transform for tablet */
+    }
+    
+    .gauge-label-left,
+    .gauge-label-right {
+        bottom: 44px;
+        padding-bottom: 8px;
     }
     
     .gauge-score-value {
@@ -158,8 +256,21 @@
         font-size: 12px;
     }
     
+    .gauge-label-text {
+        font-size: 12px;
+    }
+    
+    .gauge-label-value {
+        font-size: 10px;
+    }
+    
     .gauge-descriptions {
         gap: 4px;
+    }
+    
+    .gauge-descriptions-title {
+        font-size: 15px;
+        margin-bottom: 10px;
     }
     
     .description-item {
@@ -172,8 +283,16 @@
         line-height: 1.4;
     }
     
-    .current-result-description .description-text {
+    .description-score-scale-title {
+        font-size: 14px;
+    }
+    
+    .description-score-title {
         font-size: 15px;
+    }
+    
+    .current-result-description .description-text {
+        font-size: 14px;
         line-height: 1.4;
     }
 }
@@ -184,27 +303,46 @@
     }
     
     .gauge-background {
-        width: 161px;
-        height: 161px;
+        width: 185px;
+        height: 185px;
         margin-bottom: 0;
-        transform: translateY(18px); /* Proportional transform for mobile */
+        transform: translateY(20px); /* Proportional transform for mobile */
+    }
+    
+    .gauge-label-left,
+    .gauge-label-right {
+        bottom: 44px;
+        padding-bottom: 6px;
     }
     
     .gauge-score-value {
-        font-size: 24px;
+        font-size: 26px;
     }
     
     .gauge-score-label {
         font-size: 11px;
     }
     
+    .gauge-label-text {
+        font-size: 11px;
+    }
+    
+    .gauge-label-value {
+        font-size: 9px;
+    }
+    
     .gauge-descriptions {
         gap: 3px;
     }
     
+    .gauge-descriptions-title {
+        font-size: 16px;
+        margin-bottom: 8px;
+    }
+    
     .description-item {
-        padding: 8px 0;
-        gap: 10px;
+        padding: 2px 0;
+        gap: 2px;
     }
     
     .description-text {
@@ -212,8 +350,16 @@
         line-height: 1.4;
     }
     
+    .description-score-scale-title {
+        font-size: 13px;
+    }
+    
+    .description-score-title {
+        font-size: 13px;
+    }
+    
     .current-result-description .description-text {
-        font-size: 14px;
+        font-size: 13px;
         line-height: 1.4;
     }
 }

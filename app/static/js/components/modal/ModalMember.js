@@ -13,7 +13,7 @@ Modal.showMemberModal = function(config = {}) {
         onCancel = () => {}
     } = config;
 
-    console.log(`ModalMember: Showing ${mode} member modal with data:`, memberData);
+    // console.log(`ModalMember: Showing ${mode} member modal with data:`, memberData);
 
     // Configuration based on mode
     const modalConfig = {
@@ -195,11 +195,11 @@ Modal.showMemberModal = function(config = {}) {
                 adminWarningId: `${currentConfig.labelPrefix}admin-warning`
             };
             
-            console.log(`ModalMember: Initializing LabelManager for ${mode} mode with:`, labelManagerOptions);
+            // console.log(`ModalMember: Initializing LabelManager for ${mode} mode with:`, labelManagerOptions);
             
             if (window.LabelManager) {
                 const labelManager = new window.LabelManager(labelManagerOptions);
-                console.log('ModalMember: LabelManager initialized successfully');
+                // console.log('ModalMember: LabelManager initialized successfully');
             } else {
                 console.error('ModalMember: LabelManager not available');
             }
@@ -212,7 +212,7 @@ Modal.showMemberModal = function(config = {}) {
     const handleSubmit = (e) => {
         e.preventDefault();
         
-        console.log('ModalMember: Form submission started');
+        // console.log('ModalMember: Form submission started');
         
         // Collect form data
         const formData = new FormData(form);
@@ -228,7 +228,7 @@ Modal.showMemberModal = function(config = {}) {
         data.is_cvs_member = cvsCheckbox ? cvsCheckbox.checked : false;
         data.is_admin = adminCheckbox ? adminCheckbox.checked : false;
         
-        console.log('ModalMember: Form submitted with data:', data);
+        // console.log('ModalMember: Form submitted with data:', data);
         
         // Create and submit traditional form for Flask backend
         const submitForm = document.createElement('form');
@@ -263,7 +263,7 @@ Modal.showMemberModal = function(config = {}) {
             submitForm.appendChild(csrfInput);
         }
         
-        console.log('ModalMember: Submitting form with action:', currentConfig.action);
+        // console.log('ModalMember: Submitting form with action:', currentConfig.action);
         document.body.appendChild(submitForm);
         submitForm.submit();
         
@@ -272,7 +272,7 @@ Modal.showMemberModal = function(config = {}) {
     };
 
     const handleCancel = () => {
-        console.log('ModalMember: Form cancelled');
+        // console.log('ModalMember: Form cancelled');
         onCancel();
         modal.remove();
     };
@@ -286,17 +286,17 @@ Modal.showMemberModal = function(config = {}) {
         if (actionElement) {
             const action = actionElement.dataset.action;
             if (action === 'cancel') {
-                console.log('ModalMember: Cancel button clicked');
+                // console.log('ModalMember: Cancel button clicked');
                 e.preventDefault();
                 e.stopPropagation();
                 handleCancel();
             } else if (action === 'submit') {
                 // Let form submission handle this
-                console.log('ModalMember: Submit button clicked - form will handle');
+                // console.log('ModalMember: Submit button clicked - form will handle');
             }
         } else if (e.target === modal) {
             // Backdrop click to close - DISABLED to prevent accidental closing
-            // console.log('ModalMember: Backdrop clicked');
+            // // console.log('ModalMember: Backdrop clicked');
             // handleCancel();
         }
     });
@@ -304,7 +304,7 @@ Modal.showMemberModal = function(config = {}) {
     // Keyboard support
     const keyHandler = (e) => {
         if (e.key === 'Escape') {
-            console.log('ModalMember: Escape key pressed');
+            // console.log('ModalMember: Escape key pressed');
             e.preventDefault();
             e.stopPropagation();
             handleCancel();
@@ -335,4 +335,4 @@ Modal.showMemberModal = function(config = {}) {
     };
 };
 
-console.log('ModalMember: Member modal functionality loaded with LabelManager integration'); 
+// console.log('ModalMember: Member modal functionality loaded with LabelManager integration'); 

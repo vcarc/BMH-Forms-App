@@ -21,14 +21,14 @@ class Dropdown {
     static BREAKPOINT_MD = 768;
 
     constructor(wrapper) {
-        // console.log('Dropdown: Constructor called for wrapper:', wrapper);
+        // // console.log('Dropdown: Constructor called for wrapper:', wrapper);
         if (!this.validateWrapper(wrapper)) {
             throw new Error('Invalid wrapper element provided to Dropdown');
         }
 
         this.wrapper = wrapper;
         this.type = wrapper.getAttribute('data-dropdown');
-        // console.log('Dropdown: Type:', this.type);
+        // // console.log('Dropdown: Type:', this.type);
         
         if (!this.validateType()) {
             throw new Error('Invalid dropdown type');
@@ -39,9 +39,9 @@ class Dropdown {
         this.elements = {};
         this.eventHandlers = new Map();
         
-        // console.log('Dropdown: About to call init()');
+        // // console.log('Dropdown: About to call init()');
         this.init();
-        // console.log('Dropdown: Constructor completed');
+        // // console.log('Dropdown: Constructor completed');
     }
 
     validateWrapper(wrapper) {
@@ -71,14 +71,14 @@ class Dropdown {
     
     init() {
         try {
-                    // console.log('Dropdown: init() called');
+                    // // console.log('Dropdown: init() called');
         this.findElements();
-        // console.log('Dropdown: findElements() completed');
+        // // console.log('Dropdown: findElements() completed');
         this.attachEventListeners();
-        // console.log('Dropdown: attachEventListeners() completed');
+        // // console.log('Dropdown: attachEventListeners() completed');
         this.initializeSelectedValue();
-        // console.log('Dropdown: initializeSelectedValue() completed');
-        // console.log('Dropdown: init() completed successfully');
+        // // console.log('Dropdown: initializeSelectedValue() completed');
+        // // console.log('Dropdown: init() completed successfully');
         } catch (error) {
             console.error('Failed to initialize dropdown:', error);
             throw error;
@@ -86,13 +86,13 @@ class Dropdown {
     }
     
     findElements() {
-        // console.log('Dropdown: findElements() called');
+        // // console.log('Dropdown: findElements() called');
         // Find existing elements in HTML structure
         this.elements.container = this.wrapper.querySelector('.dropdown-container');
         this.elements.dropdown = this.wrapper.querySelector('.dropdown-options');
         this.elements.select = this.wrapper.querySelector('select');
         
-        // console.log('Dropdown: Found elements:', {
+        // // console.log('Dropdown: Found elements:', {
         //     container: !!this.elements.container,
         //     dropdown: !!this.elements.dropdown,
         //     select: !!this.elements.select
@@ -106,14 +106,14 @@ class Dropdown {
         this.elements.textSpan = this.elements.container.querySelector('.text-content');
         this.elements.arrowIcon = this.elements.container.querySelector('svg');
         
-        // console.log('Dropdown: Found additional elements:', {
+        // // console.log('Dropdown: Found additional elements:', {
         //     textSpan: !!this.elements.textSpan,
         //     arrowIcon: !!this.elements.arrowIcon
         // });
         
         // Make wrapper relative for positioning
         this.wrapper.classList.add('relative');
-        // console.log('Dropdown: findElements() completed');
+        // // console.log('Dropdown: findElements() completed');
     }
 
     isMultiSelect() {
@@ -161,14 +161,14 @@ class Dropdown {
 
     setupAddAllEvents() {
         const addAllBtn = this.elements.dropdown.querySelector('.add-all-btn');
-        // console.log('Dropdown: setupAddAllEvents - found add-all-btn:', !!addAllBtn);
+        // // console.log('Dropdown: setupAddAllEvents - found add-all-btn:', !!addAllBtn);
         if (addAllBtn) {
             const handler = this.handleAddAllClick.bind(this);
             addAllBtn.addEventListener('click', handler);
             this.eventHandlers.set(addAllBtn, handler);
-            // console.log('Dropdown: setupAddAllEvents - event listener attached');
+            // // console.log('Dropdown: setupAddAllEvents - event listener attached');
         } else {
-            // console.log('Dropdown: setupAddAllEvents - add-all-btn not found');
+            // // console.log('Dropdown: setupAddAllEvents - add-all-btn not found');
         }
     }
 
@@ -203,30 +203,30 @@ class Dropdown {
     }
 
     handleOptionClick(optionElement, event) {
-        // console.log('Dropdown: handleOptionClick called');
+        // // console.log('Dropdown: handleOptionClick called');
         event.stopPropagation();
         
         const value = optionElement.getAttribute('data-value');
         const text = optionElement.textContent;
-        // console.log('Dropdown: Option clicked - value:', value, 'text:', text);
+        // // console.log('Dropdown: Option clicked - value:', value, 'text:', text);
         
         if (this.isMultiSelect()) {
-            // console.log('Dropdown: Handling as multi-select');
+            // // console.log('Dropdown: Handling as multi-select');
             this.handleMultiSelectClick(value, text);
         } else {
-            // console.log('Dropdown: Handling as single-select');
+            // // console.log('Dropdown: Handling as single-select');
             this.handleSingleSelectClick(value, text);
         }
     }
 
     handleMultiSelectClick(value, text) {
-        // console.log('Dropdown: handleMultiSelectClick called with:', value, text);
+        // // console.log('Dropdown: handleMultiSelectClick called with:', value, text);
         if (!this.state.selectedItems.has(value)) {
-            // console.log('Dropdown: Value not already selected, adding');
+            // // console.log('Dropdown: Value not already selected, adding');
             this.addMultiSelectOption(value, text);
             this.updateOptionStyles();
         } else {
-            // console.log('Dropdown: Value already selected, skipping');
+            // // console.log('Dropdown: Value already selected, skipping');
         }
     }
 
@@ -236,7 +236,7 @@ class Dropdown {
     }
 
     handleAddAllClick(event) {
-        // console.log('Dropdown: handleAddAllClick called');
+        // // console.log('Dropdown: handleAddAllClick called');
         event.stopPropagation();
         this.selectAllOptions();
     }
@@ -332,9 +332,9 @@ class Dropdown {
     
     // Multi-select methods
     addMultiSelectOption(value, text) {
-        // console.log('Dropdown: addMultiSelectOption called with:', value, text);
+        // // console.log('Dropdown: addMultiSelectOption called with:', value, text);
         if (this.state.selectedItems.has(value)) {
-            // console.log('Dropdown: Value already selected, skipping');
+            // // console.log('Dropdown: Value already selected, skipping');
             return;
         }
 
@@ -346,7 +346,7 @@ class Dropdown {
         this.setMultiSelectHeight();
         this.updateOptionStyles();
         this.dispatchChangeEvent();
-        // console.log('Dropdown: addMultiSelectOption completed for:', value);
+        // // console.log('Dropdown: addMultiSelectOption completed for:', value);
     }
 
     createBadge(value, text) {
@@ -437,21 +437,21 @@ class Dropdown {
     }
 
     selectAllOptions() {
-        // console.log('Dropdown: selectAllOptions called');
+        // // console.log('Dropdown: selectAllOptions called');
         this.clearAllSelections();
 
         const options = this.elements.dropdown.querySelectorAll('[data-value]');
-        // console.log('Dropdown: Found options:', options.length);
+        // // console.log('Dropdown: Found options:', options.length);
         options.forEach(option => {
             const value = option.getAttribute('data-value');
             const text = option.textContent;
-            // console.log('Dropdown: Processing option:', value, text);
+            // // console.log('Dropdown: Processing option:', value, text);
             if (value) {
                 this.addMultiSelectOption(value, text);
             }
         });
 
-        // console.log('Dropdown: selectAllOptions completed. Selected values:', this.state.selectedValues);
+        // // console.log('Dropdown: selectAllOptions completed. Selected values:', this.state.selectedValues);
         this.close();
     }
 
@@ -478,8 +478,8 @@ class Dropdown {
         this.elements.select.innerHTML = '';
         
         // Debug: Log what we're about to add
-        // console.log('Dropdown: updateMultiSelectElement called');
-        // console.log('Dropdown: selectedValues:', this.state.selectedValues);
+        // // console.log('Dropdown: updateMultiSelectElement called');
+        // // console.log('Dropdown: selectedValues:', this.state.selectedValues);
         
         // For multi-select, we need to use a different approach
         // Instead of trying to set multiple options as selected, we'll create hidden input fields
@@ -520,7 +520,7 @@ class Dropdown {
                 option.selected = true;
                 option.setAttribute('selected', 'selected');
                 this.elements.select.appendChild(option);
-                // console.log('Dropdown: Added option:', value, 'selected:', option.selected, 'hasSelectedAttr:', option.hasAttribute('selected'));
+                // // console.log('Dropdown: Added option:', value, 'selected:', option.selected, 'hasSelectedAttr:', option.hasAttribute('selected'));
             });
         }
         
@@ -528,7 +528,7 @@ class Dropdown {
         this.elements.select.setAttribute('data-selected-values', JSON.stringify(this.state.selectedValues));
         
         // Debug: Log final state
-        // console.log('Dropdown: Final select options:', Array.from(this.elements.select.options).map(opt => ({ value: opt.value, selected: opt.selected, hasSelectedAttr: opt.hasAttribute('selected') })));
+        // // console.log('Dropdown: Final select options:', Array.from(this.elements.select.options).map(opt => ({ value: opt.value, selected: opt.selected, hasSelectedAttr: opt.hasAttribute('selected') })));
         
         // Dispatch custom event for external listeners
         const event = new CustomEvent('dropdownUpdated', {
@@ -615,25 +615,25 @@ class Dropdown {
     
     static initializeAll() {
         const dropdownElements = document.querySelectorAll('[data-dropdown]');
-        // console.log('Dropdown: initializeAll called, found', dropdownElements.length, 'dropdowns');
+        // // console.log('Dropdown: initializeAll called, found', dropdownElements.length, 'dropdowns');
         const instances = [];
         
         dropdownElements.forEach((wrapper, index) => {
             if (!wrapper.dropdownInstance) {
                 try {
-                    // console.log('Dropdown: Initializing dropdown', index, 'with type:', wrapper.getAttribute('data-dropdown'));
+                    // // console.log('Dropdown: Initializing dropdown', index, 'with type:', wrapper.getAttribute('data-dropdown'));
                     wrapper.dropdownInstance = new Dropdown(wrapper);
                     instances.push(wrapper.dropdownInstance);
-                    // console.log('Dropdown: Successfully initialized dropdown', index);
+                    // // console.log('Dropdown: Successfully initialized dropdown', index);
                 } catch (error) {
                     console.error('Failed to initialize dropdown:', error);
                 }
             } else {
-                // console.log('Dropdown: Dropdown', index, 'already initialized');
+                // // console.log('Dropdown: Dropdown', index, 'already initialized');
             }
         });
         
-        // console.log('Dropdown: initializeAll completed, created', instances.length, 'instances');
+        // // console.log('Dropdown: initializeAll completed, created', instances.length, 'instances');
         return instances;
     }
     

@@ -150,15 +150,15 @@ class DashboardManager {
      * Initialize Modal.js event delegation
      */
     initializeModals() {
-        // console.log('Dashboard: initializeModals called');
-        // console.log('Dashboard: window.Modal exists:', !!window.Modal);
-        // console.log('Dashboard: Modal.initEventDelegation exists:', !!(window.Modal && Modal.initEventDelegation));
-        // console.log('Dashboard: Modal.showCancelFormModal exists:', !!(window.Modal && Modal.showCancelFormModal));
-        // console.log('Dashboard: window.cancelFormUrl:', window.cancelFormUrl);
+        // // console.log('Dashboard: initializeModals called');
+        // // console.log('Dashboard: window.Modal exists:', !!window.Modal);
+        // // console.log('Dashboard: Modal.initEventDelegation exists:', !!(window.Modal && Modal.initEventDelegation));
+        // // console.log('Dashboard: Modal.showCancelFormModal exists:', !!(window.Modal && Modal.showCancelFormModal));
+        // // console.log('Dashboard: window.cancelFormUrl:', window.cancelFormUrl);
         
         if (window.Modal && Modal.initEventDelegation) {
             Modal.initEventDelegation();
-            // console.log('Dashboard: Modal event delegation initialized');
+            // // console.log('Dashboard: Modal event delegation initialized');
         } else {
             // console.error('Dashboard: Modal or initEventDelegation not available');
             // console.error('Dashboard: Available window properties:', Object.getOwnPropertyNames(window).filter(name => name.toLowerCase().includes('modal')));
@@ -202,8 +202,8 @@ class DashboardManager {
 
 // Initialize dashboard when DOM is ready
 document.addEventListener('DOMContentLoaded', () => {
-    // console.log('Dashboard: DOM loaded, initializing DashboardManager');
-    // console.log('Dashboard: Available scripts loaded:', {
+    // // console.log('Dashboard: DOM loaded, initializing DashboardManager');
+    // // console.log('Dashboard: Available scripts loaded:', {
     //     'Modal': !!window.Modal,
     //     'ModalDelete': !!window.ModalDelete,
     //     'ModalCancel': !!window.ModalCancel,

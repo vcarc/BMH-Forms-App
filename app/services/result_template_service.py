@@ -97,18 +97,16 @@ class ResultTemplateService:
             'format_readiness_score': format_readiness_score
         })
         
+        # Process form data through scoring module - single source of truth
         if result['form_data']:
             latest_result_data = process_responses(result['form_data'])
             template_vars.update({
-                'score_data': latest_result_data['scores'],
-                'radar_chart_data': latest_result_data.get('radar_chart', '{}'),
-                'subscale_means': latest_result_data.get('scores', {})
+                'score_data': latest_result_data['scores']
             })
         else:
+            # No form data available - scoring module cannot process
             template_vars.update({
-                'score_data': None,
-                'radar_chart_data': '{}',
-                'subscale_means': {}
+                'score_data': None
             })
     
     @staticmethod
@@ -121,28 +119,40 @@ class ResultTemplateService:
             'questions': QUESTIONS
         })
         
+        # Process form data through scoring module - single source of truth
         if result['form_data']:
             latest_result_data = process_responses(result['form_data'])
             template_vars.update({
-                'score_data': latest_result_data['scores'],
-                'category_chart_data': latest_result_data.get('category_chart', '{}'),
-                'gauge_chart_data': latest_result_data.get('gauge_chart', '{}')
+                'score_data': latest_result_data['scores']
             })
         else:
+            # No form data available - scoring module cannot process
             template_vars.update({
-                'score_data': None,
-                'category_chart_data': '{}',
-                'gauge_chart_data': '{}'
+                'score_data': None
             })
     
     @staticmethod
     def _process_form3(template_vars, result):
         """Process form3 (Rastreamento Metabólico) specific variables."""
-        from app.blueprints.forms.form3.questions import QUESTIONS
+        from app.blueprints.forms.form3.questions import QUESTIONS, CATEGORIES
+        from app.blueprints.forms.form3.scoring import process_responses
         
         template_vars.update({
-            'questions': QUESTIONS
+            'questions': QUESTIONS,
+            'categories': CATEGORIES
         })
+        
+        # Process form data through scoring module - single source of truth
+        if result['form_data']:
+            latest_result_data = process_responses(result['form_data'])
+            template_vars.update({
+                'score_data': latest_result_data['scores']
+            })
+        else:
+            # No form data available - scoring module cannot process
+            template_vars.update({
+                'score_data': None
+            })
     
     @staticmethod
     def _process_form4(template_vars, result):

@@ -1,21 +1,21 @@
 // Flash Messages Module
 export class FlashMessages {
     constructor() {
-        // console.log('DEBUG: FlashMessages constructor called');
+        // // console.log('DEBUG: FlashMessages constructor called');
         
         // Check if FlashMessages is already initialized on this page
         if (window.flashMessagesInstance) {
-            // console.log('DEBUG: FlashMessages already initialized, returning existing instance');
+            // // console.log('DEBUG: FlashMessages already initialized, returning existing instance');
             return window.flashMessagesInstance;
         }
         
-        // console.log('DEBUG: FlashMessages initializing new instance');
+        // // console.log('DEBUG: FlashMessages initializing new instance');
         
         this.flashContainer = document.getElementById('flash-messages');
         this.errorContainer = document.getElementById('error-message-container');
         
-        // console.log('DEBUG: FlashMessages - flashContainer found:', !!this.flashContainer);
-        // console.log('DEBUG: FlashMessages - errorContainer found:', !!this.errorContainer);
+        // // console.log('DEBUG: FlashMessages - flashContainer found:', !!this.flashContainer);
+        // // console.log('DEBUG: FlashMessages - errorContainer found:', !!this.errorContainer);
         
         this.setupAnimationStyles();
         this.currentErrorMessage = null; // Track current error message
@@ -32,7 +32,7 @@ export class FlashMessages {
         // Clear any existing Flask flash messages to prevent duplication
         this.clearFlaskFlashMessages();
         
-        // console.log('DEBUG: FlashMessages constructor completed');
+        // // console.log('DEBUG: FlashMessages constructor completed');
     }
 
     setupAnimationStyles() {
@@ -56,19 +56,19 @@ export class FlashMessages {
 
     // Clear Flask flash messages to prevent duplication with JS messages
     clearFlaskFlashMessages() {
-        // console.log('DEBUG: FlashMessages.clearFlaskFlashMessages called');
+        // // console.log('DEBUG: FlashMessages.clearFlaskFlashMessages called');
         if (this.flashContainer) {
             const flaskMessages = this.flashContainer.querySelectorAll('.flash-message');
-            // console.log(`DEBUG: FlashMessages.clearFlaskFlashMessages - Found ${flaskMessages.length} Flask flash messages`);
+            // // console.log(`DEBUG: FlashMessages.clearFlaskFlashMessages - Found ${flaskMessages.length} Flask flash messages`);
             flaskMessages.forEach((msg, index) => {
                 // Store the message content to prevent showing it again via JS
                 const messageText = msg.textContent.trim();
-                // console.log(`DEBUG: FlashMessages.clearFlaskFlashMessages - Removing message ${index + 1}:`, messageText);
+                // // console.log(`DEBUG: FlashMessages.clearFlaskFlashMessages - Removing message ${index + 1}:`, messageText);
                 this.recentMessages.add(messageText);
                 msg.remove();
             });
         } else {
-            // console.log('DEBUG: FlashMessages.clearFlaskFlashMessages - No flashContainer found');
+            // // console.log('DEBUG: FlashMessages.clearFlaskFlashMessages - No flashContainer found');
         }
     }
 
@@ -97,41 +97,41 @@ export class FlashMessages {
     }
 
     handleFlashMessages() {
-        // console.log('DEBUG: FlashMessages.handleFlashMessages called');
+        // // console.log('DEBUG: FlashMessages.handleFlashMessages called');
         if (this.flashContainer && this.flashContainer.children.length > 0) {
-            // console.log(`DEBUG: FlashMessages.handleFlashMessages - Found ${this.flashContainer.children.length} flash messages in container`);
+            // // console.log(`DEBUG: FlashMessages.handleFlashMessages - Found ${this.flashContainer.children.length} flash messages in container`);
             Array.from(this.flashContainer.children).forEach((flash, index) => {
-                // console.log(`DEBUG: FlashMessages.handleFlashMessages - Processing flash message ${index + 1}:`, flash.textContent.trim());
+                // // console.log(`DEBUG: FlashMessages.handleFlashMessages - Processing flash message ${index + 1}:`, flash.textContent.trim());
                 // Only setup fade-out if the element doesn't already have one
                 if (!flash.dataset.fadeOutTimer) {
-                    // console.log(`DEBUG: FlashMessages.handleFlashMessages - Setting up fade-out for flash message ${index + 1}`);
+                    // // console.log(`DEBUG: FlashMessages.handleFlashMessages - Setting up fade-out for flash message ${index + 1}`);
                     this.setupFadeOut(flash);
                 } else {
-                    // console.log(`DEBUG: FlashMessages.handleFlashMessages - Flash message ${index + 1} already has fade-out timer, skipping`);
+                    // // console.log(`DEBUG: FlashMessages.handleFlashMessages - Flash message ${index + 1} already has fade-out timer, skipping`);
                 }
             });
         } else {
-            // console.log('DEBUG: FlashMessages.handleFlashMessages - No flash container or no flash messages found');
+            // // console.log('DEBUG: FlashMessages.handleFlashMessages - No flash container or no flash messages found');
         }
     }
 
     setupFadeOut(element, isError = false) {
-        // console.log(`DEBUG: FlashMessages.setupFadeOut called for element:`, element.textContent.trim());
+        // // console.log(`DEBUG: FlashMessages.setupFadeOut called for element:`, element.textContent.trim());
         
         // Check if element already has a fade-out timer to prevent duplicates
         if (element.dataset.fadeOutTimer) {
-            // console.log('DEBUG: FlashMessages.setupFadeOut - Element already has fade-out timer, skipping');
+            // // console.log('DEBUG: FlashMessages.setupFadeOut - Element already has fade-out timer, skipping');
             return;
         }
         
-        // console.log('DEBUG: FlashMessages.setupFadeOut - Setting up fade-out timer');
+        // // console.log('DEBUG: FlashMessages.setupFadeOut - Setting up fade-out timer');
         
         const timeoutId = setTimeout(() => {
-            // console.log('DEBUG: FlashMessages.setupFadeOut - Starting fade-out animation');
+            // // console.log('DEBUG: FlashMessages.setupFadeOut - Starting fade-out animation');
             element.style.animation = 'fadeOut 0.5s ease-out forwards';
             // Remove the message after animation completes
             setTimeout(() => {
-                // console.log('DEBUG: FlashMessages.setupFadeOut - Removing element after animation');
+                // // console.log('DEBUG: FlashMessages.setupFadeOut - Removing element after animation');
                 if (isError && this.errorContainer && this.errorContainer.contains(element)) {
                     this.errorContainer.removeChild(element);
                     if (this.currentErrorMessage === element) {
@@ -145,7 +145,7 @@ export class FlashMessages {
 
         // Mark element as having a fade-out timer
         element.dataset.fadeOutTimer = 'true';
-        // console.log('DEBUG: FlashMessages.setupFadeOut - Marked element with fade-out timer');
+        // // console.log('DEBUG: FlashMessages.setupFadeOut - Marked element with fade-out timer');
 
         if (isError) {
             this.errorTimeout = timeoutId;

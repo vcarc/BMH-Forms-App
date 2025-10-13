@@ -7,15 +7,11 @@ flask-login
 flask_sqlalchemy
 pymysql
 flask-session
-cryptography
 pandas
 openpyxl
 xlrd
 click
 flask-migrate
-gspread==6.0.2
-plotly
-kaleido
 markupsafe>=2.0.0
 # PDF generation
 pyppeteer==1.0.2

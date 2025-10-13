@@ -204,7 +204,8 @@ class FormResult(db.Model):
         if self.form_data:
             try:
                 # Try parsing as JSON first
-                return json.loads(self.form_data)
+                parsed_data = json.loads(self.form_data)
+                return parsed_data
             except (json.JSONDecodeError, TypeError):
                 # If not JSON, return empty dict
                 return {}
@@ -247,6 +248,7 @@ class FormResult(db.Model):
                 question_num += 1
         
         return answers
+    
     
     def get_result_summary(self):
         """Get result summary (simple string or basic data, no JSON)"""

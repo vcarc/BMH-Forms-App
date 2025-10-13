@@ -7,7 +7,6 @@ import { Modal } from './Modal.js';
 document.addEventListener('DOMContentLoaded', () => {
     // Ensure Modal is available globally
     if (window.Modal) {
-        console.log('ModalCancel: Modal class available, adding methods');
         
         // Add cancel modal functionality to Modal class
         Modal.showCancelModal = function(config = {}) {
@@ -77,19 +76,15 @@ document.addEventListener('DOMContentLoaded', () => {
             // Add modal to DOM
             document.body.insertAdjacentHTML('beforeend', modalHTML);
             const modal = document.getElementById(modalId);
-            console.log('ModalCancel: Modal added to DOM with ID:', modalId);
-            console.log('ModalCancel: Modal element found:', !!modal);
 
             // Handle confirmation
             const handleConfirm = () => {
-                console.log('ModalCancel: handleConfirm called');
                 onConfirm();
                 document.removeEventListener('keydown', keyHandler);
                 modal.remove();
             };
 
             const handleCancel = () => {
-                console.log('ModalCancel: handleCancel called');
                 onCancel();
                 document.removeEventListener('keydown', keyHandler);
                 modal.remove();
@@ -97,21 +92,21 @@ document.addEventListener('DOMContentLoaded', () => {
 
             // Add event listeners with proper event delegation
             modal.addEventListener('click', (e) => {
-                console.log('ModalCancel: Modal click detected:', e.target);
+                // console.log('ModalCancel: Modal click detected:', e.target);
                 
                 // Check if clicked element or closest parent has data-action
                 const actionElement = e.target.closest('[data-action]');
-                console.log('ModalCancel: Action element found:', actionElement);
+                // console.log('ModalCancel: Action element found:', actionElement);
                 
                 if (actionElement) {
                     const action = actionElement.dataset.action;
-                    console.log('ModalCancel: Action detected:', action);
+                    // console.log('ModalCancel: Action detected:', action);
                     
                     if (action === 'confirm') {
-                        console.log('ModalCancel: Confirm button clicked');
+                        // console.log('ModalCancel: Confirm button clicked');
                         handleConfirm();
                     } else if (action === 'cancel') {
-                        console.log('ModalCancel: Cancel button clicked');
+                        // console.log('ModalCancel: Cancel button clicked');
                         handleCancel();
                     }
                 }
@@ -120,7 +115,7 @@ document.addEventListener('DOMContentLoaded', () => {
             // Add keyboard event listeners
             const keyHandler = (e) => {
                 if (e.key === 'Escape') {
-                    console.log('ModalCancel: Escape key pressed, canceling');
+                    // console.log('ModalCancel: Escape key pressed, canceling');
                     e.preventDefault();
                     e.stopPropagation();
                     handleCancel();
@@ -139,7 +134,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // Add cancel form modal functionality
         Modal.showCancelFormModal = function(config = {}) {
-            console.log('ModalCancel: showCancelFormModal called with config:', config);
+            // console.log('ModalCancel: showCancelFormModal called with config:', config);
             const {
                 title = 'Cancelar Link',
                 description = 'Tem certeza que deseja cancelar este link?',
@@ -149,8 +144,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 onCancel = () => {}
             } = config;
 
-            console.log('ModalCancel: Creating modal with title:', title, 'description:', description);
-            console.log('ModalCancel: formData:', formData, 'formAction:', formAction);
+            // console.log('ModalCancel: Creating modal with title:', title, 'description:', description);
+            // console.log('ModalCancel: formData:', formData, 'formAction:', formAction);
 
             // Create modal HTML dynamically
             const modalId = 'dynamic-cancel-form-modal';
@@ -158,7 +153,7 @@ document.addEventListener('DOMContentLoaded', () => {
             // Remove existing modal if any
             const existingModal = document.getElementById(modalId);
             if (existingModal) {
-                console.log('ModalCancel: Removing existing modal');
+                // console.log('ModalCancel: Removing existing modal');
                 existingModal.remove();
             }
 
@@ -167,7 +162,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 return `<input type="hidden" name="${key}" value="${value}">`;
             }).join('');
 
-            console.log('ModalCancel: Generated form inputs:', formInputs);
+            // console.log('ModalCancel: Generated form inputs:', formInputs);
 
             // Create modal HTML
             const modalHTML = `
@@ -216,20 +211,17 @@ document.addEventListener('DOMContentLoaded', () => {
             // Add modal to DOM
             document.body.insertAdjacentHTML('beforeend', modalHTML);
             const modal = document.getElementById(modalId);
-            console.log('ModalCancel: Modal added to DOM with ID:', modalId);
-            console.log('ModalCancel: Modal element found:', !!modal);
 
             // Handle form submission
             const form = modal.querySelector('form');
-            console.log('ModalCancel: Form element found:', !!form);
+            // console.log('ModalCancel: Form element found:', !!form);
             form.addEventListener('submit', (e) => {
-                console.log('ModalCancel: Form submitted');
+                // console.log('ModalCancel: Form submitted');
                 onConfirm();
                 // Don't prevent default - let form submit normally
             });
 
             const handleCancel = () => {
-                console.log('ModalCancel: handleCancel called');
                 onCancel();
                 document.removeEventListener('keydown', keyHandler);
                 modal.remove();
@@ -243,7 +235,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     const action = actionElement.dataset.action;
                     
                     if (action === 'cancel') {
-                        console.log('ModalCancel: Cancel button clicked');
+                        // console.log('ModalCancel: Cancel button clicked');
                         handleCancel();
                     }
                 }
@@ -253,7 +245,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const cancelButtons = modal.querySelectorAll('[data-action="cancel"]');
             cancelButtons.forEach(button => {
                 button.addEventListener('click', (e) => {
-                    console.log('ModalCancel: Direct cancel button listener triggered');
+                    // console.log('ModalCancel: Direct cancel button listener triggered');
                     e.preventDefault();
                     e.stopPropagation();
                     handleCancel();
@@ -263,7 +255,7 @@ document.addEventListener('DOMContentLoaded', () => {
             // Add keyboard event listeners
             const keyHandler = (e) => {
                 if (e.key === 'Escape') {
-                    console.log('ModalCancel: Escape key pressed, canceling');
+                    // console.log('ModalCancel: Escape key pressed, canceling');
                     e.preventDefault();
                     e.stopPropagation();
                     handleCancel();
@@ -280,10 +272,10 @@ document.addEventListener('DOMContentLoaded', () => {
             };
         };
 
-        console.log('ModalCancel: Cancel modal functionality loaded');
-        console.log('ModalCancel: Modal.showCancelModal exists:', !!Modal.showCancelModal);
-        console.log('ModalCancel: Modal.showCancelFormModal exists:', !!Modal.showCancelFormModal);
-        console.log('ModalCancel: Modal class methods:', Object.getOwnPropertyNames(Modal));
+        // console.log('ModalCancel: Cancel modal functionality loaded');
+        // console.log('ModalCancel: Modal.showCancelModal exists:', !!Modal.showCancelModal);
+        // console.log('ModalCancel: Modal.showCancelFormModal exists:', !!Modal.showCancelFormModal);
+        // console.log('ModalCancel: Modal class methods:', Object.getOwnPropertyNames(Modal));
     } else {
         console.error('ModalCancel: Modal class not available');
     }

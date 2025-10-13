@@ -62,7 +62,7 @@ export class FlashDisplay {
             }, 500);
         }, 5000);
         
-        console.log(`FlashDisplay: Showed ${category} message: ${message}`);
+        // console.log(`FlashDisplay: Showed ${category} message: ${message}`);
     }
     
     /**
@@ -72,7 +72,7 @@ export class FlashDisplay {
         const container = document.querySelector('.relative[style*="z-index: 30"]');
         if (container) {
             container.innerHTML = '';
-            console.log('FlashDisplay: Cleared all messages');
+            // console.log('FlashDisplay: Cleared all messages');
         }
     }
     

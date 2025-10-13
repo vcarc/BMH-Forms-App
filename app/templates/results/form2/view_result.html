@@ -3,7 +3,7 @@
 {% block head %}
 {{ super() }}
 <!-- Form2 specific CSS -->
-<link rel="stylesheet" href="{{ url_for('static', filename='css/forms/form2/gauge-chart.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/components/gauge-chart.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/forms/form2/category-bar-chart.css') }}">
 <style>
   /* Form2 category border colors */
@@ -52,6 +52,28 @@
     color: #3730a3 !important; /* Indigo-800 */
   }
 </style>
+{% endblock %}
+
+{% block additional_info %}
+{% if score_data and score_data.current_level and score_data.current_level.badge_class %}
+<div>
+    <p class="text-sm text-gray-600">Pontuação:</p>
+    <p class="font-medium">
+        <span class="px-2 py-1 font-medium rounded-full {{ score_data.current_level.badge_class }}">
+            {{ score_data.total_score }}
+        </span>
+    </p>
+</div>
+{% else %}
+<div>
+    <p class="text-sm text-gray-600">Pontuação:</p>
+    <p class="font-medium">
+        <span class="px-2 py-1 font-medium rounded-full bg-gray-100 text-gray-800">
+            N/A
+        </span>
+    </p>
+</div>
+{% endif %}
 {% endblock %}
 
 {% block result_content %}
@@ -175,6 +197,13 @@
                         </p>
                         
                         <h4 class="text-base font-semibold text-gray-800 mb-3">
+                            Como Funciona a Avaliação:
+                        </h4>
+                        <p class="text-sm text-gray-700 mb-4">
+                            A avaliação consiste em 18 questões organizadas em 6 categorias fundamentais da vida. Cada questão é avaliada em uma escala de 1 a 5 pontos, onde 1 = "Discordo Totalmente" e 5 = "Concordo Totalmente". Sua pontuação total representa o seu nível geral de saúde e bem-estar.
+                        </p>
+                        
+                        <h4 class="text-base font-semibold text-gray-800 mb-3">
                             Componentes Fundamentais:
                         </h4>
                         <div class="space-y-2 mb-4">
@@ -196,12 +225,11 @@
                 
                 <div class="flex flex-col md:flex-row items-start gap-4">
                     <div class="flex-1">
-                        
                         <h4 class="text-base font-semibold text-gray-800 mb-3">
                             Componentes Centrais:
                         </h4>
                         
-                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
                             <div class="space-y-2">
                                 <p class="text-sm text-gray-700">
                                     • <strong>Ambiente Físico:</strong> Manter a casa e o lugar onde você vive limpos, seguros e organizados faz bem para a saúde e para a mente. Coisas como barulho, bagunça e falta de segurança podem pesar muito no bem-estar.
@@ -231,6 +259,16 @@
                             </div>
                         </div>
                         
+                        <h4 class="text-base font-semibold text-gray-800 mb-3">
+                            Interpretação dos Resultados:
+                        </h4>
+                        <p class="text-sm text-gray-700 mb-4">
+                            A pontuação total ajuda a identificar o seu nível geral de saúde e bem-estar. Pontuações mais altas indicam um melhor equilíbrio entre os diferentes componentes da saúde. Consulte o gráfico de categorias para entender melhor sua pontuação em cada área específica.
+                        </p>
+                        <p class="text-sm text-gray-700 mb-4">
+                            É importante consultar o profissional de saúde que enviou este formulário para obter uma interpretação adequada dos resultados e recomendações personalizadas.
+                        </p>
+                        
                         <p class="text-xs text-gray-600 italic mt-4">
                             Fonte: Duke Health and Well-Being
                         </p>
@@ -255,63 +293,44 @@
 {% block result_scripts %}
 {% if result.form_name == 'form2' %}
 {% if score_data %}
-<!-- Custom Gauge Chart -->
+<!-- Custom Gauge Chart and Category Bar Chart -->
 <script type="module">
-    import GaugeChart from "{{ url_for('static', filename='js/components/forms/form2/GaugeChart.js') }}";
+    import GaugeChart from "{{ url_for('static', filename='js/components/GaugeChart.js') }}";
+    import CategoryBarChart from "{{ url_for('static', filename='js/components/forms/form2/CategoryBarChart.js') }}";
+    import { form2GaugeConfig, form2CategoryConfig } from "{{ url_for('static', filename='js/components/forms/form2/config.js') }}";
     
     function initializeGaugeChart() {
         const gaugeChartContainer = document.getElementById('gauge-chart');
         if (gaugeChartContainer) {
-            const score = gaugeChartContainer.dataset.score;
-            new GaugeChart('gauge-chart', score);
-            return true;
-        } else {
-            return false;
+            const score = parseInt(gaugeChartContainer.dataset.score) || 0;
+            const isPrintMode = {{ is_print_mode | tojson | safe }};
+            new GaugeChart('gauge-chart', score, form2GaugeConfig, isPrintMode);
+        }
+    }
+    
+    function initializeCategoryChart() {
+        const categoryChartContainer = document.getElementById('category-chart');
+        if (categoryChartContainer) {
+            const categoryData = {{ score_data.category_scores | tojson | safe }};
+            const isPrintMode = {{ is_print_mode | tojson | safe }};
+            new CategoryBarChart('category-chart', categoryData, form2CategoryConfig, isPrintMode);
         }
     }
     
     document.addEventListener('DOMContentLoaded', function() {
-        // Try to initialize immediately
-        if (!initializeGaugeChart()) {
-            // If container not found, retry with a small delay
-            let retryCount = 0;
-            const maxRetries = 10;
-            const retryInterval = setInterval(() => {
-                retryCount++;
-                if (initializeGaugeChart() || retryCount >= maxRetries) {
-                    clearInterval(retryInterval);
-                    if (retryCount >= maxRetries) {
-                    }
-                }
-            }, 100);
-        }
+        initializeGaugeChart();
+        initializeCategoryChart();
     });
 </script>
 
-    <!-- Category Bar Chart -->
-    <script type="module">
-        import CategoryBarChart from "{{ url_for('static', filename='js/components/forms/form2/CategoryBarChart.js') }}";
-        
-        document.addEventListener('DOMContentLoaded', function() {
-            // Initialize category bar chart
-            const categoryChartContainer = document.getElementById('category-chart');
-            if (categoryChartContainer && {{ score_data.category_scores | tojson | safe }}) {
-                const categoryData = {{ score_data.category_scores | tojson | safe }};
-                const isPrintMode = {{ is_print_mode | tojson | safe }};
-                new CategoryBarChart('category-chart', categoryData, isPrintMode);
-            } else {
-            }
-        });
-    </script>
-
-    <script>
-        // Initialize TabToggle for accordion functionality
-        document.addEventListener('DOMContentLoaded', function() {
-            if (typeof TabToggle !== 'undefined') {
-                TabToggle.initializeAll();
-            }
-        });
-    </script>
+<script>
+    // Initialize TabToggle for accordion functionality
+    document.addEventListener('DOMContentLoaded', function() {
+        if (typeof TabToggle !== 'undefined') {
+            TabToggle.initializeAll();
+        }
+    });
+</script>
 {% endif %}
 {% endif %}
 {% endblock %}

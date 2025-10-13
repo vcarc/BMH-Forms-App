@@ -1,0 +1,124 @@
+/* Symptom Score Tabs CSS for Form3 */
+
+.symptom-score-tab {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.5rem 1rem;
+    border-radius: 0.5rem;
+    font-size: 0.875rem;
+    font-weight: 500;
+    transition: all 0.2s;
+    cursor: pointer;
+    border: 1px solid;
+    white-space: nowrap;
+}
+
+/* Score 4 (Red) */
+.symptom-score-tab.score-4 {
+    background-color: #fef2f2;
+    color: #ef4444;
+    border-color: #fecaca;
+}
+
+.symptom-score-tab.score-4:hover {
+    background-color: #fee2e2;
+}
+
+.symptom-score-tab.score-4 .score-dot {
+    background-color: #ef4444;
+}
+
+/* Score 3 (Orange) */
+.symptom-score-tab.score-3 {
+    background-color: #fff7ed;
+    color: #ea580c;
+    border-color: #fed7aa;
+}
+
+.symptom-score-tab.score-3:hover {
+    background-color: #ffedd5;
+}
+
+.symptom-score-tab.score-3 .score-dot {
+    background-color: #ea580c;
+}
+
+/* Score 2 (Yellow) */
+.symptom-score-tab.score-2 {
+    background-color: #fefce8;
+    color: #ca8a04;
+    border-color: #fde047;
+}
+
+.symptom-score-tab.score-2:hover {
+    background-color: #fef3c7;
+}
+
+.symptom-score-tab.score-2 .score-dot {
+    background-color: #ca8a04;
+}
+
+/* Score 1 (Blue) */
+.symptom-score-tab.score-1 {
+    background-color: #eff6ff;
+    color: #3b82f6;
+    border-color: #bfdbfe;
+}
+
+.symptom-score-tab.score-1:hover {
+    background-color: #dbeafe;
+}
+
+.symptom-score-tab.score-1 .score-dot {
+    background-color: #3b82f6;
+}
+
+/* Score 0 (Gray) */
+.symptom-score-tab.score-0 {
+    background-color: #f9fafb;
+    color: #6b7280;
+    border-color: #d1d5db;
+}
+
+.symptom-score-tab.score-0:hover {
+    background-color: #f3f4f6;
+}
+
+.symptom-score-tab.score-0 .score-dot {
+    background-color: #6b7280;
+}
+
+/* Score dot */
+.score-dot {
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 50%;
+    margin-right: 0.5rem;
+    flex-shrink: 0;
+}
+
+/* Active state (when tab is open) - no visual changes, just for JavaScript state */
+.symptom-score-tab.active {
+    /* No visual changes needed - active state is handled by content visibility */
+}
+
+/* Symptom content header text colors to match tab colors */
+#symptoms-4 .flex.items-center h4 {
+    color: #ef4444 !important;
+}
+
+#symptoms-3 .flex.items-center h4 {
+    color: #ea580c !important;
+}
+
+#symptoms-2 .flex.items-center h4 {
+    color: #ca8a04 !important;
+}
+
+#symptoms-1 .flex.items-center h4 {
+    color: #3b82f6 !important;
+}
+
+#symptoms-0 .flex.items-center h4 {
+    color: #6b7280 !important;
+}

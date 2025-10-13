@@ -1,9 +1,11 @@
 // RadarChart Component
 class RadarChart {
-    constructor(containerId, data) {
+    constructor(containerId, data, config, isPrintMode = false) {
         this.containerId = containerId;
         this.data = data; // { precontemplation: X, contemplation: Y, action: Z, maintenance: W }
-        console.log('RadarChart initialized with data:', this.data);
+        this.config = config; // Backend configuration data
+        this.isPrintMode = isPrintMode; // Whether we're in print mode (PDF generation)
+        this.animationTriggered = false; // Track if animation has been triggered
         this.init();
     }
 
@@ -19,7 +21,6 @@ class RadarChart {
         this.center = this.size / 2;
         this.radius = 150; // Radius for the outer circle (scale 5)
 
-        console.log('Container found, generating radar chart...');
         container.innerHTML = this.generateHTML();
         
         if (this.isPrintMode) {
@@ -39,7 +40,7 @@ class RadarChart {
         const center = this.center;
         const radius = this.radius;
         
-        // Calculate positions for the 4 axes (90-degree intervals)
+        // Calculate positions for the 4 axes (90-degree intervals) - KEEP ORIGINAL POSITIONING
         const axes = [
             { label: 'Pré-Contemplação', angle: -Math.PI / 2, x: center, y: center - radius }, // Top
             { label: 'Contemplação', angle: 0, x: center + radius, y: center }, // Right
@@ -92,28 +93,34 @@ class RadarChart {
     }
 
     calculateDataPoints(center, radius) {
+        // Keep original hardcoded data order and angles for positioning (preserve exact appearance)
         const dataOrder = ['precontemplation', 'contemplation', 'action', 'maintenance'];
         const angles = [-Math.PI / 2, 0, Math.PI / 2, Math.PI]; // Top, Right, Bottom, Left
+        const maxValue = this.config?.max_value || 5;
         
         return dataOrder.map((key, index) => {
             const value = this.data[key] || 0;
-            const normalizedValue = Math.max(0, Math.min(5, value)) / 5; // Clamp to 0-5 range
+            const normalizedValue = Math.max(0, Math.min(maxValue, value)) / maxValue; // Clamp to 0-maxValue range
             const pointRadius = radius * normalizedValue;
             const angle = angles[index];
+            
+            // Pure renderer - use backend config for label
+            const label = this.getLabelForKey(key);
             
             return {
                 x: center + pointRadius * Math.cos(angle),
                 y: center + pointRadius * Math.sin(angle),
                 value: value,
-                label: this.getLabelForKey(key)
+                label: label
             };
         });
     }
 
     generateGridCircles(center, radius) {
         let circles = '';
-        for (let i = 1; i <= 5; i++) {
-            const circleRadius = (radius * i) / 5;
+        const maxValue = this.config?.max_value || 5;
+        for (let i = 1; i <= maxValue; i++) {
+            const circleRadius = (radius * i) / maxValue;
             circles += `<circle cx="${center}" cy="${center}" r="${circleRadius}" class="grid-circle" />`;
         }
         return circles;
@@ -226,13 +233,14 @@ class RadarChart {
     }
 
     getLabelForKey(key) {
-        const labels = {
-            'precontemplation': 'Pré-Contemplação',
-            'contemplation': 'Contemplação',
-            'action': 'Ação',
-            'maintenance': 'Manutenção'
-        };
-        return labels[key] || key;
+        // Pure renderer - use backend config for labels only
+        if (!this.config || !this.config.subscales || !this.config.subscales[key]) {
+            // No fallback - backend should always provide complete config
+            console.warn(`No backend config found for subscale: ${key}`);
+            return key; // Return key as fallback
+        }
+        
+        return this.config.subscales[key].label;
     }
 
     setupIntersectionObserver() {

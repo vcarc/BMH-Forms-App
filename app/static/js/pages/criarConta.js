@@ -13,7 +13,7 @@ const CRIAR_CONTA_DEBUG_MODE = false; // Set to false to disable all debug loggi
 const criarContaDebug = {
     log: (...args) => {
         if (CRIAR_CONTA_DEBUG_MODE) {
-            console.log('[CRIAR CONTA DEBUG]', ...args);
+            // console.log('[CRIAR CONTA DEBUG]', ...args);
         }
     },
     error: (...args) => {

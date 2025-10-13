@@ -8,24 +8,21 @@
 {% endblock %}
 
 {% block additional_info %}
-{% if score_data %}
+{% if score_data and score_data.stage and score_data.stage.badge_class %}
 <div>
     <p class="text-sm text-gray-600">Estágio:</p>
     <p class="font-medium">
-        <span class="px-2 py-1 text-xs font-medium rounded-full 
-        {% if score_data.stage == 'Pré-Contemplação' %}
-            stage-precontemplation
-        {% elif score_data.stage == 'Contemplação' %}
-            stage-contemplation
-        {% elif score_data.stage == 'Preparação / Manutenção' %}
-            stage-preparation
-        {% elif score_data.stage == 'Ação' %}
-            stage-action
-        {% else %}
-            stage-default
-        {% endif %}
-        ">
-            {{ score_data.stage }}
+        <span class="px-2 py-1 text-sm font-medium rounded-full {{ score_data.stage.badge_class }}">
+            {{ score_data.stage.name }}
+        </span>
+    </p>
+</div>
+{% else %}
+<div>
+    <p class="text-sm text-gray-600">Estágio:</p>
+    <p class="font-medium">
+        <span class="px-2 py-1 text-sm font-medium rounded-full bg-gray-100 text-gray-800">
+            N/A
         </span>
     </p>
 </div>
@@ -39,20 +36,8 @@
     <div class="bg-white rounded-xl border border-gray-200 p-6 shadow-lg">
         <h3 class="font-semibold text-[#333333] mb-4">Pontuação de Prontidão</h3>
         <div class="mb-6 text-center bg-gray-50 rounded-lg p-6">
-            <div id="readiness-score-display" class="font-bold mb-2 text-lg
-                {% if score_data.stage == 'Pré-Contemplação' %}
-                    text-red-500
-                {% elif score_data.stage == 'Contemplação' %}
-                    text-orange-500
-                {% elif score_data.stage == 'Preparação / Manutenção' %}
-                    text-blue-500
-                {% elif score_data.stage == 'Ação' %}
-                    text-green-500
-                {% else %}
-                    text-gray-500
-                {% endif %}
-            ">{{ format_readiness_score(score_data.readiness_score) }}</div>
-            <div class="text-sm text-gray-600">Pontuação atual na fase de {{ score_data.stage }}</div>
+            <div id="readiness-score-display" class="font-bold mb-2 text-lg {{ score_data.stage.text_color if score_data.stage and score_data.stage.text_color else 'text-gray-500' }}">{{ format_readiness_score(score_data.readiness_score) }}</div>
+            <div class="text-sm text-gray-600">Pontuação atual na fase de {{ score_data.stage.name if score_data.stage and score_data.stage.name else 'N/A' }}</div>
         </div>
         
         <!-- Custom Readiness Chart -->
@@ -212,28 +197,42 @@
                         </p>
                         
                         <h4 class="text-base font-semibold text-gray-800 mb-3">
-                            Os Quatro Estágios de Mudança:
-                        </h4>
-                        <div class="space-y-2 mb-4">
-                            <p class="text-sm text-gray-700">
-                                • <strong>Pré-Contemplação:</strong> Neste estágio, a pessoa não reconhece que tem um problema ou não está considerando mudanças. Pode estar resistente ou defensiva em relação ao problema.
-                            </p>
-                            <p class="text-sm text-gray-700">
-                                • <strong>Contemplação:</strong> A pessoa reconhece que tem um problema e está considerando fazer mudanças, mas ainda não está pronta para agir. Pode estar ambivalente sobre a mudança.
-                            </p>
-                            <p class="text-sm text-gray-700">
-                                • <strong>Ação:</strong> A pessoa está ativamente fazendo mudanças em seu comportamento. Este é um período de alta motivação e esforço consciente para modificar hábitos.
-                            </p>
-                            <p class="text-sm text-gray-700">
-                                • <strong>Manutenção:</strong> A pessoa mantém as mudanças positivas por um período prolongado. O foco está em prevenir recaídas e consolidar os novos comportamentos.
-                            </p>
-                        </div>
-                        
-                        <h4 class="text-base font-semibold text-gray-800 mb-3">
-                            Como a Escala Funciona:
+                            Como Funciona a Avaliação:
                         </h4>
                         <p class="text-sm text-gray-700 mb-4">
                             A escala utiliza 32 afirmações distribuídas igualmente entre os quatro estágios (8 itens por estágio). Cada afirmação é avaliada em uma escala Likert de 1 a 5 pontos, onde 1 = "Discordo Totalmente" e 5 = "Concordo Totalmente". Sua pontuação indica em qual estágio você se encontra atualmente.
+                        </p>
+                        
+                        <h4 class="text-base font-semibold text-gray-800 mb-3">
+                            Estágios de Mudança:
+                        </h4>
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+                            <div class="space-y-2">
+                                <p class="text-sm text-gray-700">
+                                    • <strong>Pré-Contemplação:</strong> Neste estágio, a pessoa não reconhece que tem um problema ou não está considerando mudanças. Pode estar resistente ou defensiva em relação ao problema.
+                                </p>
+                                <p class="text-sm text-gray-700">
+                                    • <strong>Contemplação:</strong> A pessoa reconhece que tem um problema e está considerando fazer mudanças, mas ainda não está pronta para agir. Pode estar ambivalente sobre a mudança.
+                                </p>
+                            </div>
+                            <div class="space-y-2">
+                                <p class="text-sm text-gray-700">
+                                    • <strong>Ação:</strong> A pessoa está ativamente fazendo mudanças em seu comportamento. Este é um período de alta motivação e esforço consciente para modificar hábitos.
+                                </p>
+                                <p class="text-sm text-gray-700">
+                                    • <strong>Manutenção:</strong> A pessoa mantém as mudanças positivas por um período prolongado. O foco está em prevenir recaídas e consolidar os novos comportamentos.
+                                </p>
+                            </div>
+                        </div>
+                        
+                        <h4 class="text-base font-semibold text-gray-800 mb-3">
+                            Interpretação dos Resultados:
+                        </h4>
+                        <p class="text-sm text-gray-700 mb-4">
+                            A pontuação de prontidão é calculada somando as médias de Contemplação, Ação e Manutenção e subtraindo a média de Pré-Contemplação. Esta pontuação ajuda a identificar em qual estágio de mudança você se encontra atualmente, fornecendo insights sobre sua motivação e prontidão para mudanças comportamentais.
+                        </p>
+                        <p class="text-sm text-gray-700 mb-4">
+                            É importante consultar o profissional de saúde que enviou este formulário para obter uma interpretação adequada dos resultados e recomendações personalizadas.
                         </p>
                         
                         <p class="text-xs text-gray-600 italic mt-4">
@@ -250,39 +249,33 @@
 
 {% block result_scripts %}
 {% if score_data %}
-<!-- Custom Readiness Chart -->
+<!-- Custom Readiness Chart and Radar Chart -->
 <script type="module">
     import ReadinessChart from "{{ url_for('static', filename='js/components/forms/form1/ReadinessChart.js') }}";
+    import RadarChart from "{{ url_for('static', filename='js/components/forms/form1/RadarChart.js') }}";
+    import { form1ReadinessConfig, form1RadarConfig } from "{{ url_for('static', filename='js/components/forms/form1/config.js') }}";
     
-    document.addEventListener('DOMContentLoaded', function() {
-        // Initialize custom readiness chart
+    function initializeReadinessChart() {
         const readinessChartContainer = document.getElementById('readiness-chart');
         if (readinessChartContainer) {
-            const score = readinessChartContainer.dataset.score;
+            const score = parseFloat(readinessChartContainer.dataset.score) || 0;
             const isPrintMode = {{ is_print_mode | tojson | safe }};
-            console.log('Initializing chart with score:', score);
-            new ReadinessChart('readiness-chart', score, isPrintMode);
-        } else {
-            console.error('Readiness chart container not found');
+            new ReadinessChart('readiness-chart', score, form1ReadinessConfig, isPrintMode);
         }
-    });
-</script>
-
-<!-- Custom Radar Chart -->
-<script type="module">
-    import RadarChart from "{{ url_for('static', filename='js/components/forms/form1/RadarChart.js') }}";
+    }
     
-    document.addEventListener('DOMContentLoaded', function() {
-        // Initialize custom radar chart
+    function initializeRadarChart() {
         const radarChartContainer = document.getElementById('radar-chart');
-        if (radarChartContainer && {{ score_data.subscale_means | tojson | safe }}) {
+        if (radarChartContainer) {
             const subscaleData = {{ score_data.subscale_means | tojson | safe }};
             const isPrintMode = {{ is_print_mode | tojson | safe }};
-            console.log('Initializing radar chart with data:', subscaleData);
-            new RadarChart('radar-chart', subscaleData, isPrintMode);
-        } else {
-            console.error('Radar chart container not found or no data available');
+            new RadarChart('radar-chart', subscaleData, form1RadarConfig, isPrintMode);
         }
+    }
+    
+    document.addEventListener('DOMContentLoaded', function() {
+        initializeReadinessChart();
+        initializeRadarChart();
     });
 </script>
 <script>

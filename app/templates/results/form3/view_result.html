@@ -1,27 +1,253 @@
 {% extends "results/base_view_result.html" %}
 
+{% block head %}
+{{ super() }}
+<!-- Form3 specific CSS -->
+<link rel="stylesheet" href="{{ url_for('static', filename='css/components/gauge-chart.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/forms/form3/segment-chart.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/forms/form3/symptom-score-tabs.css') }}">
+{% endblock %}
+
+{% block additional_info %}
+{% if score_data and score_data.current_level and score_data.current_level.badge_class %}
+<div>
+    <p class="text-sm text-gray-600">Pontuação:</p>
+    <p class="font-medium">
+        <span class="px-2 py-1 font-medium rounded-full {{ score_data.current_level.badge_class }}">
+            {{ score_data.total_score }}
+        </span>
+    </p>
+</div>
+{% else %}
+<div>
+    <p class="text-sm text-gray-600">Pontuação:</p>
+    <p class="font-medium">
+        <span class="px-2 py-1 font-medium rounded-full bg-gray-100 text-gray-800">
+            N/A
+        </span>
+    </p>
+</div>
+{% endif %}
+{% endblock %}
+
 {% block result_content %}
 {% if result.form_name == 'form3' %}
-<div class="max-w-4xl mx-auto">
-    <!-- Individual Responses Toggle -->
+
+{% if score_data %}
+<div class="max-w-4xl mx-auto space-y-6">
+    <!-- Total Score Gauge -->
+    <div class="bg-white rounded-xl border border-gray-200 p-6 shadow-lg">
+        <h3 class="font-semibold text-[#333333] mb-4">Pontuação Total</h3>
+        
+        <!-- Custom Gauge Chart -->
+        <div id="gauge-chart" class="mt-2" data-score="{{ score_data.total_score }}"></div>
+        
+        
+        <!-- Symptoms by Score Summary -->
+        {% if score_data.high_scoring_symptoms %}
+        <div class="mt-6 border-t border-gray-200 pt-4">
+            <div class="mb-4">
+                <h3 class="font-semibold text-[#333333] mb-2">Sintomas por Pontuação</h3>
+                <p class="text-sm text-gray-700">Clique nos botões abaixo para visualizar as questões organizadas por sua pontuação (0-4 pontos).</p>
+                <p class="text-sm text-gray-700 mb-2">É importante observar a quantidade de sintomas com pontuação máxima (4 pontos), pois esses indicam sintomas com maior relevância clínica.</p>
+            </div>
+            
+            <!-- Clickable Score Tabs (ordered by score: 4, 3, 2, 1, 0) -->
+            <div class="flex flex-wrap gap-2 mb-4">
+                {% for score in [4, 3, 2, 1, 0] %}
+                    {% if score in score_data.high_scoring_symptoms %}
+                        {% set symptoms_count = score_data.high_scoring_symptoms[score]|length %}
+                        <button class="symptom-score-tab score-{{ score }}"
+                            data-score="{{ score }}"
+                            data-target="#symptoms-{{ score }}">
+                            <span class="score-dot"></span>
+                            {{ score }} pontos: {{ symptoms_count }} sintoma{{ 's' if symptoms_count != 1 else '' }}
+                        </button>
+                    {% endif %}
+                {% endfor %}
+            </div>
+            
+            <!-- Symptom Details for Each Score -->
+            {% for score in [4, 3, 2, 1, 0] %}
+                {% if score in score_data.high_scoring_symptoms %}
+                    <div id="symptoms-{{ score }}" class="symptom-content hidden mt-4">
+                        <div class="bg-white rounded-lg p-4 border border-gray-200">
+                            <div class="flex items-center mb-3">
+                                <span class="w-3 h-3 rounded-full mr-3 
+                                    {% if score == 4 %}bg-red-500
+                                    {% elif score == 3 %}bg-orange-500
+                                    {% elif score == 2 %}bg-yellow-500
+                                    {% elif score == 1 %}bg-blue-500
+                                    {% else %}bg-gray-500{% endif %}"></span>
+                                <h4 class="text-sm font-semibold text-gray-800">
+                                    {{ score }} pontos ({{ score_data.high_scoring_symptoms[score]|length }} sintoma{{ 's' if score_data.high_scoring_symptoms[score]|length != 1 else '' }})
+                                </h4>
+                            </div>
+                            <div class="space-y-4">
+                                {% for symptom in score_data.high_scoring_symptoms[score] %}
+                                    {% set category_info = categories[symptom.category] %}
+                                    <div class="bg-gray-50 rounded-lg p-3 shadow-sm border border-gray-100">
+                                        <div class="flex justify-between items-start">
+                                            <h4 class="text-sm font-normal text-gray-800 w-3/4 md:w-85">{{ symptom.question_id }}. {{ symptom.text }}</h4>
+                                            <span class="px-2 py-1 text-xs font-medium rounded-full whitespace-nowrap" style="background-color: {{ category_info.background }}; color: {{ category_info.color }};">{{ symptom.category }}</span>
+                                        </div>
+                                    </div>
+                                {% endfor %}
+                            </div>
+                        </div>
+                    </div>
+                {% endif %}
+            {% endfor %}
+        </div>
+        {% endif %}
+        
+    </div>
+</div>
+
+<!-- Segment Analysis Chart -->
+<div class="max-w-4xl mx-auto mt-6">
+    <div class="bg-white rounded-xl border border-gray-200 p-6 shadow-lg">
+        <h3 class="font-semibold text-[#333333] mb-4">Análise por Segmentos</h3>
+        <p class="text-sm text-gray-700 mb-2">Clique em um segmento no gráfico para ver os detalhes (pontuação e percentual).</p>
+        <p class="text-sm text-gray-700 mb-4">Os segmentos estão organizados por pontuação (maiores = maior pontuação). Cada cor representa uma categoria diferente do corpo. As tags indicam o nível de relevância clínica de cada segmento baseado na pontuação total. O percentual mostrado representa a proporção de pontos de cada segmento em relação à pontuação total.</p>
+        
+        
+        <!-- Segment Chart -->
+        <div id="segment-chart" class="mt-2"></div>
+        
+        <!-- Segment data script -->
+        <script type="application/json" id="segment-data">
+            {{ (score_data.segment_scores or {}) | tojson | safe }}
+        </script>
+        
+        
+        <!-- Segment Comparison Tables -->
+        <div class="mt-6 border-t border-gray-200 pt-6">
+            <div class="mb-4">
+                <h4 class="font-semibold text-[#333333] mb-2">Análise Detalhada por Segmento</h4>
+            </div>
+            
+            <!-- Two comparison tables side by side -->
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <!-- Left Table: Hipersensibilidades alimentares e/ou ambientais -->
+                <div class="bg-gray-50 rounded-lg p-4">
+                    <div class="mb-4 h-16">
+                        <h5 class="font-medium text-[#333333] mb-2">Hipersensibilidades alimentares e/ou ambientais</h5>
+                        <p class="text-xs text-gray-600">É importante observar segmentos com mais de 10 pontos, pois esses indicam categorias com maior predominância de sintomas.</p>
+                    </div>
+                    
+                    <div class="space-y-2">
+                        <!-- Table header -->
+                        <div class="flex justify-between items-center py-2 px-3 bg-white rounded-lg border border-gray-200 font-medium text-sm text-gray-700">
+                            <span>Segmento</span>
+                            <span>Pontuação</span>
+                        </div>
+                        
+                        <!-- Segment rows sorted by raw score (highest first) -->
+                        {% set segments_by_score = score_data.segment_scores.items() | list %}
+                        {% set segments_by_score = segments_by_score | sort(attribute='1.raw_score', reverse=true) %}
+                        {% for segment_key, segment_data in segments_by_score %}
+                            {% set segment_name = {
+                                'cabeça': 'Cabeça',
+                                'olhos': 'Olhos', 
+                                'ouvidos': 'Ouvidos',
+                                'nariz': 'Nariz',
+                                'boca_garganta': 'Boca / Garganta',
+                                'pele': 'Pele',
+                                'coração': 'Coração',
+                                'pulmões': 'Pulmões',
+                                'trato_digestivo': 'Trato Digestivo',
+                                'articulações_músculos': 'Articulações / Músculos',
+                                'energia_atividade': 'Energia / Atividade',
+                                'mente': 'Mente',
+                                'emoções': 'Emoções',
+                                'outros': 'Outros'
+                            }[segment_key] %}
+                            {% set category_info = categories[segment_name] %}
+                            <div class="flex justify-between items-center py-2 px-3 bg-white rounded-lg border border-gray-100">
+                                <span class="px-2 py-1 text-xs font-medium rounded-full whitespace-nowrap" style="background-color: {{ category_info.background }}; color: {{ category_info.color }};">{{ segment_name }}</span>
+                                <span class="text-sm font-normal text-gray-800">{{ segment_data.raw_score }} pontos</span>
+                            </div>
+                        {% endfor %}
+                    </div>
+                </div>
+                
+                <!-- Right Table: Distribuição dos Pontos -->
+                <div class="bg-gray-50 rounded-lg p-4">
+                    <div class="mb-4 h-16">
+                        <h5 class="font-medium text-[#333333] mb-2">Distribuição dos Pontos</h5>
+                        <p class="text-xs text-gray-600">Percentual de cada segmento em relação à pontuação total.</p>
+                    </div>
+                    
+                    <div class="space-y-2">
+                        <!-- Table header -->
+                        <div class="flex justify-between items-center py-2 px-3 bg-white rounded-lg border border-gray-200 font-medium text-sm text-gray-700">
+                            <span>Segmento</span>
+                            <span>Porcentagem</span>
+                        </div>
+                        
+                        <!-- Segment rows sorted by distribuição (highest first) -->
+                        {% set segments_by_distribuicao = score_data.segment_scores.items() | list %}
+                        {% set segments_by_distribuicao = segments_by_distribuicao | sort(attribute='1.distribuicao', reverse=true) %}
+                        {% for segment_key, segment_data in segments_by_distribuicao %}
+                            {% set segment_name = {
+                                'cabeça': 'Cabeça',
+                                'olhos': 'Olhos', 
+                                'ouvidos': 'Ouvidos',
+                                'nariz': 'Nariz',
+                                'boca_garganta': 'Boca / Garganta',
+                                'pele': 'Pele',
+                                'coração': 'Coração',
+                                'pulmões': 'Pulmões',
+                                'trato_digestivo': 'Trato Digestivo',
+                                'articulações_músculos': 'Articulações / Músculos',
+                                'energia_atividade': 'Energia / Atividade',
+                                'mente': 'Mente',
+                                'emoções': 'Emoções',
+                                'outros': 'Outros'
+                            }[segment_key] %}
+                            {% set category_info = categories[segment_name] %}
+                            <div class="flex justify-between items-center py-2 px-3 bg-white rounded-lg border border-gray-100">
+                                <span class="px-2 py-1 text-xs font-medium rounded-full whitespace-nowrap" style="background-color: {{ category_info.background }}; color: {{ category_info.color }};">{{ segment_name }}</span>
+                                <span class="text-sm font-normal text-gray-800">{{ segment_data.distribuicao }}%</span>
+                            </div>
+                        {% endfor %}
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="max-w-4xl mx-auto mt-6">
     <div class="bg-white rounded-xl border border-gray-200 p-6 shadow-lg">
         <div class="mb-4">
-            <h3 class="font-semibold text-[#333333] mb-2">Respostas do Formulário</h3>
+            <h3 class="font-semibold text-[#333333] mb-2">Respostas Individuais</h3>
             <p class="text-sm text-gray-700">Clique no botão abaixo para visualizar todas as respostas individuais.</p>
         </div>
         
-        <button id="toggleResponses" class="flex items-center justify-between w-full bg-gray-100 rounded-lg p-3 hover:bg-gray-200 transition-colors">
+        <button class="flex items-center justify-between w-full bg-gray-100 rounded-lg p-3 hover:bg-gray-200 transition-colors"
+                data-toggle-type="accordion"
+                data-accordion-target="#responsesContent"
+                data-accordion-style="complex">
             <span class="text-sm font-medium text-gray-700">Ver respostas individuais</span>
-            <svg id="toggleIcon" xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 transform transition-transform duration-200" viewBox="0 0 20 20" fill="currentColor">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 transform transition-transform duration-200" viewBox="0 0 20 20" fill="currentColor">
                 <path fill-rule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clip-rule="evenodd" />
             </svg>
         </button>
         
-        <div id="responsesContent" class="mt-4 hidden">
+        <div id="responsesContent" class="mt-4 overflow-hidden transition-all duration-300 max-h-0 opacity-0 invisible">
             <div class="space-y-4">
                 {% for i in range(1, questions|length + 1) %}
-                <div class="bg-gray-50 rounded-lg p-3 shadow-sm border-l-4 border-blue-400">
-                    <h4 class="text-sm font-normal text-gray-800 w-3/4 md:w-85">{{ i }}. {{ questions[i-1] | safe }}</h4>
+                {% set question = questions[i-1] %}
+                {% set category_info = categories[question.category] %}
+                <div class="bg-gray-50 rounded-lg p-3 shadow-sm border-l-4" style="border-left-color: {{ category_info.color }};">
+                    <div class="flex justify-between items-start">
+                        <h4 class="text-sm font-normal text-gray-800 w-3/4 md:w-85">{{ i }}. {{ question.text | safe }}</h4>
+                        {% if i|string in form_data %}
+                            <span class="px-2 py-1 text-xs font-medium rounded-full whitespace-nowrap" style="background-color: {{ category_info.background }}; color: {{ category_info.color }};">{{ question.category }}</span>
+                        {% endif %}
+                    </div>
                     <p class="mt-2 text-sm text-gray-700">Resposta: {{ form_data.get(i|string, '') }}</p>
                 </div>
                 {% endfor %}
@@ -29,14 +255,489 @@
         </div>
     </div>
 </div>
+
+<!-- Sobre o Rastreamento Metabólico Section -->
+<div class="max-w-4xl mx-auto mt-6">
+    <div class="bg-white rounded-xl border border-gray-200 p-6 shadow-lg">
+        <div class="mb-4">
+            <h3 class="font-semibold text-[#333333] mb-2">Sobre o Rastreamento Metabólico</h3>
+            <p class="text-sm text-gray-700">Clique no botão abaixo para visualizar informações sobre o Rastreamento Metabólico.</p>
+        </div>
+        
+        <button class="flex items-center justify-between w-full bg-gray-100 rounded-lg p-3 hover:bg-gray-200 transition-colors"
+                data-toggle-type="accordion"
+                data-accordion-target="#rastreamentoContent"
+                data-accordion-style="complex">
+            <span class="text-sm font-medium text-gray-700">Ver informações</span>
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 transform transition-transform duration-200" viewBox="0 0 20 20" fill="currentColor">
+                <path fill-rule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clip-rule="evenodd" />
+            </svg>
+        </button>
+        
+        <div id="rastreamentoContent" class="mt-4 overflow-hidden transition-all duration-300 max-h-0 opacity-0 invisible">
+            <div class="bg-gray-50 rounded-lg p-4">
+                <div class="flex flex-col md:flex-row items-start gap-4">
+                    <div class="flex-1">
+                        <p class="text-sm text-gray-700 mb-4">
+                            O Rastreamento Metabólico é uma ferramenta de avaliação desenvolvida pelo The Institute for Functional Medicine (www.functionalmedicine.org) para identificar sintomas relacionados a desequilíbrios metabólicos e hipersensibilidades. Esta avaliação ajuda a identificar padrões de sintomas que podem estar relacionados a intolerâncias alimentares, sensibilidades químicas e outros fatores que afetam o metabolismo.
+                        </p>
+                        
+                        <h4 class="text-base font-semibold text-gray-800 mb-3">
+                            Como Funciona a Avaliação:
+                        </h4>
+                        <p class="text-sm text-gray-700 mb-4">
+                            A avaliação consiste em 66 sintomas organizados em 14 categorias diferentes do corpo. Cada sintoma é avaliado em uma escala de 0 a 4 pontos, considerando a frequência e intensidade dos sintomas nos últimos 30 dias:
+                        </p>
+                        
+                        <div class="space-y-2 mb-4">
+                            <p class="text-sm text-gray-700">
+                                • <strong>0 pontos:</strong> Nunca ou quase nunca teve o sintoma
+                            </p>
+                            <p class="text-sm text-gray-700">
+                                • <strong>1 ponto:</strong> Ocasionalmente teve, efeito não foi severo
+                            </p>
+                            <p class="text-sm text-gray-700">
+                                • <strong>2 pontos:</strong> Ocasionalmente teve, efeito foi severo
+                            </p>
+                            <p class="text-sm text-gray-700">
+                                • <strong>3 pontos:</strong> Frequentemente teve, efeito não foi severo
+                            </p>
+                            <p class="text-sm text-gray-700">
+                                • <strong>4 pontos:</strong> Frequentemente teve, efeito foi severo
+                            </p>
+                        </div>
+                        
+                        <h4 class="text-base font-semibold text-gray-800 mb-3">
+                            Categorias de Sintomas:
+                        </h4>
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+                            <div class="space-y-2">
+                                <p class="text-sm text-gray-700">
+                                    • <strong>Cabeça:</strong> Dores de cabeça, tonturas, insônia
+                                </p>
+                                <p class="text-sm text-gray-700">
+                                    • <strong>Olhos:</strong> Lacrimejamento, coceira, visão borrada
+                                </p>
+                                <p class="text-sm text-gray-700">
+                                    • <strong>Ouvidos:</strong> Coceira, dores, zunido
+                                </p>
+                                <p class="text-sm text-gray-700">
+                                    • <strong>Nariz:</strong> Congestão, sinusite, espirros
+                                </p>
+                                <p class="text-sm text-gray-700">
+                                    • <strong>Boca/Garganta:</strong> Tosse, rouquidão, aftas
+                                </p>
+                                <p class="text-sm text-gray-700">
+                                    • <strong>Pele:</strong> Acne, erupções, coceira
+                                </p>
+                                <p class="text-sm text-gray-700">
+                                    • <strong>Coração:</strong> Batidas irregulares, dor no peito
+                                </p>
+                            </div>
+                            
+                            <div class="space-y-2">
+                                <p class="text-sm text-gray-700">
+                                    • <strong>Pulmões:</strong> Congestão, asma, falta de ar
+                                </p>
+                                <p class="text-sm text-gray-700">
+                                    • <strong>Trato Digestivo:</strong> Náuseas, diarreia, constipação
+                                </p>
+                                <p class="text-sm text-gray-700">
+                                    • <strong>Articulações/Músculos:</strong> Dores, rigidez, fraqueza
+                                </p>
+                                <p class="text-sm text-gray-700">
+                                    • <strong>Energia/Atividade:</strong> Fadiga, apatia, hiperatividade
+                                </p>
+                                <p class="text-sm text-gray-700">
+                                    • <strong>Mente:</strong> Memória, concentração, coordenação
+                                </p>
+                                <p class="text-sm text-gray-700">
+                                    • <strong>Emoções:</strong> Mudanças de humor, ansiedade, depressão
+                                </p>
+                                <p class="text-sm text-gray-700">
+                                    • <strong>Outros:</strong> Frequentes doenças, problemas urinários
+                                </p>
+                            </div>
+                        </div>
+                        
+                        <h4 class="text-base font-semibold text-gray-800 mb-3">
+                            Interpretação dos Resultados:
+                        </h4>
+                        <p class="text-sm text-gray-700 mb-4">
+                            A pontuação total ajuda a identificar o nível geral de sintomas metabólicos. Pontuações mais altas podem indicar a necessidade de investigação adicional sobre possíveis intolerâncias alimentares, sensibilidades químicas ou outros fatores que afetam o metabolismo.
+                        </p>
+                        <p class="text-sm text-gray-700 mb-4">
+                            É importante consultar o profissional de saúde que enviou este formulário para obter uma interpretação adequada dos resultados e recomendações personalizadas.
+                        </p>
+                        
+                        <p class="text-xs text-gray-600 italic mt-4">
+                            Fonte: The Institute for Functional Medicine (www.functionalmedicine.org)
+                        </p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% else %}
+<div class="max-w-4xl mx-auto">
+    <div class="bg-white rounded-xl border border-gray-200 p-6 shadow-lg">
+        <div class="mb-4">
+            <h3 class="font-semibold text-[#333333] mb-2">Respostas do Formulário</h3>
+            <p class="text-sm text-gray-700">Clique no botão abaixo para visualizar todas as respostas individuais.</p>
+        </div>
+        
+        <button class="flex items-center justify-between w-full bg-gray-100 rounded-lg p-3 hover:bg-gray-200 transition-colors"
+                data-toggle-type="accordion"
+                data-accordion-target="#responsesContent"
+                data-accordion-style="complex">
+            <span class="text-sm font-medium text-gray-700">Ver respostas individuais</span>
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 transform transition-transform duration-200" viewBox="0 0 20 20" fill="currentColor">
+                <path fill-rule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clip-rule="evenodd" />
+            </svg>
+        </button>
+        
+        <div id="responsesContent" class="mt-4 overflow-hidden transition-all duration-300 max-h-0 opacity-0 invisible">
+            <div class="space-y-4">
+                {% for i in range(1, questions|length + 1) %}
+                {% set question = questions[i-1] %}
+                {% set category_info = categories[question.category] %}
+                <div class="bg-gray-50 rounded-lg p-3 shadow-sm border-l-4" style="border-left-color: {{ category_info.color }};">
+                    <div class="flex justify-between items-start">
+                        <h4 class="text-sm font-normal text-gray-800 w-3/4 md:w-85">{{ i }}. {{ question.text | safe }}</h4>
+                        {% if i|string in form_data %}
+                            <span class="px-2 py-1 text-xs font-medium rounded-full whitespace-nowrap" style="background-color: {{ category_info.background }}; color: {{ category_info.color }};">{{ question.category }}</span>
+                        {% endif %}
+                    </div>
+                    <p class="mt-2 text-sm text-gray-700">Resposta: {{ form_data.get(i|string, '') }}</p>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Sobre o Rastreamento Metabólico Section -->
+<div class="max-w-4xl mx-auto mt-6">
+    <div class="bg-white rounded-xl border border-gray-200 p-6 shadow-lg">
+        <div class="mb-4">
+            <h3 class="font-semibold text-[#333333] mb-2">Sobre o Rastreamento Metabólico</h3>
+            <p class="text-sm text-gray-700">Clique no botão abaixo para visualizar informações sobre o Rastreamento Metabólico.</p>
+        </div>
+        
+        <button class="flex items-center justify-between w-full bg-gray-100 rounded-lg p-3 hover:bg-gray-200 transition-colors"
+                data-toggle-type="accordion"
+                data-accordion-target="#rastreamentoContent"
+                data-accordion-style="complex">
+            <span class="text-sm font-medium text-gray-700">Ver informações</span>
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 transform transition-transform duration-200" viewBox="0 0 20 20" fill="currentColor">
+                <path fill-rule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clip-rule="evenodd" />
+            </svg>
+        </button>
+        
+        <div id="rastreamentoContent" class="mt-4 overflow-hidden transition-all duration-300 max-h-0 opacity-0 invisible">
+            <div class="bg-gray-50 rounded-lg p-4">
+                <div class="flex flex-col md:flex-row items-start gap-4">
+                    <div class="flex-1">
+                        <p class="text-sm text-gray-700 mb-4">
+                            O Rastreamento Metabólico é uma ferramenta de avaliação desenvolvida pelo The Institute for Functional Medicine (www.functionalmedicine.org) para identificar sintomas relacionados a desequilíbrios metabólicos e hipersensibilidades. Esta avaliação ajuda a identificar padrões de sintomas que podem estar relacionados a intolerâncias alimentares, sensibilidades químicas e outros fatores que afetam o metabolismo.
+                        </p>
+                        
+                        <h4 class="text-base font-semibold text-gray-800 mb-3">
+                            Como Funciona a Avaliação:
+                        </h4>
+                        <p class="text-sm text-gray-700 mb-4">
+                            A avaliação consiste em 66 sintomas organizados em 14 categorias diferentes do corpo. Cada sintoma é avaliado em uma escala de 0 a 4 pontos, considerando a frequência e intensidade dos sintomas nos últimos 30 dias:
+                        </p>
+                        
+                        <div class="space-y-2 mb-4">
+                            <p class="text-sm text-gray-700">
+                                • <strong>0 pontos:</strong> Nunca ou quase nunca teve o sintoma
+                            </p>
+                            <p class="text-sm text-gray-700">
+                                • <strong>1 ponto:</strong> Ocasionalmente teve, efeito não foi severo
+                            </p>
+                            <p class="text-sm text-gray-700">
+                                • <strong>2 pontos:</strong> Ocasionalmente teve, efeito foi severo
+                            </p>
+                            <p class="text-sm text-gray-700">
+                                • <strong>3 pontos:</strong> Frequentemente teve, efeito não foi severo
+                            </p>
+                            <p class="text-sm text-gray-700">
+                                • <strong>4 pontos:</strong> Frequentemente teve, efeito foi severo
+                            </p>
+                        </div>
+                        
+                        <h4 class="text-base font-semibold text-gray-800 mb-3">
+                            Categorias de Sintomas:
+                        </h4>
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+                            <div class="space-y-2">
+                                <p class="text-sm text-gray-700">
+                                    • <strong>Cabeça:</strong> Dores de cabeça, tonturas, insônia
+                                </p>
+                                <p class="text-sm text-gray-700">
+                                    • <strong>Olhos:</strong> Lacrimejamento, coceira, visão borrada
+                                </p>
+                                <p class="text-sm text-gray-700">
+                                    • <strong>Ouvidos:</strong> Coceira, dores, zunido
+                                </p>
+                                <p class="text-sm text-gray-700">
+                                    • <strong>Nariz:</strong> Congestão, sinusite, espirros
+                                </p>
+                                <p class="text-sm text-gray-700">
+                                    • <strong>Boca/Garganta:</strong> Tosse, rouquidão, aftas
+                                </p>
+                                <p class="text-sm text-gray-700">
+                                    • <strong>Pele:</strong> Acne, erupções, coceira
+                                </p>
+                                <p class="text-sm text-gray-700">
+                                    • <strong>Coração:</strong> Batidas irregulares, dor no peito
+                                </p>
+                            </div>
+                            
+                            <div class="space-y-2">
+                                <p class="text-sm text-gray-700">
+                                    • <strong>Pulmões:</strong> Congestão, asma, falta de ar
+                                </p>
+                                <p class="text-sm text-gray-700">
+                                    • <strong>Trato Digestivo:</strong> Náuseas, diarreia, constipação
+                                </p>
+                                <p class="text-sm text-gray-700">
+                                    • <strong>Articulações/Músculos:</strong> Dores, rigidez, fraqueza
+                                </p>
+                                <p class="text-sm text-gray-700">
+                                    • <strong>Energia/Atividade:</strong> Fadiga, apatia, hiperatividade
+                                </p>
+                                <p class="text-sm text-gray-700">
+                                    • <strong>Mente:</strong> Memória, concentração, coordenação
+                                </p>
+                                <p class="text-sm text-gray-700">
+                                    • <strong>Emoções:</strong> Mudanças de humor, ansiedade, depressão
+                                </p>
+                                <p class="text-sm text-gray-700">
+                                    • <strong>Outros:</strong> Frequentes doenças, problemas urinários
+                                </p>
+                            </div>
+                        </div>
+                        
+                        <h4 class="text-base font-semibold text-gray-800 mb-3">
+                            Interpretação dos Resultados:
+                        </h4>
+                        <p class="text-sm text-gray-700 mb-4">
+                            A pontuação total ajuda a identificar o nível geral de sintomas metabólicos. Pontuações mais altas podem indicar a necessidade de investigação adicional sobre possíveis intolerâncias alimentares, sensibilidades químicas ou outros fatores que afetam o metabolismo.
+                        </p>
+                        <p class="text-sm text-gray-700 mb-4">
+                            É importante consultar o profissional de saúde que enviou este formulário para obter uma interpretação adequada dos resultados e recomendações personalizadas.
+                        </p>
+                        
+                        <p class="text-xs text-gray-600 italic mt-4">
+                            Fonte: The Institute for Functional Medicine (www.functionalmedicine.org)
+                        </p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endif %}
 {% endif %}
 {% endblock %}
 
 {% block result_scripts %}
 {% if result.form_name == 'form3' %}
+{% if score_data %}
+<!-- Custom Gauge Chart and Segment Chart -->
 <script type="module">
-    import ResponseToggle from '/static/js/components/ResponseToggle.js';
-    new ResponseToggle();
+    import GaugeChart from "{{ url_for('static', filename='js/components/GaugeChart.js') }}";
+    import SegmentChart from "{{ url_for('static', filename='js/components/forms/form3/SegmentChart.js') }}";
+    import { form3GaugeConfig, form3SegmentConfig } from "{{ url_for('static', filename='js/components/forms/form3/config.js') }}";
+    
+    function initializeGaugeChart() {
+        const gaugeChartContainer = document.getElementById('gauge-chart');
+        if (gaugeChartContainer) {
+            const score = parseInt(gaugeChartContainer.dataset.score) || 0;
+            const isPrintMode = {{ is_print_mode | tojson | safe }};
+            new GaugeChart('gauge-chart', score, form3GaugeConfig, isPrintMode);
+        }
+    }
+    
+    function initializeSegmentChart() {
+        const segmentChartContainer = document.getElementById('segment-chart');
+        const segmentDataScript = document.getElementById('segment-data');
+        
+        if (segmentChartContainer && segmentDataScript) {
+            try {
+                const rawData = segmentDataScript.textContent.trim();
+                console.log('Raw data string:', rawData);
+                console.log('Raw data length:', rawData.length);
+                console.log('First 100 chars:', rawData.substring(0, 100));
+                
+                // Try to parse the JSON data
+                let segmentsData;
+                try {
+                    segmentsData = JSON.parse(rawData);
+                } catch (parseError) {
+                    console.error('JSON parse error:', parseError);
+                    console.error('Problematic data:', rawData);
+                    throw new Error(`JSON parsing failed: ${parseError.message}`);
+                }
+                
+                const isPrintMode = {{ is_print_mode | tojson | safe }};
+                console.log('Parsed segment data:', segmentsData);
+                console.log('Segment config:', form3SegmentConfig);
+                console.log('SegmentChart class:', SegmentChart);
+                
+                // Check if SegmentChart is available
+                if (typeof SegmentChart === 'undefined') {
+                    throw new Error('SegmentChart class not loaded');
+                }
+                
+                console.log('Creating SegmentChart with data:', segmentsData);
+                new SegmentChart('segment-chart', segmentsData, form3SegmentConfig, isPrintMode);
+            } catch (error) {
+                console.error('Error initializing segment chart:', error);
+                
+                // Show error message in the container with more details
+                segmentChartContainer.innerHTML = `
+                    <div style="text-align: center; color: #666; padding: 40px;">
+                        <h4>Erro ao carregar o gráfico de segmentos</h4>
+                        <p>Erro: ${error.message}</p>
+                        <details style="text-align: left; margin-top: 20px;">
+                            <summary>Detalhes do erro</summary>
+                            <pre style="background: #f5f5f5; padding: 10px; border-radius: 4px; margin-top: 10px;">${error.stack}</pre>
+                        </details>
+                        <details style="text-align: left; margin-top: 20px;">
+                            <summary>Dados recebidos (primeiros 200 chars)</summary>
+                            <pre style="background: #f5f5f5; padding: 10px; border-radius: 4px; margin-top: 10px;">${(segmentDataScript ? segmentDataScript.textContent.substring(0, 200) : 'No data script found')}</pre>
+                        </details>
+                    </div>
+                `;
+                
+                // Try to show a simple fallback grid
+                try {
+                    const segmentsData = JSON.parse(segmentDataScript.textContent.trim());
+                    const fallbackGrid = document.createElement('div');
+                    fallbackGrid.style.cssText = `
+                        display: grid;
+                        grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+                        gap: 15px;
+                        margin-top: 20px;
+                    `;
+                    
+                    Object.entries(segmentsData).forEach(([name, data]) => {
+                        const segmentDiv = document.createElement('div');
+                        segmentDiv.style.cssText = `
+                            border: 1px solid #ddd;
+                            border-radius: 8px;
+                            padding: 10px;
+                            text-align: center;
+                            background: #f9f9f9;
+                        `;
+                        segmentDiv.innerHTML = `
+                            <div style="font-weight: bold; margin-bottom: 5px;">${name}</div>
+                            <div style="font-size: 0.9em; color: #666;">${data.raw_score} pontos (${data.percentage}%)</div>
+                        `;
+                        fallbackGrid.appendChild(segmentDiv);
+                    });
+                    
+                    segmentChartContainer.appendChild(fallbackGrid);
+                } catch (fallbackError) {
+                    console.error('Fallback grid also failed:', fallbackError);
+                }
+            }
+        } else {
+            console.error('Segment chart container or data script not found');
+        }
+    }
+    
+    
+    // Initialize charts when DOM is ready
+    document.addEventListener('DOMContentLoaded', function() {
+        console.log('DOM loaded, initializing charts...');
+        console.log('Available elements:', {
+            gaugeChart: document.getElementById('gauge-chart'),
+            segmentChart: document.getElementById('segment-chart')
+        });
+        
+        // Small delay to ensure all elements are rendered
+        setTimeout(() => {
+            initializeGaugeChart();
+            initializeSegmentChart();
+        }, 100);
+    });
+    
+    // Re-initialize on window resize for responsive behavior
+    window.addEventListener('resize', function() {
+        setTimeout(() => {
+            initializeGaugeChart();
+            initializeSegmentChart();
+        }, 100);
+    });
+    
+    // Initialize symptom score tabs
+    function initializeSymptomTabs() {
+        const tabs = document.querySelectorAll('.symptom-score-tab');
+        const contents = document.querySelectorAll('.symptom-content');
+        
+        tabs.forEach(tab => {
+            tab.addEventListener('click', function() {
+                const targetId = this.getAttribute('data-target');
+                const targetContent = document.querySelector(targetId);
+                
+                if (targetContent) {
+                    // Close all other tabs first
+                    contents.forEach(content => {
+                        if (content !== targetContent) {
+                            content.classList.add('hidden');
+                        }
+                    });
+                    
+                    // Remove active state from all tabs
+                    tabs.forEach(otherTab => {
+                        otherTab.classList.remove('active');
+                    });
+                    
+                    // Toggle the clicked content
+                    targetContent.classList.toggle('hidden');
+                    
+                    // Update tab appearance
+                    if (targetContent.classList.contains('hidden')) {
+                        this.classList.remove('active');
+                    } else {
+                        this.classList.add('active');
+                    }
+                }
+            });
+        });
+    }
+    
+    // Initialize symptom tabs when DOM is ready
+    document.addEventListener('DOMContentLoaded', function() {
+        initializeSymptomTabs();
+        
+        // Auto-open 4 points tab by default
+        const fourPointsTab = document.querySelector('[data-score="4"]');
+        const fourPointsContent = document.querySelector('#symptoms-4');
+        
+        if (fourPointsTab && fourPointsContent) {
+            // Open the 4 points content
+            fourPointsContent.classList.remove('hidden');
+            
+            // Add active state to the 4 points tab
+            fourPointsTab.classList.add('active');
+        }
+    });
+</script>
+{% endif %}
+
+<script>
+    // Initialize TabToggle for accordion functionality
+    document.addEventListener('DOMContentLoaded', function() {
+        if (typeof TabToggle !== 'undefined') {
+            TabToggle.initializeAll();
+        }
+    });
 </script>
 {% endif %}
 {% endblock %}

@@ -155,43 +155,10 @@ class DashboardService:
     
     def _hide_cancelled_forms(self, results: List[Dict], status_filter: Optional[str] = None) -> List[Dict]:
         """
-        Apply business rule: when a new pending form is sent, hide older cancelled instances
-        for the same patient and form. This avoids showing both pending and cancelled together.
+        Simplified logic: Show all form results as they are in the database.
+        No complex filtering needed - the form service manages states correctly.
         """
-        if status_filter == 'cancelled':
-            return results
-            
-        try:
-            # Find latest pending forms by patient and form
-            latest_pending_by_key = {}
-            for result in results:
-                if result.get('submission_status') == 'pending':
-                    key = (result.get('user_identifier'), result.get('form_name'))
-                    ts = result.get('created_at')
-                    if ts and (key not in latest_pending_by_key or ts > latest_pending_by_key[key]):
-                        latest_pending_by_key[key] = ts
-            
-            if not latest_pending_by_key:
-                return results
-            
-            # Filter out cancelled forms that have newer pending versions
-            filtered_results = []
-            for result in results:
-                if result.get('submission_status') == 'cancelled':
-                    key = (result.get('user_identifier'), result.get('form_name'))
-                    if key in latest_pending_by_key:
-                        result_ts = result.get('created_at')
-                        if result_ts and result_ts <= latest_pending_by_key[key]:
-                            continue  # Skip this cancelled form
-                
-                filtered_results.append(result)
-            
-            logger.debug(f"Filtered out cancelled forms, {len(filtered_results)} results remaining")
-            return filtered_results
-            
-        except Exception as e:
-            logger.error(f"Error hiding cancelled forms: {str(e)}", exc_info=True)
-            return results
+        return results
     
     def _apply_filters(self, results: List[Dict], filters: DashboardFilters, patients: List[Patient]) -> List[Dict]:
         """Apply date, status, and patient filters."""
