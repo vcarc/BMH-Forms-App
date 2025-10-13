@@ -6,11 +6,18 @@
 
 export class NavigationComponent {
     constructor() {
+        this.form = null;
+        this.backButton = null;
+        this.nextButton = null;
+        
+        this.initializeElements();
+        this.setupEventListeners();
+    }
+
+    initializeElements() {
         this.form = document.getElementById('question-form');
         this.backButton = document.getElementById('back-button');
         this.nextButton = document.getElementById('next-button');
-        
-        this.setupEventListeners();
     }
 
     setupEventListeners() {
@@ -23,23 +30,23 @@ export class NavigationComponent {
         }
     }
 
+    reinitialize() {
+        // Re-initialize elements after DOM changes
+        this.initializeElements();
+        this.setupEventListeners();
+    }
+
     handleFormSubmit(e) {
-        console.log('NavigationComponent: Form submission intercepted');
         e.preventDefault();
         
         // Debug: Check all answer inputs
         const allAnswerInputs = document.querySelectorAll('input[name="answer"]');
-        console.log('NavigationComponent: Found answer inputs:', allAnswerInputs.length);
         allAnswerInputs.forEach((input, index) => {
-            console.log(`NavigationComponent: Input ${index}: value=${input.value}, checked=${input.checked}`);
         });
         
         const selectedAnswer = document.querySelector('input[name="answer"]:checked');
-        console.log('NavigationComponent: Selected answer element:', selectedAnswer);
-        console.log('NavigationComponent: Selected answer value:', selectedAnswer?.value);
         
         // Let server handle validation - always emit the event
-        console.log('NavigationComponent: Emitting formSubmit event with answer:', selectedAnswer?.value || null);
         
         // Emit event for other components to handle
         const event = new CustomEvent('formSubmit', {

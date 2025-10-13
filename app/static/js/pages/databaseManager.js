@@ -13,7 +13,7 @@ const DEBUG_MODE = true; // Set to false to disable all debug logging
 const debug = {
     log: (...args) => {
         if (DEBUG_MODE) {
-            console.log('[DEBUG]', ...args);
+            // console.log('[DEBUG]', ...args);
         }
     },
     error: (...args) => {

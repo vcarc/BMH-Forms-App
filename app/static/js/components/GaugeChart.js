@@ -1,0 +1,258 @@
+// Generic GaugeChart Component - Reusable across all forms
+class GaugeChart {
+    constructor(containerId, score, config, isPrintMode = false) {
+        this.containerId = containerId;
+        this.score = parseFloat(score);
+        
+        // Handle both old config format and new backend config format
+        if (config) {
+            // New backend config format (snake_case)
+            this.maxScore = config.max_score || config.maxScore || 100;
+            this.levels = config.levels || [];
+            this.currentLevel = config.current_level || null;
+            this.allLevels = config.all_levels || config.levels || [];
+            this.showLabels = config.show_labels || config.showLabels || false;
+            this.showScoreLabel = config.show_score_label || config.showScoreLabel || false;
+        } else {
+            // Fallback values when no config is provided
+            this.maxScore = 100;
+            this.levels = [];
+            this.currentLevel = null;
+            this.allLevels = [];
+            this.showLabels = false;
+            this.showScoreLabel = false;
+        }
+        
+        this.isPrintMode = isPrintMode;
+        
+        // Get backend data if available (legacy support)
+        const container = document.getElementById(containerId);
+        const dataScript = document.getElementById('gauge-chart-data');
+        
+        if (dataScript && dataScript.textContent) {
+            try {
+                const backendData = JSON.parse(dataScript.textContent.trim());
+                // Only override if not already set from config
+                if (!this.currentLevel) this.currentLevel = backendData.current_level;
+                if (!this.allLevels || this.allLevels.length === 0) this.allLevels = backendData.all_levels;
+            } catch (e) {
+                console.error('Error parsing backend data:', e);
+            }
+        }
+        
+        this.init();
+    }
+
+    init() {
+        const container = document.getElementById(this.containerId);
+        if (!container) {
+            return;
+        }
+
+        container.innerHTML = this.generateHTML();
+        
+        // Add a small delay to ensure DOM is fully rendered
+        setTimeout(() => {
+            this.animateGauge();
+            this.makeResponsive();
+        }, 50);
+    }
+
+    generateHTML() {
+        // Start with initial state (0 score, first level color) - animation will handle the progression
+        const initialColor = this.getCurrentLevel().color;
+        
+        return `
+            <div class="gauge-chart-container">
+                <!-- Main gauge container -->
+                <div class="gauge-chart-main">
+                    <!-- Gauge background circle -->
+                    <div class="gauge-background">
+                        <svg class="gauge-svg" viewBox="0 0 230 230">
+                            <!-- Background arc (semicircle from top) -->
+                            <path class="gauge-bg-arc" 
+                                  d="M 23 115 A 92 92 0 0 1 207 115" 
+                                  fill="none" 
+                                  stroke="#e5e7eb" 
+                                  stroke-width="18"
+                                  stroke-linecap="round"/>
+                            
+                            <!-- Progress arc (semicircle from top) - starts empty -->
+                            <path class="gauge-progress-arc" 
+                                  d="M 23 115 A 92 92 0 0 1 207 115" 
+                                  fill="none" 
+                                  stroke="${initialColor}" 
+                                  stroke-width="18"
+                                  stroke-linecap="round"
+                                  stroke-dasharray="${this.calculateArcLength()}"
+                                  stroke-dashoffset="${this.calculateArcLength()}"/>
+                        </svg>
+                        
+                        <!-- Score display - starts at 0 -->
+                        <div class="gauge-score-display">
+                            <div class="gauge-score-value" style="color: ${initialColor};">0</div>
+                            ${this.showScoreLabel ? `<div class="gauge-score-label">de ${this.maxScore}</div>` : ''}
+                        </div>
+                        
+                        ${this.showLabels ? `
+                        <!-- Gauge labels -->
+                        <div class="gauge-label gauge-label-left">
+                            <div class="gauge-label-text">Bom</div>
+                        </div>
+                        <div class="gauge-label gauge-label-right">
+                            <div class="gauge-label-text">Ruim</div>
+                        </div>
+                        ` : ''}
+                     </div>
+                     
+                     <!-- Current Result Description - always visible -->
+                     <div class="current-result-description">
+                         <div class="description-item current-result" style="border-color: ${this.getCurrentLevel().color};">
+                             <div class="score-title-container">
+                                 <div class="description-dot" style="background-color: ${this.getCurrentLevel().color};"></div>
+                                 <div class="description-score-title">${this.getCurrentLevel().label}</div>
+                             </div>
+                             <div class="description-text">
+                                 ${this.getCurrentLevel().description}
+                             </div>
+                         </div>
+                     </div>
+                     
+                </div>
+                
+                <!-- Detailed descriptions -->
+                <div class="gauge-descriptions">
+                    <h4 class="gauge-descriptions-title">Tabela de Pontos</h4>
+                    ${this.levels.map(level => `
+                        <div class="description-item">
+                            <div class="score-scale-title-container">
+                                <div class="description-dot" style="background-color: ${level.color};"></div>
+                                <div class="description-score-scale-title">${level.label}</div>
+                            </div>
+                            <div class="description-text">
+                                ${level.description}
+                            </div>
+                        </div>
+                    `).join('')}
+                </div>
+                
+                <!-- Explanation text -->
+                <div class="mt-4">
+                    <p class="text-sm text-gray-700">
+                        Esta pontuação representa o seu nível de sintomas metabólicos e hipersensibilidades, baseado na avaliação de 66 sintomas em 14 categorias diferentes do corpo.
+                    </p>
+                </div>
+                
+            </div>
+        `;
+    }
+
+    calculateArcLength() {
+        // Calculate the circumference of the arc (semicircle)
+        const radius = 92; // 15% larger than original 80
+        const circumference = Math.PI * radius;
+        return circumference;
+    }
+
+
+    calculateArcOffset() {
+        // Calculate the offset to show the progress
+        const radius = 92; // 15% larger than original 80
+        const circumference = Math.PI * radius;
+        const percentage = this.score / this.maxScore;
+        return circumference - (circumference * percentage);
+    }
+
+    getCurrentLevel() {
+        // Find current level based on score using config levels
+        for (const level of this.levels) {
+            if (this.score >= level.range[0] && this.score <= level.range[1]) {
+                return level;
+            }
+        }
+        
+        // Fallback to last level if score exceeds all ranges
+        return this.levels[this.levels.length - 1];
+    }
+
+
+    animateGauge() {
+        // Animate the progress arc
+        const progressArc = document.querySelector('.gauge-progress-arc');
+        const scoreValue = document.querySelector('.gauge-score-value');
+        const scoreBadge = document.getElementById('score-badge');
+        
+        if (progressArc && scoreValue) {
+            // Reset the stroke-dashoffset to full circumference (empty gauge)
+            const radius = 92; // 15% larger than original 80
+            const circumference = Math.PI * radius;
+            progressArc.style.strokeDashoffset = circumference;
+            
+            // Start with current level color (correct color for the score)
+            const initialColor = this.getCurrentLevel().color;
+            progressArc.style.stroke = initialColor;
+            scoreValue.style.color = initialColor;
+            
+            // Animate to the calculated offset
+            setTimeout(() => {
+                progressArc.style.transition = 'stroke-dashoffset 1.5s ease-in-out';
+                progressArc.style.strokeDashoffset = this.calculateArcOffset();
+            }, 100);
+
+            // Animate the score value and color simultaneously
+            let currentScore = 0;
+            const increment = this.score / 60; // 60 frames for smooth animation
+            const finalColor = this.getCurrentLevel().color;
+            
+            const timer = setInterval(() => {
+                currentScore += increment;
+                if (currentScore >= this.score) {
+                    currentScore = this.score;
+                    clearInterval(timer);
+                }
+                
+                // Update score display
+                scoreValue.textContent = Math.round(currentScore);
+                
+                // Use config levels for animation
+                let currentColor;
+                for (const level of this.levels) {
+                    if (currentScore >= level.range[0] && currentScore <= level.range[1]) {
+                        currentColor = level.color;
+                        break;
+                    }
+                }
+                // Fallback to last level if score exceeds all ranges
+                if (!currentColor) {
+                    currentColor = this.levels[this.levels.length - 1].color;
+                }
+                
+                // Use the animated color
+                progressArc.style.stroke = currentColor;
+                scoreValue.style.color = currentColor;
+                
+                // Update score badge color if it exists
+                if (scoreBadge) {
+                    scoreBadge.style.backgroundColor = currentColor + '20';
+                    scoreBadge.style.color = currentColor;
+                }
+            }, 25);
+        }
+    }
+
+    makeResponsive() {
+        // Add responsive behavior
+        const container = document.querySelector('.gauge-chart-container');
+        if (!container) return;
+
+        const resizeObserver = new ResizeObserver(() => {
+            // Recalculate positions if needed
+            this.animateGauge();
+        });
+        
+        resizeObserver.observe(container);
+    }
+}
+
+// Export for use across all forms
+export default GaugeChart;

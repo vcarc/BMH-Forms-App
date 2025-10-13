@@ -7,7 +7,7 @@ const MODAL_DEBUG_MODE = true; // Set to false to disable all debug logging
 const modalDebug = {
     log: (...args) => {
         if (MODAL_DEBUG_MODE) {
-            console.log('[MODAL DEBUG]', ...args);
+            // console.log('[MODAL DEBUG]', ...args);
         }
     },
     error: (...args) => {

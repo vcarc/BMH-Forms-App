@@ -13,7 +13,7 @@ const FORM_SUBMISSION_DEBUG_MODE = false; // Set to false to disable all debug l
 const formSubmissionDebug = {
     log: (...args) => {
         if (FORM_SUBMISSION_DEBUG_MODE) {
-            console.log('[FORM SUBMISSION DEBUG]', ...args);
+            // console.log('[FORM SUBMISSION DEBUG]', ...args);
         }
     },
     error: (...args) => {

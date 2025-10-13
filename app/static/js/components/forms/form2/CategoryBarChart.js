@@ -1,9 +1,10 @@
 // CategoryBarChart Component for Form2
 class CategoryBarChart {
-    constructor(containerId, categoryData, isPrintMode = false) {
+    constructor(containerId, categoryData, config = null, isPrintMode = false) {
         this.containerId = containerId;
         this.categoryData = categoryData; // Object with category scores
-        this.maxScore = 15; // Maximum score per category (3 questions * 5 points)
+        this.config = config; // Backend configuration
+        this.maxScore = config?.max_score || 15; // Maximum score per category (3 questions * 5 points)
         this.animationTriggered = false; // Track if animation has been triggered
         this.isPrintMode = isPrintMode; // Whether we're in print mode (PDF generation)
         this.init();
@@ -30,14 +31,38 @@ class CategoryBarChart {
     }
 
     generateHTML() {
-        const categories = [
-            { key: 'ambiente_fisico', name: 'Ambiente Físico', color: '#ef4444', description: 'Segurança, organização e contato com a natureza' },
-            { key: 'nutricao_estilo_vida', name: 'Nutrição e Estilo de Vida', color: '#f59e0b', description: 'Alimentação equilibrada, peso saudável e energia no dia a dia' },
-            { key: 'bem_estar_mental_emocional', name: 'Bem-Estar Mental e Emocional', color: '#eab308', description: 'Humor, equilíbrio e como você lida com o estresse' },
-            { key: 'realizacao_proposito', name: 'Realização e Propósito', color: '#3b82f6', description: 'Sentido de vida, metas claras e apoio das pessoas próximas' },
-            { key: 'atividade_fisica_fitness', name: 'Atividade Física e Fitness', color: '#10b981', description: 'Exercício, disposição e satisfação com o corpo' },
-            { key: 'sono_repouso', name: 'Sono e Repouso', color: '#8b5cf6', description: 'Dormir bem, descansar e recuperar as energias' }
-        ];
+        // Use backend configuration if available, otherwise fallback to hardcoded values
+        let categories;
+        if (this.config && this.config.categories) {
+            categories = Object.entries(this.config.categories).map(([key, config]) => ({
+                key: key,
+                name: config.label,
+                color: config.color,
+                description: config.description
+            }));
+            
+            // Order categories according to backend configuration
+            if (this.config.data_order) {
+                const orderedCategories = [];
+                this.config.data_order.forEach(key => {
+                    const category = categories.find(cat => cat.key === key);
+                    if (category) {
+                        orderedCategories.push(category);
+                    }
+                });
+                categories = orderedCategories;
+            }
+        } else {
+            // Fallback to hardcoded values
+            categories = [
+                { key: 'ambiente_fisico', name: 'Ambiente Físico', color: '#ef4444', description: 'Segurança, organização e contato com a natureza' },
+                { key: 'nutricao_estilo_vida', name: 'Nutrição e Estilo de Vida', color: '#f59e0b', description: 'Alimentação equilibrada, peso saudável e energia no dia a dia' },
+                { key: 'bem_estar_mental_emocional', name: 'Bem-Estar Mental e Emocional', color: '#eab308', description: 'Humor, equilíbrio e como você lida com o estresse' },
+                { key: 'realizacao_proposito', name: 'Realização e Propósito', color: '#3b82f6', description: 'Sentido de vida, metas claras e apoio das pessoas próximas' },
+                { key: 'atividade_fisica_fitness', name: 'Atividade Física e Fitness', color: '#10b981', description: 'Exercício, disposição e satisfação com o corpo' },
+                { key: 'sono_repouso', name: 'Sono e Repouso', color: '#8b5cf6', description: 'Dormir bem, descansar e recuperar as energias' }
+            ];
+        }
 
         return `
             <div class="category-bar-chart-container">

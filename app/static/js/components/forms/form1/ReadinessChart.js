@@ -1,11 +1,11 @@
 // ReadinessChart Component
 class ReadinessChart {
-    constructor(containerId, score, isPrintMode = false) {
+    constructor(containerId, score, config, isPrintMode = false) {
         this.containerId = containerId;
         this.score = parseFloat(score);
+        this.config = config; // Backend configuration data
         this.animationTriggered = false; // Track if animation has been triggered
         this.isPrintMode = isPrintMode; // Whether we're in print mode (PDF generation)
-        console.log('ReadinessChart initialized with score:', this.score);
         this.init();
     }
 
@@ -16,7 +16,6 @@ class ReadinessChart {
             return;
         }
 
-        console.log('Container found, generating HTML...');
         container.innerHTML = this.generateHTML();
         
         // Always animate immediately since this chart is visible on page load
@@ -83,34 +82,28 @@ class ReadinessChart {
     }
 
     getStageColor() {
-        // Determine stage based on readiness score (same logic as Python backend)
-        if (this.score <= 8) {
-            return 'rgb(239, 68, 68)'; // Red for Pré-Contemplação
-        } else if (this.score <= 11) {
-            return 'rgb(249, 115, 22)'; // Orange for Contemplação
-        } else if (this.score <= 14) {
-            return 'rgb(59, 130, 246)'; // Blue for Preparação
-        } else {
-            return 'rgb(34, 197, 94)'; // Green for Ação
+        // Pure renderer - use backend's complete color mapping
+        if (!this.config || !this.config.score_color_mapping) {
+            return 'rgb(239, 68, 68)'; // Default red
         }
+        
+        // Simply look up the color for the current score
+        return this.config.score_color_mapping[Math.round(this.score)] || 'rgb(239, 68, 68)';
     }
 
     getColorForScore(score) {
-        // Get color based on any score value (for animation)
-        if (score <= 8) {
-            return 'rgb(239, 68, 68)'; // Red for Pré-Contemplação
-        } else if (score <= 11) {
-            return 'rgb(249, 115, 22)'; // Orange for Contemplação
-        } else if (score <= 14) {
-            return 'rgb(59, 130, 246)'; // Blue for Preparação
-        } else {
-            return 'rgb(34, 197, 94)'; // Green for Ação
+        // Pure renderer - use backend's complete color mapping
+        if (!this.config || !this.config.score_color_mapping) {
+            return 'rgb(239, 68, 68)'; // Default red
         }
+        
+        // Simply look up the color for any score value
+        return this.config.score_color_mapping[Math.round(score)] || 'rgb(239, 68, 68)';
     }
 
     calculateProgressWidth() {
-        // Calculate position based on score (0-15 scale)
-        const maxScore = 15;
+        // Calculate position based on score using backend configuration
+        const maxScore = this.config?.max_score || 15;
         const percentage = Math.min(Math.max(this.score / maxScore, 0), 1);
         
         // Set width for horizontal progress bar across vertical sections
@@ -173,11 +166,10 @@ class ReadinessChart {
             return;
         }
 
-        // Calculate position based on score (0-15 scale)
-        const maxScore = 15;
+        // Calculate position based on score using backend configuration
+        const maxScore = this.config?.max_score || 15;
         const percentage = Math.min(Math.max(this.score / maxScore, 0), 1);
         
-        console.log('Positioning progress bar:', this.score, 'percentage:', percentage);
         
         // Set width for horizontal progress bar across vertical sections
         // Add some margin to prevent going outside container

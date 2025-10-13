@@ -35,7 +35,7 @@
 .category-score {
     font-size: 14px;
     font-weight: 600;
-    color: #1f2937;
+    color: #374151;
     min-width: 60px;
     text-align: right;
 }
@@ -83,11 +83,11 @@
     }
     
     .category-name {
-        font-size: 13px;
+        font-size: 14px;
     }
     
     .category-score {
-        font-size: 13px;
+        font-size: 14px;
         min-width: 50px;
     }
     
@@ -102,22 +102,22 @@
     }
     
     .category-label {
-        flex-direction: column;
-        align-items: flex-start;
+        flex-direction: row;
+        align-items: center;
         gap: 4px;
     }
     
     .category-name {
-        font-size: 12px;
+        font-size: 14px;
     }
     
     .category-score {
-        font-size: 12px;
+        font-size: 14px;
         min-width: auto;
-        text-align: left;
+        text-align: right;
     }
     
     .bar-container {
-        height: 18px;
+        height: 19px;
     }
 }

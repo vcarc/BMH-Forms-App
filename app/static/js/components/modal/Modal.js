@@ -238,14 +238,14 @@ class Modal {
 
     // Global event delegation for modals
     static initEventDelegation() {
-        console.log('Modal: Initializing event delegation');
-        console.log('Modal: Modal class exists:', !!Modal);
-        console.log('Modal: Modal methods available:', Object.getOwnPropertyNames(Modal));
+        // // console.log('Modal: Initializing event delegation');
+        // // console.log('Modal: Modal class exists:', !!Modal);
+        // // console.log('Modal: Modal methods available:', Object.getOwnPropertyNames(Modal));
         document.addEventListener('click', (event) => {
             const trigger = event.target.closest('[data-modal-trigger]');
             if (trigger) {
-                console.log('Modal: Trigger found:', trigger.dataset.modalType);
-                console.log('Modal: Trigger element:', trigger);
+                // console.log('Modal: Trigger found:', trigger.dataset.modalType);
+                // console.log('Modal: Trigger element:', trigger);
                 event.preventDefault();
                 Modal.handleTrigger(trigger);
             }
@@ -257,30 +257,30 @@ class Modal {
                 Modal.handleClose(closeButton);
             }
         });
-        console.log('Modal: Event delegation initialized successfully');
+        // console.log('Modal: Event delegation initialized successfully');
     }
 
     static handleTrigger(trigger) {
-        console.log('Modal: handleTrigger called with modalType:', trigger.dataset.modalType);
-        console.log('Modal: trigger element:', trigger);
-        console.log('Modal: trigger dataset:', trigger.dataset);
+        // console.log('Modal: handleTrigger called with modalType:', trigger.dataset.modalType);
+        // console.log('Modal: trigger element:', trigger);
+        // console.log('Modal: trigger dataset:', trigger.dataset);
         if (trigger.dataset.modalType) {
             const modalType = trigger.dataset.modalType;
             
             if (modalType === 'delete') {
-                console.log('Modal: Handling delete');
+                // console.log('Modal: Handling delete');
                 Modal.handleDelete(trigger);
             } else if (modalType === 'delete-single') {
-                console.log('Modal: Handling delete-single');
+                // console.log('Modal: Handling delete-single');
                 Modal.handleDeleteSingle(trigger);
             } else if (modalType === 'delete-batch') {
-                console.log('Modal: Handling delete-batch');
+                // console.log('Modal: Handling delete-batch');
                 Modal.handleDeleteBatch(trigger);
             } else if (modalType === 'cancel') {
-                console.log('Modal: Handling cancel');
+                // console.log('Modal: Handling cancel');
                 Modal.handleCancel(trigger);
             } else if (modalType === 'cancel-form') {
-                console.log('Modal: Handling cancel-form');
+                // console.log('Modal: Handling cancel-form');
                 Modal.handleCancelForm(trigger);
             } else {
                 console.warn('Modal: Unknown modal type:', modalType);
@@ -322,13 +322,13 @@ class Modal {
     }
 
     static handleDeleteSingle(trigger) {
-        console.log('Modal: handleDeleteSingle called');
+        // console.log('Modal: handleDeleteSingle called');
         const deleteId = trigger.dataset.deleteId;
         const patientName = trigger.dataset.patientName;
         const formName = trigger.dataset.formName;
         
-        console.log('Modal: deleteId:', deleteId, 'patientName:', patientName, 'formName:', formName);
-        console.log('Modal: Modal.showDeleteModal exists:', !!Modal.showDeleteModal);
+        // console.log('Modal: deleteId:', deleteId, 'patientName:', patientName, 'formName:', formName);
+        // console.log('Modal: Modal.showDeleteModal exists:', !!Modal.showDeleteModal);
         
         // Use the new ModalDelete.showDeleteModal for single deletion
         if (Modal.showDeleteModal) {
@@ -398,30 +398,30 @@ class Modal {
     }
 
     static handleCancelForm(trigger) {
-        console.log('Modal: handleCancelForm called');
-        console.log('Modal: trigger element:', trigger);
-        console.log('Modal: trigger dataset:', trigger.dataset);
+        // console.log('Modal: handleCancelForm called');
+        // console.log('Modal: trigger element:', trigger);
+        // console.log('Modal: trigger dataset:', trigger.dataset);
         const date = trigger.dataset.date;
         const patientName = trigger.dataset.patientName;
         const formIds = trigger.dataset.formIds;
         
-        console.log('Modal: date:', date, 'patientName:', patientName, 'formIds:', formIds);
-        console.log('Modal: Modal.showCancelFormModal exists:', !!Modal.showCancelFormModal);
-        console.log('Modal: window.cancelFormUrl:', window.cancelFormUrl);
+        // console.log('Modal: date:', date, 'patientName:', patientName, 'formIds:', formIds);
+        // console.log('Modal: Modal.showCancelFormModal exists:', !!Modal.showCancelFormModal);
+        // console.log('Modal: window.cancelFormUrl:', window.cancelFormUrl);
         
         // Use the new ModalCancel.showCancelFormModal
         if (Modal.showCancelFormModal) {
-            console.log('Modal: About to call Modal.showCancelFormModal');
+            // console.log('Modal: About to call Modal.showCancelFormModal');
             // Fix: formIds is a comma-separated string, not JSON
             const parsedFormIds = formIds.split(',').map(id => parseInt(id.trim()));
-            console.log('Modal: parsedFormIds:', parsedFormIds);
+            // console.log('Modal: parsedFormIds:', parsedFormIds);
             Modal.showCancelFormModal({
                 title: 'Cancelar Link',
                 description: `Tem certeza que deseja cancelar o link enviado para ${patientName} em ${date}?`,
                 formData: { formIds: formIds },
                 formAction: window.cancelFormUrl || '/forms_management/cancelar/0'
             });
-            console.log('Modal: Modal.showCancelFormModal called successfully');
+            // console.log('Modal: Modal.showCancelFormModal called successfully');
         } else {
             console.error('Modal: Modal.showCancelFormModal is not available');
             console.error('Modal: Available Modal methods:', Object.getOwnPropertyNames(Modal));

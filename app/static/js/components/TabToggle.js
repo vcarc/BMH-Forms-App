@@ -17,7 +17,7 @@ const TABTOGGLE_DEBUG_MODE = true; // Set to false to disable all debug logging
 const tabToggleDebug = {
     log: (...args) => {
         if (TABTOGGLE_DEBUG_MODE) {
-            console.log('[TABTOGGLE DEBUG]', ...args);
+            // console.log('[TABTOGGLE DEBUG]', ...args);
         }
     },
     error: (...args) => {

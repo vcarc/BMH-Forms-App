@@ -58,37 +58,71 @@ def calculate_scores(responses):
         subscale_means["precontemplation"]
     )
     
-    # Determine stage based on readiness score
-    if readiness_score <= 8:
-        stage = "Pré-Contemplação"
-    elif 8 < readiness_score <= 11:
-        stage = "Contemplação"
-    elif 11 < readiness_score <= 14:
-        stage = "Preparação / Manutenção"
-    else:
-        stage = "Ação"
+    # Define all stages with their styling information
+    all_stages = [
+        {
+            "name": "Pré-Contemplação",
+            "range": (float('-inf'), 8),
+            "badge_class": "stage-precontemplation",
+            "text_color": "text-red-500"
+        },
+        {
+            "name": "Contemplação", 
+            "range": (8, 11),
+            "badge_class": "stage-contemplation",
+            "text_color": "text-orange-500"
+        },
+        {
+            "name": "Preparação / Manutenção",
+            "range": (11, 14),
+            "badge_class": "stage-preparation", 
+            "text_color": "text-blue-500"
+        },
+        {
+            "name": "Ação",
+            "range": (14, float('inf')),
+            "badge_class": "stage-action",
+            "text_color": "text-green-500"
+        }
+    ]
+    
+    # Determine current stage based on readiness score
+    current_stage = None
+    for stage in all_stages:
+        min_score, max_score = stage["range"]
+        if min_score < readiness_score <= max_score:
+            current_stage = stage
+            break
+    
+    # Fallback to first stage if no match
+    if current_stage is None:
+        current_stage = all_stages[0]
     
     return {
         "subscale_scores": subscale_scores,
         "subscale_means": subscale_means,
         "readiness_score": readiness_score,
-        "stage": stage
+        "stage": current_stage,
+        "all_stages": all_stages
     }
+
+
 
 
 def process_responses(responses):
     """
-    Process the form responses to generate scores
+    Process form responses and return scoring data.
     
     Args:
-        responses: Dictionary with question IDs and their corresponding answers
-    
+        responses: Dictionary of form responses
+        
     Returns:
-        Dictionary with score information
+        Dictionary containing scores data
     """
-    # Calculate scores
+    # Calculate scores using the main scoring function
     score_data = calculate_scores(responses)
     
+    # Return only scores data - chart configuration is handled in frontend
     return {
         "scores": score_data
     }

@@ -1,8 +1,6 @@
 # app/forms/form2/scoring.py
 
 import json
-import plotly.graph_objects as go
-from plotly.subplots import make_subplots
 
 # Mapping of questions to categories
 CATEGORY_MAPPING = {
@@ -56,138 +54,84 @@ def calculate_scores(responses):
     # Calculate total score (sum of all responses)
     total_score = sum(category_scores.values())
     
-    return {
-        "category_scores": category_scores,
-        "total_score": total_score
-    }
-
-def generate_category_chart(score_data):
-    """
-    Generate a horizontal bar chart showing the category scores
-    
-    Args:
-        score_data: Dictionary with scoring information from calculate_scores
-    
-    Returns:
-        JSON representation of the Plotly figure
-    """
-    category_scores = score_data["category_scores"]
-    
-    # Create categories and values lists for the chart
-    categories = []
-    values = []
-    
-    # Order categories for display
-    ordered_categories = [
-        "ambiente_fisico",
-        "nutricao_estilo_vida", 
-        "bem_estar_mental_emocional",
-        "realizacao_proposito",
-        "atividade_fisica_fitness",
-        "sono_repouso"
+    # Define all levels with their styling information
+    all_levels = [
+        {
+            "name": "Muito Baixo",
+            "range": [18, 32],
+            "color": "rgb(239, 68, 68)",
+            "label": "18-32 pontos",
+            "badge_class": "bg-red-100 text-red-500",
+            "description": "Pontuação muito baixa - precisa de atenção urgente"
+        },
+        {
+            "name": "Baixo",
+            "range": [33, 47],
+            "color": "rgb(249, 115, 22)",
+            "label": "33-47 pontos",
+            "badge_class": "bg-orange-100 text-orange-500",
+            "description": "Pontuação baixa - precisa de melhorias"
+        },
+        {
+            "name": "Médio",
+            "range": [48, 62],
+            "color": "rgb(234, 179, 8)",
+            "label": "48-62 pontos",
+            "badge_class": "bg-yellow-100 text-yellow-500",
+            "description": "Pontuação média - pode melhorar"
+        },
+        {
+            "name": "Bom",
+            "range": [63, 76],
+            "color": "rgb(59, 130, 246)",
+            "label": "63-76 pontos",
+            "badge_class": "bg-blue-100 text-blue-500",
+            "description": "Pontuação boa - está no caminho certo"
+        },
+        {
+            "name": "Excelente",
+            "range": [77, 90],
+            "color": "rgb(16, 185, 129)",
+            "label": "77-90 pontos",
+            "badge_class": "bg-green-100 text-green-500",
+            "description": "Pontuação excelente - muito bem!"
+        }
     ]
     
-    for category in ordered_categories:
-        categories.append(CATEGORY_NAMES[category])
-        values.append(category_scores[category])
+    # Determine current level based on total score
+    current_level = None
+    for level in all_levels:
+        min_score, max_score = level["range"]
+        if min_score <= total_score <= max_score:
+            current_level = level
+            break
     
-    # Create figure
-    fig = go.Figure()
+    # Fallback to first level if no match
+    if current_level is None:
+        current_level = all_levels[0]
     
-    # Add bar chart
-    fig.add_trace(go.Bar(
-        x=values,
-        y=categories,
-        orientation='h',
-        marker=dict(
-            color='#eee651',  # Using primary color from form
-            line=dict(color='#e8da2d', width=1)
-        )
-    ))
-    
-    # Update layout
-    fig.update_layout(
-        xaxis=dict(
-            range=[0, 15],  # Set x-axis range to maximum possible (3 questions * 5 points)
-            dtick=3,  # Tick every 3 points
-            title="Pontuação (máximo 15 por categoria)"
-        ),
-        yaxis=dict(
-            title="",
-            autorange="reversed"  # To display categories from top to bottom
-        ),
-        height=400,
-        margin=dict(l=20, r=20, t=30, b=50),
-        title="Roda da Saúde - Categorias"
-    )
-    
-    return fig.to_json()
+    return {
+        "category_scores": category_scores,
+        "total_score": total_score,
+        "current_level": current_level,
+        "all_levels": all_levels
+    }
 
-def generate_gauge_chart(score_data):
-    """
-    Generate a gauge chart showing the total score
-    
-    Args:
-        score_data: Dictionary with scoring information from calculate_scores
-    
-    Returns:
-        JSON representation of the Plotly figure
-    """
-    total_score = score_data["total_score"]
-    max_score = 90  # 18 questions * 5 points
-    
-    # Create gauge chart
-    fig = go.Figure(go.Indicator(
-        mode="gauge+number",
-        value=total_score,
-        domain={'x': [0, 1], 'y': [0, 1]},
-        title={'text': "Pontuação Total", 'font': {'size': 24}},
-        gauge={
-            'axis': {'range': [0, max_score], 'tickwidth': 1},
-            'bar': {'color': "#eee651"},  # Using primary color from form
-            'bgcolor': "white",
-            'borderwidth': 2,
-            'bordercolor': "gray",
-            'steps': [
-                {'range': [0, 30], 'color': '#ffcccc'},
-                {'range': [30, 60], 'color': '#ffffcc'},
-                {'range': [60, 90], 'color': '#ccffcc'},
-            ],
-            'threshold': {
-                'line': {'color': "red", 'width': 4},
-                'thickness': 0.75,
-                'value': total_score
-            }
-        }
-    ))
-    
-    # Update layout
-    fig.update_layout(
-        height=300,
-        margin=dict(l=20, r=20, t=50, b=20),
-    )
-    
-    return fig.to_json()
 
 def process_responses(responses):
     """
-    Process the form responses to generate scores and graphs
+    Process form responses and return scoring data.
     
     Args:
-        responses: Dictionary with question IDs and their corresponding answers
-    
+        responses: Dictionary of form responses
+        
     Returns:
-        Dictionary with graph data and score information
+        Dictionary containing scores data
     """
-    # Calculate scores
+    # Calculate scores using the main scoring function
     score_data = calculate_scores(responses)
     
-    # Generate graphs
-    category_chart = generate_category_chart(score_data)
-    gauge_chart = generate_gauge_chart(score_data)
-    
+    # Return only scores data - chart configuration is handled in frontend
     return {
-        "category_chart": category_chart,
-        "gauge_chart": gauge_chart,
         "scores": score_data
     }

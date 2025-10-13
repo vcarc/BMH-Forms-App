@@ -113,12 +113,15 @@
     /* Expand accordion content for print */
     #responsesContent,
     #escalaContent,
-    [data-accordion-target] + * {
+    [data-accordion-target] + *,
+    .symptom-content {
         max-height: none !important;
         opacity: 1 !important;
         visibility: visible !important;
         display: block !important;
     }
+    
+
     
     /* Layout adjustments for print */
     body {
@@ -131,6 +134,11 @@
         min-height: 100vh !important;
         /* Use same font as frontend - exact Tailwind default */
         font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif !important;
+        /* Scale down entire document to 90% with proper width compensation */
+        transform: scale(0.90) !important;
+        transform-origin: top left !important;
+        width: 111.11% !important; /* Compensate for scale: 100% / 0.90 = 111.11% */
+        height: 111.11% !important; /* Also compensate height to prevent border cutoff */
     }
     
     /* Ensure all text elements inherit proper font */
@@ -146,7 +154,6 @@
     /* Force background colors and images to print */
     * {
         -webkit-print-color-adjust: exact !important;
-        color-adjust: exact !important;
         print-color-adjust: exact !important;
         box-shadow: none !important;
     }
@@ -200,19 +207,125 @@
         padding: 0 !important;
     }
     
-    /* Also remove horizontal padding from px-4 in print mode */
-    .px-4 {
-        padding-left: 0 !important;
-        padding-right: 0 !important;
-    }
+
     
-    /* Hide the gray background only */
+    /* Hide the gray background only for main content areas, but preserve it for specific sections */
     .bg-gray-50 {
         background: white !important;
+    }
+    
+    /* Preserve question background colors in PDF output - only for question containers */
+    #responsesContent .bg-gray-50,
+    .space-y-4 .bg-gray-50 {
+        background: #f9fafb !important;
     }
     
     /* Ensure proper page breaks */
     .page-break {
         page-break-before: always;
     }
+    
+    /* Form3 specific background fixes - must come after general bg-gray-50 rule */
+    /* Target the segment analysis tables specifically */
+    .grid .bg-gray-50.rounded-lg.p-4,
+    .border-t.border-gray-200 .grid .bg-gray-50,
+    .symptom-content .bg-gray-50.rounded-lg.p-3 {
+        background: #f9fafb !important;
+    }
+    
+    /* Form3 Segment Chart Print Styles - SVG with viewBox handles scaling automatically */
+    .segments-svg {
+        max-width: 100% !important;
+        height: auto !important;
+        /* Prevent the global body transform from affecting the segment chart */
+        transform: none !important;
+        transform-origin: initial !important;
+    }
+
+    /* Fix segment chart container to prevent text flipping */
+    .segment-chart-container {
+        transform: none !important;
+        transform-origin: initial !important;
+    }
+
+    /* Fix segment flip cards to prevent text flipping */
+    .segment-flip-card,
+    .segment-flip-card-inner,
+    .segment-flip-card-front,
+    .segment-flip-card-back {
+        transform: none !important;
+        transform-origin: initial !important;
+    }
+
+    /* Force segment text to maintain desktop font size in print */
+    .segment-text {
+        font-weight: 600 !important;
+    }
+    
+    /* Remove shadows from Form3 segment chart in print */
+    .segment-rect {
+        filter: none !important;
+    }
+    
+    /* Form1 Radar Chart Print Styles */
+    .radar-chart-container {
+        max-width: 100% !important;
+        margin: 0 auto !important;
+        padding: 20px !important;
+        overflow: visible !important;
+    }
+    
+    .radar-chart-svg {
+        width: 100% !important;
+        height: auto !important;
+        max-width: 400px !important;
+        margin: 0 auto !important;
+        display: block !important;
+    }
+    
+    /* Ensure radar chart data is visible in print */
+    .data-polygon {
+        opacity: 1 !important;
+        transform: scale(1) !important;
+        transition: none !important;
+    }
+    
+    .data-point {
+        opacity: 1 !important;
+        transition: none !important;
+    }
+    
+    /* Ensure axis labels are visible in print */
+    .axis-label {
+        font-size: 14px !important;
+        fill: #374151 !important;
+    }
+    
+    /* Fix main content container borders - ensure all borders are visible */
+    .bg-white.rounded-xl.border {
+        border: 1px solid #e5e7eb !important; /* Ensure consistent border on all sides */
+        border-right: 1px solid #e5e7eb !important; /* Specifically fix right border */
+        box-sizing: border-box !important; /* Ensure borders are included in element size */
+        overflow: visible !important; /* Prevent border clipping */
+    }
+    
+    /* Additional fix for max-width containers that might be cutting borders */
+    .max-w-4xl {
+        max-width: calc(100% - 2px) !important; /* Account for potential border space */
+    }
+    
+    /* Remove shadows from gauge chart in print */
+    .gauge-chart-container,
+    .gauge-chart-svg,
+    .gauge-chart,
+    .gauge-progress-arc {
+        box-shadow: none !important;
+        filter: none !important;
+    }
+    
+    /* Specifically remove drop-shadow from gauge progress arc */
+    .gauge-progress-arc {
+        filter: none !important;
+    }
+    
 }

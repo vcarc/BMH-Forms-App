@@ -48,7 +48,6 @@ export class FormSPA {
             // Initialize page-specific components based on current URL
             this.initializePageSpecificComponents();
             
-            console.log('FormSPA: Initialization complete');
         } catch (error) {
             console.error('FormSPA: Initialization error:', error);
         }
@@ -63,19 +62,18 @@ export class FormSPA {
         const pathSegments = window.location.pathname.split('/');
         this.state.formName = pathSegments[1] || document.querySelector('meta[name="form-name"]')?.content;
         
-        console.log('FormSPA: State initialized', this.state);
     }
 
     /**
      * Initialize reusable components
      */
     initializeComponents() {
-        // console.log('DEBUG: FormSPA.initializeComponents - Starting component initialization');
+        // // console.log('DEBUG: FormSPA.initializeComponents - Starting component initialization');
         
         // Flash Messages
-        // console.log('DEBUG: FormSPA.initializeComponents - Creating FlashMessages instance');
+        // // console.log('DEBUG: FormSPA.initializeComponents - Creating FlashMessages instance');
         this.components.flashMessages = new FlashMessages();
-        // console.log('DEBUG: FormSPA.initializeComponents - Calling handleFlashMessages');
+        // // console.log('DEBUG: FormSPA.initializeComponents - Calling handleFlashMessages');
         this.components.flashMessages.handleFlashMessages();
         
         // Progress Tracker
@@ -84,7 +82,7 @@ export class FormSPA {
         // Navigation Component
         this.components.navigation = new NavigationComponent();
         
-        // console.log('DEBUG: FormSPA.initializeComponents - All components initialized');
+        // // console.log('DEBUG: FormSPA.initializeComponents - All components initialized');
     }
 
     /**
@@ -119,7 +117,6 @@ export class FormSPA {
             );
         });
 
-        console.log('FormSPA: Event listeners initialized');
     }
 
     /**
@@ -141,11 +138,9 @@ export class FormSPA {
         
         if (path.includes('/intro')) {
             // We're on an intro page, initialize intro components
-            console.log('FormSPA: Initializing intro page components');
             this.initializeIntroEventListeners();
         } else if (path.includes('/question')) {
             // We're on a question page, initialize question components
-            console.log('FormSPA: Initializing question page components');
             this.initializeQuestionComponents();
         }
     }
@@ -154,7 +149,6 @@ export class FormSPA {
      * Handle form submission
      */
     async handleFormSubmit(detail) {
-        console.log('FormSPA: Form submission received:', detail);
         const { answer, questionId } = detail;
         const isLastQuestion = document.getElementById('is-last-question').value === 'true';
         
@@ -181,7 +175,6 @@ export class FormSPA {
      * Handle navigation to different questions
      */
     handleNavigation(detail) {
-        console.log('FormSPA: Navigation event received:', detail);
         this.components.navigation.navigateToQuestion(detail.questionNumber);
     }
 
@@ -219,7 +212,6 @@ export class FormSPA {
             const token = document.querySelector('meta[name="token"]')?.content;
             const prof = document.querySelector('meta[name="professional-id"]')?.content;
             
-            console.log('FormSPA: Saving answer...', { questionId, answer });
             
             // Build URL with required parameters
             const url = token && prof 
@@ -297,7 +289,6 @@ export class FormSPA {
      */
     async loadIntro() {
         try {
-            console.log('FormSPA: Loading intro content from:', this.config.urls.loadIntro);
             
             // Get token and prof from meta tags for SPA navigation
             const token = document.querySelector('meta[name="token"]')?.content;
@@ -321,7 +312,6 @@ export class FormSPA {
             if (!response.ok) throw new Error('Failed to load intro');
             
             const html = await response.text();
-            console.log('FormSPA: Intro HTML loaded, length:', html.length);
             
             const parser = new DOMParser();
             const doc = parser.parseFromString(html, 'text/html');
@@ -356,32 +346,25 @@ export class FormSPA {
      * Update intro content from loaded HTML
      */
     updateIntroContent(doc) {
-        console.log('FormSPA: Updating intro content...');
         
         // Get the main content container from the loaded intro page
         const newContent = doc.querySelector('.py-16.px-4.flex-grow');
         const currentContent = document.querySelector('.py-16.px-4.flex-grow');
         
-        console.log('FormSPA: New content found:', !!newContent);
-        console.log('FormSPA: Current content found:', !!currentContent);
         
         // Debug: Check if the new content has the start button
         if (newContent) {
             const newStartButton = newContent.querySelector('#start-button');
-            console.log('FormSPA: Start button in new content:', !!newStartButton);
             if (newStartButton) {
-                console.log('FormSPA: New start button text:', newStartButton.textContent.trim());
             }
         }
         
         if (newContent && currentContent) {
             // Replace the entire content area
             currentContent.innerHTML = newContent.innerHTML;
-            console.log('FormSPA: Intro content updated successfully');
             
             // Debug: Check if start button exists after replacement
             const startButtonAfterReplace = document.getElementById('start-button');
-            console.log('FormSPA: Start button after replace:', !!startButtonAfterReplace);
         } else {
             console.error('FormSPA: Failed to find content containers for intro update');
         }
@@ -397,7 +380,6 @@ export class FormSPA {
         this.updateIntroStyling(doc);
         
         // Re-initialize intro-specific event listeners
-        console.log('FormSPA: Calling initializeIntroEventListeners...');
         // Use setTimeout to ensure DOM is fully updated after innerHTML replacement
         setTimeout(() => {
             this.initializeIntroEventListeners();
@@ -439,27 +421,21 @@ export class FormSPA {
      * Initialize intro-specific event listeners
      */
     initializeIntroEventListeners() {
-        console.log('FormSPA: Initializing intro event listeners...');
         
         // Debug: Check what's actually in the DOM
         const allButtons = document.querySelectorAll('button');
-        console.log('FormSPA: All buttons found:', allButtons.length);
         allButtons.forEach((btn, index) => {
-            console.log(`FormSPA: Button ${index}: id="${btn.id}", text="${btn.textContent.trim()}"`);
         });
         
         // Add start button event listener
         const startButton = document.getElementById('start-button');
-        console.log('FormSPA: Start button found:', !!startButton);
         
         if (startButton) {
             // Remove any existing listeners to avoid duplicates
             startButton.replaceWith(startButton.cloneNode(true));
             const newStartButton = document.getElementById('start-button');
-            console.log('FormSPA: New start button found:', !!newStartButton);
             
             newStartButton.addEventListener('click', () => {
-                console.log('FormSPA: Start button clicked!');
                 // Navigate to first question using SPA
                 const event = new CustomEvent('navigateToQuestion', {
                     detail: { questionNumber: 1 }
@@ -467,14 +443,11 @@ export class FormSPA {
                 document.dispatchEvent(event);
             });
             
-            console.log('FormSPA: Start button event listener attached');
         } else {
             console.error('FormSPA: Start button not found!');
             // Debug: Check the actual content that was loaded
             const introScreen = document.getElementById('intro-screen');
-            console.log('FormSPA: Intro screen found:', !!introScreen);
             if (introScreen) {
-                console.log('FormSPA: Intro screen content:', introScreen.innerHTML.substring(0, 200));
             }
         }
     }
@@ -488,31 +461,8 @@ export class FormSPA {
         
         // Re-initialize navigation component
         if (this.components.navigation) {
-            // Re-setup event listeners for the new form
-            const form = document.getElementById('question-form');
-            if (form) {
-                // Remove existing listeners by cloning the form
-                form.replaceWith(form.cloneNode(true));
-                const newForm = document.getElementById('question-form');
-                
-                // Add new form submission listener
-                newForm.addEventListener('submit', (e) => {
-                    this.components.navigation.handleFormSubmit(e);
-                });
-            }
-            
-            // Re-setup event listeners for the new back button
-            const backButton = document.getElementById('back-button');
-            if (backButton) {
-                // Remove existing listeners
-                backButton.replaceWith(backButton.cloneNode(true));
-                const newBackButton = document.getElementById('back-button');
-                
-                // Add new listener
-                newBackButton.addEventListener('click', (e) => {
-                    this.components.navigation.handleBackNavigation(e);
-                });
-            }
+            // Use the new reinitialize method to properly update DOM references
+            this.components.navigation.reinitialize();
         }
         
         // Update progress
@@ -569,7 +519,6 @@ export class FormSPA {
      */
     async completeForm() {
         try {
-            console.log('FormSPA: Starting form completion...');
             
             // Get token and prof from meta tags for SPA navigation
             const token = document.querySelector('meta[name="token"]')?.content;
@@ -585,16 +534,13 @@ export class FormSPA {
                 headers: { 'Content-Type': 'application/json' }
             });
             
-            console.log('FormSPA: Response status:', response.status);
             
             if (response.ok) {
                 const result = await response.json();
-                console.log('FormSPA: Response result:', result);
                 
                 if (result.success) {
                     // Use the redirect URL from the server response
                     const redirectUrl = result.redirect_url || `/${this.state.formName}/completion`;
-                    console.log('FormSPA: Redirecting to:', redirectUrl);
                     window.location.href = redirectUrl;
                 } else {
                     console.error('FormSPA: Server returned error:', result.error);

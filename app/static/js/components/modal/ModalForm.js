@@ -103,7 +103,7 @@ Modal.showFormModal = function(config = {}) {
     const handleSubmit = (e) => {
         e.preventDefault();
         
-        console.log('ModalForm: Form submission started');
+        // console.log('ModalForm: Form submission started');
         
         // Collect form data
         const formData = new FormData(form);
@@ -120,13 +120,13 @@ Modal.showFormModal = function(config = {}) {
             }
         });
         
-        console.log('ModalForm: Form submitted with data:', data);
+        // console.log('ModalForm: Form submitted with data:', data);
         onSubmit(data);
         modal.remove();
     };
 
     const handleCancel = () => {
-        console.log('ModalForm: Form cancelled');
+        // console.log('ModalForm: Form cancelled');
         onCancel();
         modal.remove();
     };
@@ -140,17 +140,17 @@ Modal.showFormModal = function(config = {}) {
         if (actionElement) {
             const action = actionElement.dataset.action;
             if (action === 'cancel') {
-                console.log('ModalForm: Cancel button clicked');
+                // console.log('ModalForm: Cancel button clicked');
                 e.preventDefault();
                 e.stopPropagation();
                 handleCancel();
             } else if (action === 'submit') {
                 // Let form submission handle this
-                console.log('ModalForm: Submit button clicked - form will handle');
+                // console.log('ModalForm: Submit button clicked - form will handle');
             }
         } else if (e.target === modal) {
             // Backdrop click to close - DISABLED to prevent accidental closing
-            // console.log('ModalForm: Backdrop clicked');
+            // // console.log('ModalForm: Backdrop clicked');
             // handleCancel();
         }
     });
@@ -158,7 +158,7 @@ Modal.showFormModal = function(config = {}) {
     // Keyboard support
     const keyHandler = (e) => {
         if (e.key === 'Escape') {
-            console.log('ModalForm: Escape key pressed');
+            // console.log('ModalForm: Escape key pressed');
             e.preventDefault();
             e.stopPropagation();
             handleCancel();
@@ -183,4 +183,4 @@ Modal.showFormModal = function(config = {}) {
     };
 };
 
-console.log('ModalForm: Form modal functionality loaded'); 
+// console.log('ModalForm: Form modal functionality loaded'); 

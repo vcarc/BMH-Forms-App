@@ -13,7 +13,7 @@ const SEARCH_DEBUG_MODE = false; // Set to false to disable all debug logging
 const searchDebug = {
     log: (...args) => {
         if (SEARCH_DEBUG_MODE) {
-            console.log('[SEARCH DEBUG]', ...args);
+            // console.log('[SEARCH DEBUG]', ...args);
         }
     },
     error: (...args) => {

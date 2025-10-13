@@ -7,7 +7,6 @@ import { Modal } from './Modal.js';
 document.addEventListener('DOMContentLoaded', () => {
     // Ensure Modal is available globally
     if (window.Modal) {
-        console.log('ModalDelete: Modal class available, adding methods');
         
         // Add delete modal functionality to Modal class
         Modal.showDeleteModal = function(config = {}) {
@@ -85,26 +84,21 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Handle confirmation
     const handleConfirm = () => {
-        console.log('ModalDelete: handleConfirm called');
         const input = document.getElementById(confirmInputId);
         const inputValue = input.value.trim();
-        console.log('ModalDelete: Input value:', inputValue);
         
         if (inputValue !== 'CONFIRMAR') {
-            console.log('ModalDelete: Confirmation text incorrect, highlighting input');
             input.classList.add('border-red-500');
             input.focus();
             return;
         }
         
-        console.log('ModalDelete: Confirmation validated, calling onConfirm');
         onConfirm();
         document.removeEventListener('keydown', keyHandler);
         modal.remove();
     };
 
     const handleCancel = () => {
-        console.log('ModalDelete: handleCancel called');
         onCancel();
         document.removeEventListener('keydown', keyHandler);
         modal.remove();
@@ -112,28 +106,22 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Add event listeners with proper event delegation
     modal.addEventListener('click', (e) => {
-        console.log('ModalDelete: Modal click detected:', e.target);
         
         // Check if clicked element or closest parent has data-action
         const actionElement = e.target.closest('[data-action]');
-        console.log('ModalDelete: Action element found:', actionElement);
         
         if (actionElement) {
             const action = actionElement.dataset.action;
-            console.log('ModalDelete: Action:', action);
             
             if (action === 'confirm') {
-                console.log('ModalDelete: Confirm button clicked');
                 handleConfirm();
             } else if (action === 'cancel') {
-                console.log('ModalDelete: Cancel button clicked');
                 handleCancel();
             }
         } else {
             // Backdrop click to close - DISABLED to prevent accidental closing
-            // console.log('ModalDelete: Backdrop clicked');
+            // // console.log('ModalDelete: Backdrop clicked');
             // handleCancel();
-            console.log('ModalDelete: No action element found, target:', e.target);
         }
     });
 
@@ -143,7 +131,6 @@ document.addEventListener('DOMContentLoaded', () => {
     
     cancelButtons.forEach(button => {
         button.addEventListener('click', (e) => {
-            console.log('ModalDelete: Direct cancel button listener triggered');
             e.preventDefault();
             e.stopPropagation();
             handleCancel();
@@ -152,7 +139,6 @@ document.addEventListener('DOMContentLoaded', () => {
     
     confirmButtons.forEach(button => {
         button.addEventListener('click', (e) => {
-            console.log('ModalDelete: Direct confirm button listener triggered');
             e.preventDefault();
             e.stopPropagation();
             handleConfirm();
@@ -162,12 +148,10 @@ document.addEventListener('DOMContentLoaded', () => {
     // Add keyboard event listeners
     const keyHandler = (e) => {
         if (e.key === 'Escape') {
-            console.log('ModalDelete: Escape key pressed, canceling');
             e.preventDefault();
             e.stopPropagation();
             handleCancel();
         } else if (e.key === 'Enter') {
-            console.log('ModalDelete: Enter key pressed, confirming');
             e.preventDefault();
             e.stopPropagation();
             handleConfirm();
@@ -189,8 +173,6 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 }
 
-        console.log('ModalDelete: Delete modal functionality loaded');
-        console.log('ModalDelete: Modal.showDeleteModal exists:', !!Modal.showDeleteModal);
     } else {
         console.error('ModalDelete: Modal class not available');
     }

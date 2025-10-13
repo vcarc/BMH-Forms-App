@@ -16,17 +16,13 @@ FROM python:3.9-slim
 # Set the working directory inside the container
 WORKDIR /app
 
-# Install system dependencies for Chromium (Puppeteer), plotly/kaleido
+# Install system dependencies for Chromium (Puppeteer)
 RUN apt-get update && apt-get install -y \
     build-essential \
-    libcairo2 \
-    libpango-1.0-0 \
-    libpangocairo-1.0-0 \
-    libgdk-pixbuf-xlib-2.0-0 \
     libffi-dev \
     shared-mime-info \
     fonts-liberation \
-    # Additional dependencies for plotly/kaleido and healthcheck
+    # Additional dependencies for healthcheck
     wget \
     unzip \
     curl \
@@ -48,10 +44,7 @@ COPY requirements.txt .
 # Install dependencies from the requirements.txt file
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Ensure plotly and kaleido are properly installed
-RUN pip install --no-cache-dir plotly==5.14.1 kaleido==0.2.1
-
-# Create directory for temporary chart images
+# Create directory for temporary files
 RUN mkdir -p /app/app/static/tmp && chmod 777 /app/app/static/tmp
 
 # Copy the built CSS from the css-builder stage

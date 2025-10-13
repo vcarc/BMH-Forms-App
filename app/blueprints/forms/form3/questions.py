@@ -25,86 +25,86 @@ INTRODUCTION_TEXT = """
 # Category definitions with their colors and scoring weights
 CATEGORIES = {
     "Cabeça": {
-        "color": "#2E7D32",  # Dark green
-        "background": "#E8F5E9",  # Light green
+        "color": "rgb(120, 150, 160)",  # Brighter blue grey
+        "background": "#e0e7f0",  # Light blue grey background
         "weight": 1.0,
         "description": "Sintomas relacionados à cabeça"
     },
     "Olhos": {
-        "color": "#1565C0",  # Dark blue
-        "background": "#E3F2FD",  # Light blue
+        "color": "rgb(95, 160, 200)",  # Brighter blue
+        "background": "#d1e7ff",  # Light blue background
         "weight": 1.0,
         "description": "Sintomas relacionados aos olhos"
     },
     "Ouvidos": {
-        "color": "#E65100",  # Dark orange
-        "background": "#FFF3E0",  # Light orange
+        "color": "rgb(220, 130, 45)",  # Brighter orange
+        "background": "#ffe4d1",  # Light orange background
         "weight": 1.0,
         "description": "Sintomas relacionados aos ouvidos"
     },
     "Nariz": {
-        "color": "#6A1B9A",  # Dark purple
-        "background": "#F3E5F5",  # Light purple
+        "color": "rgb(180, 120, 220)",  # Brighter purple
+        "background": "#f0e6ff",  # Light purple background
         "weight": 1.0,
         "description": "Sintomas relacionados ao nariz"
     },
     "Boca / Garganta": {
-        "color": "#0277BD",  # Dark cyan
-        "background": "#E1F5FE",  # Light cyan
+        "color": "rgb(200, 140, 160)",  # Brighter pink
+        "background": "#ffe0e6",  # Light pink background
         "weight": 1.0,
         "description": "Sintomas relacionados à boca e garganta"
     },
     "Pele": {
-        "color": "#D84315",  # Dark red
-        "background": "#FBE9E7",  # Light red
+        "color": "rgb(190, 140, 120)",  # Brighter beige
+        "background": "#f5e6d9",  # Light beige background
         "weight": 1.0,
         "description": "Sintomas relacionados à pele"
     },
     "Coração": {
-        "color": "#880E4F",  # Dark burgundy
-        "background": "#FCE4EC",  # Light burgundy
+        "color": "rgb(200, 45, 45)",  # Brighter red
+        "background": "#ffd1d1",  # Light red background
         "weight": 1.2,
         "description": "Sintomas relacionados ao coração"
     },
     "Pulmões": {
-        "color": "#00838F",  # Dark teal
-        "background": "#E0F7FA",  # Light teal
+        "color": "rgb(105, 180, 180)",  # Brighter teal
+        "background": "#d1f0f0",  # Light teal background
         "weight": 1.2,
         "description": "Sintomas relacionados aos pulmões"
     },
     "Trato Digestivo": {
-        "color": "#558B2F",  # Dark green
-        "background": "#F1F8E9",  # Light green
+        "color": "rgb(125, 170, 100)",  # Brighter green (same)
+        "background": "#e0f0d1",  # Light green background
         "weight": 1.2,
         "description": "Sintomas relacionados ao trato digestivo"
     },
     "Articulações / Músculos": {
-        "color": "#303F9F",  # Dark indigo
-        "background": "#E8EAF6",  # Light indigo
+        "color": "rgb(150, 105, 230)",  # Brighter purple
+        "background": "#e6d1ff",  # Light purple background
         "weight": 1.0,
         "description": "Sintomas relacionados a articulações e músculos"
     },
     "Energia / Atividade": {
-        "color": "#FFB300",  # Dark amber
-        "background": "#FFF8E1",  # Light amber
+        "color": "rgb(220, 175, 45)",  # Brighter yellow
+        "background": "#fff4d1",  # Light yellow background
         "weight": 1.1,
         "description": "Sintomas relacionados à energia e atividade"
     },
     "Mente": {
-        "color": "#455A64",  # Dark blue grey
-        "background": "#ECEFF1",  # Light blue grey
+        "color": "rgb(105, 155, 210)",  # Brighter blue
+        "background": "#d1e7ff",  # Light blue background
         "weight": 1.3,
         "description": "Sintomas relacionados à mente"
     },
     "Emoções": {
-        "color": "#AD1457",  # Dark pink
-        "background": "#FCE4EC",  # Light pink
+        "color": "rgb(205, 105, 150)",  # Brighter pink
+        "background": "#ffd1e6",  # Light pink background
         "weight": 1.3,
         "description": "Sintomas relacionados às emoções"
     },
     "Outros": {
-        "color": "#5D4037",  # Dark brown
-        "background": "#EFEBE9",  # Light brown
+        "color": "rgb(175, 155, 135)",  # Brighter brown (same)
+        "background": "#f0e6d1",  # Light brown background
         "weight": 1.0,
         "description": "Outros sintomas"
     }

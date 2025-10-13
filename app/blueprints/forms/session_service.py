@@ -193,6 +193,11 @@ class FormSessionService:
                 logger.warning(f"⚠️ SESSION: No session found for {form_name}, cannot store answer")
                 return False
             
+            # Validate answer is within valid range (0-4)
+            if answer < 0 or answer > 4:
+                logger.warning(f"⚠️ SESSION: Invalid answer {answer} for question {question_id}, defaulting to 0")
+                answer = 0
+            
             # Ensure answers dict exists
             if 'answers' not in session[cls.SESSION_KEY][form_name]:
                 session[cls.SESSION_KEY][form_name]['answers'] = {}
