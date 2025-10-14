@@ -59,7 +59,7 @@ def calculate_scores(responses):
         {
             "name": "Muito Baixo",
             "range": [18, 32],
-            "color": "rgb(239, 68, 68)",
+            "color": "rgb(239, 68, 68)",  # Red - tabela de pontos color
             "label": "18-32 pontos",
             "badge_class": "bg-red-100 text-red-500",
             "description": "Pontuação muito baixa - precisa de atenção urgente"
@@ -67,7 +67,7 @@ def calculate_scores(responses):
         {
             "name": "Baixo",
             "range": [33, 47],
-            "color": "rgb(249, 115, 22)",
+            "color": "rgb(249, 115, 22)",  # Orange - tabela de pontos color
             "label": "33-47 pontos",
             "badge_class": "bg-orange-100 text-orange-500",
             "description": "Pontuação baixa - precisa de melhorias"
@@ -75,7 +75,7 @@ def calculate_scores(responses):
         {
             "name": "Médio",
             "range": [48, 62],
-            "color": "rgb(234, 179, 8)",
+            "color": "rgb(234, 179, 8)",  # Yellow - tabela de pontos color
             "label": "48-62 pontos",
             "badge_class": "bg-yellow-100 text-yellow-500",
             "description": "Pontuação média - pode melhorar"
@@ -83,7 +83,7 @@ def calculate_scores(responses):
         {
             "name": "Bom",
             "range": [63, 76],
-            "color": "rgb(59, 130, 246)",
+            "color": "rgb(59, 130, 246)",  # Blue - tabela de pontos color
             "label": "63-76 pontos",
             "badge_class": "bg-blue-100 text-blue-500",
             "description": "Pontuação boa - está no caminho certo"
@@ -91,7 +91,7 @@ def calculate_scores(responses):
         {
             "name": "Excelente",
             "range": [77, 90],
-            "color": "rgb(16, 185, 129)",
+            "color": "rgb(16, 185, 129)",  # Green - tabela de pontos color
             "label": "77-90 pontos",
             "badge_class": "bg-green-100 text-green-500",
             "description": "Pontuação excelente - muito bem!"

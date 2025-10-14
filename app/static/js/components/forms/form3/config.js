@@ -7,26 +7,26 @@ export const form3GaugeConfig = {
         {
             range: [0, 19],
             color: '#4CAF50', // Green
-            label: '0-19 pontos',
+            label: '< 20',
             description: 'Pessoas mais saudáveis, com menor chance de terem hipersensibilidades'
         },
         {
             range: [20, 30],
             color: '#FF9800', // Orange
-            label: '20-30 pontos',
+            label: '> 30',
             description: 'Indicativo de existência de hipersensibilidades'
         },
         {
             range: [31, 100],
             color: '#F44336', // Red
-            label: '31-100 pontos',
+            label: '> 40',
             description: 'Absoluta certeza da existência de hipersensibilidade'
         },
         {
             range: [101, 264],
             color: '#9C27B0', // Purple
-            label: '101-264 pontos',
-            description: 'Pode estar associado à presença de outras doenças crônicas e degenerativas'
+            label: '> 100',
+            description: 'Pessoas com saúde muito ruim - alta dificuldade para executar tarefas diárias, pode estar associado à presença de outras doenças crônicas e degenerativas'
         }
     ]
 };

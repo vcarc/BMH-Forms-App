@@ -97,28 +97,17 @@
     flex-shrink: 0;
 }
 
-/* Active state (when tab is open) - no visual changes, just for JavaScript state */
+/* Active state (when tab is open) - TabToggle will add this class */
 .symptom-score-tab.active {
     /* No visual changes needed - active state is handled by content visibility */
 }
 
-/* Symptom content header text colors to match tab colors */
-#symptoms-4 .flex.items-center h4 {
-    color: #ef4444 !important;
+/* TabToggle integration - ensure proper display for tab content */
+.tab-content {
+    transition: opacity 0.2s ease-in-out;
 }
 
-#symptoms-3 .flex.items-center h4 {
-    color: #ea580c !important;
-}
-
-#symptoms-2 .flex.items-center h4 {
-    color: #ca8a04 !important;
-}
-
-#symptoms-1 .flex.items-center h4 {
-    color: #3b82f6 !important;
-}
-
-#symptoms-0 .flex.items-center h4 {
-    color: #6b7280 !important;
+/* Ensure tab content is properly shown when not hidden */
+.tab-content:not(.hidden) {
+    display: block !important;
 }

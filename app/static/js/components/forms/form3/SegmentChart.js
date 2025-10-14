@@ -10,6 +10,7 @@ export default class SegmentChart {
         this.segmentData = segmentData;
         this.config = config;
         this.isPrintMode = isPrintMode;
+        this.animationTriggered = false;
         this.container = document.getElementById(containerId);
         
         if (!this.container) {
@@ -26,6 +27,7 @@ export default class SegmentChart {
         this.calculateSegmentSizes();
         this.renderChart();
         this.addEventListeners();
+        this.setupIntersectionObserver();
     }
     
     setupContainer() {
@@ -208,7 +210,7 @@ export default class SegmentChart {
         const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
         svg.setAttribute('class', 'segments-svg');
         svg.setAttribute('width', '100%');
-        svg.setAttribute('height', 'auto');
+        svg.setAttribute('height', `${actualHeight}`);
         svg.setAttribute('viewBox', `0 0 ${viewBoxWidth} ${actualHeight}`);
         svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
         svg.style.cssText = `
@@ -302,10 +304,9 @@ export default class SegmentChart {
                 this.handleSegmentClick(rect.segment, flipCard);
             });
             
-            // Add animation delay for staggered appearance (skip in print mode)
+            // Set initial opacity for animation (will be animated when scrolled into view)
             if (!this.isPrintMode) {
                 flipCard.style.opacity = '0';
-                flipCard.style.animation = `segmentFadeIn 0.6s ease-out ${0.1 + index * 0.1}s forwards`;
             }
             
             svg.appendChild(foreignObject);
@@ -323,6 +324,12 @@ export default class SegmentChart {
         const rectangles = [];
         const gap = 12; // Gap between segments
         const totalArea = width * height;
+        
+        // Guard against invalid total score
+        if (totalScore <= 0 || isNaN(totalScore)) {
+            console.warn('Invalid total score:', totalScore);
+            return { rectangles: [], actualHeight: height };
+        }
         
         // Calculate area for each segment proportional to its score
         const segmentsWithArea = segments.map(segment => {
@@ -426,20 +433,31 @@ export default class SegmentChart {
         const rectangles = [];
         const totalArea = segments.reduce((sum, seg) => sum + seg.area, 0);
         
-        // Calculate available area (accounting for gaps)
-        const availableWidth = width - gap * 2;
-        const availableHeight = height - gap * 2;
-        const availableArea = availableWidth * availableHeight;
+        // Guard against invalid total area
+        if (totalArea <= 0 || isNaN(totalArea)) {
+            console.warn('Invalid total area in hierarchicalTreemap:', totalArea);
+            return [];
+        }
+        
+        // Use full container area (no gap reduction)
+        const availableArea = width * height;
         
         // Scale segments to fit available area perfectly
         const scaleFactor = availableArea / totalArea;
+        
+        // Guard against invalid scale factor
+        if (isNaN(scaleFactor) || scaleFactor <= 0) {
+            console.warn('Invalid scale factor:', scaleFactor);
+            return [];
+        }
+        
         const scaledSegments = sortedSegments.map(seg => ({
             ...seg,
             scaledArea: seg.area * scaleFactor
         }));
         
         // Use recursive hierarchical layout with strict bounds
-        this.layoutHierarchically(scaledSegments, x + gap, y + gap, availableWidth, availableHeight, gap, rectangles, width, height);
+        this.layoutHierarchically(scaledSegments, x, y, width, height, gap, rectangles, width, height);
         
         return rectangles;
     }
@@ -548,13 +566,15 @@ export default class SegmentChart {
      * Calculate aspect ratio for a given area and container dimensions
      */
     calculateAspectRatio(area, width, height, isVerticalSplit) {
-        if (area <= 0) return Infinity;
+        if (area <= 0 || width <= 0 || height <= 0) return Infinity;
         
         if (isVerticalSplit) {
             const segmentWidth = area / height;
+            if (segmentWidth <= 0 || height <= 0) return Infinity;
             return Math.max(segmentWidth / height, height / segmentWidth);
         } else {
             const segmentHeight = area / width;
+            if (segmentHeight <= 0 || width <= 0) return Infinity;
             return Math.max(width / segmentHeight, segmentHeight / width);
         }
     }
@@ -582,11 +602,25 @@ export default class SegmentChart {
             
             if (shouldFinishRow) {
                 // Layout current row
-                const rowHeight = currentRowArea / width;
+                const rowHeight = width > 0 ? currentRowArea / width : 0;
+                
+                // Skip row if height is invalid
+                if (rowHeight <= 0 || isNaN(rowHeight)) {
+                    currentRow = [];
+                    currentRowArea = 0;
+                    return;
+                }
+                
                 let currentX = x;
                 
                 currentRow.forEach(seg => {
-                    const segWidth = seg.scaledArea / rowHeight;
+                    const segWidth = rowHeight > 0 ? seg.scaledArea / rowHeight : 0;
+                    
+                    // Skip segment if width is invalid
+                    if (segWidth <= 0 || isNaN(segWidth)) {
+                        return;
+                    }
+                    
                     // Ensure segment doesn't exceed bounds
                     const constrainedWidth = Math.min(segWidth, maxWidth - currentX);
                     const constrainedHeight = Math.min(rowHeight, maxHeight - currentY);
@@ -614,6 +648,12 @@ export default class SegmentChart {
      */
     validateAndFixRectangles(rectangles, containerWidth, containerHeight) {
         rectangles.forEach((rect, index) => {
+            // First, sanitize NaN and negative values
+            rect.x = isNaN(rect.x) || rect.x < 0 ? 0 : rect.x;
+            rect.y = isNaN(rect.y) || rect.y < 0 ? 0 : rect.y;
+            rect.width = isNaN(rect.width) || rect.width <= 0 ? 50 : rect.width; // Minimum width
+            rect.height = isNaN(rect.height) || rect.height <= 0 ? 50 : rect.height; // Minimum height
+            
             // Check if rectangle is outside bounds
             if (rect.x < 0 || rect.y < 0 || 
                 rect.x + rect.width > containerWidth || 
@@ -642,6 +682,39 @@ export default class SegmentChart {
     addEventListeners() {
         // SVG with viewBox handles scaling automatically, no need to re-render on resize
         // Keep this method for future enhancements if needed
+    }
+    
+    setupIntersectionObserver() {
+        const container = document.getElementById(this.containerId);
+        if (!container) return;
+
+        const observer = new IntersectionObserver((entries) => {
+            entries.forEach(entry => {
+                if (entry.isIntersecting) {
+                    // Chart is now visible, trigger animation
+                    this.animationTriggered = true;
+                    this.animateSegments();
+                    // Stop observing once animation is triggered
+                    observer.unobserve(entry.target);
+                }
+            });
+        }, {
+            threshold: 0.3, // Trigger when 30% of the chart is visible
+            rootMargin: '0px 0px -50px 0px' // Start animation slightly before fully visible
+        });
+
+        observer.observe(container);
+    }
+    
+    animateSegments() {
+        // Animate each segment with staggered appearance
+        const flipCards = document.querySelectorAll('.segment-flip-card');
+        flipCards.forEach((flipCard, index) => {
+            if (!this.isPrintMode) {
+                flipCard.style.opacity = '0';
+                flipCard.style.animation = `segmentFadeIn 0.6s ease-out ${0.1 + index * 0.1}s forwards`;
+            }
+        });
     }
     
     

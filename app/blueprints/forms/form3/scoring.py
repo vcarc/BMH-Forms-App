@@ -63,24 +63,28 @@ def process_responses(form_data):
         {
             "name": "Muito Baixo",
             "range": (0, 19),
+            "color": "#4CAF50",  # Green - tabela de pontos color
             "badge_class": "bg-green-100 text-green-800",
             "description": "Pessoas mais saudáveis, com menor chance de terem hipersensibilidades"
         },
         {
             "name": "Baixo",
             "range": (20, 30),
+            "color": "#FF9800",  # Orange - tabela de pontos color
             "badge_class": "bg-orange-100 text-orange-800",
             "description": "Indicativo de existência de hipersensibilidades"
         },
         {
             "name": "Alto",
             "range": (31, 100),
+            "color": "#F44336",  # Red - tabela de pontos color
             "badge_class": "bg-red-100 text-red-800",
             "description": "Absoluta certeza da existência de hipersensibilidade"
         },
         {
             "name": "Muito Alto",
             "range": (101, 264),
+            "color": "#9C27B0",  # Purple - tabela de pontos color
             "badge_class": "bg-purple-100 text-purple-800",
             "description": "Pode estar associado à presença de outras doenças crônicas e degenerativas"
         }

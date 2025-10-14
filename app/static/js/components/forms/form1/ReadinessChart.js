@@ -75,41 +75,55 @@ class ReadinessChart {
 
     generateScale() {
         let scaleHTML = '';
-        for (let i = 0; i <= 15; i++) {
+        for (let i = 0; i <= 14; i++) {
             scaleHTML += `<span class="scale-number">${i}</span>`;
         }
         return scaleHTML;
     }
 
     getStageColor() {
-        // Pure renderer - use backend's complete color mapping
-        if (!this.config || !this.config.score_color_mapping) {
+        // Use stages configuration to determine color based on score
+        if (!this.config || !this.config.stages) {
             return 'rgb(239, 68, 68)'; // Default red
         }
         
-        // Simply look up the color for the current score
-        return this.config.score_color_mapping[Math.round(this.score)] || 'rgb(239, 68, 68)';
+        // Find the stage that contains this score
+        for (const stage of this.config.stages) {
+            const [minScore, maxScore] = stage.range;
+            if (this.score >= minScore && this.score <= maxScore) {
+                return stage.color;
+            }
+        }
+        
+        return 'rgb(239, 68, 68)'; // Default red
     }
 
     getColorForScore(score) {
-        // Pure renderer - use backend's complete color mapping
-        if (!this.config || !this.config.score_color_mapping) {
+        // Use stages configuration to determine color based on score
+        if (!this.config || !this.config.stages) {
             return 'rgb(239, 68, 68)'; // Default red
         }
         
-        // Simply look up the color for any score value
-        return this.config.score_color_mapping[Math.round(score)] || 'rgb(239, 68, 68)';
+        // Find the stage that contains this score
+        for (const stage of this.config.stages) {
+            const [minScore, maxScore] = stage.range;
+            if (score >= minScore && score <= maxScore) {
+                return stage.color;
+            }
+        }
+        
+        return 'rgb(239, 68, 68)'; // Default red
     }
 
     calculateProgressWidth() {
-        // Calculate position based on score using backend configuration
-        const maxScore = this.config?.max_score || 15;
+        // Calculate position based on score using 0-14 scale
+        // Bar should reach 100% at score 14, but visual scale goes to 15 for spacing
+        const maxScore = 14; // Use 14 as max for bar positioning
         const percentage = Math.min(Math.max(this.score / maxScore, 0), 1);
         
-        // Set width for horizontal progress bar across vertical sections
-        // Add some margin to prevent going outside container
-        const adjustedPercentage = Math.min(percentage * 0.95, 0.95);
-        return adjustedPercentage * 100;
+        // Scale to 93.33% of container width (14/15) to end exactly at position 14
+        // This leaves space for the 15 position without the bar extending past 14
+        return percentage * (14/15) * 100;
     }
 
 
@@ -125,15 +139,16 @@ class ReadinessChart {
         // Calculate target width
         const targetWidth = this.calculateProgressWidth();
         
-        // Start with red color (lowest score color)
-        progressBar.style.backgroundColor = 'rgb(239, 68, 68)'; // Red
+        // Start with the color for score 0 (lowest score color)
+        const initialColor = this.getColorForScore(0);
+        progressBar.style.backgroundColor = initialColor;
         if (scoreDisplay) {
-            scoreDisplay.style.color = 'rgb(239, 68, 68)'; // Red
+            scoreDisplay.style.color = initialColor;
         }
         
-        // Animate the progress bar width
+        // Animate the progress bar width (only transition width, not background-color)
         setTimeout(() => {
-            progressBar.style.transition = 'width 1.5s ease-out, background-color 1.5s ease-out';
+            progressBar.style.transition = 'width 1.5s ease-out';
             progressBar.style.width = `${targetWidth}%`;
         }, 100);
 
@@ -146,13 +161,30 @@ class ReadinessChart {
                 if (currentScore >= this.score) {
                     currentScore = this.score;
                     clearInterval(timer);
+                    
+                    // Show badge with fade-in effect after animation completes
+                    this.showBadgeWithFadeIn();
                 }
                 
                 // Update score display with proper formatting
                 scoreDisplay.textContent = Math.round(currentScore);
                 
-                // Update colors based on current animated score
-                const currentColor = this.getColorForScore(currentScore);
+                // Update colors based on visual bar position, not animated score
+                // Calculate current visual position of the bar
+                const currentVisualPosition = (currentScore / 14) * 100; // Use 14 as max for visual alignment
+                
+                // Determine color based on visual position reaching segment boundaries
+                let currentColor;
+                if (currentVisualPosition >= (14 / 14) * 100) { // 100% - Green (Ação)
+                    currentColor = 'rgb(34, 197, 94)';
+                } else if (currentVisualPosition >= (11.01 / 14) * 100) { // 78.6% - Blue (Preparação)
+                    currentColor = 'rgb(59, 130, 246)';
+                } else if (currentVisualPosition >= (8.01 / 14) * 100) { // 57.2% - Orange (Contemplação)
+                    currentColor = 'rgb(249, 115, 22)';
+                } else { // Red (Pré-Contemplação)
+                    currentColor = 'rgb(239, 68, 68)';
+                }
+                
                 progressBar.style.backgroundColor = currentColor;
                 scoreDisplay.style.color = currentColor;
             }, 25);
@@ -166,15 +198,29 @@ class ReadinessChart {
             return;
         }
 
-        // Calculate position based on score using backend configuration
-        const maxScore = this.config?.max_score || 15;
+        // Calculate position based on score using 0-14 scale
+        // Bar should reach 100% at score 14, but visual scale goes to 15 for spacing
+        const maxScore = 14; // Use 14 as max for bar positioning
         const percentage = Math.min(Math.max(this.score / maxScore, 0), 1);
         
-        
-        // Set width for horizontal progress bar across vertical sections
-        // Add some margin to prevent going outside container
-        const adjustedPercentage = Math.min(percentage * 0.95, 0.95);
-        progressBar.style.width = `${adjustedPercentage * 100}%`;
+        // Scale to 93.33% of container width (14/15) to end exactly at position 14
+        // This leaves space for the 15 position without the bar extending past 14
+        progressBar.style.width = `${percentage * (14/15) * 100}%`;
+    }
+
+    showBadgeWithFadeIn() {
+        // Find the badge element in the score section
+        const scoreSection = document.querySelector('.bg-gray-50.rounded-lg');
+        if (scoreSection) {
+            const badge = scoreSection.querySelector('span[class*="rounded-full"]');
+            if (badge) {
+                // Show badge with fade-in effect after a short delay
+                setTimeout(() => {
+                    badge.style.opacity = '1';
+                    badge.style.transform = 'translateY(0)';
+                }, 200);
+            }
+        }
     }
 
     makeResponsive() {
