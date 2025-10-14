@@ -51,36 +51,41 @@ def calculate_scores(responses):
             subscale_means[subscale] = 0
     
     # Calculate readiness score: (C + A + M) - PC
-    readiness_score = (
+    # Apply floor value of 0 (minimum possible score is 0, not negative)
+    readiness_score = max(0, (
         subscale_means["contemplation"] + 
         subscale_means["action"] + 
         subscale_means["maintenance"] - 
         subscale_means["precontemplation"]
-    )
+    ))
     
     # Define all stages with their styling information
     all_stages = [
         {
             "name": "Pré-Contemplação",
             "range": (float('-inf'), 8),
+            "color": "rgb(239, 68, 68)",  # Red - tabela de pontos color
             "badge_class": "stage-precontemplation",
             "text_color": "text-red-500"
         },
         {
             "name": "Contemplação", 
-            "range": (8, 11),
+            "range": (8.01, 11),
+            "color": "rgb(249, 115, 22)",  # Orange - tabela de pontos color
             "badge_class": "stage-contemplation",
             "text_color": "text-orange-500"
         },
         {
             "name": "Preparação / Manutenção",
-            "range": (11, 14),
+            "range": (11.01, 13.99),
+            "color": "rgb(59, 130, 246)",  # Blue - tabela de pontos color
             "badge_class": "stage-preparation", 
             "text_color": "text-blue-500"
         },
         {
             "name": "Ação",
-            "range": (14, float('inf')),
+            "range": (14, 14),
+            "color": "rgb(34, 197, 94)",  # Green - tabela de pontos color
             "badge_class": "stage-action",
             "text_color": "text-green-500"
         }
@@ -90,7 +95,7 @@ def calculate_scores(responses):
     current_stage = None
     for stage in all_stages:
         min_score, max_score = stage["range"]
-        if min_score < readiness_score <= max_score:
+        if min_score <= readiness_score <= max_score:
             current_stage = stage
             break
     

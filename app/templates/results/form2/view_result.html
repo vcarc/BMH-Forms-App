@@ -6,6 +6,28 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/components/gauge-chart.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/forms/form2/category-bar-chart.css') }}">
 <style>
+  /* Form2 tabela de pontos color scheme - using actual tabela de pontos colors */
+  .pontuacao-muito-baixo {
+    color: rgb(239, 68, 68) !important; /* Red - tabela de pontos color */
+    background-color: #FFEBEE !important; /* Light red background */
+  }
+  .pontuacao-baixo {
+    color: rgb(249, 115, 22) !important; /* Orange - tabela de pontos color */
+    background-color: #FFF3E0 !important; /* Light orange background */
+  }
+  .pontuacao-medio {
+    color: rgb(234, 179, 8) !important; /* Yellow - tabela de pontos color */
+    background-color: #FFFDE7 !important; /* Light yellow background */
+  }
+  .pontuacao-bom {
+    color: rgb(59, 130, 246) !important; /* Blue - tabela de pontos color */
+    background-color: #E3F2FD !important; /* Light blue background */
+  }
+  .pontuacao-excelente {
+    color: rgb(16, 185, 129) !important; /* Green - tabela de pontos color */
+    background-color: #E8F5E8 !important; /* Light green background */
+  }
+  
   /* Form2 category border colors */
   .border-ambiente-fisico {
     border-left-color: rgb(34, 197, 94) !important; /* Green */
@@ -59,7 +81,13 @@
 <div>
     <p class="text-sm text-gray-600">Pontuação:</p>
     <p class="font-medium">
-        <span class="px-2 py-1 font-medium rounded-full {{ score_data.current_level.badge_class }}">
+        <span class="px-2 py-1 font-medium rounded-full 
+            {% if score_data.current_level.name == 'Muito Baixo' %}pontuacao-muito-baixo
+            {% elif score_data.current_level.name == 'Baixo' %}pontuacao-baixo
+            {% elif score_data.current_level.name == 'Médio' %}pontuacao-medio
+            {% elif score_data.current_level.name == 'Bom' %}pontuacao-bom
+            {% elif score_data.current_level.name == 'Excelente' %}pontuacao-excelente
+            {% else %}{{ score_data.current_level.badge_class }}{% endif %}">
             {{ score_data.total_score }}
         </span>
     </p>

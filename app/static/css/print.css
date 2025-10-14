@@ -248,13 +248,27 @@
         transform-origin: initial !important;
     }
 
-    /* Fix segment flip cards to prevent text flipping */
+    /* Fix segment flip cards to prevent text flipping - always show front (segment names) in print */
     .segment-flip-card,
-    .segment-flip-card-inner,
-    .segment-flip-card-front,
-    .segment-flip-card-back {
+    .segment-flip-card-inner {
         transform: none !important;
         transform-origin: initial !important;
+    }
+
+    /* Force flip card to always show front side in print */
+    .segment-flip-card.flipped .segment-flip-card-inner {
+        transform: none !important;
+    }
+
+    /* Ensure front is visible and back is hidden in print */
+    .segment-flip-card-front {
+        transform: none !important;
+        position: relative !important;
+        backface-visibility: visible !important;
+    }
+
+    .segment-flip-card-back {
+        display: none !important;
     }
 
     /* Force segment text to maintain desktop font size in print */

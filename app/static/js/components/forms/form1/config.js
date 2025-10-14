@@ -1,6 +1,6 @@
 // Form1 (Escala de Estágios de Mudança) Readiness Chart Configuration
 export const form1ReadinessConfig = {
-    maxScore: 15, // Maximum possible readiness score
+    max_score: 15, // Maximum possible readiness score
     
     stages: [
         {
@@ -10,19 +10,19 @@ export const form1ReadinessConfig = {
             description: 'Estágio inicial - ainda não reconhece a necessidade de mudança'
         },
         {
-            range: [8, 11],
+            range: [8.01, 11],
             color: 'rgb(249, 115, 22)', // Orange
             label: 'Contemplação',
             description: 'Reconhece o problema e considera mudanças'
         },
         {
-            range: [11, 14],
+            range: [11.01, 13.99],
             color: 'rgb(59, 130, 246)', // Blue
             label: 'Preparação / Manutenção',
             description: 'Preparando-se para a ação ou mantendo mudanças'
         },
         {
-            range: [14, Infinity],
+            range: [14, 14],
             color: 'rgb(34, 197, 94)', // Green
             label: 'Ação',
             description: 'Ativamente implementando mudanças'

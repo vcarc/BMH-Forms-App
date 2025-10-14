@@ -6,6 +6,25 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/components/gauge-chart.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/forms/form3/segment-chart.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/forms/form3/symptom-score-tabs.css') }}">
+<style>
+  /* Form3 tabela de pontos color scheme - using actual tabela de pontos colors */
+  .pontuacao-muito-baixo {
+    color: #4CAF50 !important; /* Green - tabela de pontos color */
+    background-color: #E8F5E8 !important; /* Light green background */
+  }
+  .pontuacao-baixo {
+    color: #FF9800 !important; /* Orange - tabela de pontos color */
+    background-color: #FFF3E0 !important; /* Light orange background */
+  }
+  .pontuacao-alto {
+    color: #F44336 !important; /* Red - tabela de pontos color */
+    background-color: #FFEBEE !important; /* Light red background */
+  }
+  .pontuacao-muito-alto {
+    color: #9C27B0 !important; /* Purple - tabela de pontos color */
+    background-color: #F3E5F5 !important; /* Light purple background */
+  }
+</style>
 {% endblock %}
 
 {% block additional_info %}
@@ -13,7 +32,12 @@
 <div>
     <p class="text-sm text-gray-600">Pontuação:</p>
     <p class="font-medium">
-        <span class="px-2 py-1 font-medium rounded-full {{ score_data.current_level.badge_class }}">
+        <span class="px-2 py-1 font-medium rounded-full 
+            {% if score_data.current_level.name == 'Muito Baixo' %}pontuacao-muito-baixo
+            {% elif score_data.current_level.name == 'Baixo' %}pontuacao-baixo
+            {% elif score_data.current_level.name == 'Alto' %}pontuacao-alto
+            {% elif score_data.current_level.name == 'Muito Alto' %}pontuacao-muito-alto
+            {% else %}{{ score_data.current_level.badge_class }}{% endif %}">
             {{ score_data.total_score }}
         </span>
     </p>
@@ -53,13 +77,14 @@
             </div>
             
             <!-- Clickable Score Tabs (ordered by score: 4, 3, 2, 1, 0) -->
-            <div class="flex flex-wrap gap-2 mb-4">
+            <div class="flex flex-wrap gap-2 mb-4" data-tab-container="symptom-scores">
                 {% for score in [4, 3, 2, 1, 0] %}
                     {% if score in score_data.high_scoring_symptoms %}
                         {% set symptoms_count = score_data.high_scoring_symptoms[score]|length %}
                         <button class="symptom-score-tab score-{{ score }}"
-                            data-score="{{ score }}"
-                            data-target="#symptoms-{{ score }}">
+                            data-toggle-type="tabs"
+                            data-tab-target="symptoms-{{ score }}"
+                            {% if loop.first %}data-default-open="true"{% endif %}>
                             <span class="score-dot"></span>
                             {{ score }} pontos: {{ symptoms_count }} sintoma{{ 's' if symptoms_count != 1 else '' }}
                         </button>
@@ -70,7 +95,7 @@
             <!-- Symptom Details for Each Score -->
             {% for score in [4, 3, 2, 1, 0] %}
                 {% if score in score_data.high_scoring_symptoms %}
-                    <div id="symptoms-{{ score }}" class="symptom-content hidden mt-4">
+                    <div id="symptoms-{{ score }}" class="symptom-content tab-content mt-4 hidden">
                         <div class="bg-white rounded-lg p-4 border border-gray-200">
                             <div class="flex items-center mb-3">
                                 <span class="w-3 h-3 rounded-full mr-3 
@@ -87,7 +112,7 @@
                                 {% for symptom in score_data.high_scoring_symptoms[score] %}
                                     {% set category_info = categories[symptom.category] %}
                                     <div class="bg-gray-50 rounded-lg p-3 shadow-sm border border-gray-100">
-                                        <div class="flex justify-between items-start">
+                                        <div class="flex justify-between items-center">
                                             <h4 class="text-sm font-normal text-gray-800 w-3/4 md:w-85">{{ symptom.question_id }}. {{ symptom.text }}</h4>
                                             <span class="px-2 py-1 text-xs font-medium rounded-full whitespace-nowrap" style="background-color: {{ category_info.background }}; color: {{ category_info.color }};">{{ symptom.category }}</span>
                                         </div>
@@ -131,7 +156,7 @@
             <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
                 <!-- Left Table: Hipersensibilidades alimentares e/ou ambientais -->
                 <div class="bg-gray-50 rounded-lg p-4">
-                    <div class="mb-4 h-16">
+                    <div class="mb-4 md:h-16">
                         <h5 class="font-medium text-[#333333] mb-2">Hipersensibilidades alimentares e/ou ambientais</h5>
                         <p class="text-xs text-gray-600">É importante observar segmentos com mais de 10 pontos, pois esses indicam categorias com maior predominância de sintomas.</p>
                     </div>
@@ -174,7 +199,7 @@
                 
                 <!-- Right Table: Distribuição dos Pontos -->
                 <div class="bg-gray-50 rounded-lg p-4">
-                    <div class="mb-4 h-16">
+                    <div class="mb-4 md:h-16">
                         <h5 class="font-medium text-[#333333] mb-2">Distribuição dos Pontos</h5>
                         <p class="text-xs text-gray-600">Percentual de cada segmento em relação à pontuação total.</p>
                     </div>
@@ -675,59 +700,6 @@
         }, 100);
     });
     
-    // Initialize symptom score tabs
-    function initializeSymptomTabs() {
-        const tabs = document.querySelectorAll('.symptom-score-tab');
-        const contents = document.querySelectorAll('.symptom-content');
-        
-        tabs.forEach(tab => {
-            tab.addEventListener('click', function() {
-                const targetId = this.getAttribute('data-target');
-                const targetContent = document.querySelector(targetId);
-                
-                if (targetContent) {
-                    // Close all other tabs first
-                    contents.forEach(content => {
-                        if (content !== targetContent) {
-                            content.classList.add('hidden');
-                        }
-                    });
-                    
-                    // Remove active state from all tabs
-                    tabs.forEach(otherTab => {
-                        otherTab.classList.remove('active');
-                    });
-                    
-                    // Toggle the clicked content
-                    targetContent.classList.toggle('hidden');
-                    
-                    // Update tab appearance
-                    if (targetContent.classList.contains('hidden')) {
-                        this.classList.remove('active');
-                    } else {
-                        this.classList.add('active');
-                    }
-                }
-            });
-        });
-    }
-    
-    // Initialize symptom tabs when DOM is ready
-    document.addEventListener('DOMContentLoaded', function() {
-        initializeSymptomTabs();
-        
-        // Auto-open 4 points tab by default
-        const fourPointsTab = document.querySelector('[data-score="4"]');
-        const fourPointsContent = document.querySelector('#symptoms-4');
-        
-        if (fourPointsTab && fourPointsContent) {
-            // Open the 4 points content
-            fourPointsContent.classList.remove('hidden');
-            
-            // Add active state to the 4 points tab
-            fourPointsTab.classList.add('active');
-        }
-    });
 </script>
 {% endif %}
 

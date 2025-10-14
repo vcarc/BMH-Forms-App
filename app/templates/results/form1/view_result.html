@@ -5,6 +5,25 @@
 <!-- Form1 specific CSS -->
 <link rel="stylesheet" href="{{ url_for('static', filename='css/forms/form1/readiness-chart.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/forms/form1/radar-chart.css') }}">
+<style>
+  /* Form1 tabela de pontos color scheme - using actual tabela de pontos colors */
+  .estagio-pre-contemplacao {
+    color: rgb(239, 68, 68) !important; /* Red - tabela de pontos color */
+    background-color: #FFEBEE !important; /* Light red background */
+  }
+  .estagio-contemplacao {
+    color: rgb(249, 115, 22) !important; /* Orange - tabela de pontos color */
+    background-color: #FFF3E0 !important; /* Light orange background */
+  }
+  .estagio-preparacao-manutencao {
+    color: rgb(59, 130, 246) !important; /* Blue - tabela de pontos color */
+    background-color: #E3F2FD !important; /* Light blue background */
+  }
+  .estagio-acao {
+    color: rgb(34, 197, 94) !important; /* Green - tabela de pontos color */
+    background-color: #E8F5E8 !important; /* Light green background */
+  }
+</style>
 {% endblock %}
 
 {% block additional_info %}
@@ -12,7 +31,12 @@
 <div>
     <p class="text-sm text-gray-600">Estágio:</p>
     <p class="font-medium">
-        <span class="px-2 py-1 text-sm font-medium rounded-full {{ score_data.stage.badge_class }}">
+        <span class="px-2 py-1 text-sm font-medium rounded-full 
+            {% if score_data.stage.name == 'Pré-Contemplação' %}estagio-pre-contemplacao
+            {% elif score_data.stage.name == 'Contemplação' %}estagio-contemplacao
+            {% elif score_data.stage.name == 'Preparação / Manutenção' %}estagio-preparacao-manutencao
+            {% elif score_data.stage.name == 'Ação' %}estagio-acao
+            {% else %}{{ score_data.stage.badge_class }}{% endif %}">
             {{ score_data.stage.name }}
         </span>
     </p>
@@ -37,7 +61,15 @@
         <h3 class="font-semibold text-[#333333] mb-4">Pontuação de Prontidão</h3>
         <div class="mb-6 text-center bg-gray-50 rounded-lg p-6">
             <div id="readiness-score-display" class="font-bold mb-2 text-lg {{ score_data.stage.text_color if score_data.stage and score_data.stage.text_color else 'text-gray-500' }}">{{ format_readiness_score(score_data.readiness_score) }}</div>
-            <div class="text-sm text-gray-600">Pontuação atual na fase de {{ score_data.stage.name if score_data.stage and score_data.stage.name else 'N/A' }}</div>
+            {% if score_data.stage and score_data.stage.badge_class %}
+            <span class="px-3 py-1 text-sm font-medium rounded-full {{ score_data.stage.badge_class }} text-white" style="opacity: 0; transform: translateY(10px); transition: opacity 0.6s ease-out, transform 0.6s ease-out;">
+                {{ score_data.stage.name }}
+            </span>
+            {% else %}
+            <span class="px-3 py-1 text-sm font-medium rounded-full bg-gray-100 text-gray-800" style="opacity: 0; transform: translateY(10px); transition: opacity 0.6s ease-out, transform 0.6s ease-out;">
+                N/A
+            </span>
+            {% endif %}
         </div>
         
         <!-- Custom Readiness Chart -->
