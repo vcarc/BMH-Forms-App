@@ -1,0 +1,19 @@
+/* Form1 specific styles */
+
+/* Form1 tabela de pontos color scheme - using actual tabela de pontos colors */
+.estagio-pre-contemplacao {
+    color: rgb(239, 68, 68) !important; /* Red - tabela de pontos color */
+    background-color: #FFEBEE !important; /* Light red background */
+}
+.estagio-contemplacao {
+    color: rgb(249, 115, 22) !important; /* Orange - tabela de pontos color */
+    background-color: #FFF3E0 !important; /* Light orange background */
+}
+.estagio-preparacao-manutencao {
+    color: rgb(59, 130, 246) !important; /* Blue - tabela de pontos color */
+    background-color: #E3F2FD !important; /* Light blue background */
+}
+.estagio-acao {
+    color: rgb(34, 197, 94) !important; /* Green - tabela de pontos color */
+    background-color: #E8F5E8 !important; /* Light green background */
+}

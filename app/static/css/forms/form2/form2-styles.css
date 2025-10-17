@@ -1,0 +1,69 @@
+/* Form2 specific styles */
+
+/* Form2 tabela de pontos color scheme - using actual tabela de pontos colors */
+.pontuacao-muito-baixo {
+    color: rgb(239, 68, 68) !important; /* Red - tabela de pontos color */
+    background-color: #FFEBEE !important; /* Light red background */
+}
+.pontuacao-baixo {
+    color: rgb(249, 115, 22) !important; /* Orange - tabela de pontos color */
+    background-color: #FFF3E0 !important; /* Light orange background */
+}
+.pontuacao-medio {
+    color: rgb(234, 179, 8) !important; /* Yellow - tabela de pontos color */
+    background-color: #FFFDE7 !important; /* Light yellow background */
+}
+.pontuacao-bom {
+    color: rgb(59, 130, 246) !important; /* Blue - tabela de pontos color */
+    background-color: #E3F2FD !important; /* Light blue background */
+}
+.pontuacao-excelente {
+    color: rgb(16, 185, 129) !important; /* Green - tabela de pontos color */
+    background-color: #E8F5E8 !important; /* Light green background */
+}
+
+/* Form2 category border colors */
+.border-ambiente-fisico {
+    border-left-color: rgb(34, 197, 94) !important; /* Green */
+}
+.border-nutricao-estilo-vida {
+    border-left-color: rgb(249, 115, 22) !important; /* Orange */
+}
+.border-bem-estar-mental-emocional {
+    border-left-color: rgb(147, 51, 234) !important; /* Purple */
+}
+.border-realizacao-proposito {
+    border-left-color: rgb(59, 130, 246) !important; /* Blue */
+}
+.border-atividade-fisica-fitness {
+    border-left-color: rgb(239, 68, 68) !important; /* Red */
+}
+.border-sono-repouso {
+    border-left-color: rgb(99, 102, 241) !important; /* Indigo */
+}
+
+/* Form2 category label colors - more specific selectors */
+span.label-ambiente-fisico {
+    background-color: #dcfce7 !important; /* Green-100 */
+    color: #166534 !important; /* Green-800 */
+}
+span.label-nutricao-estilo-vida {
+    background-color: #fed7aa !important; /* Orange-200 */
+    color: #9a3412 !important; /* Orange-800 */
+}
+span.label-bem-estar-mental-emocional {
+    background-color: #e9d5ff !important; /* Purple-200 */
+    color: #6b21a8 !important; /* Purple-800 */
+}
+span.label-realizacao-proposito {
+    background-color: #dbeafe !important; /* Blue-200 */
+    color: #1e40af !important; /* Blue-800 */
+}
+span.label-atividade-fisica-fitness {
+    background-color: #fecaca !important; /* Red-200 */
+    color: #991b1b !important; /* Red-800 */
+}
+span.label-sono-repouso {
+    background-color: #c7d2fe !important; /* Indigo-200 */
+    color: #3730a3 !important; /* Indigo-800 */
+}

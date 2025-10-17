@@ -4,6 +4,9 @@ class GaugeChart {
         this.containerId = containerId;
         this.score = parseFloat(score);
         
+        // Store container reference for scoped DOM queries
+        this.container = document.getElementById(containerId);
+        
         // Handle both old config format and new backend config format
         if (config) {
             // New backend config format (snake_case)
@@ -13,6 +16,8 @@ class GaugeChart {
             this.allLevels = config.all_levels || config.levels || [];
             this.showLabels = config.show_labels || config.showLabels || false;
             this.showScoreLabel = config.show_score_label || config.showScoreLabel || false;
+            this.showTable = config.show_table !== false && config.showTable !== false; // Check both naming conventions, default to true
+            this.showDescriptionText = config.show_description_text !== false && config.showDescriptionText !== false; // Check both naming conventions, default to true
         } else {
             // Fallback values when no config is provided
             this.maxScore = 100;
@@ -21,12 +26,16 @@ class GaugeChart {
             this.allLevels = [];
             this.showLabels = false;
             this.showScoreLabel = false;
+            this.showTable = true;
+            this.showDescriptionText = true;
         }
         
         this.isPrintMode = isPrintMode;
         
+        // Debug logging
+        // Debug logging removed for production
+        
         // Get backend data if available (legacy support)
-        const container = document.getElementById(containerId);
         const dataScript = document.getElementById('gauge-chart-data');
         
         if (dataScript && dataScript.textContent) {
@@ -44,12 +53,11 @@ class GaugeChart {
     }
 
     init() {
-        const container = document.getElementById(this.containerId);
-        if (!container) {
+        if (!this.container) {
             return;
         }
 
-        container.innerHTML = this.generateHTML();
+        this.container.innerHTML = this.generateHTML();
         
         // Add a small delay to ensure DOM is fully rendered
         setTimeout(() => {
@@ -112,14 +120,17 @@ class GaugeChart {
                                  <div class="description-dot" style="background-color: ${this.getCurrentLevel().color};"></div>
                                  <div class="description-score-title">${this.getCurrentLevel().label}</div>
                              </div>
+                             ${this.showDescriptionText ? `
                              <div class="description-text">
                                  ${this.getCurrentLevel().description}
                              </div>
+                             ` : ''}
                          </div>
                      </div>
                      
                 </div>
                 
+                ${this.showTable ? `
                 <!-- Detailed descriptions -->
                 <div class="gauge-descriptions">
                     <h4 class="gauge-descriptions-title">Tabela de Pontos</h4>
@@ -135,13 +146,7 @@ class GaugeChart {
                         </div>
                     `).join('')}
                 </div>
-                
-                <!-- Explanation text -->
-                <div class="mt-4">
-                    <p class="text-sm text-gray-700">
-                        Esta pontuação representa o seu nível de sintomas metabólicos e hipersensibilidades, baseado na avaliação de 66 sintomas em 14 categorias diferentes do corpo.
-                    </p>
-                </div>
+                ` : ''}
                 
             </div>
         `;
@@ -177,10 +182,10 @@ class GaugeChart {
 
 
     animateGauge() {
-        // Animate the progress arc
-        const progressArc = document.querySelector('.gauge-progress-arc');
-        const scoreValue = document.querySelector('.gauge-score-value');
-        const scoreBadge = document.getElementById('score-badge');
+        // Animate the progress arc - use scoped selectors
+        const progressArc = this.container.querySelector('.gauge-progress-arc');
+        const scoreValue = this.container.querySelector('.gauge-score-value');
+        const scoreBadge = this.container.querySelector('#score-badge');
         
         if (progressArc && scoreValue) {
             // Reset the stroke-dashoffset to full circumference (empty gauge)
@@ -241,16 +246,16 @@ class GaugeChart {
     }
 
     makeResponsive() {
-        // Add responsive behavior
-        const container = document.querySelector('.gauge-chart-container');
-        if (!container) return;
+        // Add responsive behavior - use scoped selector
+        const gaugeContainer = this.container.querySelector('.gauge-chart-container');
+        if (!gaugeContainer) return;
 
         const resizeObserver = new ResizeObserver(() => {
             // Recalculate positions if needed
             this.animateGauge();
         });
         
-        resizeObserver.observe(container);
+        resizeObserver.observe(gaugeContainer);
     }
 }
 

@@ -1,23 +1,196 @@
 {% extends "results/base_view_result.html" %}
 
+{% block head %}
+{{ super() }}
+<!-- Form4 specific CSS -->
+<link rel="stylesheet" href="{{ url_for('static', filename='css/components/gauge-chart.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/forms/form4/gauge-chart.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/forms/form4/form4-styles.css') }}">
+{% endblock %}
+
+{% block additional_info %}
+{% if score_data and score_data.subscales %}
+<div>
+    <p class="text-sm text-gray-600">Pontuação Total:</p>
+    <p class="font-medium">
+        <span class="px-2 py-1 font-medium rounded-full bg-gray-100 text-gray-800">
+            {{ score_data.total_score }}
+        </span>
+    </p>
+</div>
+{% else %}
+<div>
+    <p class="text-sm text-gray-600">Pontuação:</p>
+    <p class="font-medium">
+        <span class="px-2 py-1 font-medium rounded-full bg-gray-100 text-gray-800">
+            N/A
+        </span>
+    </p>
+</div>
+{% endif %}
+{% endblock %}
+
 {% block result_content %}
 {% if result.form_name == 'form4' %}
-<div class="max-w-4xl mx-auto">
+
+{% if score_data and score_data.subscales %}
+<div class="max-w-4xl mx-auto space-y-6">
+    <!-- DASS-21 Subscales Gauges -->
+    <div class="bg-white rounded-xl border border-gray-200 p-6 shadow-lg">
+        <h3 class="font-semibold text-[#333333] mb-4">Pontuação</h3>
+        <p class="text-sm text-gray-700 mb-6">Avaliação dos níveis de Depressão, Ansiedade e Estresse baseada na Escala DASS-21.</p>
+        
+        <!-- Three Gauges in a Row -->
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+            <!-- Depression Gauge -->
+            <div class="text-center">
+                <h4 class="font-medium text-[#333333] mb-3">Depressão</h4>
+                <div id="depression-gauge" class="mt-2" data-score="{{ score_data.subscales.depression.score }}"></div>
+            </div>
+            
+            <!-- Anxiety Gauge -->
+            <div class="text-center">
+                <h4 class="font-medium text-[#333333] mb-3">Ansiedade</h4>
+                <div id="anxiety-gauge" class="mt-2" data-score="{{ score_data.subscales.anxiety.score }}"></div>
+            </div>
+            
+            <!-- Stress Gauge -->
+            <div class="text-center">
+                <h4 class="font-medium text-[#333333] mb-3">Estresse</h4>
+                <div id="stress-gauge" class="mt-2" data-score="{{ score_data.subscales.stress.score }}"></div>
+            </div>
+        </div>
+        
+        <!-- Escala de Avaliação -->
+        <div class="mt-6">
+            <h4 class="font-semibold text-[#333333] mb-3">Escala de Avaliação</h4>
+            <div class="gauge-descriptions">
+                {% for level in score_data.shared_levels %}
+                <div class="description-item">
+                    <div class="score-scale-title-container">
+                        <div class="description-dot" style="background-color: {{ level.color }};"></div>
+                        <div class="description-score-scale-title">{{ level.label }}</div>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+
+        <!-- Características para Altas Pontuações -->
+        <div class="mt-6 border-t border-gray-200 pt-6">
+            <div class="mb-4">
+                <h4 class="font-semibold text-[#333333] mb-2">Características para Altas Pontuações</h4>
+                <p class="text-sm text-gray-700">Características comuns associadas a pontuações elevadas em cada dimensão do DASS-21.</p>
+            </div>
+            
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+                <!-- Depressão Column -->
+                <div class="bg-gray-50 rounded-lg p-4">
+                    <div class="mb-4">
+                        <h5 class="font-medium text-[#333333] mb-2">Depressão</h5>
+                    </div>
+                    <div class="space-y-2">
+                        <div class="bg-white rounded-lg p-3 border border-gray-100">
+                            <p class="text-sm text-gray-700">Autocrítica</p>
+                        </div>
+                        <div class="bg-white rounded-lg p-3 border border-gray-100">
+                            <p class="text-sm text-gray-700">Desanimado, melancólico, triste</p>
+                        </div>
+                        <div class="bg-white rounded-lg p-3 border border-gray-100">
+                            <p class="text-sm text-gray-700">Convencido de que a vida não tem sentido ou valor</p>
+                        </div>
+                        <div class="bg-white rounded-lg p-3 border border-gray-100">
+                            <p class="text-sm text-gray-700">Pessimista sobre o futuro</p>
+                        </div>
+                        <div class="bg-white rounded-lg p-3 border border-gray-100">
+                            <p class="text-sm text-gray-700">Incapaz de sentir prazer ou satisfação</p>
+                        </div>
+                        <div class="bg-white rounded-lg p-3 border border-gray-100">
+                            <p class="text-sm text-gray-700">Incapaz de se interessar ou se envolver</p>
+                        </div>
+                        <div class="bg-white rounded-lg p-3 border border-gray-100">
+                            <p class="text-sm text-gray-700">Lento, sem iniciativa</p>
+                        </div>
+                    </div>
+                </div>
+                
+                <!-- Ansiedade Column -->
+                <div class="bg-gray-50 rounded-lg p-4">
+                    <div class="mb-4">
+                        <h5 class="font-medium text-[#333333] mb-2">Ansiedade</h5>
+                    </div>
+                    <div class="space-y-2">
+                        <div class="bg-white rounded-lg p-3 border border-gray-100">
+                            <p class="text-sm text-gray-700">Apreensivo, em pânico</p>
+                        </div>
+                        <div class="bg-white rounded-lg p-3 border border-gray-100">
+                            <p class="text-sm text-gray-700">Tremores, agitação</p>
+                        </div>
+                        <div class="bg-white rounded-lg p-3 border border-gray-100">
+                            <p class="text-sm text-gray-700">Consciente de secura na boca</p>
+                        </div>
+                        <div class="bg-white rounded-lg p-3 border border-gray-100">
+                            <p class="text-sm text-gray-700">Dificuldades respiratórias, palpitações</p>
+                        </div>
+                        <div class="bg-white rounded-lg p-3 border border-gray-100">
+                            <p class="text-sm text-gray-700">Suor nas palmas das mãos</p>
+                        </div>
+                        <div class="bg-white rounded-lg p-3 border border-gray-100">
+                            <p class="text-sm text-gray-700">Preocupado com desempenho e possível perda de controle</p>
+                        </div>
+                    </div>
+                </div>
+                
+                <!-- Estresse Column -->
+                <div class="bg-gray-50 rounded-lg p-4">
+                    <div class="mb-4">
+                        <h5 class="font-medium text-[#333333] mb-2">Estresse</h5>
+                    </div>
+                    <div class="space-y-2">
+                        <div class="bg-white rounded-lg p-3 border border-gray-100">
+                            <p class="text-sm text-gray-700">Excesso de excitação, tenso</p>
+                        </div>
+                        <div class="bg-white rounded-lg p-3 border border-gray-100">
+                            <p class="text-sm text-gray-700">Incapaz de relaxar</p>
+                        </div>
+                        <div class="bg-white rounded-lg p-3 border border-gray-100">
+                            <p class="text-sm text-gray-700">Irritável, facilmente perturbado</p>
+                        </div>
+                        <div class="bg-white rounded-lg p-3 border border-gray-100">
+                            <p class="text-sm text-gray-700">Irritação</p>
+                        </div>
+                        <div class="bg-white rounded-lg p-3 border border-gray-100">
+                            <p class="text-sm text-gray-700">Facilmente assustado</p>
+                        </div>
+                        <div class="bg-white rounded-lg p-3 border border-gray-100">
+                            <p class="text-sm text-gray-700">Nervoso, inquieto, agitado</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="max-w-4xl mx-auto mt-6">
     <!-- Individual Responses Toggle -->
     <div class="bg-white rounded-xl border border-gray-200 p-6 shadow-lg">
         <div class="mb-4">
-            <h3 class="font-semibold text-[#333333] mb-2">Respostas do Formulário</h3>
+            <h3 class="font-semibold text-[#333333] mb-2">Respostas Individuais</h3>
             <p class="text-sm text-gray-700">Clique no botão abaixo para visualizar todas as respostas individuais.</p>
         </div>
         
-        <button id="toggleResponses" class="flex items-center justify-between w-full bg-gray-100 rounded-lg p-3 hover:bg-gray-200 transition-colors">
+        <button class="flex items-center justify-between w-full bg-gray-100 rounded-lg p-3 hover:bg-gray-200 transition-colors"
+                data-toggle-type="accordion"
+                data-accordion-target="#responsesContent"
+                data-accordion-style="complex">
             <span class="text-sm font-medium text-gray-700">Ver respostas individuais</span>
-            <svg id="toggleIcon" xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 transform transition-transform duration-200" viewBox="0 0 20 20" fill="currentColor">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 transform transition-transform duration-200" viewBox="0 0 20 20" fill="currentColor">
                 <path fill-rule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clip-rule="evenodd" />
             </svg>
         </button>
         
-        <div id="responsesContent" class="mt-4 hidden">
+        <div id="responsesContent" class="mt-4 overflow-hidden transition-all duration-300 max-h-0 opacity-0 invisible">
             <div class="space-y-4">
                 {% for i in range(1, questions|length + 1) %}
                 <div class="bg-gray-50 rounded-lg p-3 shadow-sm border-l-4 border-blue-400">
@@ -29,14 +202,367 @@
         </div>
     </div>
 </div>
+
+<!-- Sobre o DASS-21 Section -->
+<div class="max-w-4xl mx-auto mt-6">
+    <div class="bg-white rounded-xl border border-gray-200 p-6 shadow-lg">
+        <div class="mb-4">
+            <h3 class="font-semibold text-[#333333] mb-2">Sobre o DASS-21</h3>
+            <p class="text-sm text-gray-700">Clique no botão abaixo para visualizar informações sobre a Escala DASS-21.</p>
+        </div>
+        
+        <button class="flex items-center justify-between w-full bg-gray-100 rounded-lg p-3 hover:bg-gray-200 transition-colors"
+                data-toggle-type="accordion"
+                data-accordion-target="#dass21Content"
+                data-accordion-style="complex">
+            <span class="text-sm font-medium text-gray-700">Ver informações</span>
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 transform transition-transform duration-200" viewBox="0 0 20 20" fill="currentColor">
+                <path fill-rule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clip-rule="evenodd" />
+            </svg>
+        </button>
+        
+        <div id="dass21Content" class="mt-4 overflow-hidden transition-all duration-300 max-h-0 opacity-0 invisible">
+            <div class="bg-gray-50 rounded-lg p-4">
+                <div class="flex flex-col md:flex-row items-start gap-4">
+                    <div class="flex-1">
+                        <p class="text-sm text-gray-700 mb-4">
+                            O DASS-21 (Depression, Anxiety and Stress Scale - 21 items) é uma escala de autorrelato composta por 21 itens, projetada para avaliar estados emocionais negativos, incluindo depressão, ansiedade e estresse. Esta ferramenta é amplamente utilizada em contextos clínicos e de pesquisa para identificar e quantificar sintomas relacionados a essas três dimensões psicológicas.
+                        </p>
+                        
+                        <h4 class="text-base font-semibold text-gray-800 mb-3">
+                            Como Funciona a Avaliação:
+                        </h4>
+                        <p class="text-sm text-gray-700 mb-4">
+                            A escala DASS-21 consiste em 21 afirmações organizadas em três subescalas: Depressão (7 itens), Ansiedade (7 itens) e Estresse (7 itens). Cada item é avaliado em uma escala de 0 a 3 pontos, baseada na frequência com que o sintoma foi experimentado na última semana:
+                        </p>
+                        
+                        <div class="space-y-2 mb-4">
+                            <p class="text-sm text-gray-700">
+                                • <strong>0 pontos:</strong> Não se aplicou a mim de forma alguma
+                            </p>
+                            <p class="text-sm text-gray-700">
+                                • <strong>1 ponto:</strong> Aplicou-se a mim em algum grau ou por algum tempo
+                            </p>
+                            <p class="text-sm text-gray-700">
+                                • <strong>2 pontos:</strong> Aplicou-se a mim em um grau considerável ou por uma boa parte do tempo
+                            </p>
+                            <p class="text-sm text-gray-700">
+                                • <strong>3 pontos:</strong> Aplicou-se a mim muito ou a maior parte do tempo
+                            </p>
+                        </div>
+                        
+                        <h4 class="text-base font-semibold text-gray-800 mb-3">
+                            Subescalas do DASS-21:
+                        </h4>
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
+                            <div class="space-y-2">
+                                <p class="text-sm text-gray-700">
+                                    • <strong>Depressão:</strong> Avalia sintomas como desânimo, tristeza, pessimismo, perda de interesse e prazer, autocrítica e sentimentos de inutilidade.
+                                </p>
+                            </div>
+                            <div class="space-y-2">
+                                <p class="text-sm text-gray-700">
+                                    • <strong>Ansiedade:</strong> Mede sintomas como apreensão, tensão, pânico, tremores, palpitações, sudorese e preocupação com desempenho.
+                                </p>
+                            </div>
+                            <div class="space-y-2">
+                                <p class="text-sm text-gray-700">
+                                    • <strong>Estresse:</strong> Avalia sintomas como irritabilidade, nervosismo, dificuldade de relaxamento, agitação e reatividade emocional excessiva.
+                                </p>
+                            </div>
+                        </div>
+                        
+                        <h4 class="text-base font-semibold text-gray-800 mb-3">
+                            Interpretação dos Resultados (Adaptação Brasileira):
+                        </h4>
+                        <p class="text-sm text-gray-700 mb-4">
+                            As pontuações são interpretadas de acordo com as faixas estabelecidas para a população brasileira:
+                        </p>
+                        
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
+                            <div class="bg-white rounded-lg p-4 border border-gray-200">
+                                <h5 class="font-medium text-[#333333] mb-3">Depressão</h5>
+                                <div class="space-y-1 text-sm">
+                                    <p class="text-gray-700"><strong>Normal:</strong> 0–9</p>
+                                    <p class="text-gray-700"><strong>Leve:</strong> 10–13</p>
+                                    <p class="text-gray-700"><strong>Moderada:</strong> 14–20</p>
+                                    <p class="text-gray-700"><strong>Severa:</strong> 21–27</p>
+                                    <p class="text-gray-700"><strong>Extremamente Severa:</strong> 28+</p>
+                                </div>
+                            </div>
+                            
+                            <div class="bg-white rounded-lg p-4 border border-gray-200">
+                                <h5 class="font-medium text-[#333333] mb-3">Ansiedade</h5>
+                                <div class="space-y-1 text-sm">
+                                    <p class="text-gray-700"><strong>Normal:</strong> 0–7</p>
+                                    <p class="text-gray-700"><strong>Leve:</strong> 8–9</p>
+                                    <p class="text-gray-700"><strong>Moderada:</strong> 10–14</p>
+                                    <p class="text-gray-700"><strong>Severa:</strong> 15–19</p>
+                                    <p class="text-gray-700"><strong>Extremamente Severa:</strong> 20+</p>
+                                </div>
+                            </div>
+                            
+                            <div class="bg-white rounded-lg p-4 border border-gray-200">
+                                <h5 class="font-medium text-[#333333] mb-3">Estresse</h5>
+                                <div class="space-y-1 text-sm">
+                                    <p class="text-gray-700"><strong>Normal:</strong> 0–14</p>
+                                    <p class="text-gray-700"><strong>Leve:</strong> 15–18</p>
+                                    <p class="text-gray-700"><strong>Moderada:</strong> 19–25</p>
+                                    <p class="text-gray-700"><strong>Severa:</strong> 26–33</p>
+                                    <p class="text-gray-700"><strong>Extremamente Severa:</strong> 34+</p>
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <h4 class="text-base font-semibold text-gray-800 mb-3">
+                            Importante:
+                        </h4>
+                        <p class="text-sm text-gray-700 mb-4">
+                            O DASS-21 é uma ferramenta de triagem e não substitui uma avaliação clínica completa. Pontuações elevadas podem indicar a necessidade de investigação adicional e acompanhamento profissional. É fundamental consultar o profissional de saúde que enviou este formulário para obter uma interpretação adequada dos resultados e recomendações personalizadas.
+                        </p>
+                        
+                        <p class="text-xs text-gray-600 italic mt-4">
+                            Fonte: Lovibond, S. H., & Lovibond, P. F. (1995). Manual for the Depression Anxiety Stress Scales. Sydney: Psychology Foundation. Adaptação brasileira: Vignola, R. C. B., & Tucci, A. M. (2014). Adaptation and validation of the depression, anxiety and stress scale (DASS) to Brazilian Portuguese.
+                        </p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% else %}
+<div class="max-w-4xl mx-auto">
+    <!-- Individual Responses Toggle -->
+    <div class="bg-white rounded-xl border border-gray-200 p-6 shadow-lg">
+        <div class="mb-4">
+            <h3 class="font-semibold text-[#333333] mb-2">Respostas Individuais</h3>
+            <p class="text-sm text-gray-700">Clique no botão abaixo para visualizar todas as respostas individuais.</p>
+        </div>
+        
+        <button class="flex items-center justify-between w-full bg-gray-100 rounded-lg p-3 hover:bg-gray-200 transition-colors"
+                data-toggle-type="accordion"
+                data-accordion-target="#responsesContent"
+                data-accordion-style="complex">
+            <span class="text-sm font-medium text-gray-700">Ver respostas individuais</span>
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 transform transition-transform duration-200" viewBox="0 0 20 20" fill="currentColor">
+                <path fill-rule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clip-rule="evenodd" />
+            </svg>
+        </button>
+        
+        <div id="responsesContent" class="mt-4 overflow-hidden transition-all duration-300 max-h-0 opacity-0 invisible">
+            <div class="space-y-4">
+                {% for i in range(1, questions|length + 1) %}
+                <div class="bg-gray-50 rounded-lg p-3 shadow-sm border-l-4 border-blue-400">
+                    <h4 class="text-sm font-normal text-gray-800 w-3/4 md:w-85">{{ i }}. {{ questions[i-1] | safe }}</h4>
+                    <p class="mt-2 text-sm text-gray-700">Resposta: {{ form_data.get(i|string, '') }}</p>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Sobre o DASS-21 Section -->
+<div class="max-w-4xl mx-auto mt-6">
+    <div class="bg-white rounded-xl border border-gray-200 p-6 shadow-lg">
+        <div class="mb-4">
+            <h3 class="font-semibold text-[#333333] mb-2">Sobre o DASS-21</h3>
+            <p class="text-sm text-gray-700">Clique no botão abaixo para visualizar informações sobre a Escala DASS-21.</p>
+        </div>
+        
+        <button class="flex items-center justify-between w-full bg-gray-100 rounded-lg p-3 hover:bg-gray-200 transition-colors"
+                data-toggle-type="accordion"
+                data-accordion-target="#dass21Content"
+                data-accordion-style="complex">
+            <span class="text-sm font-medium text-gray-700">Ver informações</span>
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 transform transition-transform duration-200" viewBox="0 0 20 20" fill="currentColor">
+                <path fill-rule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clip-rule="evenodd" />
+            </svg>
+        </button>
+        
+        <div id="dass21Content" class="mt-4 overflow-hidden transition-all duration-300 max-h-0 opacity-0 invisible">
+            <div class="bg-gray-50 rounded-lg p-4">
+                <div class="flex flex-col md:flex-row items-start gap-4">
+                    <div class="flex-1">
+                        <p class="text-sm text-gray-700 mb-4">
+                            O DASS-21 (Depression, Anxiety and Stress Scale - 21 items) é uma escala de autorrelato composta por 21 itens, projetada para avaliar estados emocionais negativos, incluindo depressão, ansiedade e estresse. Esta ferramenta é amplamente utilizada em contextos clínicos e de pesquisa para identificar e quantificar sintomas relacionados a essas três dimensões psicológicas.
+                        </p>
+                        
+                        <h4 class="text-base font-semibold text-gray-800 mb-3">
+                            Como Funciona a Avaliação:
+                        </h4>
+                        <p class="text-sm text-gray-700 mb-4">
+                            A escala DASS-21 consiste em 21 afirmações organizadas em três subescalas: Depressão (7 itens), Ansiedade (7 itens) e Estresse (7 itens). Cada item é avaliado em uma escala de 0 a 3 pontos, baseada na frequência com que o sintoma foi experimentado na última semana:
+                        </p>
+                        
+                        <div class="space-y-2 mb-4">
+                            <p class="text-sm text-gray-700">
+                                • <strong>0 pontos:</strong> Não se aplicou a mim de forma alguma
+                            </p>
+                            <p class="text-sm text-gray-700">
+                                • <strong>1 ponto:</strong> Aplicou-se a mim em algum grau ou por algum tempo
+                            </p>
+                            <p class="text-sm text-gray-700">
+                                • <strong>2 pontos:</strong> Aplicou-se a mim em um grau considerável ou por uma boa parte do tempo
+                            </p>
+                            <p class="text-sm text-gray-700">
+                                • <strong>3 pontos:</strong> Aplicou-se a mim muito ou a maior parte do tempo
+                            </p>
+                        </div>
+                        
+                        <h4 class="text-base font-semibold text-gray-800 mb-3">
+                            Subescalas do DASS-21:
+                        </h4>
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
+                            <div class="space-y-2">
+                                <p class="text-sm text-gray-700">
+                                    • <strong>Depressão:</strong> Avalia sintomas como desânimo, tristeza, pessimismo, perda de interesse e prazer, autocrítica e sentimentos de inutilidade.
+                                </p>
+                            </div>
+                            <div class="space-y-2">
+                                <p class="text-sm text-gray-700">
+                                    • <strong>Ansiedade:</strong> Mede sintomas como apreensão, tensão, pânico, tremores, palpitações, sudorese e preocupação com desempenho.
+                                </p>
+                            </div>
+                            <div class="space-y-2">
+                                <p class="text-sm text-gray-700">
+                                    • <strong>Estresse:</strong> Avalia sintomas como irritabilidade, nervosismo, dificuldade de relaxamento, agitação e reatividade emocional excessiva.
+                                </p>
+                            </div>
+                        </div>
+                        
+                        <h4 class="text-base font-semibold text-gray-800 mb-3">
+                            Interpretação dos Resultados (Adaptação Brasileira):
+                        </h4>
+                        <p class="text-sm text-gray-700 mb-4">
+                            As pontuações são interpretadas de acordo com as faixas estabelecidas para a população brasileira:
+                        </p>
+                        
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
+                            <div class="bg-white rounded-lg p-4 border border-gray-200">
+                                <h5 class="font-medium text-[#333333] mb-3">Depressão</h5>
+                                <div class="space-y-1 text-sm">
+                                    <p class="text-gray-700"><strong>Normal:</strong> 0–9</p>
+                                    <p class="text-gray-700"><strong>Leve:</strong> 10–13</p>
+                                    <p class="text-gray-700"><strong>Moderada:</strong> 14–20</p>
+                                    <p class="text-gray-700"><strong>Severa:</strong> 21–27</p>
+                                    <p class="text-gray-700"><strong>Extremamente Severa:</strong> 28+</p>
+                                </div>
+                            </div>
+                            
+                            <div class="bg-white rounded-lg p-4 border border-gray-200">
+                                <h5 class="font-medium text-[#333333] mb-3">Ansiedade</h5>
+                                <div class="space-y-1 text-sm">
+                                    <p class="text-gray-700"><strong>Normal:</strong> 0–7</p>
+                                    <p class="text-gray-700"><strong>Leve:</strong> 8–9</p>
+                                    <p class="text-gray-700"><strong>Moderada:</strong> 10–14</p>
+                                    <p class="text-gray-700"><strong>Severa:</strong> 15–19</p>
+                                    <p class="text-gray-700"><strong>Extremamente Severa:</strong> 20+</p>
+                                </div>
+                            </div>
+                            
+                            <div class="bg-white rounded-lg p-4 border border-gray-200">
+                                <h5 class="font-medium text-[#333333] mb-3">Estresse</h5>
+                                <div class="space-y-1 text-sm">
+                                    <p class="text-gray-700"><strong>Normal:</strong> 0–14</p>
+                                    <p class="text-gray-700"><strong>Leve:</strong> 15–18</p>
+                                    <p class="text-gray-700"><strong>Moderada:</strong> 19–25</p>
+                                    <p class="text-gray-700"><strong>Severa:</strong> 26–33</p>
+                                    <p class="text-gray-700"><strong>Extremamente Severa:</strong> 34+</p>
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <h4 class="text-base font-semibold text-gray-800 mb-3">
+                            Importante:
+                        </h4>
+                        <p class="text-sm text-gray-700 mb-4">
+                            O DASS-21 é uma ferramenta de triagem e não substitui uma avaliação clínica completa. Pontuações elevadas podem indicar a necessidade de investigação adicional e acompanhamento profissional. É fundamental consultar o profissional de saúde que enviou este formulário para obter uma interpretação adequada dos resultados e recomendações personalizadas.
+                        </p>
+                        
+                        <p class="text-xs text-gray-600 italic mt-4">
+                            Fonte: Lovibond, S. H., & Lovibond, P. F. (1995). Manual for the Depression Anxiety Stress Scales. Sydney: Psychology Foundation. Adaptação brasileira: Vignola, R. C. B., & Tucci, A. M. (2014). Adaptation and validation of the depression, anxiety and stress scale (DASS) to Brazilian Portuguese.
+                        </p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endif %}
 {% endif %}
 {% endblock %}
 
 {% block result_scripts %}
 {% if result.form_name == 'form4' %}
+{% if score_data and score_data.subscales %}
+<!-- Form4 DASS-21 Gauge Charts -->
 <script type="module">
-    import ResponseToggle from '/static/js/components/ResponseToggle.js';
-    new ResponseToggle();
+    import GaugeChart from "{{ url_for('static', filename='js/components/GaugeChart.js') }}";
+    import { form4GaugeConfig, form4AnxietyGaugeConfig, form4StressGaugeConfig } from "{{ url_for('static', filename='js/components/forms/form4/config.js') }}";
+    
+    function initializeDepressionGauge() {
+        const depressionGaugeContainer = document.getElementById('depression-gauge');
+        if (depressionGaugeContainer) {
+            const score = parseInt(depressionGaugeContainer.dataset.score) || 0;
+            const isPrintMode = {{ is_print_mode | tojson | safe }};
+            new GaugeChart('depression-gauge', score, form4GaugeConfig, isPrintMode);
+        }
+    }
+    
+    function initializeAnxietyGauge() {
+        const anxietyGaugeContainer = document.getElementById('anxiety-gauge');
+        if (anxietyGaugeContainer) {
+            const score = parseInt(anxietyGaugeContainer.dataset.score) || 0;
+            const isPrintMode = {{ is_print_mode | tojson | safe }};
+            new GaugeChart('anxiety-gauge', score, form4AnxietyGaugeConfig, isPrintMode);
+        }
+    }
+    
+    function initializeStressGauge() {
+        const stressGaugeContainer = document.getElementById('stress-gauge');
+        if (stressGaugeContainer) {
+            const score = parseInt(stressGaugeContainer.dataset.score) || 0;
+            const isPrintMode = {{ is_print_mode | tojson | safe }};
+            new GaugeChart('stress-gauge', score, form4StressGaugeConfig, isPrintMode);
+        }
+    }
+    
+    // Initialize charts when DOM is ready
+    document.addEventListener('DOMContentLoaded', function() {
+        // Small delay to ensure all elements are rendered
+        setTimeout(() => {
+            initializeDepressionGauge();
+            initializeAnxietyGauge();
+            initializeStressGauge();
+        }, 100);
+    });
+    
+    // Re-initialize on window resize for responsive behavior
+    window.addEventListener('resize', function() {
+        setTimeout(() => {
+            initializeDepressionGauge();
+            initializeAnxietyGauge();
+            initializeStressGauge();
+        }, 100);
+    });
+    
+    // Initialize TabToggle for accordion functionality
+    document.addEventListener('DOMContentLoaded', function() {
+        if (typeof TabToggle !== 'undefined') {
+            TabToggle.initializeAll();
+        }
+    });
 </script>
+{% else %}
+<script>
+    // Initialize TabToggle for accordion functionality
+    document.addEventListener('DOMContentLoaded', function() {
+        if (typeof TabToggle !== 'undefined') {
+            TabToggle.initializeAll();
+        }
+    });
+</script>
+{% endif %}
 {% endif %}
 {% endblock %}

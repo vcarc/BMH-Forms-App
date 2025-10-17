@@ -1,0 +1,19 @@
+/* Form3 specific styles */
+
+/* Form3 tabela de pontos color scheme - using actual tabela de pontos colors */
+.pontuacao-muito-baixo {
+    color: #4CAF50 !important; /* Green - tabela de pontos color */
+    background-color: #E8F5E8 !important; /* Light green background */
+}
+.pontuacao-baixo {
+    color: #FF9800 !important; /* Orange - tabela de pontos color */
+    background-color: #FFF3E0 !important; /* Light orange background */
+}
+.pontuacao-alto {
+    color: #F44336 !important; /* Red - tabela de pontos color */
+    background-color: #FFEBEE !important; /* Light red background */
+}
+.pontuacao-muito-alto {
+    color: #9C27B0 !important; /* Purple - tabela de pontos color */
+    background-color: #F3E5F5 !important; /* Light purple background */
+}
