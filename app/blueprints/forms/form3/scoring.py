@@ -1,25 +1,38 @@
 # app/forms/form3/scoring.py
 
 import json
+import logging
+from typing import Dict, Any, List
 
-def process_responses(form_data):
+logger = logging.getLogger(__name__)
+
+def calculate_scores(form_data: Dict[str, Any]) -> Dict[str, Any]:
     """
-    Process responses for the Rastreamento Metabólico form.
+    Calculate metabolic tracking scores and levels
     
     Args:
         form_data: Dictionary with question_id: answer pairs
     
     Returns:
-        Dictionary with processed data and scores
+        Dictionary with calculated scores and levels
     """
-    # Convert both keys and values to integers
-    answers = {int(k): int(v) for k, v in form_data.items()}
+    # Validate input data
+    if not form_data:
+        logger.error("Form data cannot be empty")
+        raise ValueError("Form data cannot be empty")
     
-    # Validate all answers are within valid range (0-4)
-    for question_id, answer in answers.items():
-        if answer < 0 or answer > 4:
-            print(f"Warning: Invalid answer {answer} for question {question_id}, defaulting to 0")
-            answers[question_id] = 0
+    # Convert and validate answers
+    answers = {}
+    for q_id, answer in form_data.items():
+        try:
+            answer_int = int(answer)
+            if answer_int < 0 or answer_int > 4:
+                logger.warning(f"Invalid answer {answer} for question {q_id}, expected 0-4")
+                continue
+            answers[int(q_id)] = answer_int
+        except (ValueError, TypeError):
+            logger.warning(f"Invalid answer {answer} for question {q_id}, skipping")
+            continue
     
     # Calculate the total score (sum of all responses)
     total_score = sum(answers.values())
@@ -116,7 +129,7 @@ def process_responses(form_data):
         
         # Validate answer is within valid range (0-4)
         if answer < 0 or answer > 4:
-            print(f"Warning: Invalid answer {answer} for question {question_id}, defaulting to 0")
+            logger.warning(f"Invalid answer {answer} for question {question_id}, defaulting to 0")
             answer = 0
         
         if question_id <= len(QUESTIONS):
@@ -131,16 +144,29 @@ def process_responses(form_data):
     # Only include score levels that have symptoms
     high_scoring_symptoms = {score: symptoms for score, symptoms in symptoms_by_score.items() if symptoms}
     
-    # Prepare the result data
-    result = {
-        "scores": {
-            "total_score": total_score,
-            "max_possible": max_possible_score,
-            "current_level": current_level,
-            "all_levels": all_levels,
-            "segment_scores": segment_scores,
-            "high_scoring_symptoms": high_scoring_symptoms
-        }
+    return {
+        "total_score": total_score,
+        "max_possible": max_possible_score,
+        "current_level": current_level,
+        "all_levels": all_levels,
+        "segment_scores": segment_scores,
+        "high_scoring_symptoms": high_scoring_symptoms
     }
+
+def process_responses(form_data: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Process form responses and return scoring data.
     
-    return result
+    Args:
+        form_data: Dictionary of form responses
+        
+    Returns:
+        Dictionary containing scores data
+    """
+    # Calculate scores using the main scoring function
+    score_data = calculate_scores(form_data)
+    
+    # Return only scores data - chart configuration is handled in frontend
+    return {
+        "scores": score_data
+    }

@@ -1,6 +1,10 @@
 # app/forms/form2/scoring.py
 
 import json
+import logging
+from typing import Dict, Any, List
+
+logger = logging.getLogger(__name__)
 
 # Mapping of questions to categories
 CATEGORY_MAPPING = {
@@ -22,16 +26,33 @@ CATEGORY_NAMES = {
     "sono_repouso": "Sono e Repouso"
 }
 
-def calculate_scores(responses):
+def calculate_scores(form_data: Dict[str, Any]) -> Dict[str, Any]:
     """
     Calculate category scores and total score
     
     Args:
-        responses: Dictionary with question numbers as keys and response values (1-5) as values
+        form_data: Dictionary with question numbers as keys and response values (1-5) as values
     
     Returns:
         Dictionary with category scores and total score
     """
+    # Validate input data
+    if not form_data:
+        logger.error("Form data cannot be empty")
+        raise ValueError("Form data cannot be empty")
+    
+    # Convert and validate answers
+    answers = {}
+    for q_id, answer in form_data.items():
+        try:
+            answer_int = int(answer)
+            if answer_int < 1 or answer_int > 5:
+                logger.warning(f"Invalid answer {answer} for question {q_id}, expected 1-5")
+                continue
+            answers[int(q_id)] = answer_int
+        except (ValueError, TypeError):
+            logger.warning(f"Invalid answer {answer} for question {q_id}, skipping")
+            continue
     # Initialize scores for each category
     category_scores = {
         "ambiente_fisico": 0,
@@ -46,9 +67,8 @@ def calculate_scores(responses):
     for category, questions in CATEGORY_MAPPING.items():
         total = 0
         for q_num in questions:
-            q_key = str(q_num)
-            if q_key in responses:
-                total += int(responses[q_key])
+            if q_num in answers:
+                total += answers[q_num]
         category_scores[category] = total
     
     # Calculate total score (sum of all responses)
@@ -118,18 +138,18 @@ def calculate_scores(responses):
     }
 
 
-def process_responses(responses):
+def process_responses(form_data: Dict[str, Any]) -> Dict[str, Any]:
     """
     Process form responses and return scoring data.
     
     Args:
-        responses: Dictionary of form responses
+        form_data: Dictionary of form responses
         
     Returns:
         Dictionary containing scores data
     """
     # Calculate scores using the main scoring function
-    score_data = calculate_scores(responses)
+    score_data = calculate_scores(form_data)
     
     # Return only scores data - chart configuration is handled in frontend
     return {

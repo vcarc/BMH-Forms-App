@@ -3,7 +3,10 @@
 from app.models import UserResponse, FormResult, ResultEmailLog, OTPCode  # Import the database models
 from app import db  # Import the SQLAlchemy instance
 import json
+import logging
 from datetime import datetime
+
+logger = logging.getLogger(__name__)
 
 def format_readiness_score(score):
     """Format readiness score to show whole numbers without decimal places when appropriate"""
@@ -126,7 +129,7 @@ def save_form_result(user_identifier, form_name, professional_id, result_data, f
         return True, form_result.id, None
     except Exception as e:
         db.session.rollback()
-        print(f"Error in save_form_result: {str(e)}")
+        logger.error(f"Error in save_form_result: {str(e)}")
         return False, None, str(e)
 
 
@@ -174,7 +177,7 @@ def save_form_result_from_session(user_identifier, form_name, professional_id, r
         return True, form_result.id, None
     except Exception as e:
         db.session.rollback()
-        print(f"Error in save_form_result_from_session: {str(e)}")
+        logger.error(f"Error in save_form_result_from_session: {str(e)}")
         return False, None, str(e)
 
 
@@ -211,7 +214,7 @@ def get_form_result(result_id):
             
         return True, clean_result, None
     except Exception as e:
-        print(f"Error in get_form_result: {str(e)}")
+        logger.error(f"Error in get_form_result: {str(e)}")
         return False, None, str(e)
 
 
@@ -268,13 +271,13 @@ def cleanup_duplicate_form_results():
         
         if cleaned_count > 0:
             db.session.commit()
-            print(f"Cleaned up {cleaned_count} records with duplicate short_ids")
+            logger.info(f"Cleaned up {cleaned_count} records with duplicate short_ids")
         
         return True, cleaned_count, None
         
     except Exception as e:
         db.session.rollback()
-        print(f"Error in cleanup_duplicate_form_results: {str(e)}")
+        logger.error(f"Error in cleanup_duplicate_form_results: {str(e)}")
         return False, 0, str(e)
 
 
@@ -310,7 +313,7 @@ def delete_form_result(result_id, user_id, form_ids=None):
         return success, deleted_info, error
         
     except Exception as e:
-        print(f"Error in delete_form_result: {str(e)}")
+        logger.error(f"Error in delete_form_result: {str(e)}")
         return False, None, str(e)
 
 
@@ -386,7 +389,7 @@ def get_user_form_results(user_identifier, form_name=None, is_professional=True,
                 # Result data is now simple text
                 clean_result['result_data'] = result.result_data
             except Exception as e:
-                print(f"Error getting form data for result {result.id}: {str(e)}")
+                logger.error(f"Error getting form data for result {result.id}: {str(e)}")
                 continue
                 
             clean_results.append(clean_result)
@@ -394,7 +397,7 @@ def get_user_form_results(user_identifier, form_name=None, is_professional=True,
         # Return success and the cleaned results
         return True, clean_results, None
     except Exception as e:
-        print(f"Error in get_user_form_results: {str(e)}")
+        logger.error(f"Error in get_user_form_results: {str(e)}")
         return False, None, str(e)
 
 
@@ -450,7 +453,7 @@ def save_answer_to_database(user_identifier, form_name, question_id, answer, pro
         
     except Exception as e:
         db.session.rollback()
-        print(f"Error saving answer to database: {str(e)}")
+        logger.error(f"Error saving answer to database: {str(e)}")
         return False
 
 
@@ -486,7 +489,7 @@ def get_answer_from_database(user_identifier, form_name, question_id, profession
         return result
         
     except Exception as e:
-        print(f"Error getting answer from database: {str(e)}")
+        logger.error(f"Error getting answer from database: {str(e)}")
         return None
 
 
@@ -520,7 +523,7 @@ def get_all_answers_from_database(user_identifier, form_name, professional_id=No
         return {answer.question_id: int(answer.answer) for answer in answers}
         
     except Exception as e:
-        print(f"Error getting all answers from database: {str(e)}")
+        logger.error(f"Error getting all answers from database: {str(e)}")
         return {}
 
 
@@ -555,7 +558,7 @@ def get_latest_answered_question(user_identifier, form_name, professional_id=Non
         
         return result
     except Exception as e:
-        print(f"Error getting latest answered question: {str(e)}")
+        logger.error(f"Error getting latest answered question: {str(e)}")
         return 0
 
 
@@ -589,7 +592,7 @@ def clear_form_answers_from_database(user_identifier, form_name, professional_id
         return True
     except Exception as e:
         db.session.rollback()
-        print(f"Error clearing answers from database: {str(e)}")
+        logger.error(f"Error clearing answers from database: {str(e)}")
         return False
 
 
@@ -635,7 +638,7 @@ def get_patient_form_history(patient_email, form_name, professional_id):
                 if result.result_data:
                     clean_result['result_data'] = json.loads(result.result_data)
             except json.JSONDecodeError as e:
-                print(f"Error parsing JSON for result {result.id}: {str(e)}")
+                logger.error(f"Error parsing JSON for result {result.id}: {str(e)}")
                 continue
                 
             clean_results.append(clean_result)
@@ -643,7 +646,7 @@ def get_patient_form_history(patient_email, form_name, professional_id):
         return True, clean_results, None
         
     except Exception as e:
-        print(f"Error in get_patient_form_history: {str(e)}")
+        logger.error(f"Error in get_patient_form_history: {str(e)}")
         return False, None, str(e)
 
 
@@ -681,7 +684,7 @@ def get_form_result_by_short_id(short_id):
             
         return True, clean_result, None
     except Exception as e:
-        print(f"Error in get_form_result_by_short_id: {str(e)}")
+        logger.error(f"Error in get_form_result_by_short_id: {str(e)}")
         return False, None, str(e)
 
 
@@ -729,5 +732,5 @@ def delete_form_result_by_short_id(short_id, user_id, form_ids=None):
         return success, deleted_info, error
         
     except Exception as e:
-        print(f"Error in delete_form_result_by_short_id: {str(e)}")
+        logger.error(f"Error in delete_form_result_by_short_id: {str(e)}")
         return False, None, str(e)

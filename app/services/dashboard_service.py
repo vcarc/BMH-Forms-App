@@ -13,6 +13,7 @@ from app.services.time_service import TimeService
 from app.services.result_template_service import ResultTemplateService
 from app.services.dashboard_filters import DashboardFilters
 from app.services.cache_management_service import CacheManagementService
+from app.extensions import cache
 
 logger = logging.getLogger(__name__)
 
@@ -90,7 +91,7 @@ class DashboardService:
     def _get_cached_data(self, cache_key: str) -> Optional[Dict]:
         """Get cached dashboard data."""
         try:
-            return self.cache_service.get(cache_key)
+            return cache.get(cache_key)
         except Exception as e:
             logger.warning(f"Error getting cached data for key {cache_key}: {str(e)}")
             return None
@@ -98,7 +99,7 @@ class DashboardService:
     def _cache_data(self, cache_key: str, data: Dict) -> None:
         """Cache dashboard data."""
         try:
-            self.cache_service.set(cache_key, data, ttl=self._cache_ttl)
+            cache.set(cache_key, data, timeout=self._cache_ttl)
             logger.debug(f"Cached dashboard data with key {cache_key}")
         except Exception as e:
             logger.warning(f"Error caching data for key {cache_key}: {str(e)}")

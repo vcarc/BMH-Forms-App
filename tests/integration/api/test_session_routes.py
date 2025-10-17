@@ -2,7 +2,7 @@ import pytest
 from flask import session
 from app.models import Patient, FormResult, User
 from app.extensions import db
-from app.blueprints.forms.session_manager import FormSessionManager
+from app.blueprints.forms.session_service import FormSessionService
 
 
 class TestSessionRoutes:
@@ -40,9 +40,18 @@ class TestSessionRoutes:
             db.session.commit()
             
             # Test session creation
-            session_data = FormSessionManager.create_form_session_from_clean_url('form1')
+            success = FormSessionService.create_session(
+                token='test_token_123',
+                professional_id=user.id,
+                form_name='form1',
+                patient_id=patient.id,
+                user_email=patient.email
+            )
+            assert success is True
             
             # Test session data
+            session_data = FormSessionService.get_session('form1')
+            assert session_data is not None
             assert session_data['token'] == 'test_token_123'
             assert session_data['professional_id'] == user.id
             assert session_data['patient_id'] == patient.id
@@ -80,10 +89,18 @@ class TestSessionRoutes:
             db.session.commit()
             
             # Create session
-            FormSessionManager.create_form_session_from_clean_url('form1')
+            success = FormSessionService.create_session(
+                token='test_token_123',
+                professional_id=user.id,
+                form_name='form1',
+                patient_id=patient.id,
+                user_email=patient.email
+            )
+            assert success is True
             
             # Test session validation
-            assert FormSessionManager.is_session_valid('form1') is True
+            session_data = FormSessionService.get_session('form1')
+            assert session_data is not None
 
     def test_session_clearing_works(self, app):
         """Test that session clearing works correctly."""
@@ -117,16 +134,25 @@ class TestSessionRoutes:
             db.session.commit()
             
             # Create session
-            FormSessionManager.create_form_session_from_clean_url('form1')
+            success = FormSessionService.create_session(
+                token='test_token_123',
+                professional_id=user.id,
+                form_name='form1',
+                patient_id=patient.id,
+                user_email=patient.email
+            )
+            assert success is True
             
             # Verify session exists
-            assert FormSessionManager.get_form_session('form1') is not None
+            session_data = FormSessionService.get_session('form1')
+            assert session_data is not None
             
             # Clear session
-            FormSessionManager.clear_form_session('form1')
+            FormSessionService.clear_session('form1')
             
             # Verify session is cleared
-            assert FormSessionManager.get_form_session('form1') is None
+            session_data = FormSessionService.get_session('form1')
+            assert session_data is None
 
     def test_decorator_functionality(self, app):
         """Test that decorators work correctly."""
@@ -160,9 +186,16 @@ class TestSessionRoutes:
             db.session.commit()
             
             # Create session
-            FormSessionManager.create_form_session_from_clean_url('form1')
+            success = FormSessionService.create_session(
+                token='test_token_123',
+                professional_id=user.id,
+                form_name='form1',
+                patient_id=patient.id,
+                user_email=patient.email
+            )
+            assert success is True
             
             # Test that session is available
-            session_data = FormSessionManager.get_form_session('form1')
+            session_data = FormSessionService.get_session('form1')
             assert session_data is not None
             assert session_data['form_name'] == 'form1' 

@@ -1,0 +1,23 @@
+/* Form4 specific styles */
+
+/* Form4 DASS-21 color scheme */
+.severity-normal {
+    color: #4CAF50 !important; /* Green */
+    background-color: #E8F5E8 !important;
+}
+.severity-mild {
+    color: #8BC34A !important; /* Light Green */
+    background-color: #F1F8E9 !important;
+}
+.severity-moderate {
+    color: #FF9800 !important; /* Orange */
+    background-color: #FFF3E0 !important;
+}
+.severity-severe {
+    color: #F44336 !important; /* Red */
+    background-color: #FFEBEE !important;
+}
+.severity-extremely-severe {
+    color: #9C27B0 !important; /* Purple */
+    background-color: #F3E5F5 !important;
+}

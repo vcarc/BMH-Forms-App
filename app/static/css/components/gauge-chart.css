@@ -156,7 +156,7 @@
     margin-top: 5px;
 }
 
-/* Desktop: 2x2 grid layout for legend items */
+/* Desktop: 2x2 grid layout for legend items (Forms 2 and 3) */
 @media (min-width: 769px) {
     .gauge-descriptions {
         display: grid;
@@ -266,6 +266,7 @@
     
     .gauge-descriptions {
         gap: 4px;
+        flex-direction: column;
     }
     
     .gauge-descriptions-title {
@@ -333,6 +334,7 @@
     
     .gauge-descriptions {
         gap: 3px;
+        flex-direction: column;
     }
     
     .gauge-descriptions-title {

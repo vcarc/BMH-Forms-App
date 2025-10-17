@@ -1,0 +1,30 @@
+/* Form4 (DASS-21) Gauge Chart Customizations */
+
+/* Reduce padding for better proportions in current result description */
+.current-result-description .description-item {
+    padding-top: 0.5rem !important;
+    padding-bottom: 0.5rem !important;
+}
+
+/* Form4 specific: Override grid layout to use inline layout for gauge descriptions */
+/* This is needed because Form4 has 3 separate gauges and needs inline legend layout */
+@media (min-width: 769px) {
+    .gauge-descriptions {
+        display: flex !important;
+        flex-direction: row !important;
+        flex-wrap: wrap !important;
+        gap: 12px !important;
+        margin-top: 5px !important;
+        justify-content: flex-start !important;
+        align-items: center !important;
+    }
+    
+    .gauge-descriptions-title {
+        width: 100% !important;
+        margin-bottom: 8px !important;
+    }
+    
+    .description-item {
+        flex: 0 0 auto !important;
+    }
+}

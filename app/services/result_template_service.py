@@ -158,10 +158,29 @@ class ResultTemplateService:
     def _process_form4(template_vars, result):
         """Process form4 (DASS-21) specific variables."""
         from app.blueprints.forms.form4.questions import QUESTIONS
+        from app.blueprints.forms.form4.scoring import process_responses
         
         template_vars.update({
             'questions': QUESTIONS
         })
+        
+        # Process form data through scoring module - single source of truth
+        if result.get('form_data'):
+            try:
+                latest_result_data = process_responses(result['form_data'])
+                template_vars.update({
+                    'score_data': latest_result_data['scores']
+                })
+            except Exception as e:
+                print(f"Form4 scoring error: {e}")
+                template_vars.update({
+                    'score_data': None
+                })
+        else:
+            # No form data available - scoring module cannot process
+            template_vars.update({
+                'score_data': None
+            })
     
     @staticmethod
     def _add_share_url(template_vars, form_result_obj, user_id):

@@ -1,6 +1,10 @@
 # app/forms/form1/scoring.py
 
 import json
+import logging
+from typing import Dict, Any, List
+
+logger = logging.getLogger(__name__)
 
 # Mapping of questions to subscales based on the URICA 32-item image
 QUESTION_MAPPING = {
@@ -17,16 +21,33 @@ QUESTION_MAPPING = {
 # Questions marked with "omit" which should be excluded from scoring
 OMIT_QUESTIONS = [4, 9, 20, 31]
 
-def calculate_scores(responses):
+def calculate_scores(form_data: Dict[str, Any]) -> Dict[str, Any]:
     """
     Calculate subscale scores and readiness score
     
     Args:
-        responses: Dictionary with question numbers as keys and response values (1-5) as values
+        form_data: Dictionary with question numbers as keys and response values (1-5) as values
     
     Returns:
         Dictionary with subscale scores, means, and readiness score
     """
+    # Validate input data
+    if not form_data:
+        logger.error("Form data cannot be empty")
+        raise ValueError("Form data cannot be empty")
+    
+    # Convert and validate answers
+    answers = {}
+    for q_id, answer in form_data.items():
+        try:
+            answer_int = int(answer)
+            if answer_int < 1 or answer_int > 5:
+                logger.warning(f"Invalid answer {answer} for question {q_id}, expected 1-5")
+                continue
+            answers[int(q_id)] = answer_int
+        except (ValueError, TypeError):
+            logger.warning(f"Invalid answer {answer} for question {q_id}, skipping")
+            continue
     # Initialize scores for each subscale
     subscale_scores = {
         "precontemplation": [],
@@ -38,9 +59,8 @@ def calculate_scores(responses):
     # Assign responses to their respective subscales, excluding omitted questions
     for subscale, questions in QUESTION_MAPPING.items():
         for q_num in questions:
-            q_key = str(q_num)
-            if q_key in responses and q_num not in OMIT_QUESTIONS:
-                subscale_scores[subscale].append(int(responses[q_key]))
+            if q_num in answers and q_num not in OMIT_QUESTIONS:
+                subscale_scores[subscale].append(answers[q_num])
     
     # Calculate means for each subscale
     subscale_means = {}
@@ -114,18 +134,18 @@ def calculate_scores(responses):
 
 
 
-def process_responses(responses):
+def process_responses(form_data: Dict[str, Any]) -> Dict[str, Any]:
     """
     Process form responses and return scoring data.
     
     Args:
-        responses: Dictionary of form responses
+        form_data: Dictionary of form responses
         
     Returns:
         Dictionary containing scores data
     """
     # Calculate scores using the main scoring function
-    score_data = calculate_scores(responses)
+    score_data = calculate_scores(form_data)
     
     # Return only scores data - chart configuration is handled in frontend
     return {
