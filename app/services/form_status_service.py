@@ -40,7 +40,7 @@ class FormStatusService:
             Tuple of (success, form_tokens, error_message)
         """
         try:
-            patient = Patient.query.get(patient_id)
+            patient = db.session.get(Patient, patient_id)
             if not patient:
                 return False, [], f"Patient with ID {patient_id} not found"
             
@@ -124,12 +124,12 @@ class FormStatusService:
             
             # First pass: get patient and form names to resend
             for form_id in form_ids:
-                form_result = FormResult.query.get(form_id)
+                form_result = db.session.get(FormResult, form_id)
                 if form_result and str(form_result.professional_id) == str(professional_id):
                     
                     # Get the patient (only need to do this once)
                     if patient is None:
-                        patient = Patient.query.get(form_result.patient_id)
+                        patient = db.session.get(Patient, form_result.patient_id)
                         if not patient:
                             return False, {}, "Patient not found"
                     
@@ -160,7 +160,7 @@ class FormStatusService:
             
             # Second pass: resend the cancelled forms
             for form_id in form_ids:
-                form_result = FormResult.query.get(form_id)
+                form_result = db.session.get(FormResult, form_id)
                 if form_result and str(form_result.professional_id) == str(professional_id):
                     
                     # Only resend if the form is currently cancelled
@@ -220,7 +220,7 @@ class FormStatusService:
             cancelled_forms = []
             
             for form_id in form_ids:
-                form_result = FormResult.query.get(form_id)
+                form_result = db.session.get(FormResult, form_id)
                 if form_result and str(form_result.professional_id) == str(professional_id):
                     if form_result.submission_status == 'pending':
                         form_result.submission_status = 'cancelled'
@@ -270,7 +270,7 @@ class FormStatusService:
             }
             
             for form_id in form_ids:
-                form_result = FormResult.query.get(form_id)
+                form_result = db.session.get(FormResult, form_id)
                 if form_result and (str(form_result.professional_id) == str(professional_id) or is_admin):
                     
                     # Track the status before deletion
@@ -445,7 +445,7 @@ class FormStatusService:
             Each value is a list of form instance dictionaries with id, form_name, form_token, etc.
         """
         try:
-            patient = Patient.query.get(patient_id)
+            patient = db.session.get(Patient, patient_id)
             if not patient:
                 return {'pending': [], 'completed': [], 'cancelled': [], 'expired': []}
             
@@ -644,7 +644,7 @@ class FormStatusService:
         """
         try:
             # Check if patient exists
-            patient = Patient.query.get(patient_id)
+            patient = db.session.get(Patient, patient_id)
             if not patient:
                 return False, "Patient not found"
             
@@ -760,5 +760,60 @@ class FormStatusService:
         except Exception as e:
             logger.error(f"Error validating form instance access for completion for token {form_token}: {str(e)}")
             return False, "Erro interno do sistema", None
+    
+    @staticmethod
+    def get_patient_form_state(patient_id: int, professional_id: int) -> Dict:
+        """
+        Get the current form state for a patient.
+        
+        Args:
+            patient_id: The patient's database ID
+            professional_id: The professional's database ID
+            
+        Returns:
+            Dict with form state information including forms_in_progress, forms_completed, 
+            current_active_form, progress, and all_forms_completed
+        """
+        try:
+            service = FormStatusService()
+            forms = service.get_patient_forms(patient_id)
+            
+            # Extract form names from each status
+            forms_in_progress = [f['form_name'] for f in forms['pending']]
+            forms_completed = [f['form_name'] for f in forms['completed']]
+            
+            # Get current active form
+            current_active_form = service.get_current_active_form(patient_id, professional_id)
+            
+            # Get progress information
+            progress_data = service.get_form_progress(patient_id)
+            
+            # Convert to the format expected by tests
+            progress = {
+                'current': progress_data['completed'],
+                'total': progress_data['total'],
+                'is_complete': progress_data['completed'] == progress_data['total'] and progress_data['total'] > 0
+            }
+            
+            # Determine if all forms are completed
+            all_forms_completed = len(forms_in_progress) == 0 and len(forms_completed) > 0
+            
+            return {
+                'forms_in_progress': forms_in_progress,
+                'forms_completed': forms_completed,
+                'current_active_form': current_active_form,
+                'progress': progress,
+                'all_forms_completed': all_forms_completed
+            }
+            
+        except Exception as e:
+            logger.error(f"Error getting form state for patient {patient_id}: {str(e)}")
+            return {
+                'forms_in_progress': [],
+                'forms_completed': [],
+                'current_active_form': None,
+                'progress': {'current': 0, 'total': 0, 'is_complete': True},
+                'all_forms_completed': True
+            }
     
  

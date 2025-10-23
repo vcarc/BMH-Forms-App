@@ -522,7 +522,7 @@ def resend_form(result_id):
         # Use the form IDs that were passed in the request
         cancelled_form_ids = []
         for form_id in form_ids:
-            form_result = FormResult.query.get(form_id)
+            form_result = db.session.get(FormResult, form_id)
             if form_result and form_result.submission_status == 'cancelled':
                 cancelled_form_ids.append(form_id)
         

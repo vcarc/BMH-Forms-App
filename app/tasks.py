@@ -39,13 +39,31 @@ def job_execution_listener(event):
 def init_scheduler(app):
     """Initialize the scheduler with all tasks."""
     
+    # Skip scheduler initialization in test environment
+    if app.config.get('TESTING', False):
+        logger.info("Skipping scheduler initialization in test environment")
+        return
+    
+    # Check if scheduler is already running
+    if scheduler.running:
+        logger.info("Scheduler is already running, skipping initialization")
+        return
+    
     # Configure scheduler with persistent job store BEFORE initializing
     app.config['SCHEDULER_JOBSTORES'] = {
         'default': SQLAlchemyJobStore(url=app.config['SQLALCHEMY_DATABASE_URI'])
     }
     
     # Configure scheduler
-    scheduler.init_app(app)
+    try:
+        scheduler.init_app(app)
+    except Exception as e:
+        if "Scheduler is already running" in str(e):
+            logger.info("Scheduler already initialized, skipping")
+            return
+        else:
+            logger.error(f"Failed to initialize scheduler: {str(e)}")
+            return
     
     # Add event listener to track job execution
     scheduler.add_listener(job_execution_listener, EVENT_JOB_EXECUTED | EVENT_JOB_ERROR)

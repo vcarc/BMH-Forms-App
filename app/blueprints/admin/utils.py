@@ -11,9 +11,9 @@ def update_cvs_members(file_path=None, df=None):
         elif df is None:
             raise ValueError("Either file_path or df must be provided")
 
-        required_columns = ['nome', 'email', 'cpf']
+        required_columns = ['ID DAV', 'CPF', 'Nome do Profissional']
         if not all(col in df.columns for col in required_columns):
-            raise ValueError("CSV must contain 'nome', 'email', and 'cpf' columns")
+            raise ValueError("CSV must contain 'ID DAV', 'CPF', and 'Nome do Profissional' columns")
 
         # Process each row
         results = {
@@ -27,35 +27,36 @@ def update_cvs_members(file_path=None, df=None):
         for _, row in df.iterrows():
             try:
                 # Clean and validate data
-                name = row['nome'].strip()
-                email = row['email'].strip().lower()
-                cpf = str(row['cpf']).strip()
+                id_dav = str(row['ID DAV']).strip() if pd.notna(row['ID DAV']) else None
+                cpf = str(row['CPF']).strip()
+                full_name = str(row['Nome do Profissional']).strip()
 
                 # Check if member already exists
-                member = CVSMember.query.filter_by(email=email).first()
+                member = CVSMember.query.filter_by(cpf=cpf).first()
                 if member:
                     # Update existing member
-                    member.name = name
+                    member.full_name = full_name
                     member.cpf = cpf
+                    member.id_dav = id_dav
                 else:
                     # Create new member
                     member = CVSMember(
-                        name=name,
-                        email=email,
-                        cpf=cpf
+                        full_name=full_name,
+                        cpf=cpf,
+                        id_dav=id_dav
                     )
                     db.session.add(member)
 
-                # If there's a User account, update their CVS member status
-                user = User.query.filter_by(email=email).first()
+                # If there's a User account with this CPF, update their CVS member status
+                user = User.query.filter_by(cpf=cpf).first()
                 if user:
                     user.is_cvs_member = True
 
-                results['success'].append(f"Membro {name} ({email}) processado com sucesso")
+                results['success'].append(f"Membro {full_name} ({cpf}) processado com sucesso")
                 results['processed'] += 1
 
             except Exception as e:
-                results['errors'].append(f"Erro ao processar {row.get('email', 'unknown')}: {str(e)}")
+                results['errors'].append(f"Erro ao processar {row.get('Nome do Profissional', 'unknown')}: {str(e)}")
                 results['failed'] += 1
 
         db.session.commit()

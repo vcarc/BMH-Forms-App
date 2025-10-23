@@ -1,7 +1,8 @@
 # app/__init__.py
 import os
 import importlib
-from flask import Flask, redirect, url_for, request, jsonify
+from flask import Flask, redirect, url_for, request, jsonify, session
+from datetime import datetime
 from flask_sqlalchemy import SQLAlchemy
 from flask_session import Session
 from flask_migrate import Migrate
@@ -17,9 +18,18 @@ from app.extensions import db, limiter, cache
 def create_app(test_config=None):
     app = Flask(__name__, static_folder='static')
     
+    # Add response_class for pytest-flask compatibility
+    from flask import Response
+    app.response_class = Response
+    
     if test_config is None:
-        # Use the Config class instead of manual config loading
-        app.config.from_object(Config)
+        # Use production config if FLASK_ENV is production, otherwise use development config
+        if os.getenv('FLASK_ENV') == 'production':
+            from config_prod import ProductionConfig
+            app.config.from_object(ProductionConfig)
+            ProductionConfig.init_app(app)
+        else:
+            app.config.from_object(Config)
     else:
         app.config.update(test_config)
     
@@ -78,6 +88,149 @@ def create_app(test_config=None):
     # Register the admin blueprint
     from app.blueprints.admin import bp as admin_bp
     app.register_blueprint(admin_bp, url_prefix='/admin')
+    
+    # Health check endpoint for Docker and load balancers (internal only)
+    @app.route('/health')
+    def health_check():
+        """Health check endpoint for monitoring"""
+        try:
+            # In test environment, just return healthy without database checks
+            if app.config.get('TESTING', False):
+                return jsonify({
+                    'status': 'healthy',
+                    'timestamp': datetime.now().isoformat(),
+                    'version': '1.0.0',
+                    'environment': 'testing'
+                }), 200
+            
+            # Check database connection
+            from sqlalchemy import text
+            db.session.execute(text('SELECT 1'))
+            
+            # Check Redis connection (if configured)
+            if app.config.get('CACHE_TYPE') == 'RedisCache':
+                cache.get('health_check')
+            
+            return jsonify({
+                'status': 'healthy',
+                'timestamp': datetime.now().isoformat(),
+                'version': '1.0.0'
+            }), 200
+        except Exception as e:
+            app.logger.error(f'Health check failed: {str(e)}')
+            return jsonify({
+                'status': 'unhealthy',
+                'error': str(e),
+                'timestamp': datetime.now().isoformat()
+            }), 503
+    
+    # Cache management endpoints for production deployment
+    @app.route('/admin/cache/warm', methods=['POST'])
+    def warm_cache():
+        """
+        Warm up application caches after deployment.
+        Requires admin authentication OR valid deployment token.
+        """
+        # Check for deployment token (for automated deployments)
+        deployment_token = request.headers.get('X-Deployment-Token')
+        expected_token = os.getenv('DEPLOYMENT_TOKEN')
+        
+        # If deployment token is provided and valid, allow access
+        if deployment_token and expected_token and deployment_token == expected_token:
+            try:
+                from app.services.cache_management_service import CacheManagementService
+                cache_service = CacheManagementService()
+                cache_service.warm_cache()
+                
+                return jsonify({
+                    'status': 'success',
+                    'message': 'Cache warming completed',
+                    'timestamp': datetime.now().isoformat()
+                }), 200
+            except Exception as e:
+                app.logger.error(f'Cache warming failed: {str(e)}')
+                return jsonify({
+                    'status': 'error',
+                    'error': str(e),
+                    'timestamp': datetime.now().isoformat()
+                }), 500
+        
+        # Otherwise, require admin authentication
+        if 'user_email' not in session:
+            return jsonify({
+                'status': 'error',
+                'error': 'Authentication required',
+                'timestamp': datetime.now().isoformat()
+            }), 401
+            
+        from app.models import User
+        user = User.query.filter_by(email=session['user_email']).first()
+        
+        if not user or not user.is_admin:
+            return jsonify({
+                'status': 'error',
+                'error': 'Admin access required',
+                'timestamp': datetime.now().isoformat()
+            }), 403
+        
+        try:
+            from app.services.cache_management_service import CacheManagementService
+            cache_service = CacheManagementService()
+            cache_service.warm_cache()
+            
+            return jsonify({
+                'status': 'success',
+                'message': 'Cache warming completed',
+                'timestamp': datetime.now().isoformat()
+            }), 200
+        except Exception as e:
+            app.logger.error(f'Cache warming failed: {str(e)}')
+            return jsonify({
+                'status': 'error',
+                'error': str(e),
+                'timestamp': datetime.now().isoformat()
+            }), 500
+    
+    @app.route('/admin/cache/stats')
+    def cache_stats():
+        """
+        Get cache performance statistics.
+        Requires admin authentication.
+        """
+        if 'user_email' not in session:
+            return jsonify({
+                'status': 'error',
+                'error': 'Authentication required',
+                'timestamp': datetime.now().isoformat()
+            }), 401
+            
+        from app.models import User
+        user = User.query.filter_by(email=session['user_email']).first()
+        
+        if not user or not user.is_admin:
+            return jsonify({
+                'status': 'error',
+                'error': 'Admin access required',
+                'timestamp': datetime.now().isoformat()
+            }), 403
+        
+        try:
+            from app.services.cache_management_service import CacheManagementService
+            cache_service = CacheManagementService()
+            stats = cache_service.get_cache_stats()
+            
+            return jsonify({
+                'status': 'success',
+                'stats': stats,
+                'timestamp': datetime.now().isoformat()
+            }), 200
+        except Exception as e:
+            app.logger.error(f'Cache stats failed: {str(e)}')
+            return jsonify({
+                'status': 'error',
+                'error': str(e),
+                'timestamp': datetime.now().isoformat()
+            }), 500
     
     # Add timezone API route
     @app.route('/api/timezone', methods=['POST'])

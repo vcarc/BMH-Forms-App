@@ -199,7 +199,7 @@ class DataValidationService:
         issues = []
         
         try:
-            patient = Patient.query.get(patient_id)
+            patient = db.session.get(Patient, patient_id)
             if not patient:
                 return [f"Patient with ID {patient_id} not found"]
             

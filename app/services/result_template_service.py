@@ -222,7 +222,7 @@ class ResultTemplateService:
         # Get patient information
         patient = None
         if form_result_obj and form_result_obj.patient_id:
-            patient = Patient.query.get(form_result_obj.patient_id)
+            patient = db.session.get(Patient, form_result_obj.patient_id)
         
         if not patient and result['user_identifier']:
             patient = Patient.query.filter_by(
@@ -233,7 +233,7 @@ class ResultTemplateService:
         patient_name = patient.name if patient else result['user_identifier']
         
         # Get professional information
-        professional = User.query.get(result['professional_id']) if result['professional_id'] else None
+        professional = db.session.get(User, result['professional_id']) if result['professional_id'] else None
         professional_name = professional.full_name if professional else "Não especificado"
         
         return patient_name, professional_name

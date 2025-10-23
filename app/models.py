@@ -13,7 +13,7 @@ login_manager = LoginManager()
 
 @login_manager.user_loader
 def load_user(id):
-    return User.query.get(int(id))
+    return db.session.get(User, int(id))
 
 class User(UserMixin, db.Model):
     """User model for authentication and professional information."""
@@ -79,7 +79,17 @@ class EmailVerificationToken(db.Model):
     
     def is_valid(self):
         """Check if token is valid (not expired and not used)"""
-        return not self.is_used and __import__('app.services.time_service', fromlist=['TimeService']).TimeService.get_current_utc() < self.expires_at
+        from app.services.time_service import TimeService
+        current_utc = TimeService.get_current_utc()
+        
+        # Ensure expires_at is timezone-aware for comparison
+        if self.expires_at.tzinfo is None:
+            # If timezone-naive, assume it's UTC (legacy data)
+            expires_at_utc = self.expires_at.replace(tzinfo=current_utc.tzinfo)
+        else:
+            expires_at_utc = self.expires_at
+        
+        return not self.is_used and current_utc < expires_at_utc
     
     def mark_as_used(self):
         """Mark token as used"""
@@ -363,7 +373,17 @@ class PasswordResetToken(db.Model):
     
     def is_valid(self):
         """Check if token is valid (not used and not expired)"""
-        return not self.is_used and __import__('app.services.time_service', fromlist=['TimeService']).TimeService.get_current_utc() < self.expires_at
+        from app.services.time_service import TimeService
+        current_utc = TimeService.get_current_utc()
+        
+        # Ensure expires_at is timezone-aware for comparison
+        if self.expires_at.tzinfo is None:
+            # If timezone-naive, assume it's UTC (legacy data)
+            expires_at_utc = self.expires_at.replace(tzinfo=current_utc.tzinfo)
+        else:
+            expires_at_utc = self.expires_at
+        
+        return not self.is_used and current_utc < expires_at_utc
     
     def mark_as_used(self):
         """Mark token as used"""

@@ -10,10 +10,6 @@ class Config:
     # Flask secret key for session management - NEVER hardcode in production!
     SECRET_KEY = os.environ.get('SECRET_KEY') or os.urandom(32).hex()
 
-    # API configuration (if needed)
-    API_BASE_URL = os.getenv('API_BASE_URL', 'https://your-api-base-url')
-    API_KEY = os.getenv('API_KEY')
-
     # reCAPTCHA v3 configuration
     # Site key is public and can be hardcoded or in env
     RECAPTCHA_SITE_KEY = os.getenv('RECAPTCHA_SITE_KEY')
@@ -55,10 +51,11 @@ class Config:
     SESSION_SQLALCHEMY_TABLE = 'flask_sessions'  # Custom table name
     
     # Flask-Caching configuration
-    CACHE_TYPE = 'RedisCache' if os.getenv('REDIS_URL') else 'SimpleCache'
-    CACHE_REDIS_URL = os.getenv('REDIS_URL', 'redis://localhost:6379/0')
+    # Use Redis in development for production parity
+    CACHE_TYPE = 'RedisCache'
+    CACHE_REDIS_URL = os.getenv('REDIS_URL', 'redis://redis:6379/0')  # Use 'redis' hostname in Docker
     CACHE_DEFAULT_TIMEOUT = 300  # 5 minutes default
-    CACHE_KEY_PREFIX = 'bmh_cache:'
+    CACHE_KEY_PREFIX = 'bmh_dev_cache:'
     
     # Cache timeouts for different data types
     CACHE_TIMEOUT_DATABASE_MANAGER = 180  # 3 minutes for user/member data

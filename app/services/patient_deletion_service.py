@@ -35,7 +35,7 @@ class PatientDeletionService:
         """
         try:
             # Get the patient
-            patient = Patient.query.get(patient_id)
+            patient = db.session.get(Patient, patient_id)
             if not patient:
                 return False, f"Patient with ID {patient_id} not found"
             
@@ -91,7 +91,7 @@ class PatientDeletionService:
         try:
             # Get the professional
             from app.models import User
-            professional = User.query.get(professional_id)
+            professional = db.session.get(User, professional_id)
             if not professional:
                 return False, 0, f"Professional with ID {professional_id} not found"
             
@@ -155,7 +155,7 @@ class PatientDeletionService:
         try:
             # Delete UserResponse records
             UserResponse.query.filter_by(
-                user_identifier=Patient.query.get(patient_id).email if Patient.query.get(patient_id) else None
+                user_identifier=patient.email if patient else None
             ).delete()
             
             # Delete form results

@@ -125,7 +125,7 @@ def send_result_email(short_id):
         return jsonify({'success': False, 'error': 'Usuário não autenticado'}), 401
     
     user_id = session['user_id']
-    user = User.query.get(user_id)
+    user = db.session.get(User, user_id)
     
     if not user:
         return jsonify({'success': False, 'error': 'Usuário não encontrado'}), 404
@@ -241,7 +241,7 @@ def view_result(short_id):
     # Check if user is logged in (skip check for internal Puppeteer requests)
     if not is_internal_request and ('user_email' not in session or 'user_id' not in session):
         flash('Por favor, faça login para acessar este resultado.', 'error')
-        return redirect(url_for('main.login'))
+        return redirect(url_for('auth.login'))
         
     # Get the form result by short_id
     from app.models import FormResult
@@ -365,7 +365,7 @@ def prepare_send_result(short_id):
     # Get patient info using the new patient_id relationship
     patient = None
     if form_result.patient_id:
-        patient = Patient.query.get(form_result.patient_id)
+        patient = db.session.get(Patient, form_result.patient_id)
     patient_name = patient.name if patient else form_result.user_identifier
     
     # Get form name and display name
@@ -432,7 +432,7 @@ def result_resend_confirm():
         return redirect(url_for('dashboard.index'))
     
     # Find the form result
-    form_result = FormResult.query.get(result_id)
+    form_result = db.session.get(FormResult, result_id)
     if not form_result:
         flash('Resultado não encontrado.', 'error')
         return redirect(url_for('dashboard.index'))

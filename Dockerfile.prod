@@ -1,0 +1,106 @@
+# Production Dockerfile for BMH Forms App
+# Multi-stage build for optimized production image
+
+# Build stage for Tailwind CSS
+FROM node:18-alpine AS css-builder
+
+WORKDIR /build
+COPY package*.json ./
+RUN npm ci --only=production
+
+COPY tailwind.config.js postcss.config.js ./
+COPY app/static/src/css ./app/static/src/css
+RUN mkdir -p ./app/static/dist/css
+RUN npm run build:css
+
+# Main Python stage
+FROM python:3.9-slim
+
+# Set environment variables for production
+ENV PYTHONUNBUFFERED=1
+ENV PYTHONDONTWRITEBYTECODE=1
+ENV FLASK_ENV=production
+ENV FLASK_APP=app:create_app
+
+# Create non-root user for security
+RUN groupadd -r appuser && useradd -r -g appuser appuser
+
+# Set the working directory inside the container
+WORKDIR /app
+
+# Install system dependencies
+RUN apt-get update && apt-get install -y \
+    build-essential \
+    libffi-dev \
+    shared-mime-info \
+    fonts-liberation \
+    wget \
+    unzip \
+    curl \
+    # Chromium and dependencies for PDF generation
+    chromium \
+    chromium-driver \
+    fonts-noto-color-emoji \
+    libxss1 \
+    libappindicator3-1 \
+    libnss3 \
+    libgbm1 \
+    libasound2 \
+    # Cleanup
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copy requirements first for better caching
+COPY requirements.txt .
+
+# Install Python dependencies
+RUN pip install --no-cache-dir --upgrade pip && \
+    pip install --no-cache-dir -r requirements.txt
+
+# Create necessary directories with proper permissions
+RUN mkdir -p /app/logs /app/app/static/tmp && \
+    chown -R appuser:appuser /app && \
+    chmod -R 755 /app
+
+# Copy the built CSS from the css-builder stage
+COPY --from=css-builder /build/app/static/dist/css ./app/static/dist/css
+
+# Copy only production-necessary files
+COPY app/ ./app/
+COPY config.py config_prod.py ./
+COPY scripts/ ./scripts/
+COPY migrations/ ./migrations/
+COPY .dockerignore ./
+
+# Set proper ownership
+RUN chown -R appuser:appuser /app
+
+# Set Puppeteer to use system Chromium
+ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true
+ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
+
+# Switch to non-root user
+USER appuser
+
+# Expose port 5000
+EXPOSE 5000
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
+    CMD curl -f http://localhost:5000/health || exit 1
+
+# Use gunicorn for production WSGI server
+# Worker count configurable via environment variable (default: 2)
+# Recommended: 2-4 workers for small Lightsail instances
+CMD gunicorn --bind 0.0.0.0:5000 \
+    --workers ${GUNICORN_WORKERS:-2} \
+    --threads ${GUNICORN_THREADS:-2} \
+    --worker-class ${GUNICORN_WORKER_CLASS:-sync} \
+    --timeout ${GUNICORN_TIMEOUT:-120} \
+    --keep-alive 2 \
+    --max-requests 1000 \
+    --max-requests-jitter 100 \
+    --access-logfile - \
+    --error-logfile - \
+    --log-level info \
+    "app:create_app()"
