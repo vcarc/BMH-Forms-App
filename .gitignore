@@ -11,6 +11,9 @@ __pycache__/
 
 # Ignore environment files
 .env
+.env.local
+.env.*.local
+.env.prod
 logs/
 
 # Ignore Flask session files (temporary user data)
@@ -31,6 +34,55 @@ Dockerfile.backup
 
 # Ignore sensitive files
 cookies.txt
+
+# Ignore SSL certificates and keys
+*.pem
+*.key
+*.crt
+*.cert
+nginx/ssl/
+nginx/certbot/
+ssl/
+certificates/
+
+# Ignore environment files and secrets
+.env
+.env.*
+.env.local
+.env.prod
+.env.production
+.env.staging
+.env.development
+.env.test
+load_secrets.sh
+
+# Ignore session and cookie files
+cookies.txt
+flask_session/
+*.session
+
+# Ignore AWS credentials and config
+.aws/
+aws-credentials.json
+credentials.json
+
+# Ignore backup files with sensitive data
+*.backup
+*.bak
+backups/
+*.sql
+*.dump
+
+# Ignore logs that might contain sensitive information
+logs/
+*.log
+*.log.*
+
+# Ignore temporary files that might contain secrets
+*.tmp
+*.temp
+tmp/
+temp/
 
 # Ignore IDE files
 .vscode/

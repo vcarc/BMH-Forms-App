@@ -196,7 +196,7 @@ def get_form_result(result_id):
         from app import db
         
         # Get the result from the database
-        result = FormResult.query.get(result_id)
+        result = db.session.get(FormResult, result_id)
         if not result:
             return False, None, 'Resultado não encontrado.'
         
@@ -712,7 +712,7 @@ def delete_form_result_by_short_id(short_id, user_id, form_ids=None):
             return False, None, 'Resultado não encontrado.'
         
         # Check if user has permission to delete this result
-        user = User.query.get(user_id)
+        user = db.session.get(User, user_id)
         if not user:
             return False, None, 'Usuário não encontrado.'
         

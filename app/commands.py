@@ -5,6 +5,7 @@ from flask.cli import with_appcontext
 from app import db
 from app.models import CVSMember, User, FormResult, EmailVerificationToken, PasswordResetToken, SecurityAttempt
 from datetime import datetime
+from sqlalchemy import text
 
 @click.command('import-cvs-members')
 @click.argument('file_path', type=click.Path(exists=True))
@@ -185,12 +186,12 @@ def cleanup_duplicate_forms_command():
     """Clean up duplicate form results."""
     try:
         # Find duplicates based on user_identifier, form_name, and professional_id
-        duplicates = db.session.execute("""
+        duplicates = db.session.execute(text("""
             SELECT user_identifier, form_name, professional_id, COUNT(*) as count
             FROM form_result
             GROUP BY user_identifier, form_name, professional_id
             HAVING COUNT(*) > 1
-        """).fetchall()
+        """)).fetchall()
         
         if not duplicates:
             click.echo("No duplicate forms found.")
@@ -323,10 +324,95 @@ def migrate_patient_ids_command():
     db.session.commit()
     click.echo(f"Migration complete: {migrated_count} migrated, {error_count} errors")
 
+@click.command('create-admin')
+@click.option('--email', required=True, help='Admin user email address')
+@click.option('--name', required=True, help='Admin user full name')
+@click.option('--cpf', required=True, help='Admin user CPF (format: 123.456.789-00)')
+@click.option('--password', help='Admin user password (optional - if not provided, user will be pre-registered)')
+@click.option('--cvs-member', is_flag=True, help='Mark user as CVS member')
+@click.option('--skip-confirmation', is_flag=True, help='Skip email confirmation (user can login immediately)')
+@with_appcontext
+def create_admin_command(email, name, cpf, password, cvs_member, skip_confirmation):
+    """Create a new admin user. If no password is provided, user will be pre-registered."""
+    from app.blueprints.auth.utils import validate_cpf, validate_email_format
+    
+    # Validate email format
+    email_validation = validate_email_format(email)
+    if not email_validation['valid']:
+        click.echo(f"Error: {email_validation['message']}")
+        return
+    
+    validated_email = email_validation['email']
+    
+    # Validate CPF format
+    cpf_validation = validate_cpf(cpf)
+    if not cpf_validation['valid']:
+        click.echo(f"Error: {cpf_validation['message']}")
+        return
+    
+    validated_cpf = cpf_validation['cpf']
+    
+    # Check if user already exists
+    existing_user_by_email = User.query.filter_by(email=validated_email).first()
+    existing_user_by_cpf = User.query.filter_by(cpf=validated_cpf).first()
+    
+    if existing_user_by_email:
+        click.echo(f"Error: User with email {validated_email} already exists.")
+        return
+    
+    if existing_user_by_cpf:
+        click.echo(f"Error: User with CPF {validated_cpf} already exists.")
+        return
+    
+    try:
+        # Create new admin user
+        new_user = User(
+            email=validated_email,
+            full_name=name,
+            cpf=validated_cpf,
+            is_admin=True,
+            is_cvs_member=cvs_member,
+            is_preregistered=not password,  # Pre-registered if no password provided
+            is_confirmed=skip_confirmation or bool(password)  # Confirmed if password provided or skip_confirmation is True
+        )
+        
+        # Set password if provided
+        if password:
+            new_user.set_password(password)
+        
+        db.session.add(new_user)
+        db.session.commit()
+        
+        # Success message
+        if password:
+            click.echo(f"Admin user created successfully: {validated_email}")
+            if skip_confirmation:
+                click.echo("User can login immediately (email confirmation skipped).")
+            else:
+                click.echo("User needs to confirm email before first login.")
+        else:
+            click.echo(f"Admin user pre-registered successfully: {validated_email}")
+            click.echo("User can complete registration through the normal registration flow.")
+        
+        click.echo(f"User details:")
+        click.echo(f"  - Name: {name}")
+        click.echo(f"  - Email: {validated_email}")
+        click.echo(f"  - CPF: {validated_cpf}")
+        click.echo(f"  - Admin: Yes")
+        click.echo(f"  - CVS Member: {'Yes' if cvs_member else 'No'}")
+        click.echo(f"  - Pre-registered: {'Yes' if not password else 'No'}")
+        click.echo(f"  - Confirmed: {'Yes' if (skip_confirmation or bool(password)) else 'No'}")
+        
+    except Exception as e:
+        db.session.rollback()
+        click.echo(f"Error creating admin user: {str(e)}")
+        return
+
 def register_commands(app):
     app.cli.add_command(import_cvs_members_command)
     app.cli.add_command(list_cvs_members_command)
     app.cli.add_command(make_admin_command)
+    app.cli.add_command(create_admin_command)
     app.cli.add_command(list_admins_command)
     app.cli.add_command(cleanup_duplicate_forms_command)
     app.cli.add_command(expire_forms_command)

@@ -408,7 +408,7 @@ def confirm_email(token):
 def resend_confirmation():
     # Check if user is logged in via session
     if 'user_id' in session:
-        user = User.query.get(session['user_id'])
+        user = db.session.get(User, session['user_id'])
     else:
         # Check if email was provided in form (fallback)
         email_raw = request.form.get('email', '')

@@ -17,7 +17,7 @@ db = SQLAlchemy()
 limiter = Limiter(
     key_func=get_remote_address,
     default_limits=["1000 per day"],
-    storage_uri="memory://"
+    storage_uri="memory://"  # Will be overridden in production config
 )
 
 # Initialize caching

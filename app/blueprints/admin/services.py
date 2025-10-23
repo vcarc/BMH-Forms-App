@@ -7,81 +7,9 @@ import logging
 from typing import Tuple, List, Dict, Optional
 from app.extensions import db, cache
 from app.models import Patient, FormResult, UserResponse, OTPCode, ResultEmailLog, User
+from app.services.cache_management_service import CacheManagementService
 
 logger = logging.getLogger(__name__)
-
-class AdminCacheService:
-    """
-    Admin-specific cache management service.
-    
-    Single responsibility: Handle cache operations specific to admin functionality.
-    """
-    
-    def invalidate_patient_caches(self, professional_id: Optional[int] = None) -> None:
-        """
-        Invalidate patient-related caches used by admin routes.
-        
-        Args:
-            professional_id: Optional professional ID to invalidate specific caches
-        """
-        try:
-            # Clear the main patients data cache (admin-specific)
-            from app.blueprints.admin.routes import get_cached_patients_data
-            cache.delete_memoized(get_cached_patients_data)
-            
-            # Clear cache keys with patterns
-            cache.delete_many('bmh_cache:get_cached_patients_data*')
-            
-            logger.info(f"Admin patient caches invalidated for professional_id: {professional_id}")
-        except Exception as e:
-            logger.error(f"Error invalidating admin patient caches: {str(e)}")
-    
-    def invalidate_user_caches(self, user_id: Optional[int] = None) -> None:
-        """
-        Invalidate user-related caches used by admin routes.
-        
-        Args:
-            user_id: Optional user ID to invalidate specific caches
-        """
-        try:
-            # Clear member-related caches (admin-specific)
-            from app.blueprints.admin.routes import get_cached_members_data, get_cached_member_counts
-            cache.delete_memoized(get_cached_members_data)
-            cache.delete_memoized(get_cached_member_counts)
-            
-            # Clear cache keys with patterns
-            cache.delete_many('bmh_cache:get_cached_members_data*')
-            cache.delete_many('bmh_cache:get_cached_member_counts*')
-            
-            logger.info(f"Admin user caches invalidated for user_id: {user_id}")
-        except Exception as e:
-            logger.error(f"Error invalidating admin user caches: {str(e)}")
-    
-    def invalidate_all_admin_caches(self, professional_id: Optional[int] = None, user_id: Optional[int] = None) -> None:
-        """
-        Invalidate all admin-related caches.
-        
-        Args:
-            professional_id: Optional professional ID
-            user_id: Optional user ID
-        """
-        try:
-            self.invalidate_patient_caches(professional_id)
-            self.invalidate_user_caches(user_id)
-            
-            logger.info(f"All admin caches invalidated for professional_id: {professional_id}, user_id: {user_id}")
-        except Exception as e:
-            logger.error(f"Error invalidating all admin caches: {str(e)}")
-    
-    def clear_all_admin_caches(self) -> None:
-        """Clear all admin-related caches."""
-        try:
-            # Clear all caches since admin operations affect the entire system
-            cache.clear()
-            logger.info("All admin caches cleared")
-        except Exception as e:
-            logger.error(f"Error clearing admin caches: {str(e)}")
-
 
 class AdminPatientService:
     """
@@ -91,7 +19,7 @@ class AdminPatientService:
     """
     
     def __init__(self):
-        self.cache_service = AdminCacheService()
+        self.cache_service = CacheManagementService()
     
     def delete_patient(self, patient_id: int, professional_id: int) -> Tuple[bool, str]:
         """
@@ -106,7 +34,7 @@ class AdminPatientService:
         """
         try:
             # Get the patient
-            patient = Patient.query.get(patient_id)
+            patient = db.session.get(Patient, patient_id)
             if not patient:
                 return False, f"Patient with ID {patient_id} not found"
             
@@ -160,7 +88,7 @@ class AdminPatientService:
         """
         try:
             # Get the professional
-            professional = User.query.get(professional_id)
+            professional = db.session.get(User, professional_id)
             if not professional:
                 return False, 0, f"Professional with ID {professional_id} not found"
             

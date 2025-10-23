@@ -391,9 +391,9 @@ def delete_member(member_id):
             db.session.commit()
             
             # Invalidate all related caches
-            from app.blueprints.admin.services import AdminCacheService
-            cache_service = AdminCacheService()
-            cache_service.invalidate_all_admin_caches(professional_id=user_id, user_id=user_id)
+            from app.services.cache_management_service import CacheManagementService
+            cache_service = CacheManagementService()
+            cache_service.invalidate_all_related_caches(professional_id=user_id, user_id=user_id)
             
             if patient_count > 0:
                 flash(f'Usuário {user_name} excluído com sucesso. Também foram removidos {patient_count} paciente(s) e {form_result_count} resultado(s) de formulários associados.', 'success')
@@ -453,9 +453,9 @@ def delete_member(member_id):
                 db.session.commit()
                 
                 # Invalidate all related caches
-                from app.blueprints.admin.services import AdminCacheService
-                cache_service = AdminCacheService()
-                cache_service.invalidate_all_admin_caches(professional_id=associated_user.id, user_id=associated_user.id)
+                from app.services.cache_management_service import CacheManagementService
+                cache_service = CacheManagementService()
+                cache_service.invalidate_all_related_caches(professional_id=associated_user.id, user_id=associated_user.id)
                 
                 if patient_count > 0:
                     flash(f'Membro CVS {member_name} e usuário associado excluídos com sucesso. Também foram removidos {patient_count} paciente(s) e {form_result_count} resultado(s) de formulários.', 'success')
@@ -530,9 +530,9 @@ def delete_all_members():
         db.session.commit()
         
         # Invalidate all caches after data modification
-        from app.blueprints.admin.services import AdminCacheService
-        cache_service = AdminCacheService()
-        cache_service.clear_all_admin_caches()
+        from app.services.cache_management_service import CacheManagementService
+        cache_service = CacheManagementService()
+        cache_service.clear_all_caches()
         
         # Create comprehensive success message
         message_parts = [f'Todos os usuários não-administradores foram excluídos ({non_admin_user_count + cvs_count} registros)']
@@ -684,7 +684,7 @@ def edit_member():
         if str(member_id).startswith("user_"):
             # Extract the numeric part
             user_id = int(str(member_id).replace("user_", ""))
-            user = User.query.get(user_id)
+            user = db.session.get(User, user_id)
             if not user:
                 flash('Usuário não encontrado.', 'error')
                 return redirect(url_for('admin.cvs_database'))
@@ -739,7 +739,7 @@ def edit_member():
             
         else:
             # Regular CVSMember
-            member = CVSMember.query.get(member_id)
+            member = db.session.get(CVSMember, member_id)
             if not member:
                 flash('Usuário não encontrado.', 'error')
                 return redirect(url_for('admin.cvs_database'))
@@ -1328,9 +1328,9 @@ def repair_data_integrity():
         repair_counts = service.repair_data_inconsistencies()
         
         # Invalidate all caches after repair
-        from app.blueprints.admin.services import AdminCacheService
-        cache_service = AdminCacheService()
-        cache_service.clear_all_admin_caches()
+        from app.services.cache_management_service import CacheManagementService
+        cache_service = CacheManagementService()
+        cache_service.clear_all_caches()
         
         total_repaired = sum(repair_counts.values())
         
