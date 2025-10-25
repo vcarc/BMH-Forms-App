@@ -207,9 +207,19 @@ sleep 10
 echo "🔍 Checking service status..."
 docker-compose -f docker-compose.prod.yml ps
 
-# Run database migrations
-echo "🗄️  Running database migrations..."
+# Database deployment using migrations (best practice)
+echo "🗄️  Database schema deployment (migrations method)..."
+
+# Deploy database schema using Flask-Migrate
+echo "🏗️  Running database migrations..."
 docker-compose -f docker-compose.prod.yml exec -T web flask db upgrade
+
+if [ $? -ne 0 ]; then
+    echo -e "${RED}❌ Database migration failed${NC}"
+    exit 1
+fi
+
+echo "✅ Database migrations completed successfully"
 
 # Test application
 echo "🧪 Testing application..."
