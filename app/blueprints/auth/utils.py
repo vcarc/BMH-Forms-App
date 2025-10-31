@@ -181,10 +181,17 @@ def is_recaptcha_configured():
     except:
         return False
 
-def validate_cpf(cpf):
+def validate_cpf(cpf, validation_mode='user_registration'):
     """
     Validate CPF format and check if it exists in our database.
     Also check if a user already exists with this CPF.
+    
+    Args:
+        cpf: CPF to validate
+        validation_mode: 'user_registration' (restrictive) or 'admin_creation' (flexible)
+        
+    Returns:
+        dict with validation result and user information
     """
     # Sanitize input first
     clean_cpf_input = sanitize_input(cpf, max_length=20)  # Allow for formatted CPF
@@ -198,6 +205,44 @@ def validate_cpf(cpf):
     
     # Format for database lookup
     formatted_cpf = f"{clean_cpf[:3]}.{clean_cpf[3:6]}.{clean_cpf[6:9]}-{clean_cpf[9:]}"
+    
+    # For admin creation mode, skip database checks and allow any valid CPF
+    if validation_mode == 'admin_creation':
+        return {
+            'valid': True,
+            'cpf': formatted_cpf,
+            'user_exists': False,
+            'is_member': False,
+            'is_cvs_member': False,
+            'name_readonly': False
+        }
+    
+    # For database manager mode, check if CPF already exists (like current database manager logic)
+    if validation_mode == 'database_manager':
+        existing_user = User.query.filter_by(cpf=formatted_cpf).first()
+        existing_member = CVSMember.query.filter_by(cpf=formatted_cpf).first()
+        
+        if existing_user or existing_member:
+            return {
+                'valid': False,
+                'message': f'Um usuário com o CPF {formatted_cpf} já existe na base de dados.',
+                'cpf': formatted_cpf,
+                'user_exists': True
+            }
+        
+        return {
+            'valid': True,
+            'cpf': formatted_cpf,
+            'user_exists': False
+        }
+    
+    # For database manager edit mode, allow existing CPF (for editing same user)
+    if validation_mode == 'database_manager_edit':
+        return {
+            'valid': True,
+            'cpf': formatted_cpf,
+            'user_exists': False
+        }
     
     # Check if user already exists with this CPF
     existing_user = User.query.filter_by(cpf=formatted_cpf).first()
@@ -271,7 +316,7 @@ def validate_cpf(cpf):
         
         return result
     
-    # If neither pre-registered user nor CVS member, deny
+    # For user registration, deny if neither pre-registered user nor CVS member
     return {
         'valid': False,
         'message': 'CPF não encontrado em nossa base. Apenas usuários previamente cadastrados podem criar conta.',
