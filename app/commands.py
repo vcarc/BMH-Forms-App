@@ -344,8 +344,8 @@ def create_admin_command(email, name, cpf, password, cvs_member, skip_confirmati
     
     validated_email = email_validation['email']
     
-    # Validate CPF format
-    cpf_validation = validate_cpf(cpf)
+    # Validate CPF format (use admin_creation mode for flexible validation)
+    cpf_validation = validate_cpf(cpf, validation_mode='admin_creation')
     if not cpf_validation['valid']:
         click.echo(f"Error: {cpf_validation['message']}")
         return
