@@ -7,80 +7,9 @@
     <title>BMH - {% block title %}{% endblock %}</title>
     <link rel="icon" type="image/x-icon" href="{{ url_for('static', filename='favicon.ico') }}">
     <link href="{{ url_for('static', filename='dist/css/output.css') }}" rel="stylesheet">
+    <link href="{{ url_for('static', filename='css/base.css') }}" rel="stylesheet">
     <link href="{{ url_for('static', filename='css/print.css') }}" rel="stylesheet">
     {% block head %}{% endblock %}
-    <style>
-        body {
-            margin: 0;
-            min-height: 100vh;
-            background-color: #f9fafb;
-        }
-        
-        /* Fixed width for greeting to prevent layout shift */
-        #time-greeting,
-        #mobile-time-greeting {
-            display: inline-block;
-            min-width: 150px;
-        }
-
-        /* Fixed header styles */
-        .fixed-header {
-            position: fixed;
-            top: 0;
-            left: 0;
-            right: 0;
-            z-index: 40;
-            background-color: white;
-        }
-
-        /* Quick actions menu styles */
-        .quick-actions {
-            position: fixed;
-            bottom: 0;
-            left: 0;
-            right: 0;
-            z-index: 40;
-            background-color: white;
-            /* Add safe area support for iOS Safari */
-            padding-bottom: env(safe-area-inset-bottom);
-        }
-
-        /* Fixed width containers for consistent layout */
-        .logo-container {
-            width: 200px; /* Reduced width for logo section */
-        }
-
-        @media (max-width: 768px) {
-            .logo-container {
-                width: auto; /* Allow logo container to be flexible on mobile */
-                flex: 1; /* Take available space */
-            }
-            
-            .user-container {
-                width: auto !important; /* Override fixed width on mobile */
-                flex: 0 0 auto; /* Don't grow, don't shrink, auto basis */
-            }
-        }
-
-        .menu-container {
-            flex: 1; /* Take remaining space */
-            margin-left: 3.5rem; /* Increased from 2rem to 3.5rem for more spacing from logo */
-        }
-
-        .user-container {
-            width: 250px; /* Fixed width for user section */
-            display: flex;
-            justify-content: flex-end;
-        }
-
-        /* Update menu items alignment */
-        .desktop-menu {
-            display: flex;
-            justify-content: flex-start;
-            gap: 2rem;
-            width: 100%;
-        }
-    </style>
     
 </head>
 <body class="bg-gray-50 flex flex-col min-h-screen" data-base-template="true">

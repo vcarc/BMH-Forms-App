@@ -131,6 +131,4 @@ def create_form_blueprint(form_name, questions_module):
         # Return template with context
         return render_template('forms/complete.html', **context)
 
-
-
     return form_bp

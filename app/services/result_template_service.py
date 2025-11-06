@@ -6,6 +6,10 @@ Eliminates code duplication across different result viewing functions.
 from flask import url_for, session
 from app.models import Patient, User
 from app import db
+from app.extensions import cache
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 class ResultTemplateService:
@@ -22,7 +26,20 @@ class ResultTemplateService:
     @staticmethod
     def get_form_display_name(form_name):
         """Get standardized form display name."""
-        return ResultTemplateService.FORM_DISPLAY_NAMES.get(form_name, form_name.capitalize())
+        # Check cache first (static data - safe to cache)
+        cache_key = f"form_display_name:{form_name}"
+        cached_name = cache.get(cache_key)
+        if cached_name:
+            return cached_name
+        
+        # Get display name
+        display_name = ResultTemplateService.FORM_DISPLAY_NAMES.get(form_name, form_name.capitalize())
+        
+        # Cache it (static data - never changes)
+        cache.set(cache_key, display_name, timeout=3600)  # 1 hour
+        logger.debug(f"Cached form display name for {form_name}")
+        
+        return display_name
     
     @staticmethod
     def prepare_template_vars(result, patient_name, professional_name, 
@@ -219,6 +236,13 @@ class ResultTemplateService:
         Returns:
             Tuple of (patient_name, professional_name)
         """
+        # Check cache first (names rarely change - safe to cache)
+        cache_key = f"patient_professional_names:{result.get('user_identifier', 'unknown')}:{result.get('professional_id', 'unknown')}"
+        cached_info = cache.get(cache_key)
+        if cached_info:
+            logger.debug(f"Returning cached patient/professional names")
+            return cached_info['patient_name'], cached_info['professional_name']
+        
         # Get patient information
         patient = None
         if form_result_obj and form_result_obj.patient_id:
@@ -235,5 +259,12 @@ class ResultTemplateService:
         # Get professional information
         professional = db.session.get(User, result['professional_id']) if result['professional_id'] else None
         professional_name = professional.full_name if professional else "Não especificado"
+        
+        # Cache the names (they rarely change)
+        cache.set(cache_key, {
+            'patient_name': patient_name,
+            'professional_name': professional_name
+        }, timeout=1800)  # 30 minutes
+        logger.debug(f"Cached patient/professional names")
         
         return patient_name, professional_name

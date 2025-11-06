@@ -434,6 +434,7 @@ class DatabaseManager {
             isCvsMember: button.dataset.isCvsMember === 'true'
         };
         
+        
         debug.log('DatabaseManager: showEditMemberModal called for:', memberData);
         
         try {

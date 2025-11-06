@@ -22,6 +22,18 @@ def create_app(test_config=None):
     from flask import Response
     app.response_class = Response
     
+    # Static file version for cache busting
+    # Uses environment variable if set, otherwise uses app version
+    # This should be set at build time (e.g., git commit hash, build timestamp)
+    import os
+    app.config['STATIC_FILE_VERSION'] = os.getenv('STATIC_FILE_VERSION', '1.0.0')
+    
+    # Make static file version available to templates
+    @app.context_processor
+    def inject_static_version():
+        """Inject static file version into all templates for cache busting"""
+        return {'static_version': app.config['STATIC_FILE_VERSION']}
+    
     if test_config is None:
         # Use production config if FLASK_ENV is production, otherwise use development config
         if os.getenv('FLASK_ENV') == 'production':
@@ -124,72 +136,8 @@ def create_app(test_config=None):
                 'timestamp': datetime.now().isoformat()
             }), 503
     
-    # Cache management endpoints for production deployment
-    @app.route('/admin/cache/warm', methods=['POST'])
-    def warm_cache():
-        """
-        Warm up application caches after deployment.
-        Requires admin authentication OR valid deployment token.
-        """
-        # Check for deployment token (for automated deployments)
-        deployment_token = request.headers.get('X-Deployment-Token')
-        expected_token = os.getenv('DEPLOYMENT_TOKEN')
-        
-        # If deployment token is provided and valid, allow access
-        if deployment_token and expected_token and deployment_token == expected_token:
-            try:
-                from app.services.cache_management_service import CacheManagementService
-                cache_service = CacheManagementService()
-                cache_service.warm_cache()
-                
-                return jsonify({
-                    'status': 'success',
-                    'message': 'Cache warming completed',
-                    'timestamp': datetime.now().isoformat()
-                }), 200
-            except Exception as e:
-                app.logger.error(f'Cache warming failed: {str(e)}')
-                return jsonify({
-                    'status': 'error',
-                    'error': str(e),
-                    'timestamp': datetime.now().isoformat()
-                }), 500
-        
-        # Otherwise, require admin authentication
-        if 'user_email' not in session:
-            return jsonify({
-                'status': 'error',
-                'error': 'Authentication required',
-                'timestamp': datetime.now().isoformat()
-            }), 401
-            
-        from app.models import User
-        user = User.query.filter_by(email=session['user_email']).first()
-        
-        if not user or not user.is_admin:
-            return jsonify({
-                'status': 'error',
-                'error': 'Admin access required',
-                'timestamp': datetime.now().isoformat()
-            }), 403
-        
-        try:
-            from app.services.cache_management_service import CacheManagementService
-            cache_service = CacheManagementService()
-            cache_service.warm_cache()
-            
-            return jsonify({
-                'status': 'success',
-                'message': 'Cache warming completed',
-                'timestamp': datetime.now().isoformat()
-            }), 200
-        except Exception as e:
-            app.logger.error(f'Cache warming failed: {str(e)}')
-            return jsonify({
-                'status': 'error',
-                'error': str(e),
-                'timestamp': datetime.now().isoformat()
-            }), 500
+    # Cache management endpoints (simplified - no warming)
+    # Cache warming removed - not needed for small app
     
     @app.route('/admin/cache/stats')
     def cache_stats():
@@ -199,7 +147,7 @@ def create_app(test_config=None):
         """
         if 'user_email' not in session:
             return jsonify({
-                'status': 'error',
+                'success': False,
                 'error': 'Authentication required',
                 'timestamp': datetime.now().isoformat()
             }), 401
@@ -209,7 +157,7 @@ def create_app(test_config=None):
         
         if not user or not user.is_admin:
             return jsonify({
-                'status': 'error',
+                'success': False,
                 'error': 'Admin access required',
                 'timestamp': datetime.now().isoformat()
             }), 403
@@ -220,14 +168,14 @@ def create_app(test_config=None):
             stats = cache_service.get_cache_stats()
             
             return jsonify({
-                'status': 'success',
+                'success': True,
                 'stats': stats,
                 'timestamp': datetime.now().isoformat()
             }), 200
         except Exception as e:
             app.logger.error(f'Cache stats failed: {str(e)}')
             return jsonify({
-                'status': 'error',
+                'success': False,
                 'error': str(e),
                 'timestamp': datetime.now().isoformat()
             }), 500

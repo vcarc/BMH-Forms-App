@@ -1,0 +1,220 @@
+{% extends "base.html" %}
+
+{% block title %}Cache Manager{% endblock %}
+
+{% block content %}
+<div class="py-16 px-4 flex-grow min-h-[500px]">
+    <div class="max-w-4xl mx-auto">
+        <!-- Header Section -->
+        <div class="text-center mb-8">
+            <h1 class="text-xl sm:text-2xl font-semibold text-[#333333]">Cache Manager</h1>
+            <p class="text-[#333333] mt-2 sm:mt-4 text-sm sm:text-base">Gerencie o cache da aplicação para melhorar o desempenho</p>
+        </div>
+
+        <!-- Back Navigation -->
+        <div class="mb-6">
+            <a href="{{ url_for('admin.settings') }}" class="inline-flex items-center text-[#333333] hover:underline">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mr-1" viewBox="0 0 20 20" fill="currentColor">
+                    <path fill-rule="evenodd" d="M12.707 5.293a1 1 0 010 1.414L9.414 10l3.293 3.293a1 1 0 01-1.414 1.414l-4-4a1 1 0 010-1.414l4-4a1 1 0 011.414 0z" clip-rule="evenodd" />
+                </svg>
+                Voltar para Configurações
+            </a>
+        </div>
+
+        <!-- Cache Statistics Section -->
+        <div class="bg-white rounded-xl border border-gray-200 shadow-lg p-4 sm:p-6 mb-8">
+            <div class="flex items-center justify-between mb-4">
+                <h2 class="text-lg sm:text-xl font-semibold text-[#333333]">Estatísticas do Cache</h2>
+                <button id="refresh-cache-stats" 
+                        class="inline-flex items-center px-3 py-1.5 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-md transition-colors">
+                    <svg class="w-4 h-4 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                    </svg>
+                    Atualizar
+                </button>
+            </div>
+            
+            <!-- Cache Stats -->
+            <div class="bg-[#fefce8] rounded-lg p-4 relative border border-[#fde047]">
+                <!-- Loading Spinner -->
+                <div id="cache-loading" class="hidden absolute inset-0 flex items-center justify-center bg-white bg-opacity-75 rounded-lg">
+                    <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-[#eee651]"></div>
+                </div>
+
+                <!-- Error Message -->
+                <div id="cache-error" class="hidden text-red-600 text-sm mb-2"></div>
+
+                <!-- Stats Content -->
+                <div id="cache-stats-content">
+                    <p class="text-sm text-gray-500">Carregando estatísticas...</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Cache Actions Section -->
+        <div class="bg-white rounded-xl border border-gray-200 shadow-lg p-4 sm:p-6 mb-8">
+            <h2 class="text-lg sm:text-xl font-semibold text-[#333333] mb-4">Ações de Cache</h2>
+            
+            <div class="space-y-4">
+                <!-- URL-based Cache Clearing -->
+                <div class="bg-[#fefce8] rounded-lg p-4 border border-[#fde047]">
+                    <div class="space-y-4">
+                        <h3 class="text-sm font-medium text-[#333333]">Limpar Cache por Página (URL)</h3>
+                        <p class="text-xs text-gray-600">Limpa todos os caches relacionados a uma página específica</p>
+                        
+                        <div class="flex flex-col sm:flex-row gap-4">
+                            <!-- URL Dropdown -->
+                            <div class="flex-1">
+                                <div data-dropdown="single" data-placeholder="Selecione uma página...">
+                                    <div class="dropdown-container w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651] cursor-pointer">
+                                        <div class="flex items-center justify-between">
+                                            <span class="text-content text-gray-400 flex-1 overflow-hidden text-ellipsis whitespace-nowrap pr-2">
+                                                Selecione uma página...
+                                            </span>
+                                            <svg class="h-4 w-4 text-gray-400 transform transition-transform duration-200 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
+                                            </svg>
+                                        </div>
+                                    </div>
+                                    <div class="dropdown-options hidden absolute z-50 w-full bg-white border border-gray-300 rounded-lg mt-1 shadow-lg max-h-60 overflow-y-auto">
+                                        <div class="p-2 text-sm hover:bg-gray-100 cursor-pointer h-[38px] flex items-center" data-value="/admin/database-manager">Database Manager</div>
+                                    </div>
+                                    <select id="url-cache-select" name="url_cache" style="display: none;">
+                                        <option value="">Selecione uma página...</option>
+                        <option value="/admin/database-manager">Database Manager</option>
+                                    </select>
+                                </div>
+                            </div>
+                            
+                            <div class="flex-shrink-0">
+                                <button id="clear-url-cache"
+                                        class="w-full sm:w-auto px-6 py-2 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-gray-300 disabled:hover:bg-gray-300"
+                                        disabled>
+                                    Limpar Página
+                                </button>
+                            </div>
+                        </div>
+                        
+                        <!-- URL Cache Description -->
+                        <div id="url-cache-description" class="hidden mt-3 p-3 bg-blue-50 border border-blue-200 rounded-lg">
+                            <div class="flex items-start">
+                                <svg class="h-5 w-5 text-blue-600 mt-0.5 mr-2 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                                </svg>
+                                <div>
+                                    <p class="text-sm text-blue-800 font-medium" id="url-cache-description-title"></p>
+                                    <p class="text-xs text-blue-600 mt-1" id="url-cache-description-details"></p>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Component-based Cache Clearing -->
+                <div class="bg-[#f0f9ff] rounded-lg p-4 border border-[#bae6fd]">
+                    <div class="space-y-4">
+                        <h3 class="text-sm font-medium text-[#333333]">Limpar Cache por Componente (Dados)</h3>
+                        <p class="text-xs text-gray-600">Limpa caches de dados específicos que utilizam cache (membros, perguntas de formulários, resultados, PDFs)</p>
+                        
+                        <div class="flex flex-col sm:flex-row gap-4">
+                            <!-- Component Dropdown -->
+                            <div class="flex-1">
+                                <div data-dropdown="single" data-placeholder="Selecione um componente...">
+                                    <div class="dropdown-container w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651] cursor-pointer">
+                                        <div class="flex items-center justify-between">
+                                            <span class="text-content text-gray-400 flex-1 overflow-hidden text-ellipsis whitespace-nowrap pr-2">
+                                                Selecione um componente...
+                                            </span>
+                                            <svg class="h-4 w-4 text-gray-400 transform transition-transform duration-200 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
+                                            </svg>
+                                        </div>
+                                    </div>
+                                    <div class="dropdown-options hidden absolute z-50 w-full bg-white border border-gray-300 rounded-lg mt-1 shadow-lg max-h-60 overflow-y-auto">
+                                        <div class="p-2 text-sm hover:bg-gray-100 cursor-pointer h-[38px] flex items-center" data-value="members">Membros (Usuários e CVS)</div>
+                                        <div class="p-2 text-sm hover:bg-gray-100 cursor-pointer h-[38px] flex items-center" data-value="form_questions">Perguntas dos Formulários</div>
+                                        <div class="p-2 text-sm hover:bg-gray-100 cursor-pointer h-[38px] flex items-center" data-value="completed_results">Resultados Completos</div>
+                                        <div class="p-2 text-sm hover:bg-gray-100 cursor-pointer h-[38px] flex items-center" data-value="generated_pdfs">PDFs Gerados</div>
+                                    </div>
+                                    <select id="component-cache-select" name="component_cache" style="display: none;">
+                                        <option value="">Selecione um componente...</option>
+                        <option value="members">Membros (Usuários e CVS)</option>
+                        <option value="form_questions">Perguntas dos Formulários</option>
+                        <option value="completed_results">Resultados Completos</option>
+                        <option value="generated_pdfs">PDFs Gerados</option>
+                                    </select>
+                                </div>
+                            </div>
+                            
+                            <div class="flex-shrink-0">
+                                <button id="clear-component-cache"
+                                        class="w-full sm:w-auto px-6 py-2 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-gray-300 disabled:hover:bg-gray-300"
+                                        disabled>
+                                    Limpar Componente
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Clear All Cache -->
+                <div class="flex items-center justify-between p-4 bg-red-50 rounded-lg border border-red-200">
+                    <div class="flex-1">
+                        <h3 class="text-sm font-medium text-[#333333]">Limpar Todo o Cache</h3>
+                        <p class="text-xs text-gray-600 mt-1">Remove TODO o cache (apenas o cache, não os dados): listas de membros, perguntas de formulários, resultados completos e PDFs. Todos os usuários terão carregamento mais lento até o cache ser reconstruído (5-10 minutos).</p>
+                    </div>
+                    <button id="clear-all-caches"
+                            class="ml-4 px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md transition-colors whitespace-nowrap">
+                        Limpar Tudo
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Help Section -->
+        <div class="bg-white rounded-xl border border-gray-200 shadow-lg p-4 sm:p-6">
+            <div class="flex">
+                <div class="flex-shrink-0">
+                    <svg class="h-5 w-5 text-[#eee651]" fill="currentColor" viewBox="0 0 20 20">
+                        <path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clip-rule="evenodd" />
+                    </svg>
+                </div>
+                <div class="ml-3 flex-1">
+                    <h3 class="text-sm font-medium text-[#333333]">Sobre o Cache Otimizado</h3>
+                    <div class="mt-2 text-sm text-gray-600">
+                        <p class="mb-2 font-medium text-gray-700">✅ <strong>Cache de Aplicação (Redis):</strong></p>
+                        <ul class="list-disc pl-5 space-y-1 mb-3">
+                            <li><strong>Membros:</strong> Listas e contadores (3 min TTL) - invalidado em mudanças</li>
+                            <li><strong>Formulários:</strong> Perguntas e metadados (1 dia TTL - estáticos, nunca mudam)</li>
+                            <li><strong>Resultados:</strong> Dados completos e PDFs (1 dia TTL - imutáveis após completados)</li>
+                        </ul>
+                        <p class="mb-2 font-medium text-gray-700">🌐 <strong>Cache HTTP (Nginx - Arquivos Estáticos):</strong></p>
+                        <ul class="list-disc pl-5 space-y-1 mb-3">
+                            <li><strong>CSS, JavaScript, Imagens:</strong> Cache de 1 ano no navegador (HTTP cache via Nginx)</li>
+                            <li><strong>Cache Busting:</strong> Arquivos estáticos devem usar versão (query parameter) que muda a cada deploy</li>
+                            <li><strong>Como funciona:</strong> Quando arquivos mudam, a versão muda (ex: output.css?v=1.0.1), forçando navegadores a buscar a nova versão. Sem versão, usuários podem ver arquivos antigos por até 1 ano.</li>
+                            <li><strong>Nota:</strong> A versão é definida via variável de ambiente STATIC_FILE_VERSION (pode ser git commit hash ou timestamp de build)</li>
+                        </ul>
+                        <p class="mb-2 font-medium text-gray-700">❌ <strong>Sem Cache (sempre frescos):</strong></p>
+                        <p class="text-xs text-gray-600 mb-2">Dashboard, lista de pacientes, status de formulários e estatísticas não utilizam cache porque mudam frequentemente. Sempre buscam dados atualizados do banco de dados para garantir precisão.</p>
+                        <p class="mt-3 text-xs text-gray-500"><strong>Estratégia:</strong> Cache de aplicação apenas para dados estáticos ou imutáveis. Cache HTTP para todos os arquivos estáticos. Dados dinâmicos sempre frescos.</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/components/Dropdown.js') }}"></script>
+<script type="module">
+import { FlashDisplay } from '/static/js/utils/flashDisplay.js';
+
+// Make FlashDisplay available globally for the cache manager
+window.FlashDisplay = FlashDisplay;
+
+// Load the cache manager script
+import('/static/js/pages/cacheManager.js?v={{ range(1000000, 9999999) | random }}');
+</script>
+{% endblock %}
