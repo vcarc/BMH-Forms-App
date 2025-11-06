@@ -27,8 +27,6 @@ def run_puppeteer_in_process(url):
         puppeteer_script = f'''
 import asyncio
 import sys
-import tempfile
-import shutil
 sys.path.append("/app")
 
 async def generate_pdf():
@@ -36,12 +34,9 @@ async def generate_pdf():
         from pyppeteer import launch
         print("[PUPPETEER] Starting PDF generation...")
         
-        # Use a writable directory for Chrome user data
-        user_data_dir = "{user_data_dir}"
-        
         browser = await launch(
             headless=True,
-            executablePath="/usr/bin/chromium",
+            executablePath=chromium_path,
             userDataDir=user_data_dir,
             args=[
                 "--no-sandbox",
@@ -98,14 +93,10 @@ async def generate_pdf():
         print("[PUPPETEER] SUCCESS")
         
     except Exception as e:
-        print(f"[PUPPETEER] ERROR: {{str(e)}}")
+        error_msg = str(e)
+        print(f"[PUPPETEER] ERROR: {{error_msg}}")
         import traceback
         print(f"[PUPPETEER] Traceback: {{traceback.format_exc()}}")
-        # Try to clean up user data directory even on error
-        try:
-            shutil.rmtree("{user_data_dir}", ignore_errors=True)
-        except:
-            pass
         sys.exit(1)
 
 if __name__ == "__main__":
@@ -129,9 +120,27 @@ if __name__ == "__main__":
             
             if result.returncode != 0:
                 print(f"[PUPPETEER] Script failed with return code: {result.returncode}")
-                print(f"[PUPPETEER] STDOUT: {result.stdout}")
-                print(f"[PUPPETEER] STDERR: {result.stderr}")
-                raise Exception(f"Puppeteer script failed: {result.stderr}")
+                print(f"[PUPPETEER] ========== FULL STDOUT ==========")
+                print(result.stdout if result.stdout else "(empty)")
+                print(f"[PUPPETEER] ========== FULL STDERR ==========")
+                print(result.stderr if result.stderr else "(empty)")
+                print(f"[PUPPETEER] ================================")
+                
+                # Combine both outputs for better error reporting - include full output
+                combined_output = []
+                if result.stdout:
+                    combined_output.append(f"STDOUT:\n{result.stdout}")
+                if result.stderr:
+                    combined_output.append(f"STDERR:\n{result.stderr}")
+                if not combined_output:
+                    combined_output.append("No output captured from subprocess")
+                
+                error_output = "\n\n".join(combined_output)
+                # Truncate if too long, but keep important parts
+                if len(error_output) > 5000:
+                    error_output = error_output[:5000] + "\n... (truncated, see full logs above)"
+                
+                raise Exception(f"Puppeteer script failed (return code {result.returncode}):\n{error_output}")
             
             print(f"[PUPPETEER] Script output: {result.stdout}")
             
@@ -191,9 +200,14 @@ def generate_pdf_response_from_url(short_id, patient_name, form_display_name):
         print(f"[PDF] ERROR: pyppeteer not available: {str(e)}")
         raise Exception("PDF generation failed: pyppeteer not installed")
     except Exception as e:
-        print(f"[PDF] ERROR: {str(e)}")
+        error_msg = str(e)
+        print(f"[PDF] ERROR: {error_msg}")
         import traceback
-        print(f"[PDF] Traceback: {traceback.format_exc()}")
+        full_traceback = traceback.format_exc()
+        print(f"[PDF] Full Traceback:\n{full_traceback}")
+        # If error message is long, also log it separately
+        if len(error_msg) > 1000:
+            print(f"[PDF] Full Error Message (first 2000 chars):\n{error_msg[:2000]}")
         raise
 
 
