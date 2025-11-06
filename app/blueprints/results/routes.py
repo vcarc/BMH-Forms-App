@@ -102,13 +102,36 @@ def download_result_pdf(short_id):
     # to load the actual result page with print_mode=1, but we keep this for consistency
     form_display_name = ResultTemplateService.get_form_display_name(result['form_name'])
     
-    # Generate PDF using Puppeteer (loads the frontend page with ?print_mode=1)
+    # Check cache first for PDF
+    from app.services.cache_management_service import CacheManagementService
+    cache_service = CacheManagementService()
+    
+    cached_pdf = cache_service.get_cached_pdf(short_id)
+    if cached_pdf:
+        logger.info(f"Serving cached PDF for {short_id}")
+        return Response(
+            cached_pdf,
+            mimetype='application/pdf',
+            headers={
+                'Content-Disposition': f'attachment; filename=resultado_{short_id}.pdf',
+                'Cache-Control': 'public, max-age=86400'  # Cache in browser for 1 day
+            }
+        )
+    
+    # Generate PDF using Puppeteer (expensive operation)
     print(f"[PDF DEBUG] Starting PDF generation for form: {result['form_name']}")
     print(f"[PDF DEBUG] Result data keys: {list(result.keys()) if result else 'None'}")
     
     try:
         from app.blueprints.results.pdf_utils import generate_pdf_response_from_url
-        return generate_pdf_response_from_url(short_id, patient_name, form_display_name)
+        pdf_response = generate_pdf_response_from_url(short_id, patient_name, form_display_name)
+        
+        # Extract PDF content and cache it
+        pdf_content = pdf_response.get_data()
+        cache_service.cache_pdf(short_id, pdf_content)
+        
+        logger.info(f"Generated and cached PDF for {short_id}")
+        return pdf_response
     except Exception as e:
         print(f"[PDF DEBUG] ERROR in PDF generation: {str(e)}")
         print(f"[PDF DEBUG] Error type: {type(e).__name__}")
@@ -251,18 +274,24 @@ def view_result(short_id):
         flash('Resultado não encontrado.', 'error')
         return redirect(url_for('dashboard.index'))
     
-    # Convert to dictionary format for compatibility
-    result = {
-        'id': form_result.id,
-        'short_id': form_result.short_id,
-        'user_identifier': form_result.user_identifier,
-        'form_name': form_result.form_name,
-        'professional_id': form_result.professional_id,
-        'created_at': form_result.created_at,
-        'form_data': form_result.get_form_answers(),
-        'result_data': form_result.get_result_summary(),
-        'submission_status': form_result.submission_status
-    }
+    # Check cache first for completed result
+    from app.services.cache_management_service import CacheManagementService
+    cache_service = CacheManagementService()
+    
+    result = cache_service.get_completed_form_result(form_result.id)
+    if not result:
+        # Fallback to database query
+        result = {
+            'id': form_result.id,
+            'short_id': form_result.short_id,
+            'user_identifier': form_result.user_identifier,
+            'form_name': form_result.form_name,
+            'professional_id': form_result.professional_id,
+            'created_at': form_result.created_at,
+            'form_data': form_result.get_form_answers(),
+            'result_data': form_result.get_result_summary(),
+            'submission_status': form_result.submission_status
+        }
     
     # Check permissions (skip for internal Puppeteer requests)
     if not is_internal_request:

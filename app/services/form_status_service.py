@@ -6,7 +6,7 @@ from typing import List, Dict, Tuple, Optional
 from datetime import datetime, timedelta
 from app.services.time_service import TimeService
 import logging
-from app.extensions import db
+from app.extensions import db, cache
 from app.models import Patient, FormResult, User
 
 logger = logging.getLogger(__name__)
@@ -49,25 +49,40 @@ class FormStatusService:
                 if form_name not in self.VALID_FORM_NAMES:
                     return False, [], f"Invalid form name: {form_name}"
             
-            # Cancel existing pending forms for the same patient and form names
-            # This invalidates old links and replaces them with new ones
+            # Delete existing pending forms for the same patient and form names
+            # This ensures only one active form record per patient/form_name exists
+            from app.models import UserResponse, OTPCode, ResultEmailLog
+            
             existing_pending_forms = FormResult.query.filter_by(
                 patient_id=patient_id,
                 professional_id=str(professional_id),
                 submission_status='pending'
             ).filter(FormResult.form_name.in_(form_names)).all()
             
-            cancelled_count = 0
+            deleted_count = 0
             for existing_form in existing_pending_forms:
-                existing_form.submission_status = 'cancelled'
-                cancelled_count += 1
-                logger.info(f"FORM_REPLACEMENT: Cancelled existing pending form {existing_form.form_name} for patient {patient_id}")
+                # Delete related UserResponse records
+                UserResponse.query.filter_by(
+                    user_identifier=existing_form.user_identifier,
+                    form_name=existing_form.form_name,
+                    professional_id=existing_form.professional_id
+                ).delete()
+                
+                # Delete related OTP codes
+                if existing_form.share_id:
+                    OTPCode.query.filter_by(share_id=existing_form.share_id).delete()
+                
+                # Delete related email logs
+                ResultEmailLog.query.filter_by(result_id=existing_form.id).delete()
+                
+                # Delete the form result itself
+                db.session.delete(existing_form)
+                deleted_count += 1
+                logger.info(f"FORM_REPLACEMENT: Deleted existing pending form {existing_form.form_name} (ID: {existing_form.id}) for patient {patient_id}")
             
-            if cancelled_count > 0:
-                logger.info(f"FORM_REPLACEMENT: Cancelled {cancelled_count} existing pending forms for patient {patient_id}")
+            if deleted_count > 0:
+                logger.info(f"FORM_REPLACEMENT: Deleted {deleted_count} existing pending forms for patient {patient_id}")
                 logger.info(f"FORM_REPLACEMENT: Replacing forms: {form_names}")
-                for existing_form in existing_pending_forms:
-                    logger.info(f"FORM_REPLACEMENT: Cancelled form {existing_form.form_name} with token {existing_form.form_token}")
             
             # Create form results with individual tokens
             current_time = TimeService.get_current_utc()
@@ -94,7 +109,8 @@ class FormStatusService:
             patient.last_form_sent = TimeService.get_current_utc()
             
             db.session.commit()
-            logger.info(f"Created {len(form_names)} forms for patient {patient_id} (replaced {cancelled_count} existing forms)")
+            logger.info(f"Created {len(form_names)} forms for patient {patient_id} (deleted {deleted_count} replaced forms)")
+            
             return True, form_tokens, ""
             
         except Exception as e:
@@ -104,104 +120,140 @@ class FormStatusService:
     
     def resend_cancelled_forms(self, form_ids: List[int], professional_id: int) -> Tuple[bool, Dict, str]:
         """
-        Resend cancelled forms by changing their status from 'cancelled' to 'pending'.
-        If pending forms already exist for the same patient and form names, they will be cancelled and replaced.
-        Each form instance gets its own unique token.
+        Resend cancelled form(s) by deleting the cancelled record and creating a fresh new pending record.
+        Simple: ONE cancelled form → delete it → create ONE new pending form.
         
         Args:
-            form_ids: List of form result IDs to resend
+            form_ids: List of form result IDs to resend (typically one cancelled form)
             professional_id: The professional's database ID
             
         Returns:
             Tuple of (success, result_data, error_message)
         """
         try:
+            from app.models import UserResponse, OTPCode, ResultEmailLog
+            import secrets
+            
             resent_count = 0
             patient = None
             resent_forms = []
             form_tokens = []
-            form_names_to_resend = []
+            forms_to_delete = []  # Collect IDs and names before deletion
             
-            # First pass: get patient and form names to resend
+            # Step 1: Fetch the cancelled forms and collect info before deletion
             for form_id in form_ids:
                 form_result = db.session.get(FormResult, form_id)
-                if form_result and str(form_result.professional_id) == str(professional_id):
+                
+                if not form_result:
+                    continue
                     
-                    # Get the patient (only need to do this once)
-                    if patient is None:
-                        patient = db.session.get(Patient, form_result.patient_id)
-                        if not patient:
-                            return False, {}, "Patient not found"
+                if str(form_result.professional_id) != str(professional_id):
+                    continue
                     
-                    # Only resend if the form is currently cancelled
-                    if form_result.submission_status == 'cancelled':
-                        form_names_to_resend.append(form_result.form_name)
+                if form_result.submission_status != 'cancelled':
+                    continue
+                
+                # Get patient
+                if patient is None:
+                    patient = db.session.get(Patient, form_result.patient_id)
+                    if not patient:
+                        return False, {}, "Patient not found"
+                
+                # Collect form info for recreation
+                forms_to_delete.append({
+                    'id': form_result.id,
+                    'form_name': form_result.form_name,
+                    'user_identifier': form_result.user_identifier,
+                    'share_id': form_result.share_id
+                })
             
-            # Cancel existing pending forms for the same patient and form names
-            # This invalidates old links and replaces them with new ones
-            if form_names_to_resend and patient:
-                existing_pending_forms = FormResult.query.filter_by(
-                    patient_id=patient.id,
-                    professional_id=str(professional_id),
-                    submission_status='pending'
-                ).filter(FormResult.form_name.in_(form_names_to_resend)).all()
-                
-                cancelled_count = 0
-                for existing_form in existing_pending_forms:
-                    existing_form.submission_status = 'cancelled'
-                    cancelled_count += 1
-                    logger.info(f"FORM_REPLACEMENT: Cancelled existing pending form {existing_form.form_name} for patient {patient.id}")
-                
-                if cancelled_count > 0:
-                    logger.info(f"FORM_REPLACEMENT: Cancelled {cancelled_count} existing pending forms for patient {patient.id}")
-                    logger.info(f"FORM_REPLACEMENT: Replacing forms: {form_names_to_resend}")
-                    for existing_form in existing_pending_forms:
-                        logger.info(f"FORM_REPLACEMENT: Cancelled form {existing_form.form_name} with token {existing_form.form_token}")
-            
-            # Second pass: resend the cancelled forms
-            for form_id in form_ids:
-                form_result = db.session.get(FormResult, form_id)
-                if form_result and str(form_result.professional_id) == str(professional_id):
-                    
-                    # Only resend if the form is currently cancelled
-                    if form_result.submission_status == 'cancelled':
-                        # Generate unique token for this form instance
-                        import secrets
-                        form_token = secrets.token_urlsafe(16)
-                        
-                        form_result.submission_status = 'pending'
-                        form_result.created_at = TimeService.get_current_utc()  # Update timestamp
-                        form_result.form_token = form_token  # Set individual form token
-                        
-                        resent_count += 1
-                        form_tokens.append(form_token)
-                        resent_forms.append({
-                            'id': form_result.id,
-                            'form_name': form_result.form_name,
-                            'form_token': form_token
-                        })
-            
-            if resent_count > 0:
-                # Update patient timestamp
-                patient.last_form_sent = TimeService.get_current_utc()
-                
-                db.session.commit()
-                logger.info(f"Resent {resent_count} cancelled forms for professional {professional_id} (replaced {cancelled_count if 'cancelled_count' in locals() else 0} existing forms)")
-                
-                result_data = {
-                    'resent_count': resent_count,
-                    'form_tokens': form_tokens,  # Return list of tokens
-                    'resent_forms': resent_forms,
-                    'patient_name': patient.name,
-                    'patient_email': patient.email
-                }
-                return True, result_data, ""
-            else:
+            if not forms_to_delete:
                 return False, {}, "No cancelled forms found to resend"
+            
+            # Step 2: Delete the cancelled forms and their related data
+            for form_info in forms_to_delete:
+                form_id = form_info['id']
+                form_name = form_info['form_name']
+                user_identifier = form_info['user_identifier']
+                share_id = form_info['share_id']
+                
+                logger.info(f"RESEND: Deleting cancelled form {form_name} (ID: {form_id})")
+                
+                # Delete related UserResponse records
+                deleted_responses = UserResponse.query.filter_by(
+                    user_identifier=user_identifier,
+                    form_name=form_name,
+                    professional_id=str(professional_id)
+                ).delete()
+                logger.info(f"RESEND: Deleted {deleted_responses} UserResponse records")
+                
+                # Delete related OTP codes
+                if share_id:
+                    deleted_otps = OTPCode.query.filter_by(share_id=share_id).delete()
+                    logger.info(f"RESEND: Deleted {deleted_otps} OTP codes")
+                
+                # Delete related email logs
+                deleted_emails = ResultEmailLog.query.filter_by(result_id=form_id).delete()
+                logger.info(f"RESEND: Deleted {deleted_emails} email logs")
+                
+                # Delete the FormResult itself - get the object first to ensure it exists
+                form_to_delete = FormResult.query.filter_by(id=form_id).first()
+                if form_to_delete:
+                    db.session.delete(form_to_delete)
+                    logger.info(f"RESEND: Marked FormResult {form_id} for deletion")
+                else:
+                    logger.error(f"RESEND: FormResult {form_id} NOT FOUND in database!")
+            
+            # Step 3: Create NEW pending forms with new IDs and tokens
+            # Note: We delete and create in the same transaction for atomicity
+            current_time = TimeService.get_current_utc()
+            
+            for form_info in forms_to_delete:
+                form_name = form_info['form_name']
+                form_token = secrets.token_urlsafe(16)
+                
+                new_form_result = FormResult(
+                    form_name=form_name,
+                    user_identifier=patient.email,
+                    professional_id=str(professional_id),
+                    patient_id=patient.id,
+                    submission_status='pending',
+                    created_at=current_time,
+                    form_token=form_token
+                )
+                db.session.add(new_form_result)
+                db.session.flush()
+                
+                resent_count += 1
+                form_tokens.append(form_token)
+                resent_forms.append({
+                    'id': new_form_result.id,
+                    'form_name': form_name,
+                    'form_token': form_token
+                })
+                
+                logger.info(f"RESEND: Created NEW pending form {form_name} (ID: {new_form_result.id})")
+            
+            # Update patient timestamp and commit all changes
+            patient.last_form_sent = TimeService.get_current_utc()
+            db.session.commit()
+            
+            logger.info(f"RESEND: Successfully resent {resent_count} forms for patient {patient.id}")
+            
+            result_data = {
+                'resent_count': resent_count,
+                'form_tokens': form_tokens,
+                'resent_forms': resent_forms,
+                'patient_name': patient.name,
+                'patient_email': patient.email
+            }
+            return True, result_data, ""
                 
         except Exception as e:
             db.session.rollback()
             logger.error(f"Error resending forms: {str(e)}")
+            import traceback
+            logger.error(f"Traceback: {traceback.format_exc()}")
             return False, {}, str(e)
     
     def cancel_forms(self, form_ids: List[int], professional_id: int) -> Tuple[bool, Dict, str]:
@@ -218,17 +270,32 @@ class FormStatusService:
         try:
             cancelled_count = 0
             cancelled_forms = []
+            not_found = []
+            wrong_owner = []
+            not_pending = []
             
             for form_id in form_ids:
                 form_result = db.session.get(FormResult, form_id)
-                if form_result and str(form_result.professional_id) == str(professional_id):
-                    if form_result.submission_status == 'pending':
-                        form_result.submission_status = 'cancelled'
-                        cancelled_count += 1
-                        cancelled_forms.append({
-                            'id': form_result.id,
-                            'form_name': form_result.form_name
-                        })
+                if not form_result:
+                    not_found.append(form_id)
+                    continue
+                
+                if str(form_result.professional_id) != str(professional_id):
+                    wrong_owner.append(form_id)
+                    continue
+                
+                if form_result.submission_status == 'pending':
+                    form_result.submission_status = 'cancelled'
+                    cancelled_count += 1
+                    cancelled_forms.append({
+                        'id': form_result.id,
+                        'form_name': form_result.form_name
+                    })
+                else:
+                    not_pending.append({
+                        'id': form_result.id,
+                        'status': form_result.submission_status
+                    })
             
             if cancelled_count > 0:
                 db.session.commit()
@@ -240,7 +307,20 @@ class FormStatusService:
                 }
                 return True, result_data, ""
             else:
-                return False, {}, "No forms found to cancel"
+                # Build detailed error message
+                error_parts = []
+                if not_found:
+                    error_parts.append(f"{len(not_found)} formulário(s) não encontrado(s)")
+                if wrong_owner:
+                    error_parts.append(f"{len(wrong_owner)} formulário(s) não pertence(m) a você")
+                if not_pending:
+                    statuses = [f['status'] for f in not_pending]
+                    unique_statuses = set(statuses)
+                    status_list = ', '.join(unique_statuses)
+                    error_parts.append(f"{len(not_pending)} formulário(s) não está(ão) pendente(s) (status: {status_list})")
+                
+                error_msg = "Nenhum formulário pôde ser cancelado. " + ". ".join(error_parts) if error_parts else "No forms found to cancel"
+                return False, {}, error_msg
                 
         except Exception as e:
             db.session.rollback()
@@ -305,6 +385,7 @@ class FormStatusService:
             if deleted_info['total_count'] > 0:
                 db.session.commit()
                 logger.info(f"Deleted {deleted_info['total_count']} forms for professional {professional_id}")
+                
                 return True, deleted_info, ""
             else:
                 return False, {}, "No forms found to delete"
@@ -436,6 +517,10 @@ class FormStatusService:
     def get_patient_forms(self, patient_id: int) -> Dict[str, List[Dict]]:
         """
         Get all forms for a patient organized by status.
+        
+        NOTE: This method is NOT cached because form data changes frequently
+        (pending → completed, forms created/cancelled). Caching could lead to
+        stale data showing wrong form statuses.
         
         Args:
             patient_id: The patient's database ID
@@ -710,9 +795,16 @@ class FormStatusService:
                 }
                 return True, "", form_data
             
-            # Form is completed or cancelled
+            # Form is completed - allow access so handler can redirect to completion page
             if form_result.submission_status == 'completed':
-                return False, "Você já completou este formulário anteriormente. Não é possível refazê-lo.", None
+                form_data = {
+                    'form_name': form_result.form_name,
+                    'patient_id': form_result.patient_id,
+                    'professional_id': form_result.professional_id,
+                    'user_identifier': form_result.user_identifier,
+                    '_is_completed': True  # Flag for handler to check
+                }
+                return True, "", form_data
             elif form_result.submission_status == 'cancelled':
                 return False, "Link expirado ou inválido", None
             else:
@@ -742,12 +834,22 @@ class FormStatusService:
                 return False, "Link expirado ou inválido", None
             
             # Allow pending and completed forms for completion
-            if form_result.submission_status in ['pending', 'completed']:
+            if form_result.submission_status == 'pending':
                 form_data = {
                     'form_name': form_result.form_name,
                     'patient_id': form_result.patient_id,
                     'professional_id': form_result.professional_id,
                     'user_identifier': form_result.user_identifier
+                }
+                return True, "", form_data
+            elif form_result.submission_status == 'completed':
+                # Form already completed - set flag for handler to detect
+                form_data = {
+                    'form_name': form_result.form_name,
+                    'patient_id': form_result.patient_id,
+                    'professional_id': form_result.professional_id,
+                    'user_identifier': form_result.user_identifier,
+                    '_is_completed': True  # Flag to indicate form is already done
                 }
                 return True, "", form_data
             

@@ -1,9 +1,9 @@
 // Optimized Time-based greeting and icon management
-// Now integrated with centralized TimeService for consistent time handling
+// Now handles only smooth transitions between time periods
+// Server-side rendering provides correct initial content (no more flickering)
 class TimeBasedGreeting {
     constructor() {
         this.currentPeriod = null;
-        this.userName = null;
         this.timeoutId = null;
         this.cachedElements = {};
         this.isInitialized = false;
@@ -94,24 +94,22 @@ class TimeBasedGreeting {
     }
 
     // Update greeting text elements (only if they exist)
+    // Note: Server-side rendering now provides correct initial content
     updateGreeting(userName) {
         const timeData = this.getTimePeriod();
         const greetingText = `${timeData.greeting}, ${userName}!`;
 
-        // Use cached elements
+        // Use cached elements - no need to set visibility (server renders correctly)
         if (this.cachedElements.desktopGreeting) {
             this.cachedElements.desktopGreeting.textContent = greetingText;
-            this.cachedElements.desktopGreeting.style.visibility = 'visible';
         }
 
         if (this.cachedElements.mobileGreeting) {
             this.cachedElements.mobileGreeting.textContent = greetingText;
-            this.cachedElements.mobileGreeting.style.visibility = 'visible';
         }
 
         if (this.cachedElements.homeGreeting) {
             this.cachedElements.homeGreeting.textContent = greetingText;
-            this.cachedElements.homeGreeting.style.visibility = 'visible';
         }
     }
 
@@ -190,8 +188,9 @@ class TimeBasedGreeting {
             
             const newTimeData = this.getTimePeriod();
             if (newTimeData.period !== this.currentPeriod) {
-                // Update both greeting and icon
-                this.updateGreeting(this.userName);
+                // Update both greeting and icon with smooth transitions
+                const userName = window.timeGreetingUserName || 'Usuário';
+                this.updateGreeting(userName);
                 this.updateIcon(true);
                 this.currentPeriod = newTimeData.period;
             }
@@ -213,18 +212,15 @@ class TimeBasedGreeting {
         // Cache DOM elements
         this.cacheElements();
         
-        // Get user name
-        this.userName = window.timeGreetingUserName || 'Usuário';
+        // Get user name from global variable set by server
+        const userName = window.timeGreetingUserName || 'Usuário';
         
-        // Initial setup without animation
+        // Get current time period (server already rendered correct content)
         const initialTimeData = this.getTimePeriod();
         this.currentPeriod = initialTimeData.period;
         
-        // Update greeting and icon initially
-        this.updateGreeting(this.userName);
-        this.updateIcon(false);
-        
-        // Start scheduling updates
+        // No need to update initially - server rendered correct content
+        // Only schedule future updates for smooth transitions
         this.scheduleNextUpdate();
         
         // Setup cleanup on page unload

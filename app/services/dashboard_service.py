@@ -12,8 +12,6 @@ from app.models import User, Patient, FormResult
 from app.services.time_service import TimeService
 from app.services.result_template_service import ResultTemplateService
 from app.services.dashboard_filters import DashboardFilters
-from app.services.cache_management_service import CacheManagementService
-from app.extensions import cache
 
 logger = logging.getLogger(__name__)
 
@@ -26,18 +24,19 @@ class DashboardService:
     - Applying filters (date, status, patient, form)
     - Processing and formatting results
     - Handling business rules (hiding cancelled forms)
-    - Caching for performance optimization
+    - NO CACHING - Always fetches fresh data for accuracy
     """
     
     def __init__(self):
         self.time_service = TimeService()
         self.result_template_service = ResultTemplateService()
-        self.cache_service = CacheManagementService()
-        self._cache_ttl = 300  # 5 minutes cache TTL
     
     def get_dashboard_data(self, professional_id: int, filters: DashboardFilters) -> Dict:
         """
         Get all dashboard data with applied filters.
+        
+        Cache Strategy: NO CACHING - Always fetch fresh data from database.
+        This ensures dashboard always shows current state, avoiding stale data issues.
         
         Args:
             professional_id: The professional's database ID
@@ -47,20 +46,9 @@ class DashboardService:
             Dictionary with all dashboard data for template rendering
         """
         try:
-            # Check cache first
-            cache_key = filters.get_cache_key(professional_id)
-            cached_data = self._get_cached_data(cache_key)
-            if cached_data:
-                logger.debug(f"Returning cached dashboard data for professional {professional_id}")
-                return cached_data
-            
-            # Fetch fresh data
-            dashboard_data = self._fetch_dashboard_data(professional_id, filters)
-            
-            # Cache the result
-            self._cache_data(cache_key, dashboard_data)
-            
-            return dashboard_data
+            # Always fetch fresh data - no caching to ensure data accuracy
+            logger.debug(f"Fetching fresh dashboard data for professional {professional_id}")
+            return self._fetch_dashboard_data(professional_id, filters)
             
         except Exception as e:
             logger.error(f"Error getting dashboard data for professional {professional_id}: {str(e)}", exc_info=True)
@@ -88,21 +76,8 @@ class DashboardService:
         # Prepare template data
         return self._prepare_template_data(processed_results, patients, filters)
     
-    def _get_cached_data(self, cache_key: str) -> Optional[Dict]:
-        """Get cached dashboard data."""
-        try:
-            return cache.get(cache_key)
-        except Exception as e:
-            logger.warning(f"Error getting cached data for key {cache_key}: {str(e)}")
-            return None
-    
-    def _cache_data(self, cache_key: str, data: Dict) -> None:
-        """Cache dashboard data."""
-        try:
-            cache.set(cache_key, data, timeout=self._cache_ttl)
-            logger.debug(f"Cached dashboard data with key {cache_key}")
-        except Exception as e:
-            logger.warning(f"Error caching data for key {cache_key}: {str(e)}")
+    # Removed _get_cached_data and _cache_data methods
+    # Cache operations now handled by CacheManagementService
     
     def _fetch_patients(self, professional_id: int) -> List[Patient]:
         """Fetch patients for the professional."""
@@ -156,8 +131,8 @@ class DashboardService:
     
     def _hide_cancelled_forms(self, results: List[Dict], status_filter: Optional[str] = None) -> List[Dict]:
         """
-        Simplified logic: Show all form results as they are in the database.
-        No complex filtering needed - the form service manages states correctly.
+        No filtering needed - cancelled forms should be deleted from DB when resent.
+        Just return results as-is.
         """
         return results
     
@@ -464,18 +439,3 @@ class DashboardService:
             'error': 'Erro ao carregar dados do dashboard. Tente novamente.'
         }
     
-    def invalidate_cache(self, professional_id: int) -> None:
-        """
-        Invalidate all cached dashboard data for a professional.
-        Call this when form results are updated.
-        
-        Args:
-            professional_id: The professional's database ID
-        """
-        try:
-            # Get all possible cache keys for this professional
-            cache_pattern = f"dashboard:{professional_id}:*"
-            self.cache_service.delete_pattern(cache_pattern)
-            logger.info(f"Invalidated dashboard cache for professional {professional_id}")
-        except Exception as e:
-            logger.error(f"Error invalidating cache for professional {professional_id}: {str(e)}", exc_info=True)

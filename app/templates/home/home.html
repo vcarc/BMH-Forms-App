@@ -7,10 +7,10 @@
     <div class="bg-white rounded-2xl border border-gray-200 shadow-lg p-6 mb-6 mt-0 md:mt-8">
         <div class="flex items-center">
             <div id="timeIcon" class="h-14 mr-4 flex items-center justify-center">
-                <img src="{{ url_for('static', filename='images/greetings/sun-icon.png') }}" alt="Sun Icon" class="h-10 w-auto">
+                <img src="{{ url_for('static', filename='images/greetings/sun-icon.png') }}" alt="Sun Icon" class="h-10 w-auto visible">
             </div>
             <div>
-                <h1 id="home-time-greeting" class="text-xl text-[#333333] font-medium" style="visibility: hidden;">Olá, {{ format_first_name(session.get('full_name', '')) }}!</h1>
+                <h1 id="home-time-greeting" class="text-xl text-[#333333] font-medium">{{ get_greeting() }}</h1>
                 <p class="text-[#333333] text-sm">O que você gostaria de fazer hoje?</p>
             </div>
         </div>

@@ -300,17 +300,43 @@ def create_app(test_config=None):
     # Add custom template context processors
     @app.context_processor
     def utility_processor():
+        from flask import request
+        
         def format_first_name(full_name):
             if not full_name:
                 return "Usuário"
             first_name = full_name.split()[0]
             return first_name[0].upper() + first_name[1:].lower() if first_name else "Usuário"
+        
+        def get_greeting():
+            """Get time-appropriate greeting with user name."""
+            try:
+                from app.services.greeting_service import GreetingService
+                user_name = session.get('full_name', '') if session else ''
+                return GreetingService.get_cached_greeting(user_name)
+            except Exception:
+                # Fallback to simple greeting if service fails
+                return "Olá, Usuário!"
+        
+        def get_greeting_icon():
+            """Get time-appropriate icon information."""
+            from app.services.greeting_service import GreetingService
+            return GreetingService.get_cached_icon()
+        
+        def is_form_response_page():
+            """Check if current page is a form response page (intro, question, or completion)."""
+            endpoint = request.endpoint or ''
+            return (endpoint.startswith('form') and 
+                    any(x in endpoint for x in ['.intro', '.question', '.show_completion']))
             
         # Import TimeService for global template access
         from app.services.time_service import TimeService
             
         return dict(
             format_first_name=format_first_name,
+            get_greeting=get_greeting,
+            get_greeting_icon=get_greeting_icon,
+            is_form_response_page=is_form_response_page,
             time_service=TimeService
         )
     
