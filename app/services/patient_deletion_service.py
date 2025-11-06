@@ -7,7 +7,6 @@ import logging
 from typing import Tuple, List
 from app.extensions import db
 from app.models import Patient, FormResult, UserResponse, OTPCode, ResultEmailLog
-from app.services.cache_management_service import CacheManagementService
 
 logger = logging.getLogger(__name__)
 
@@ -65,9 +64,7 @@ class PatientDeletionService:
             db.session.delete(patient)
             db.session.commit()
             
-            # Invalidate patient caches (dashboard cache removed - no longer cached)
-            cache_service = CacheManagementService()
-            cache_service.invalidate_patient_caches(professional_id)
+            # Note: Patient data is not cached (dashboard uses no caching)
             
             logger.info(f"Patient {patient_name} (ID: {patient_id}) deleted successfully with {form_result_count} form results")
             
@@ -129,9 +126,7 @@ class PatientDeletionService:
             Patient.query.filter_by(professional_id=professional_id).delete()
             db.session.commit()
             
-            # Invalidate patient caches (dashboard cache removed - no longer cached)
-            cache_service = CacheManagementService()
-            cache_service.invalidate_patient_caches(professional_id)
+            # Note: Patient data is not cached (dashboard uses no caching)
             
             logger.info(f"Deleted {patient_count} patients and {total_form_results} form results for professional {professional.full_name}")
             
@@ -180,15 +175,14 @@ class PatientDeletionService:
         """
         Invalidate all caches related to the professional's patients.
         
+        Note: Patient data is not cached (dashboard uses no caching).
+        This method is kept for API compatibility but does nothing.
+        
         Args:
             professional_id: The professional's database ID
         """
-        try:
-            cache_service = CacheManagementService()
-            cache_service.invalidate_patient_caches(professional_id)
-            logger.info(f"Related caches invalidated for professional {professional_id}")
-        except Exception as e:
-            logger.error(f"Error invalidating related caches for professional {professional_id}: {str(e)}")
+        # Patient data is not cached - no action needed
+        logger.debug(f"Cache invalidation called for professional {professional_id} (no-op - patients not cached)")
     
     def cleanup_orphaned_records(self) -> int:
         """

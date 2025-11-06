@@ -1,11 +1,11 @@
-from flask import render_template, request, redirect, url_for, flash, session, jsonify, Response, current_app
+from flask import render_template, request, redirect, url_for, flash, session, jsonify, Response, current_app, make_response
 from app import db
 from app.models import User, CVSMember, Patient, FormResult, ResultEmailLog, OTPCode, EmailVerificationToken, PasswordResetToken, UserResponse
 from app.blueprints.admin import bp
 from app.blueprints.admin.decorators import admin_required
 from app.blueprints.admin.utils import update_cvs_members
 from app.services.form_status_service import FormStatusService
-from app.extensions import cache
+from app.services.admin_service import AdminService
 import pandas as pd
 import io
 import json
@@ -18,222 +18,33 @@ import csv
 from io import StringIO
 import logging
 from app.email_service import send_email
-from sqlalchemy import case, func
 
 logger = logging.getLogger(__name__)
 
-# ... existing code ... 
-
-def get_optimized_members_data(search_query=None, member_type='all'):
-    """
-    Optimized database queries for member data with minimal queries and proper JOINs.
-    Returns structured data ready for template rendering.
-    """
-    
-    # Build base query with JOIN to get all user-cvs relationships in one query
-    base_query = db.session.query(
-        User.id.label('user_id'),
-        User.email,
-        User.cpf,
-        User.full_name,
-        User.password_hash,
-        User.is_admin,
-        User.is_cvs_member,
-        CVSMember.id.label('cvs_id'),
-        CVSMember.id_dav,
-        CVSMember.full_name.label('cvs_full_name')
-    ).outerjoin(
-        CVSMember, User.cpf == CVSMember.cpf
-    )
-    
-    # Apply search filters
-    if search_query:
-        search_filter = f"%{search_query}%"
-        base_query = base_query.filter(
-            db.or_(
-                User.full_name.ilike(search_filter),
-                User.cpf.ilike(search_filter),
-                User.email.ilike(search_filter),
-                CVSMember.full_name.ilike(search_filter)
-            )
-        )
-    
-    # Execute query once to get all data
-    all_data = base_query.order_by(User.full_name).all()
-    
-    # Also get CVS members without User accounts
-    cvs_only_query = db.session.query(
-        CVSMember.id.label('cvs_id'),
-        CVSMember.id_dav,
-        CVSMember.cpf,
-        CVSMember.full_name.label('cvs_full_name')
-    ).outerjoin(
-        User, CVSMember.cpf == User.cpf
-    ).filter(User.id.is_(None))  # Only CVS members without user accounts
-    
-    if search_query:
-        search_filter = f"%{search_query}%"
-        cvs_only_query = cvs_only_query.filter(
-            db.or_(
-                CVSMember.full_name.ilike(search_filter),
-                CVSMember.cpf.ilike(search_filter)
-            )
-        )
-    
-    cvs_only_data = cvs_only_query.order_by(CVSMember.full_name).all()
-    
-    # Process the data into the required format
-    all_members = []
-    cvs_members_list = []
-    registered_users = []
-    
-    # Process users with potential CVS membership
-    for row in all_data:
-        # Determine if user is registered
-        is_registered = row.password_hash is not None
-        
-        # Create member dict
-        member_dict = {
-            'id': f"user_{row.user_id}" if not row.cvs_id else str(row.cvs_id),
-            'id_dav': row.id_dav,
-            'cpf': row.cpf,
-            'full_name': row.full_name,
-            'email': row.email,
-            'is_registered': is_registered,
-            'is_cvs': bool(row.id_dav),  # Has CVS membership if has id_dav
-            'is_admin': row.is_admin
-        }
-        
-        # Add to all appropriate lists (for client-side tabs)
-        all_members.append(member_dict)
-        if row.cvs_id:
-            cvs_members_list.append(member_dict)
-        elif not row.cvs_id:
-            registered_users.append(member_dict)
-    
-    # Process CVS-only members (no user account)
-    for row in cvs_only_data:
-        member_dict = {
-            'id': row.cvs_id,
-            'id_dav': row.id_dav,
-            'cpf': row.cpf,
-            'full_name': row.cvs_full_name,
-            'email': None,
-            'is_registered': False,
-            'is_cvs': True,
-            'is_admin': False
-        }
-        
-        # Add to all appropriate lists (for client-side tabs)
-        all_members.append(member_dict)
-        cvs_members_list.append(member_dict)
-    
-    # Sort all lists by name
-    all_members.sort(key=lambda x: x['full_name'].lower())
-    cvs_members_list.sort(key=lambda x: x['full_name'].lower())
-    registered_users.sort(key=lambda x: x['full_name'].lower())
-    
-    return {
-        'all_members': all_members,
-        'cvs_members_list': cvs_members_list,
-        'registered_users': registered_users
-    }
-
-def get_optimized_patients_data():
-    """
-    Optimized query for patient data with professional information.
-    Returns lightweight summaries for initial page load.
-    """
-    
-    # Single query to get professional summaries with patient counts
-    professionals_with_patients = db.session.query(
-        User.id,
-        User.full_name, 
-        User.email,
-        func.count(Patient.id).label('patient_count')
-    ).join(
-        Patient, User.id == Patient.professional_id
-    ).group_by(
-        User.id, User.full_name, User.email
-    ).order_by(User.full_name).all()
-    
-    # Build lightweight professional summaries
-    patients_by_professional = {}
-    total_patients_count = 0
-    
-    for prof_id, prof_name, prof_email, patient_count in professionals_with_patients:
-        patients_by_professional[prof_id] = {
-            'professional_name': prof_name,
-            'professional_email': prof_email,
-            'patient_count': patient_count,
-            'patients': []  # Empty - will be loaded via AJAX
-        }
-        total_patients_count += patient_count
-    
-    return patients_by_professional, total_patients_count
-
-@cache.memoize(timeout=180)  # 3 minutes cache for members data
-def get_cached_members_data(search_query, member_type):
-    """Cached wrapper for members data"""
-    return get_optimized_members_data(search_query, member_type)
-
-@cache.memoize(timeout=60)  # 1 minute cache for patients data
-def get_cached_patients_data():
-    """Cached wrapper for patients data"""
-    return get_optimized_patients_data()
-
-@cache.memoize(timeout=60)
-def get_cached_member_counts():
-    """Cached member counts"""
-    cvs_count = CVSMember.query.count()
-    registered_count = User.query.filter(User.is_cvs_member == False).count() 
-    total_count = cvs_count + registered_count
-    return cvs_count, registered_count, total_count
-
-def invalidate_members_cache():
-    """Invalidate all cached member data"""
-    # Clear specific cache keys
-    cache.delete_memoized(get_cached_member_counts)
-    cache.delete_memoized(get_cached_members_data)
-    
-    # Clear all database manager related cache keys
-    cache.delete_many('bmh_cache:get_cached_members_data*')
-    cache.delete_many('bmh_cache:get_cached_member_counts*')
-    
-    current_app.logger.info("Members cache invalidated")
-
-def invalidate_patients_cache():
-    """Invalidate cached patient data"""
-    cache.delete_memoized(get_cached_patients_data)
-    cache.delete_many('bmh_cache:get_cached_patients_data*')
-    
-    current_app.logger.info("Patients cache invalidated")
+# AdminService instance for all admin operations
+admin_service = AdminService()
 
 @bp.route('/database-manager', methods=['GET'])
 @admin_required
 def cvs_database():
+    """Database manager route - thin controller that delegates to AdminService"""
     # Get search parameters  
     search_query = request.args.get('search', '', type=str)
-    member_type = request.args.get('type', 'all', type=str)  # 'all', 'cvs', 'registered'
+    member_type = request.args.get('type', 'all', type=str)
     
     # Validate member_type
     if member_type not in ['all', 'cvs', 'registered']:
         member_type = 'all'
     
-    # Use cached and optimized member data
-    members_data = get_cached_members_data(search_query, member_type)
-    
-    # Get cached member counts
-    cvs_members_count, registered_users_count, total_count = get_cached_member_counts()
-    
-    # Get cached patient data
-    patients_by_professional, total_patients_count = get_cached_patients_data()
+    # Use AdminService to get all data
+    members_data = admin_service.get_members_data(search_query, member_type)
+    cvs_members_count, registered_users_count, total_count = admin_service.get_member_counts()
+    patients_by_professional, total_patients_count = admin_service.get_patients_data()
     
     # Get import results from session if available, then remove from session
     import_results = session.pop('import_results', None)
     
-    # Set cache headers for browser caching
-    response = current_app.make_response(render_template('admin/database_manager.html', 
+    response = make_response(render_template('admin/database_manager.html', 
                            cvs_members=members_data['cvs_members_list'],
                            registered_users=members_data['registered_users'],
                            all_members=members_data['all_members'],
@@ -246,9 +57,10 @@ def cvs_database():
                            member_type=member_type,
                            search_query=search_query))
     
-    # Add cache headers for browser caching (1 minute for dynamic content)
-    response.headers['Cache-Control'] = 'public, max-age=60'
-    response.headers['ETag'] = f'"{hash(str(members_data) + str(patients_by_professional))}"'
+    # Add cache-busting headers to ensure fresh data
+    response.headers['Cache-Control'] = 'no-cache, no-store, must-revalidate'
+    response.headers['Pragma'] = 'no-cache'
+    response.headers['Expires'] = '0'
     
     return response
 
@@ -341,453 +153,74 @@ def download_template():
 @bp.route('/excluir-membro/<member_id>', methods=['POST'])
 @admin_required
 def delete_member(member_id):
-    """Delete a user from the database and all associated data to prevent orphans"""
-    try:
-        if member_id.startswith('user_'):
-            # Extract user ID from the string
-            user_id = int(member_id.replace('user_', ''))
-            user = User.query.get_or_404(user_id)
-            user_name = user.full_name
-            
-            # Get count of associated data for confirmation message
-            patients = Patient.query.filter_by(professional_id=user_id).all()
-            patient_count = len(patients)
-            
-            # Delete all form results associated with this professional
-            form_result_count = 0
-            for patient in patients:
-                results = FormResult.query.filter_by(
-                    user_identifier=patient.email,
-                    professional_id=str(user_id)
-                ).all()
-                form_result_count += len(results)
-                
-                # Delete associated OTP codes and email logs first
-                for result in results:
-                    if result.share_id:
-                        OTPCode.query.filter_by(share_id=result.share_id).delete()
-                    ResultEmailLog.query.filter_by(result_id=result.id).delete()
-                
-                # Delete the form results
-                FormResult.query.filter_by(
-                    user_identifier=patient.email,
-                    professional_id=str(user_id)
-                ).delete()
-            
-            # Delete all patients (will cascade automatically due to foreign key)
-            Patient.query.filter_by(professional_id=user_id).delete()
-            
-            # Delete email verification tokens for this user
-            EmailVerificationToken.query.filter_by(user_id=user_id).delete()
-            
-            # Delete password reset tokens for this user
-            PasswordResetToken.query.filter_by(user_id=user_id).delete()
-            
-            # Delete user responses where this user is the professional
-            UserResponse.query.filter_by(professional_id=str(user_id)).delete()
-            
-            # Delete the user (this should not cause FK errors now)
-            db.session.delete(user)
-            db.session.commit()
-            
-            # Invalidate all related caches
-            from app.services.cache_management_service import CacheManagementService
-            cache_service = CacheManagementService()
-            cache_service.invalidate_all_related_caches(professional_id=user_id, user_id=user_id)
-            
-            if patient_count > 0:
-                flash(f'Usuário {user_name} excluído com sucesso. Também foram removidos {patient_count} paciente(s) e {form_result_count} resultado(s) de formulários associados.', 'success')
-            else:
-                flash(f'Usuário {user_name} excluído com sucesso.', 'success')
-        else:
-            # Handle CVSMember deletion
-            member_id = int(member_id)
-            member = CVSMember.query.get_or_404(member_id)
-            member_name = member.full_name
-            
-            # Check if there's an associated User record
-            associated_user = User.query.filter_by(cpf=member.cpf).first()
-            if associated_user:
-                # If there's an associated user, we need to cascade delete their data too
-                patients = Patient.query.filter_by(professional_id=associated_user.id).all()
-                patient_count = len(patients)
-                
-                # Delete all form results associated with this professional
-                form_result_count = 0
-                for patient in patients:
-                    results = FormResult.query.filter_by(
-                        user_identifier=patient.email,
-                        professional_id=str(associated_user.id)
-                    ).all()
-                    form_result_count += len(results)
-                    
-                    # Delete associated OTP codes and email logs first
-                    for result in results:
-                        if result.share_id:
-                            OTPCode.query.filter_by(share_id=result.share_id).delete()
-                        ResultEmailLog.query.filter_by(result_id=result.id).delete()
-                    
-                    # Delete the form results
-                    FormResult.query.filter_by(
-                        user_identifier=patient.email,
-                        professional_id=str(associated_user.id)
-                    ).delete()
-                
-                # Delete all patients
-                Patient.query.filter_by(professional_id=associated_user.id).delete()
-                
-                # Delete email verification tokens for this user
-                EmailVerificationToken.query.filter_by(user_id=associated_user.id).delete()
-                
-                # Delete password reset tokens for this user
-                PasswordResetToken.query.filter_by(user_id=associated_user.id).delete()
-                
-                # Delete user responses where this user is the professional
-                UserResponse.query.filter_by(professional_id=str(associated_user.id)).delete()
-                
-                # Delete the associated user
-                db.session.delete(associated_user)
-                
-                # Delete the CVS member
-                db.session.delete(member)
-                db.session.commit()
-                
-                # Invalidate all related caches
-                from app.services.cache_management_service import CacheManagementService
-                cache_service = CacheManagementService()
-                cache_service.invalidate_all_related_caches(professional_id=associated_user.id, user_id=associated_user.id)
-                
-                if patient_count > 0:
-                    flash(f'Membro CVS {member_name} e usuário associado excluídos com sucesso. Também foram removidos {patient_count} paciente(s) e {form_result_count} resultado(s) de formulários.', 'success')
-                else:
-                    flash(f'Membro CVS {member_name} e usuário associado excluídos com sucesso.', 'success')
-            else:
-                # Just delete the CVS member
-                db.session.delete(member)
-                db.session.commit()
-                flash(f'Membro CVS {member_name} excluído com sucesso.', 'success')
-        
-        # Invalidate cache after data modification
-        invalidate_members_cache()
-            
-    except Exception as e:
-        db.session.rollback()
-        flash(f'Erro ao excluir membro: {str(e)}', 'error')
+    """Delete a member - thin controller that delegates to AdminService"""
+    success, message = admin_service.delete_member(member_id)
+    
+    if success:
+        flash(message, 'success')
+    else:
+        flash(message, 'error')
         
     return redirect(url_for('admin.cvs_database'))
 
 @bp.route('/excluir-todos-membros', methods=['POST'])
 @admin_required
 def delete_all_members():
-    """Delete ALL non-admin users from the database and all associated data (preserves admin users for safety)"""
-    try:
-        # Get all non-admin users and all CVS members for deletion counts
-        non_admin_users = User.query.filter_by(is_admin=False).all()
-        admin_users = User.query.filter_by(is_admin=True).all()
-        
-        # Get CPFs of admin users to preserve their CVS records too
-        admin_cpfs = [admin.cpf for admin in admin_users if admin.cpf]
-        
-        # Get CVS members (exclude those belonging to admin users)
-        if admin_cpfs:
-            cvs_members = CVSMember.query.filter(~CVSMember.cpf.in_(admin_cpfs)).all()
-        else:
-            cvs_members = CVSMember.query.all()
-        
-        non_admin_user_count = len(non_admin_users)
-        cvs_count = len(cvs_members)
-        admin_count = len(admin_users)
-        
-        # Get all patient data associated with non-admin users
-        non_admin_user_ids = [user.id for user in non_admin_users]
-        
-        # Count associated data that will be deleted
-        total_patients = Patient.query.filter(Patient.professional_id.in_(non_admin_user_ids)).count() if non_admin_user_ids else 0
-        total_form_results = FormResult.query.filter(FormResult.professional_id.in_([str(uid) for uid in non_admin_user_ids])).count() if non_admin_user_ids else 0
-        
-        # Delete associated data for non-admin users only
-        if non_admin_user_ids:
-            # 1. Delete email logs for non-admin users' form results
-            form_result_ids = [r.id for r in FormResult.query.filter(FormResult.professional_id.in_([str(uid) for uid in non_admin_user_ids])).all()]
-            if form_result_ids:
-                ResultEmailLog.query.filter(ResultEmailLog.result_id.in_(form_result_ids)).delete(synchronize_session=False)
-            
-            # 2. Delete form results for non-admin users
-            FormResult.query.filter(FormResult.professional_id.in_([str(uid) for uid in non_admin_user_ids])).delete(synchronize_session=False)
-            
-            # 3. Delete patients for non-admin users
-            Patient.query.filter(Patient.professional_id.in_(non_admin_user_ids)).delete(synchronize_session=False)
-            
-            # 4. Delete non-admin users
-            User.query.filter_by(is_admin=False).delete(synchronize_session=False)
-        
-        # 5. Delete CVS members (excluding admin-associated ones)
-        if admin_cpfs:
-            CVSMember.query.filter(~CVSMember.cpf.in_(admin_cpfs)).delete(synchronize_session=False)
-        else:
-            CVSMember.query.delete()
-        
-        db.session.commit()
-        
-        # Invalidate all caches after data modification
-        from app.services.cache_management_service import CacheManagementService
-        cache_service = CacheManagementService()
-        cache_service.clear_all_caches()
-        
-        # Create comprehensive success message
-        message_parts = [f'Todos os usuários não-administradores foram excluídos ({non_admin_user_count + cvs_count} registros)']
-        
-        if admin_count > 0:
-            message_parts.append(f'{admin_count} administrador(es) preservado(s)')
-        if total_patients > 0:
-            message_parts.append(f'{total_patients} paciente(s) removido(s)')
-        if total_form_results > 0:
-            message_parts.append(f'{total_form_results} resultado(s) de formulários removido(s)')
-            
-        if len(message_parts) > 1:
-            if admin_count > 0:
-                message = message_parts[0] + '. ' + message_parts[1] + '. Também foram removidos: ' + ', '.join(message_parts[2:]) + '.'
-            else:
-                message = message_parts[0] + '. Também foram removidos: ' + ', '.join(message_parts[1:]) + '.'
-        else:
-            message = message_parts[0] + '.'
-            
+    """Delete all members - thin controller that delegates to AdminService"""
+    success, message = admin_service.delete_all_members()
+    
+    if success:
         flash(message, 'success')
-        
-    except Exception as e:
-        db.session.rollback()
-        flash(f'Erro ao excluir usuários: {str(e)}', 'error')
+    else:
+        flash(message, 'error')
         
     return redirect(url_for('admin.cvs_database'))
 
 @bp.route('/adicionar-membro', methods=['POST'])
 @admin_required
 def add_member():
-    """Add a new user who can optionally be a CVS member."""
-    try:
-        # Get form data
-        full_name = request.form.get('full_name')
-        cpf = request.form.get('cpf')
-        email = request.form.get('email')  # Optional field
-        id_dav = request.form.get('id_dav')  # Optional field
-        is_admin = request.form.get('is_admin') == 'on'  # Checkbox value will be 'on' when checked
-        is_cvs_member = request.form.get('is_cvs_member') == 'on'  # Checkbox value will be 'on' when checked
-        
-        # Validate required fields - only full_name and cpf are mandatory
-        if not all([cpf, full_name]):
-            flash('Nome completo e CPF são obrigatórios.', 'error')
-            return redirect(url_for('admin.cvs_database'))
-            
-        # Clean and format CPF
-        clean_cpf = ''.join(filter(str.isdigit, str(cpf)))
-        
-        # Basic CPF validation
-        if len(clean_cpf) != 11:
-            flash('CPF inválido. Deve conter 11 dígitos.', 'error')
-            return redirect(url_for('admin.cvs_database'))
-            
-        # Format CPF
-        formatted_cpf = f"{clean_cpf[:3]}.{clean_cpf[3:6]}.{clean_cpf[6:9]}-{clean_cpf[9:]}"
-        
-        # Check if member with this CPF already exists in either table
-        existing_member = CVSMember.query.filter_by(cpf=formatted_cpf).first()
-        existing_user = User.query.filter_by(cpf=formatted_cpf).first()
-        
-        if existing_member or existing_user:
-            flash(f'Um usuário com o CPF {formatted_cpf} já existe na base de dados.', 'error')
-            return redirect(url_for('admin.cvs_database'))
-        
-        # If email is provided, check if it already exists
-        if email and email.strip():
-            existing_email = User.query.filter_by(email=email.strip()).first()
-            if existing_email:
-                flash('Um usuário com este email já existe.', 'error')
-                return redirect(url_for('admin.cvs_database'))
-        
-        # Handle empty email - set to None instead of empty string
-        email_to_save = email.strip() if email and email.strip() else None
-        
-        # Create new CVS member only if is_cvs_member is True
-        if is_cvs_member:
-            new_member = CVSMember(
-                full_name=full_name,
-                cpf=formatted_cpf,
-                id_dav=id_dav  # This can be None for CVS members without ID DAV
-            )
-            db.session.add(new_member)
-        
-        # Always create a User entry - email is optional for pre-registered users
-        new_user = User(
-            full_name=full_name,
-            cpf=formatted_cpf,
-            email=email_to_save,  # Use processed email (None if empty)
-            is_cvs_member=is_cvs_member,
-            is_admin=is_admin,
-            is_preregistered=True,  # Mark as pre-registered so they can create account later
-            password_hash=None  # Explicitly set to None to indicate not registered
-        )
-        
-        db.session.add(new_user)
-        db.session.commit()
-        
-        # Invalidate cache after data modification
-        invalidate_members_cache()
-        
-        # Create success message based on user type
-        user_type = []
-        if is_cvs_member:
-            user_type.append("membro CVS")
-        if is_admin:
-            user_type.append("administrador")
-            
-        if user_type:
-            flash(f'Usuário {full_name} adicionado com sucesso como {" e ".join(user_type)}.', 'success')
-        else:
-            flash(f'Usuário {full_name} adicionado com sucesso.', 'success')
-        
-    except Exception as e:
-        flash(f'Erro ao adicionar usuário: {str(e)}', 'error')
+    """Add a new member - thin controller that delegates to AdminService"""
+    # Get form data
+    member_data = {
+        'full_name': request.form.get('full_name'),
+        'cpf': request.form.get('cpf'),
+        'email': request.form.get('email'),
+        'id_dav': request.form.get('id_dav'),
+        'is_admin': request.form.get('is_admin') == 'on',
+        'is_cvs_member': request.form.get('is_cvs_member') == 'on'
+    }
+    
+    
+    success, message = admin_service.add_member(member_data)
+    
+    if success:
+        flash(message, 'success')
+    else:
+        flash(message, 'error')
         
     return redirect(url_for('admin.cvs_database'))
 
 @bp.route('/editar-membro', methods=['POST'])
 @admin_required
 def edit_member():
-    """Edit an existing CVS member or user"""
-    try:
-        # Get form data
-        member_id = request.form.get('member_id')
-        full_name = request.form.get('full_name')
-        cpf = request.form.get('cpf')
-        email = request.form.get('email')  # Optional field
-        id_dav = request.form.get('id_dav')  # Optional field
-        is_admin = request.form.get('is_admin') == 'on'  # Checkbox value will be 'on' when checked
-        is_cvs_member = request.form.get('is_cvs_member') == 'on'  # Checkbox value will be 'on' when checked
-        
-        # Validate required fields - only member_id, cpf, and full_name are mandatory
-        if not all([member_id, cpf, full_name]):
-            flash('ID, nome completo e CPF são obrigatórios.', 'error')
-            return redirect(url_for('admin.cvs_database'))
-            
-        # Clean and format CPF
-        clean_cpf = ''.join(filter(str.isdigit, str(cpf)))
-        
-        # Basic CPF validation
-        if len(clean_cpf) != 11:
-            flash('CPF inválido. Deve conter 11 dígitos.', 'error')
-            return redirect(url_for('admin.cvs_database'))
-            
-        # Format CPF
-        formatted_cpf = f"{clean_cpf[:3]}.{clean_cpf[3:6]}.{clean_cpf[6:9]}-{clean_cpf[9:]}"
-        
-        # Check if we're editing a User or a CVSMember
-        if str(member_id).startswith("user_"):
-            # Extract the numeric part
-            user_id = int(str(member_id).replace("user_", ""))
-            user = db.session.get(User, user_id)
-            if not user:
-                flash('Usuário não encontrado.', 'error')
-                return redirect(url_for('admin.cvs_database'))
-            
-            # Check if another user with this CPF already exists (if CPF was changed)
-            if user.cpf != formatted_cpf:
-                existing_user = User.query.filter_by(cpf=formatted_cpf).first()
-                existing_cvs = CVSMember.query.filter_by(cpf=formatted_cpf).first()
-                if (existing_user and existing_user.id != user_id) or existing_cvs:
-                    flash(f'Um usuário com o CPF {formatted_cpf} já existe na base de dados.', 'error')
-                    return redirect(url_for('admin.cvs_database'))
-            
-            # If email is provided and changed, check if it already exists
-            if email and email != user.email:
-                existing_email = User.query.filter_by(email=email).first()
-                if existing_email and existing_email.id != user_id:
-                    flash('Um usuário com este email já existe.', 'error')
-                    return redirect(url_for('admin.cvs_database'))
-            
-            # Update user data
-            user.full_name = full_name
-            user.cpf = formatted_cpf
-            user.email = email  # Email is optional for pre-registered users
-            user.is_admin = is_admin
-            user.is_cvs_member = is_cvs_member
-            
-            # Handle CVS member status
-            cvs_member = CVSMember.query.filter_by(cpf=formatted_cpf).first()
-            if is_cvs_member:
-                if not cvs_member:
-                    # Create new CVS member entry
-                    cvs_member = CVSMember(
-                        full_name=full_name,
-                        cpf=formatted_cpf,
-                        id_dav=id_dav
-                    )
-                    db.session.add(cvs_member)
-                else:
-                    # Update existing CVS member
-                    cvs_member.full_name = full_name
-                    cvs_member.id_dav = id_dav
-            elif cvs_member and not is_cvs_member:
-                # Remove CVS member entry if exists and user is no longer a CVS member
-                db.session.delete(cvs_member)
-            
-            db.session.commit()
-            
-            # Invalidate cache after data modification
-            invalidate_members_cache()
-            
-            flash(f'Usuário {full_name} atualizado com sucesso!', 'success')
-            
-        else:
-            # Regular CVSMember
-            member = db.session.get(CVSMember, member_id)
-            if not member:
-                flash('Usuário não encontrado.', 'error')
-                return redirect(url_for('admin.cvs_database'))
-            
-            # Check if another member with this CPF already exists (if CPF was changed)
-            if member.cpf != formatted_cpf:
-                existing_member = CVSMember.query.filter_by(cpf=formatted_cpf).first()
-                existing_user = User.query.filter_by(cpf=formatted_cpf).first()
-                if (existing_member and existing_member.id != int(member_id)) or existing_user:
-                    flash(f'Um usuário com o CPF {formatted_cpf} já existe na base de dados.', 'error')
-                    return redirect(url_for('admin.cvs_database'))
-            
-            # Update member data
-            member.full_name = full_name
-            member.cpf = formatted_cpf
-            member.id_dav = id_dav if is_cvs_member else None
-            
-            # For CVS members, we need to check if they have a User account to update admin status
-            user = User.query.filter_by(cpf=formatted_cpf).first()
-            if user:
-                user.is_admin = is_admin
-                user.is_cvs_member = is_cvs_member
-                user.email = email  # Email is optional for pre-registered users
-            elif email or is_admin:  # If no user exists but email is provided or admin status set, create a new user
-                new_user = User(
-                    full_name=full_name,
-                    cpf=formatted_cpf,
-                    email=email,  # Email is optional for pre-registered users
-                    is_admin=is_admin,
-                    is_cvs_member=is_cvs_member,
-                    is_preregistered=True,
-                    password_hash=None
-                )
-                db.session.add(new_user)
-            
-            # If no longer a CVS member, remove the CVS member entry
-            if not is_cvs_member:
-                db.session.delete(member)
-            
-            db.session.commit()
-            
-            # Invalidate cache after data modification
-            invalidate_members_cache()
-            
-            flash(f'Usuário {full_name} atualizado com sucesso!', 'success')
-        
-    except Exception as e:
-        flash(f'Erro ao atualizar usuário: {str(e)}', 'error')
+    """Edit an existing member - thin controller that delegates to AdminService"""
+    # Get form data
+    member_data = {
+        'member_id': request.form.get('member_id'),
+        'full_name': request.form.get('full_name'),
+        'cpf': request.form.get('cpf'),
+        'email': request.form.get('email'),
+        'id_dav': request.form.get('id_dav'),
+        'is_admin': request.form.get('is_admin') == 'on',
+        'is_cvs_member': request.form.get('is_cvs_member') == 'on'
+    }
+    
+    success, message = admin_service.edit_member(member_data)
+    
+    if success:
+        flash(message, 'success')
+    else:
+        flash(message, 'error')
         
     return redirect(url_for('admin.cvs_database'))
 
@@ -871,87 +304,13 @@ def settings():
 @bp.route('/patients-data/<int:professional_id>')
 @admin_required
 def get_patients_data(professional_id):
-    """Get detailed patient data for modal display"""
-    try:
-        # Validate professional exists
-        professional = User.query.get_or_404(professional_id)
-        
-        # Get patients for this professional with validation
-        patients = Patient.query.filter_by(professional_id=professional_id).order_by(Patient.name).all()
-        
-        # If no patients exist, return empty result
-        if not patients:
-            return jsonify({
-                'success': True,
-                'professional': {
-                    'id': professional.id,
-                    'name': professional.full_name,
-                    'email': professional.email
-                },
-                'patients': []
-            })
-        
-        # Get form results for each patient using FormStatusService
-        patient_data = []
-        service = FormStatusService()
-        for patient in patients:
-            try:
-                # Use FormStatusService to get patient forms and progress
-                patient_forms = service.get_patient_forms(patient.id)
-                progress = service.get_form_progress(patient.id)
-                
-                # Get FormResult records for this patient
-                form_results = FormResult.query.filter_by(
-                    patient_id=patient.id,
-                    professional_id=professional_id
-                ).order_by(FormResult.created_at.desc()).all()
-                
-                # Format form results for JSON response
-                formatted_results = []
-                for result in form_results:
-                    form_name_display = {
-                        'form1': 'Escala de Estágios de Mudança',
-                        'form2': 'Roda da Saúde', 
-                        'form3': 'Rastreamento Metabólico',
-                        'form4': 'DASS-21'
-                    }.get(result.form_name, result.form_name)
-                    
-                    formatted_results.append({
-                        'form_name': result.form_name,
-                        'form_name_display': form_name_display,
-                        'created_at': TimeService.format_datetime(result.created_at, 'datetime'),
-                        'submission_status': result.submission_status
-                    })
-                
-                patient_data.append({
-                    'id': patient.id,
-                    'name': patient.name,
-                    'email': patient.email,
-                    'last_form_sent': TimeService.format_datetime(patient.last_form_sent, 'datetime') if patient.last_form_sent else None,
-                    'progress': progress,
-                    'form_results': formatted_results
-                })
-            except Exception as patient_error:
-                logger.error(f"Error processing patient {patient.id}: {str(patient_error)}")
-                # Skip this patient and continue with others
-                continue
-        
-        return jsonify({
-            'success': True,
-            'professional': {
-                'id': professional.id,
-                'name': professional.full_name,
-                'email': professional.email
-            },
-            'patients': patient_data
-        })
-        
-    except Exception as e:
-        logger.error(f"Error in get_patients_data endpoint: {str(e)}")
-        return jsonify({
-            'success': False,
-            'message': f'Erro interno ao buscar dados dos pacientes: {str(e)}'
-        }), 500
+    """Get detailed patient data for modal display - thin controller that delegates to AdminService"""
+    result = admin_service.get_patients_data_for_professional(professional_id)
+    
+    if result['success']:
+        return jsonify(result)
+    else:
+        return jsonify(result), 500
 
 @bp.route('/patients-data-table/<int:professional_id>')
 @admin_required  
@@ -1134,28 +493,19 @@ def get_patients_data_table(professional_id):
 @bp.route('/delete-patient/<int:patient_id>', methods=['POST'])
 @admin_required
 def delete_patient(patient_id):
-    """Delete a patient and all associated data"""
+    """Delete a patient - thin controller that delegates to AdminService"""
     try:
-        from app.blueprints.admin.services import AdminPatientService
-        
         # Get the patient to validate it exists and get professional_id
         patient = Patient.query.get_or_404(patient_id)
         professional_id = patient.professional_id
         
-        # Use the admin-specific service for patient deletion
-        service = AdminPatientService()
-        success, message = service.delete_patient(patient_id, professional_id)
+        # Use AdminService for patient deletion
+        success, message = admin_service.delete_patient(patient_id, professional_id)
         
-        if success:
-            return jsonify({
-                'success': True, 
-                'message': message
-            })
-        else:
-            return jsonify({
-                'success': False,
-                'message': message
-            })
+        return jsonify({
+            'success': success,
+            'message': message
+        })
     except Exception as e:
         logger.error(f"Error in delete_patient endpoint: {str(e)}")
         return jsonify({
@@ -1166,24 +516,16 @@ def delete_patient(patient_id):
 @bp.route('/delete-all-patients/<int:professional_id>', methods=['POST'])
 @admin_required
 def delete_all_patients_for_professional(professional_id):
-    """Delete all patients for a specific professional"""
+    """Delete all patients for a professional - thin controller that delegates to AdminService"""
     try:
-        from app.blueprints.admin.services import AdminPatientService
+        # Use AdminService for bulk patient deletion
+        success, count, message = admin_service.delete_patients_for_professional(professional_id)
         
-        # Use the admin-specific service for bulk patient deletion
-        service = AdminPatientService()
-        success, patient_count, message = service.delete_patients_for_professional(professional_id)
-        
-        if success:
-            return jsonify({
-                'success': True,
-                'message': message
-            })
-        else:
-            return jsonify({
-                'success': False,
-                'message': message
-            })
+        return jsonify({
+            'success': success,
+            'count': count,
+            'message': message
+        })
     except Exception as e:
         logger.error(f"Error in delete_all_patients_for_professional endpoint: {str(e)}")
         return jsonify({
@@ -1299,12 +641,9 @@ def manual_expire_forms():
 @bp.route('/data-integrity/validate', methods=['GET'])
 @admin_required
 def validate_data_integrity():
-    """Validate data integrity and return report"""
+    """Validate data integrity - thin controller that delegates to AdminService"""
     try:
-        from app.blueprints.admin.services import AdminDataValidationService
-        
-        service = AdminDataValidationService()
-        report = service.get_data_integrity_report()
+        report = admin_service.get_data_integrity_report()
         
         return jsonify({
             'success': True,
@@ -1320,12 +659,9 @@ def validate_data_integrity():
 @bp.route('/data-integrity/repair', methods=['POST'])
 @admin_required
 def repair_data_integrity():
-    """Repair data inconsistencies"""
+    """Repair data inconsistencies - thin controller that delegates to AdminService"""
     try:
-        from app.blueprints.admin.services import AdminDataValidationService
-        
-        service = AdminDataValidationService()
-        repair_counts = service.repair_data_inconsistencies()
+        repair_counts = admin_service.repair_data_inconsistencies()
         
         # Invalidate all caches after repair
         from app.services.cache_management_service import CacheManagementService
@@ -1345,3 +681,306 @@ def repair_data_integrity():
             'success': False,
             'message': f'Erro ao reparar inconsistências: {str(e)}'
         }), 500
+
+# ============================================================================
+# CACHE MANAGEMENT ROUTES
+# ============================================================================
+
+@bp.route('/cache/stats', methods=['GET'])
+@admin_required
+def get_cache_stats():
+    """Get cache statistics - thin controller that delegates to CacheManagementService"""
+    try:
+        from app.services.cache_management_service import CacheManagementService
+        cache_service = CacheManagementService()
+        
+        stats = cache_service.get_cache_stats()
+        
+        response = jsonify({
+            'success': True,
+            'stats': stats,
+            'timestamp': datetime.now().isoformat()
+        })
+        
+        # Add cache-busting headers
+        response.headers['Cache-Control'] = 'no-cache, no-store, must-revalidate'
+        response.headers['Pragma'] = 'no-cache'
+        response.headers['Expires'] = '0'
+        
+        return response
+    except Exception as e:
+        logger.error(f"Error getting cache stats: {str(e)}")
+        return jsonify({
+            'success': False,
+            'message': f'Erro ao obter estatísticas de cache: {str(e)}'
+        }), 500
+
+@bp.route('/cache/clear/all', methods=['POST'])
+@admin_required
+def clear_all_caches():
+    """Clear all application caches"""
+    try:
+        from app.services.cache_management_service import CacheManagementService
+        cache_service = CacheManagementService()
+        
+        cache_service.clear_all_caches()
+        
+        logger.info("Admin cleared all caches")
+        
+        response = jsonify({
+            'success': True,
+            'message': 'Todos os caches foram limpos com sucesso',
+            'timestamp': datetime.now().isoformat()
+        })
+        
+        # Add cache-busting headers
+        response.headers['Cache-Control'] = 'no-cache, no-store, must-revalidate'
+        response.headers['Pragma'] = 'no-cache'
+        response.headers['Expires'] = '0'
+        
+        return response
+    except Exception as e:
+        logger.error(f"Error clearing all caches: {str(e)}")
+        return jsonify({
+            'success': False,
+            'message': f'Erro ao limpar caches: {str(e)}'
+        }), 500
+
+# ============================================================================
+# NEW PROFESSIONAL CACHE MANAGEMENT ENDPOINTS
+# ============================================================================
+
+@bp.route('/cache/clear/url/<path:url_path>', methods=['POST'])
+@admin_required
+def clear_url_caches(url_path):
+    """Clear all caches for a specific URL/page"""
+    try:
+        from app.services.cache_management_service import CacheManagementService
+        cache_service = CacheManagementService()
+        
+        # Ensure URL starts with /
+        if not url_path.startswith('/'):
+            url_path = '/' + url_path
+        
+        cache_service.clear_url_caches(url_path)
+        
+        logger.info(f"Admin cleared URL caches for: {url_path}")
+        
+        return jsonify({
+            'success': True,
+            'message': f'Caches da página {url_path} limpos com sucesso'
+        })
+    except Exception as e:
+        logger.error(f"Error clearing URL caches for {url_path}: {str(e)}")
+        return jsonify({
+            'success': False,
+            'message': f'Erro ao limpar caches da página {url_path}: {str(e)}'
+        }), 500
+
+@bp.route('/cache/clear/component/<component>', methods=['POST'])
+@admin_required
+def clear_component_caches(component):
+    """Clear all caches for a specific data component"""
+    try:
+        from app.services.cache_management_service import CacheManagementService
+        cache_service = CacheManagementService()
+        
+        # Get optional professional_id from request
+        professional_id = request.json.get('professional_id') if request.is_json else None
+        
+        cache_service.clear_component_caches(component, professional_id)
+        
+        logger.info(f"Admin cleared component caches for: {component} (professional_id: {professional_id})")
+        
+        message = f'Caches do componente {component} limpos com sucesso'
+        if professional_id:
+            message += f' (profissional: {professional_id})'
+        
+        return jsonify({
+            'success': True,
+            'message': message
+        })
+    except Exception as e:
+        logger.error(f"Error clearing component caches for {component}: {str(e)}")
+        return jsonify({
+            'success': False,
+            'message': f'Erro ao limpar caches do componente {component}: {str(e)}'
+        }), 500
+
+# ============================================================================
+# LEGACY ENDPOINTS (for backward compatibility)
+# ============================================================================
+
+@bp.route('/cache/clear/members', methods=['POST'])
+@admin_required
+def clear_member_caches():
+    """Clear all member-related caches (legacy endpoint)"""
+    try:
+        from app.services.cache_management_service import CacheManagementService
+        cache_service = CacheManagementService()
+        
+        cache_service.clear_component_caches('members')
+        
+        logger.info("Admin cleared member caches (legacy)")
+        
+        return jsonify({
+            'success': True,
+            'message': 'Caches de membros limpos com sucesso'
+        })
+    except Exception as e:
+        logger.error(f"Error clearing member caches: {str(e)}")
+        return jsonify({
+            'success': False,
+            'message': f'Erro ao limpar caches de membros: {str(e)}'
+        }), 500
+
+@bp.route('/cache/clear/patients', methods=['POST'])
+@admin_required
+def clear_patient_caches():
+    """Clear all patient-related caches (legacy endpoint)"""
+    try:
+        from app.services.cache_management_service import CacheManagementService
+        cache_service = CacheManagementService()
+        
+        cache_service.clear_component_caches('patients')
+        
+        logger.info("Admin cleared patient caches (legacy)")
+        
+        return jsonify({
+            'success': True,
+            'message': 'Caches de pacientes limpos com sucesso'
+        })
+    except Exception as e:
+        logger.error(f"Error clearing patient caches: {str(e)}")
+        return jsonify({
+            'success': False,
+            'message': f'Erro ao limpar caches de pacientes: {str(e)}'
+        }), 500
+
+@bp.route('/cache/clear/dashboard', methods=['POST'])
+@admin_required
+def clear_dashboard_caches():
+    """Clear all dashboard-related caches (legacy endpoint)"""
+    try:
+        from app.services.cache_management_service import CacheManagementService
+        cache_service = CacheManagementService()
+        
+        cache_service.clear_url_caches('/dashboard')
+        
+        logger.info("Admin cleared dashboard caches (legacy)")
+        
+        return jsonify({
+            'success': True,
+            'message': 'Caches do dashboard limpos com sucesso'
+        })
+    except Exception as e:
+        logger.error(f"Error clearing dashboard caches: {str(e)}")
+        return jsonify({
+            'success': False,
+            'message': f'Erro ao limpar caches do dashboard: {str(e)}'
+        }), 500
+
+@bp.route('/cache/clear/forms', methods=['POST'])
+@admin_required
+def clear_form_caches():
+    """Clear all form-related caches (legacy endpoint)"""
+    try:
+        from app.services.cache_management_service import CacheManagementService
+        cache_service = CacheManagementService()
+        
+        # Clear all form URLs
+        for form_num in range(1, 5):
+            cache_service.clear_url_caches(f'/form{form_num}')
+        
+        logger.info("Admin cleared form caches (legacy)")
+        
+        return jsonify({
+            'success': True,
+            'message': 'Caches de formulários limpos com sucesso'
+        })
+    except Exception as e:
+        logger.error(f"Error clearing form caches: {str(e)}")
+        return jsonify({
+            'success': False,
+            'message': f'Erro ao limpar caches de formulários: {str(e)}'
+        }), 500
+
+@bp.route('/cache/clear/results', methods=['POST'])
+@admin_required
+def clear_results_cache():
+    """Clear results-related caches (legacy endpoint)"""
+    try:
+        from app.services.cache_management_service import CacheManagementService
+        
+        cache_service = CacheManagementService()
+        cache_service.clear_component_caches('form_results')
+        
+        logger.info("Admin cleared results caches (legacy)")
+        
+        return jsonify({
+            'success': True,
+            'message': 'Cache de resultados limpo com sucesso!'
+        })
+    except Exception as e:
+        logger.error(f"Error clearing results cache: {str(e)}")
+        return jsonify({
+            'success': False,
+            'message': f'Erro ao limpar cache de resultados: {str(e)}'
+        }), 500
+
+@bp.route('/cache/clear/admin', methods=['POST'])
+@admin_required
+def clear_admin_cache():
+    """Clear admin-related caches."""
+    try:
+        from app.services.cache_management_service import CacheManagementService
+        
+        cache_service = CacheManagementService()
+        cache_service.clear_all_caches()  # For now, clear all - can be made more specific
+        
+        return jsonify({
+            'success': True,
+            'message': 'Cache de admin limpo com sucesso!'
+        })
+    except Exception as e:
+        logger.error(f"Error clearing admin cache: {str(e)}")
+        return jsonify({
+            'success': False,
+            'message': f'Erro ao limpar cache de admin: {str(e)}'
+        }), 500
+
+@bp.route('/cache/clear/auth', methods=['POST'])
+@admin_required
+def clear_auth_cache():
+    """Clear authentication-related caches."""
+    try:
+        from app.services.cache_management_service import CacheManagementService
+        
+        cache_service = CacheManagementService()
+        cache_service.clear_all_caches()  # For now, clear all - can be made more specific
+        
+        return jsonify({
+            'success': True,
+            'message': 'Cache de autenticação limpo com sucesso!'
+        })
+    except Exception as e:
+        logger.error(f"Error clearing auth cache: {str(e)}")
+        return jsonify({
+            'success': False,
+            'message': f'Erro ao limpar cache de autenticação: {str(e)}'
+        }), 500
+
+@bp.route('/cache/warm', methods=['POST'])
+@admin_required
+def warm_caches():
+    """Cache warming removed - not needed for small app"""
+    return jsonify({
+        'success': True,
+        'message': 'Cache warming removed - not needed for small app'
+    })
+
+@bp.route('/cache-manager', methods=['GET'])
+@admin_required
+def cache_manager():
+    """Cache manager page - dedicated page for cache management"""
+    return render_template('admin/cache_manager.html')

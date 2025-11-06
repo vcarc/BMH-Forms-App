@@ -11,6 +11,16 @@
 }
 
 @layer components {
+  /* Hide reCAPTCHA badge (v3 should be invisible) */
+  .grecaptcha-badge,
+  .rc-anchor-center-container,
+  .rc-anchor {
+    visibility: hidden !important;
+    opacity: 0 !important;
+    position: absolute !important;
+    left: -9999px !important;
+  }
+
   /* Base label style */
   .label-base {
     @apply px-2 py-0.5 text-xs leading-5 font-semibold rounded-full;

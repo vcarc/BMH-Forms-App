@@ -126,6 +126,15 @@ def save_form_result(user_identifier, form_name, professional_id, result_data, f
             service.mark_form_completed(patient.id, form_result.form_name)
         
         db.session.commit()
+        
+        # Cache completed result (never changes - dashboard no longer cached)
+        from app.services.cache_management_service import CacheManagementService
+        cache_service = CacheManagementService()
+        
+        # Cache the completed result (never changes)
+        cache_service.get_completed_form_result(form_result.id)
+        cache_service.get_form_result_summary(form_result.id)
+        
         return True, form_result.id, None
     except Exception as e:
         db.session.rollback()
@@ -174,6 +183,15 @@ def save_form_result_from_session(user_identifier, form_name, professional_id, r
             service.mark_form_completed(patient.id, form_result.form_name)
         
         db.session.commit()
+        
+        # Cache completed result (never changes - dashboard no longer cached)
+        from app.services.cache_management_service import CacheManagementService
+        cache_service = CacheManagementService()
+        
+        # Cache the completed result (never changes)
+        cache_service.get_completed_form_result(form_result.id)
+        cache_service.get_form_result_summary(form_result.id)
+        
         return True, form_result.id, None
     except Exception as e:
         db.session.rollback()

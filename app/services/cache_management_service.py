@@ -1,26 +1,44 @@
 """
-Cache Management Service - Handles all cache operations.
-Single responsibility: Manage application caching and invalidation.
+Simplified Cache Management Service - Direct key deletion only.
+No pattern matching, no cache warming, optimized for small app.
+
+Cache Strategy:
+- Static data: Long TTL (1 day), never invalidate
+  * Form questions (never change)
+  * Completed form results (immutable once completed)
+  * Form result summaries (immutable once completed)
+  * Generated PDFs (immutable once generated)
+- Member data: Short TTL (3 min), invalidate on member changes
+  * Member lists (invalidated on add/edit/delete)
+  * Member counts (invalidated on add/edit/delete)
+- Dashboard: NO CACHING - Always fetch fresh data for accuracy
+  * Patient lists (not cached)
+  * Form status (not cached)
+  * Dashboard statistics (not cached)
 """
 
 import logging
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, List
+from datetime import datetime
 from flask import current_app
 from app.extensions import cache
 
 logger = logging.getLogger(__name__)
 
+class CacheTTL:
+    """Cache TTL constants to avoid magic numbers."""
+    STATIC_DATA = 86400      # 1 day - for form questions, completed results, PDFs
+    MEMBERS = 180            # 3 minutes - for member lists and counts
+
 class CacheManagementService:
     """
-    Service for handling all cache operations.
+    Simplified cache management for small app.
     
-    This service encapsulates all business logic related to caching:
-    - Invalidating patient-related caches
-    - Invalidating user-related caches
-    - Clearing all application caches
-    - Managing cache keys and patterns
-    
-    Uses singleton pattern to ensure consistent cache management across the application.
+    Key principles:
+    - Direct key deletion only (no pattern matching)
+    - Cache what's expensive to compute and changes rarely
+    - Use TTLs as safety net
+    - Keep cache keys predictable and limited
     """
     
     _instance = None
@@ -35,153 +53,291 @@ class CacheManagementService:
         if not hasattr(self, '_initialized'):
             self._initialized = True
     
-    def _get_cache_prefix(self) -> str:
-        """Get the current cache key prefix from app config."""
-        try:
-            return current_app.config.get('CACHE_KEY_PREFIX', 'bmh_cache:')
-        except RuntimeError:
-            # Fallback if no app context
-            return 'bmh_cache:'
+    # ============================================================================
+    # STATIC DATA CACHING (Never changes)
+    # ============================================================================
     
-    def _delete_cache_pattern(self, pattern: str) -> None:
-        """
-        Delete cache keys matching a pattern.
+    def get_form_questions(self, form_name: str) -> List[str]:
+        """Get cached form questions (1 day TTL - never changes)."""
+        cache_key = f"form:questions:{form_name}"
+        cached_questions = cache.get(cache_key)
+        if cached_questions:
+            logger.debug(f"Cache hit: form questions for {form_name}")
+            return cached_questions
         
-        Args:
-            pattern: Cache key pattern to match (without prefix)
-        """
-        try:
-            prefix = self._get_cache_prefix()
-            full_pattern = f'{prefix}{pattern}'
-            cache.delete_many(full_pattern)
-            logger.debug(f"Cache pattern deleted: {full_pattern}")
-        except Exception as e:
-            logger.error(f"Error deleting cache pattern {pattern}: {str(e)}")
+        # Load questions from module
+        questions = self._load_questions_from_module(form_name)
+        
+        # Cache for 1 day (static data - never changes)
+        cache.set(cache_key, questions, timeout=CacheTTL.STATIC_DATA)
+        logger.debug(f"Cached form questions for {form_name}")
+        
+        return questions
     
-    def delete_pattern(self, pattern: str) -> None:
-        """
-        Delete cache keys matching a pattern.
-        Public method for external use.
-        
-        Args:
-            pattern: Cache key pattern to match (without prefix)
-        """
-        self._delete_cache_pattern(pattern)
-    
-    def invalidate_patient_caches(self, professional_id: Optional[int] = None) -> None:
-        """
-        Invalidate patient-related caches.
-        
-        Args:
-            professional_id: Optional professional ID to invalidate specific caches
-        """
+    def _load_questions_from_module(self, form_name: str) -> List[str]:
+        """Load questions from the appropriate form module."""
         try:
-            # Clear patient-related cache patterns
-            self._delete_cache_pattern('*get_cached_patients_data*')
-            self._delete_cache_pattern('*patients*')
-            self._delete_cache_pattern('*patient_data*')
-            
-            # Clear dashboard caches for this professional if specified
-            if professional_id:
-                self._delete_cache_pattern(f'*dashboard:{professional_id}*')
-            
-            logger.info(f"Patient caches invalidated for professional_id: {professional_id}")
-        except Exception as e:
-            logger.error(f"Error invalidating patient caches: {str(e)}")
+            if form_name == 'form1':
+                from app.blueprints.forms.form1.questions import QUESTIONS
+                return QUESTIONS
+            elif form_name == 'form2':
+                from app.blueprints.forms.form2.questions import QUESTIONS
+                return QUESTIONS
+            elif form_name == 'form3':
+                from app.blueprints.forms.form3.questions import QUESTIONS
+                return QUESTIONS
+            elif form_name == 'form4':
+                from app.blueprints.forms.form4.questions import QUESTIONS
+                return QUESTIONS
+            else:
+                logger.error(f"Unknown form name: {form_name}")
+                return []
+        except ImportError as e:
+            logger.error(f"Error importing questions for {form_name}: {str(e)}")
+            return []
     
-    def invalidate_user_caches(self, user_id: Optional[int] = None) -> None:
-        """
-        Invalidate user-related caches.
-        
-        Args:
-            user_id: Optional user ID to invalidate specific caches
-        """
-        try:
-            # Clear user/member-related cache patterns
-            self._delete_cache_pattern('*get_cached_members_data*')
-            self._delete_cache_pattern('*get_cached_member_counts*')
-            self._delete_cache_pattern('*members*')
-            self._delete_cache_pattern('*member_data*')
-            self._delete_cache_pattern('*user_data*')
-            
-            logger.info(f"User caches invalidated for user_id: {user_id}")
-        except Exception as e:
-            logger.error(f"Error invalidating user caches: {str(e)}")
+    # ============================================================================
+    # COMPLETED RESULTS CACHING (Never changes once completed)
+    # ============================================================================
     
-    def invalidate_all_related_caches(self, professional_id: Optional[int] = None, user_id: Optional[int] = None) -> None:
-        """
-        Invalidate all caches related to a professional or user.
+    def get_completed_form_result(self, result_id: int) -> Optional[Dict[str, Any]]:
+        """Get cached completed form result (1 day TTL - never changes)."""
+        cache_key = f"result:{result_id}"
+        cached_result = cache.get(cache_key)
+        if cached_result:
+            logger.debug(f"Cache hit: completed result {result_id}")
+            return cached_result
         
-        Args:
-            professional_id: Optional professional ID
-            user_id: Optional user ID
-        """
-        try:
-            self.invalidate_patient_caches(professional_id)
-            self.invalidate_user_caches(user_id)
-            
-            # Clear any other related caches
-            if professional_id:
-                self._delete_cache_pattern(f'*professional:{professional_id}*')
-            if user_id:
-                self._delete_cache_pattern(f'*user:{user_id}*')
-            
-            logger.info(f"All related caches invalidated for professional_id: {professional_id}, user_id: {user_id}")
-        except Exception as e:
-            logger.error(f"Error invalidating all related caches: {str(e)}")
+        # Load result from database
+        from app.models import FormResult
+        result = FormResult.query.get(result_id)
+        
+        if not result or result.submission_status != 'completed':
+            return None
+        
+        # Convert to dictionary format
+        result_data = {
+            'id': result.id,
+            'short_id': result.short_id,
+            'user_identifier': result.user_identifier,
+            'form_name': result.form_name,
+            'professional_id': result.professional_id,
+            'created_at': result.created_at,
+            'form_data': result.get_form_answers(),
+            'result_data': result.get_result_summary(),
+            'submission_status': result.submission_status
+        }
+        
+        # Cache for 1 day (completed results are immutable)
+        cache.set(cache_key, result_data, timeout=CacheTTL.STATIC_DATA)
+        logger.debug(f"Cached completed result {result_id}")
+        
+        return result_data
+    
+    def get_form_result_summary(self, result_id: int) -> Optional[Dict[str, Any]]:
+        """Get cached form result summary (1 day TTL - never changes)."""
+        cache_key = f"result:summary:{result_id}"
+        cached_summary = cache.get(cache_key)
+        if cached_summary:
+            logger.debug(f"Cache hit: result summary {result_id}")
+            return cached_summary
+        
+        # Load result from database
+        from app.models import FormResult
+        result = FormResult.query.get(result_id)
+        
+        if not result or result.submission_status != 'completed':
+            return None
+        
+        # Get the result summary
+        summary = result.get_result_summary()
+        
+        # Cache for 1 day (completed results are immutable)
+        cache.set(cache_key, summary, timeout=CacheTTL.STATIC_DATA)
+        logger.debug(f"Cached result summary {result_id}")
+        
+        return summary
+    
+    # ============================================================================
+    # PDF CACHING (Never changes once generated)
+    # ============================================================================
+    
+    def get_cached_pdf(self, short_id: str) -> Optional[bytes]:
+        """Get cached PDF content (1 day TTL - never changes)."""
+        cache_key = f"pdf:{short_id}"
+        cached_pdf = cache.get(cache_key)
+        if cached_pdf:
+            logger.debug(f"Cache hit: PDF for {short_id}")
+            return cached_pdf
+        return None
+    
+    def cache_pdf(self, short_id: str, pdf_content: bytes) -> None:
+        """Cache PDF content (1 day TTL - never changes)."""
+        cache_key = f"pdf:{short_id}"
+        cache.set(cache_key, pdf_content, timeout=CacheTTL.STATIC_DATA)
+        logger.debug(f"Cached PDF for {short_id}")
+    
+    # ============================================================================
+    # MEMBER CACHING (Admin data)
+    # ============================================================================
+    
+    def get_members_data(self, search_query: Optional[str] = None, member_type: str = 'all') -> Optional[Dict]:
+        """Get cached member data (3 min TTL)."""
+        cache_key = f"members:list:{member_type}:{search_query or 'all'}"
+        cached_data = cache.get(cache_key)
+        if cached_data:
+            logger.debug(f"Cache hit: members data for {member_type}")
+            return cached_data
+        return None
+    
+    def cache_members_data(self, search_query: Optional[str] = None, member_type: str = 'all', data: Dict = None) -> None:
+        """Cache member data (3 min TTL)."""
+        cache_key = f"members:list:{member_type}:{search_query or 'all'}"
+        cache.set(cache_key, data, timeout=CacheTTL.MEMBERS)
+        logger.debug(f"Cached members data for {member_type}")
+    
+    def get_member_counts(self) -> Optional[tuple]:
+        """Get cached member counts (3 min TTL)."""
+        cache_key = "members:count"
+        cached_counts = cache.get(cache_key)
+        if cached_counts:
+            logger.debug("Cache hit: member counts")
+            return cached_counts
+        return None
+    
+    def cache_member_counts(self, counts: tuple) -> None:
+        """Cache member counts (3 min TTL)."""
+        cache_key = "members:count"
+        cache.set(cache_key, counts, timeout=CacheTTL.MEMBERS)
+        logger.debug("Cached member counts")
+    
+    def invalidate_member_caches(self) -> None:
+        """Invalidate all member-related caches (direct deletion)."""
+        # Delete member list caches (multiple search combinations)
+        cache.delete("members:list:all:all")
+        cache.delete("members:list:cvs:all")
+        cache.delete("members:list:registered:all")
+        cache.delete("members:count")
+        logger.info("Invalidated member caches (4 keys)")
+    
+    # ============================================================================
+    # ADMIN OPERATIONS
+    # ============================================================================
     
     def clear_all_caches(self) -> None:
-        """Clear all application caches."""
-        try:
-            cache.clear()
-            logger.info("All application caches cleared")
-        except Exception as e:
-            logger.error(f"Error clearing all caches: {str(e)}")
+        """Clear all application caches (admin only)."""
+        cache.clear()
+        logger.info("All application caches cleared")
     
-    def invalidate_form_caches(self, form_name: Optional[str] = None) -> None:
+    def _get_all_professional_ids(self) -> List[int]:
+        """Get all professional IDs for targeted cache invalidation."""
+        try:
+            from app.models import User
+            from app.extensions import db
+            professional_ids = db.session.query(User.id).filter(User.is_admin == False).all()
+            return [pid[0] for pid in professional_ids]
+        except Exception as e:
+            logger.error(f"Error getting professional IDs: {str(e)}")
+            return []
+    
+    # ============================================================================
+    # URL-BASED CACHE CLEARING (for cache manager page compatibility)
+    # ============================================================================
+    
+    def clear_url_caches(self, url_path: str) -> None:
         """
-        Invalidate form-related caches.
+        Clear caches for a specific URL/page.
+        Maps URLs to specific cache keys in our optimized strategy.
         
         Args:
-            form_name: Optional form name to invalidate specific caches
+            url_path: The URL path to clear caches for (e.g., '/dashboard', '/admin/database-manager')
         """
         try:
-            # Clear form-related cache patterns
-            self._delete_cache_pattern('*form*')
-            self._delete_cache_pattern('*form_result*')
-            self._delete_cache_pattern('*form_data*')
-            
-            if form_name:
-                self._delete_cache_pattern(f'*{form_name}*')
-            
-            logger.info(f"Form caches invalidated for form_name: {form_name}")
-        except Exception as e:
-            logger.error(f"Error invalidating form caches: {str(e)}")
-    
-    def invalidate_dashboard_caches(self, professional_id: Optional[int] = None) -> None:
-        """
-        Invalidate dashboard-related caches.
-        
-        Args:
-            professional_id: Optional professional ID to invalidate specific dashboard caches
-        """
-        try:
-            if professional_id:
-                self._delete_cache_pattern(f'*dashboard:{professional_id}*')
+            if url_path == '/dashboard':
+                # Dashboard uses no caching - no action needed
+                logger.info("Dashboard uses no caching - no clearing needed")
+                
+            elif url_path == '/admin/database-manager':
+                # Clear member-related caches
+                self.invalidate_member_caches()
+                
+            elif url_path.startswith('/form'):
+                # Clear form-related caches (questions and metadata are static, so no need to clear)
+                logger.info(f"Form caches are static - no clearing needed for {url_path}")
+                
+            elif url_path == '/resultados':
+                # Clear completed result caches (these are immutable, so no need to clear)
+                logger.info("Result caches are immutable - no clearing needed")
+                
+            elif url_path == '/avaliacoes':
+                # Clear form management caches (no specific caching in our strategy)
+                logger.info("Form management has no specific caching - no clearing needed")
+                
             else:
-                self._delete_cache_pattern('*dashboard*')
+                # Unknown URL - clear all caches as fallback
+                logger.warning(f"Unknown URL path {url_path} - clearing all caches")
+                cache.clear()
+                
+            logger.info(f"Cleared URL caches for: {url_path}")
             
-            logger.info(f"Dashboard caches invalidated for professional_id: {professional_id}")
         except Exception as e:
-            logger.error(f"Error invalidating dashboard caches: {str(e)}")
+            logger.error(f"Error clearing URL caches for {url_path}: {str(e)}")
+            raise
+    
+    def clear_component_caches(self, component: str, professional_id: Optional[int] = None) -> None:
+        """
+        Clear caches for a specific data component.
+        Maps components to specific cache keys in our optimized strategy.
+        
+        Args:
+            component: The component to clear (e.g., 'members', 'patients', 'form_results')
+            professional_id: Optional professional ID for targeted clearing
+        """
+        try:
+            if component == 'members':
+                self.invalidate_member_caches()
+                
+            elif component == 'patients':
+                # Patients are not cached (dashboard uses no caching)
+                logger.info("Patients are not cached - no clearing needed")
+                
+            elif component == 'form_questions':
+                # Form questions are static - no clearing needed
+                logger.info("Form questions are static - no clearing needed")
+                
+            elif component == 'form_status':
+                # Form status is not cached (dashboard uses no caching)
+                logger.info("Form status is not cached - no clearing needed")
+                
+            elif component == 'completed_results':
+                # Completed results are immutable - no clearing needed
+                logger.info("Completed results are immutable - no clearing needed")
+                
+            elif component == 'generated_pdfs':
+                # Generated PDFs are immutable - no clearing needed
+                logger.info("Generated PDFs are immutable - no clearing needed")
+                
+            elif component == 'dashboard_stats':
+                # Dashboard uses no caching - no action needed
+                logger.info("Dashboard uses no caching - no clearing needed")
+                    
+            elif component == 'auth_sessions':
+                # Auth sessions are not cached in our strategy - no action needed
+                logger.info("Auth sessions are not cached in optimized strategy - no clearing needed")
+                
+            else:
+                # Unknown component - clear all caches as fallback
+                logger.warning(f"Unknown component {component} - clearing all caches")
+                cache.clear()
+                
+            logger.info(f"Cleared component caches for: {component}")
+            
+        except Exception as e:
+            logger.error(f"Error clearing component caches for {component}: {str(e)}")
+            raise
     
     def get_cache_stats(self) -> Dict[str, Any]:
-        """
-        Get cache performance and usage statistics.
-        
-        Returns:
-            Dictionary with cache statistics
-        """
+        """Get cache performance and usage statistics."""
         try:
             if hasattr(cache, 'cache') and hasattr(cache.cache, '_write_client'):
                 redis_client = cache.cache._write_client
@@ -192,38 +348,15 @@ class CacheManagementService:
                     'memory_peak_mb': round(info.get('used_memory_peak', 0) / 1024 / 1024, 2),
                     'keys_count': info.get('db0', {}).get('keys', 0),
                     'uptime_hours': round(info.get('uptime_in_seconds', 0) / 3600, 2),
-                    'cache_prefix': self._get_cache_prefix(),
+                    'cache_prefix': current_app.config.get('CACHE_KEY_PREFIX', 'bmh_cache:'),
                     'cache_type': current_app.config.get('CACHE_TYPE', 'Unknown')
                 }
             else:
                 return {
                     'cache_type': current_app.config.get('CACHE_TYPE', 'Unknown'),
-                    'cache_prefix': self._get_cache_prefix(),
+                    'cache_prefix': current_app.config.get('CACHE_KEY_PREFIX', 'bmh_cache:'),
                     'error': 'Cache client not available for stats'
                 }
         except Exception as e:
             logger.error(f"Error getting cache stats: {str(e)}")
             return {'error': str(e)}
-    
-    def warm_cache(self) -> None:
-        """
-        Warm up frequently accessed caches.
-        Should be called after deployment or cache clearing.
-        """
-        try:
-            logger.info("Starting cache warming...")
-            
-            # Import here to avoid circular imports
-            from app.blueprints.admin.routes import get_cached_patients_data, get_cached_members_data, get_cached_member_counts
-            
-            # Warm up critical caches
-            get_cached_patients_data()
-            get_cached_members_data("", "all")
-            get_cached_member_counts()
-            
-            logger.info("Cache warming completed successfully")
-        except Exception as e:
-            logger.error(f"Error during cache warming: {str(e)}")
-
-
-

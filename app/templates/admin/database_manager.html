@@ -4,7 +4,7 @@
 
 {% block content %}
 <div class="py-16 px-4 flex-grow min-h-[500px]">
-    <div class="max-w-6xl mx-auto">
+    <div class="max-w-4xl mx-auto">
         <!-- Header Section -->
         <div class="text-center mb-8">
             <h1 class="text-xl sm:text-2xl font-semibold text-[#333333]">Database Manager</h1>
@@ -134,34 +134,18 @@
                             <tbody class="bg-white divide-y divide-gray-200" id="allMembersTableBody">
                                 {% if all_members %}
                                     {% for member in all_members %}
-                                    <tr class="member-row all-member" data-cvs="{{ 'true' if member.id_dav else 'false' }}">
+                                    <tr class="member-row all-member" data-cvs="{{ 'true' if member.is_cvs else 'false' }}">
                                         <td class="w-20 px-2 py-3 text-sm text-gray-500">{{ (member.id_dav or '-')[:8] }}{% if member.id_dav and member.id_dav|length > 8 %}...{% endif %}</td>
                                         <td class="w-48 px-3 py-3 text-sm font-medium text-gray-900">{{ member.full_name }}</td>
                                         <td class="w-32 px-2 py-3 text-sm text-gray-500">{{ member.cpf }}</td>
                                                                                 <td class="w-56 px-4 py-3 text-sm text-gray-500">{{ (member.email or '-')[:25] }}{% if member.email and member.email|length > 25 %}...{% endif %}</td>
                                         <td class="w-32 px-2 py-3 text-sm text-gray-500">
                                             <div class="space-y-1">
-                                            {% if member.is_registered|default(false) %}
-                                                    <div class="block">
-                                                <span class="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-full bg-blue-100 text-blue-800">Membro BMH</span>
-                                                    </div>
-                                            {% else %}
-                                                    <div class="block">
-                                                <span class="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-full bg-gray-100 text-gray-800">Pré Registrado</span>
-                                                    </div>
-                                            {% endif %}
-                                            
-                                            {% if member.id_dav %}
-                                                    <div class="block">
-                                                        <span class="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-full bg-green-100 text-green-800">Membro CVS</span>
-                                                    </div>
-                                            {% endif %}
-                                            
-                                            {% if member.is_admin|default(false) %}
-                                                    <div class="block">
-                                                        <span class="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-full bg-purple-100 text-purple-800">Admin</span>
-                                                    </div>
-                                            {% endif %}
+                                            {% for badge in member.badges %}
+                                                <div class="block">
+                                                    <span class="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-full {{ badge.class }}">{{ badge.text }}</span>
+                                                </div>
+                                            {% endfor %}
                                             </div>
                                         </td>
                                         <td class="w-24 px-4 py-3 text-sm text-gray-500">
@@ -175,7 +159,7 @@
                                                     data-email="{{ member.email or '' }}"
                                                     data-id-dav="{{ member.id_dav or '' }}"
                                                     data-is-admin="{{ 'true' if member.is_admin|default(false) else 'false' }}"
-                                                    data-is-cvs-member="{{ 'true' if member.is_cvs|default(false) else 'false' }}">
+                                                    data-is-cvs-member="{{ 'true' if member.is_cvs else 'false' }}">
                                                 Editar
                                             </button>
                                                 </div>
@@ -217,7 +201,7 @@
                                 {% if cvs_members %}
                                     {% for member in cvs_members %}
                                         <tr class="member-row cvs-member" data-cvs="true">
-                                            <td class="w-24 px-3 py-3 text-sm text-gray-500">{{ member.id_dav[:8] }}{% if member.id_dav|length > 8 %}...{% endif %}</td>
+                                            <td class="w-24 px-3 py-3 text-sm text-gray-500">{{ member.id_dav[:8] if member.id_dav else '-' }}{% if member.id_dav and member.id_dav|length > 8 %}...{% endif %}</td>
                                             <td class="w-60 px-4 py-3 text-sm font-medium text-gray-900">{{ member.full_name }}</td>
                                             <td class="w-36 px-3 py-3 text-sm text-gray-500">{{ member.cpf }}</td>
                                                                                         <td class="w-24 px-4 py-3 text-sm text-gray-500">
@@ -231,7 +215,7 @@
                                                         data-email="{{ member.email }}"
                                                         data-id-dav="{{ member.id_dav or '' }}"
                                                         data-is-admin="{{ 'true' if member.is_admin|default(false) else 'false' }}"
-                                                        data-is-cvs-member="true">
+                                                        data-is-cvs-member="{{ 'true' if member.is_cvs else 'false' }}">
                                                     Editar
                                                 </button>
                                                     </div>
@@ -300,7 +284,7 @@
                                                         data-email="{{ member.email or '' }}"
                                                         data-id-dav=""
                                                         data-is-admin="{{ 'true' if member.is_admin|default(false) else 'false' }}"
-                                                        data-is-cvs-member="false">
+                                                        data-is-cvs-member="{{ 'true' if member.is_cvs else 'false' }}">
                                                     Editar
                                                 </button>
                                                     </div>
