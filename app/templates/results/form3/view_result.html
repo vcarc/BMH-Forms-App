@@ -3,10 +3,10 @@
 {% block head %}
 {{ super() }}
 <!-- Form3 specific CSS -->
-<link rel="stylesheet" href="{{ url_for('static', filename='css/components/gauge-chart.css') }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='css/forms/form3/segment-chart.css') }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='css/forms/form3/symptom-score-tabs.css') }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='css/forms/form3/form3-styles.css') }}">
+<link rel="stylesheet" href="{{ 'css/components/gauge-chart.css'|static_versioned }}">
+<link rel="stylesheet" href="{{ 'css/forms/form3/segment-chart.css'|static_versioned }}">
+<link rel="stylesheet" href="{{ 'css/forms/form3/symptom-score-tabs.css'|static_versioned }}">
+<link rel="stylesheet" href="{{ 'css/forms/form3/form3-styles.css'|static_versioned }}">
 {% endblock %}
 
 {% block additional_info %}

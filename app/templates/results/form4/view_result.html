@@ -3,9 +3,9 @@
 {% block head %}
 {{ super() }}
 <!-- Form4 specific CSS -->
-<link rel="stylesheet" href="{{ url_for('static', filename='css/components/gauge-chart.css') }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='css/forms/form4/gauge-chart.css') }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='css/forms/form4/form4-styles.css') }}">
+<link rel="stylesheet" href="{{ 'css/components/gauge-chart.css'|static_versioned }}">
+<link rel="stylesheet" href="{{ 'css/forms/form4/gauge-chart.css'|static_versioned }}">
+<link rel="stylesheet" href="{{ 'css/forms/form4/form4-styles.css'|static_versioned }}">
 {% endblock %}
 
 {% block additional_info %}

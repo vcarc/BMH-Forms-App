@@ -20,10 +20,15 @@ def run_puppeteer_in_process(url):
         temp_pdf_path = temp_pdf.name
     
     try:
+        # Create a temporary directory for Chrome user data (writable by appuser)
+        user_data_dir = tempfile.mkdtemp(prefix='pyppeteer_', dir='/tmp')
+        
         # Create a Python script that runs Puppeteer
         puppeteer_script = f'''
 import asyncio
 import sys
+import tempfile
+import shutil
 sys.path.append("/app")
 
 async def generate_pdf():
@@ -31,9 +36,13 @@ async def generate_pdf():
         from pyppeteer import launch
         print("[PUPPETEER] Starting PDF generation...")
         
+        # Use a writable directory for Chrome user data
+        user_data_dir = "{user_data_dir}"
+        
         browser = await launch(
             headless=True,
             executablePath="/usr/bin/chromium",
+            userDataDir=user_data_dir,
             args=[
                 "--no-sandbox",
                 "--disable-setuid-sandbox", 
@@ -78,12 +87,25 @@ async def generate_pdf():
         
         await browser.close()
         print("[PUPPETEER] Browser closed")
+        
+        # Clean up user data directory
+        try:
+            shutil.rmtree(user_data_dir, ignore_errors=True)
+            print("[PUPPETEER] User data directory cleaned up")
+        except Exception as cleanup_error:
+            print(f"[PUPPETEER] Warning: Could not clean up user data dir: {{cleanup_error}}")
+        
         print("[PUPPETEER] SUCCESS")
         
     except Exception as e:
         print(f"[PUPPETEER] ERROR: {{str(e)}}")
         import traceback
         print(f"[PUPPETEER] Traceback: {{traceback.format_exc()}}")
+        # Try to clean up user data directory even on error
+        try:
+            shutil.rmtree("{user_data_dir}", ignore_errors=True)
+        except:
+            pass
         sys.exit(1)
 
 if __name__ == "__main__":
@@ -131,6 +153,10 @@ if __name__ == "__main__":
         # Clean up PDF file
         if os.path.exists(temp_pdf_path):
             os.unlink(temp_pdf_path)
+        # Clean up user data directory if it still exists
+        if os.path.exists(user_data_dir):
+            import shutil
+            shutil.rmtree(user_data_dir, ignore_errors=True)
 
 
 def generate_pdf_response_from_url(short_id, patient_name, form_display_name):

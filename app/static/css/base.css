@@ -38,6 +38,10 @@ body {
     -webkit-transform: translateZ(0);
     /* Force hardware acceleration for smooth positioning */
     will-change: transform;
+    /* Prevent gap during scroll - ensure it's always at viewport bottom */
+    margin-bottom: 0;
+    /* Ensure no gap between footer and viewport edge */
+    box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.1);
 }
 
 /* Fix iOS Safari viewport height issues during scroll */
@@ -56,13 +60,18 @@ body {
     
     .quick-actions {
         /* Position at absolute bottom of viewport */
-        bottom: 0;
+        bottom: 0 !important;
         /* Ensure background extends fully to bottom edge */
         background-color: white;
         /* Extend padding to account for safe area properly */
         padding-bottom: max(env(safe-area-inset-bottom), 0.5rem);
         /* Ensure bar extends to very bottom - no gap */
         box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.1);
+        /* Force position during scroll - prevent any gap */
+        position: fixed !important;
+        /* Ensure it stays at viewport bottom, not document bottom */
+        transform: translate3d(0, 0, 0);
+        -webkit-transform: translate3d(0, 0, 0);
     }
     
     /* Extend background color to cover safe area gap if any */
