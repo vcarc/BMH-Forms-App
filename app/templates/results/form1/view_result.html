@@ -3,9 +3,9 @@
 {% block head %}
 {{ super() }}
 <!-- Form1 specific CSS -->
-<link rel="stylesheet" href="{{ url_for('static', filename='css/forms/form1/readiness-chart.css') }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='css/forms/form1/radar-chart.css') }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='css/forms/form1/form1-styles.css') }}">
+<link rel="stylesheet" href="{{ 'css/forms/form1/readiness-chart.css'|static_versioned }}">
+<link rel="stylesheet" href="{{ 'css/forms/form1/radar-chart.css'|static_versioned }}">
+<link rel="stylesheet" href="{{ 'css/forms/form1/form1-styles.css'|static_versioned }}">
 {% endblock %}
 
 {% block additional_info %}
@@ -215,6 +215,10 @@
                         </h4>
                         <p class="text-sm text-gray-700 mb-4">
                             A escala utiliza 32 afirmações distribuídas igualmente entre os quatro estágios (8 itens por estágio). Cada afirmação é avaliada em uma escala Likert de 1 a 5 pontos, onde 1 = "Discordo Totalmente" e 5 = "Concordo Totalmente". Sua pontuação indica em qual estágio você se encontra atualmente.
+                        </p>
+                        
+                        <p class="text-sm text-gray-700 mb-4">
+                            <strong>Omitida:</strong> Algumas questões podem aparecer marcadas como "Omitida". Isso significa que essas questões foram omitidas do cálculo das subescalas, ou seja, não são consideradas no cálculo das médias de cada estágio (Pré-Contemplação, Contemplação, Ação e Manutenção).
                         </p>
                         
                         <h4 class="text-base font-semibold text-gray-800 mb-3">

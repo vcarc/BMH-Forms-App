@@ -325,10 +325,9 @@ export default class SegmentChart {
         const gap = 12; // Gap between segments
         const totalArea = width * height;
         
-        // Guard against invalid total score
+        // Special case: when total score is 0, create equal-sized grid layout
         if (totalScore <= 0 || isNaN(totalScore)) {
-            console.warn('Invalid total score:', totalScore);
-            return { rectangles: [], actualHeight: height };
+            return this.createEqualGridLayout(segments, width, height, gap);
         }
         
         // Calculate area for each segment proportional to its score
@@ -349,6 +348,49 @@ export default class SegmentChart {
         // Calculate actual height needed
         const actualHeight = rectangles.length > 0 ? Math.max(...rectangles.map(r => r.y + r.height)) + gap : finalContainerHeight;
         
+        
+        return { rectangles, actualHeight };
+    }
+    
+    /**
+     * Create equal-sized grid layout when all segments have zero scores
+     */
+    createEqualGridLayout(segments, width, height, gap) {
+        const rectangles = [];
+        const numSegments = segments.length;
+        
+        if (numSegments === 0) {
+            return { rectangles: [], actualHeight: height };
+        }
+        
+        // Calculate grid dimensions (aim for roughly square grid)
+        const cols = Math.ceil(Math.sqrt(numSegments));
+        const rows = Math.ceil(numSegments / cols);
+        
+        // Calculate cell size
+        const availableWidth = width - (gap * (cols - 1));
+        const availableHeight = height - (gap * (rows - 1));
+        const cellWidth = Math.floor(availableWidth / cols);
+        const cellHeight = Math.floor(availableHeight / rows);
+        
+        // Layout segments in grid
+        segments.forEach((segment, index) => {
+            const row = Math.floor(index / cols);
+            const col = index % cols;
+            
+            rectangles.push({
+                x: col * (cellWidth + gap),
+                y: row * (cellHeight + gap),
+                width: cellWidth,
+                height: cellHeight,
+                segment: segment
+            });
+        });
+        
+        // Calculate actual height needed
+        const actualHeight = rectangles.length > 0 
+            ? Math.max(...rectangles.map(r => r.y + r.height)) + gap 
+            : height;
         
         return { rectangles, actualHeight };
     }

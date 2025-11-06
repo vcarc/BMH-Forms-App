@@ -238,12 +238,19 @@ def send_result_email(short_id):
             db.session.add(email_log)
             db.session.commit()
             
+            # Set flash message for display after redirect
+            flash('O resultado foi enviado com sucesso!', 'success')
+            
             return jsonify({'success': True, 'message': 'Email enviado com sucesso'})
         else:
+            # Set flash message for error
+            flash('Erro ao enviar email. Por favor, tente novamente.', 'error')
             return jsonify({'success': False, 'error': 'Erro ao enviar email'}), 500
     except Exception as e:
         import traceback
         traceback.print_exc()
+        # Set flash message for error
+        flash(f'Erro ao enviar email: {str(e)}', 'error')
         return jsonify({'success': False, 'error': f'Erro ao enviar email: {str(e)}'}), 500
 
 

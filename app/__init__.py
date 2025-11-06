@@ -34,6 +34,14 @@ def create_app(test_config=None):
         """Inject static file version into all templates for cache busting"""
         return {'static_version': app.config['STATIC_FILE_VERSION']}
     
+    # Custom template filter for versioned static files
+    @app.template_filter('static_versioned')
+    def static_versioned(filename):
+        """Add version query parameter to static file URLs for cache busting"""
+        from flask import url_for
+        version = app.config.get('STATIC_FILE_VERSION', '1.0.0')
+        return url_for('static', filename=filename, v=version)
+    
     if test_config is None:
         # Use production config if FLASK_ENV is production, otherwise use development config
         if os.getenv('FLASK_ENV') == 'production':
@@ -276,6 +284,11 @@ def create_app(test_config=None):
             endpoint = request.endpoint or ''
             return (endpoint.startswith('form') and 
                     any(x in endpoint for x in ['.intro', '.question', '.show_completion']))
+        
+        def is_shared_result_page():
+            """Check if current page is a shared result page (for patients viewing results without login)."""
+            endpoint = request.endpoint or ''
+            return endpoint.startswith('shared_results')
             
         # Import TimeService for global template access
         from app.services.time_service import TimeService
@@ -285,6 +298,7 @@ def create_app(test_config=None):
             get_greeting=get_greeting,
             get_greeting_icon=get_greeting_icon,
             is_form_response_page=is_form_response_page,
+            is_shared_result_page=is_shared_result_page,
             time_service=TimeService
         )
     
