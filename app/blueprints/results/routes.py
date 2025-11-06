@@ -1,4 +1,4 @@
-from flask import render_template, request, redirect, url_for, flash, session, make_response, jsonify
+from flask import render_template, request, redirect, url_for, flash, session, make_response, jsonify, Response
 from app.models import User, FormResult, Patient, ResultEmailLog
 from app.blueprints.results import bp
 from app.blueprints.forms.utils import get_form_result, delete_form_result, delete_form_result_by_short_id
@@ -8,6 +8,9 @@ from app import db
 from datetime import datetime
 import json
 import io
+import logging
+
+logger = logging.getLogger(__name__)
 
 @bp.route('/<short_id>/excluir', methods=['POST'])
 def delete_result(short_id):
