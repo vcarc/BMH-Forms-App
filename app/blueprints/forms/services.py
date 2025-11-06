@@ -2,7 +2,7 @@
 Form Services - Business logic for form operations.
 Single responsibility: Handle form workflows and business processes.
 """
-from flask import request, session, url_for
+from flask import request, session, url_for, redirect
 from .session_service import FormSessionService
 from .validation import FormValidator
 from .responses import ResponseHelper
@@ -14,6 +14,30 @@ logger = logging.getLogger(__name__)
 
 class FormService:
     """Main service for form business logic."""
+    
+    @staticmethod
+    def check_and_redirect_if_completed(token, form_name, prof_id):
+        """
+        Check if form is completed and redirect to completion page if so.
+        Handles browser back button gracefully by showing completion page.
+        
+        Args:
+            token: Form token
+            form_name: Name of the form
+            prof_id: Professional ID
+            
+        Returns:
+            Redirect response if form is completed, None otherwise
+        """
+        from app.models import FormResult
+        from flask import url_for, redirect
+        
+        form_result = FormResult.get_by_form_token(token)
+        if form_result and form_result.submission_status == 'completed':
+            # Completed form → show completion page (which handles next form logic)
+            return redirect(url_for(f'{form_name}.show_completion', token=token, prof=prof_id))
+        
+        return None
     
     @staticmethod
     def handle_intro_request(form_name, questions_module):
@@ -50,7 +74,12 @@ class FormService:
                     "Você não pode responder formulários que você mesmo enviou. Por favor, acesse os resultados pelo dashboard."
                 )
             
-            # 4. Validate token and get context
+            # 4. Check if form is completed - redirect to completion page if so
+            completed_redirect = FormService.check_and_redirect_if_completed(token, form_name, prof_id)
+            if completed_redirect:
+                return completed_redirect
+            
+            # 5. Validate token and get context
             is_valid, error_msg, context = FormValidator.validate_token_and_get_context(
                 token, int(prof_id), form_name
             )
@@ -59,9 +88,14 @@ class FormService:
                 logger.error(f"❌ SERVICE: Token validation failed for intro: {error_msg}")
                 return ResponseHelper.validation_error(error_msg)
             
+            # Check if form is completed (backup check after validation)
+            if context.get('_is_completed'):
+                logger.info(f"✅ SERVICE: Form is completed, redirecting to completion page")
+                return redirect(url_for(f'{form_name}.show_completion', token=token, prof=prof_id))
+            
             logger.info(f"✅ SERVICE: Intro validation successful for patient: {context['user_email']}")
             
-            # 5. Get or create session 
+            # 6. Get or create session 
             # Check if we're showing intro explicitly (voltar button)
             show_intro = request.args.get('show_intro', 'false').lower() == 'true'
             
@@ -92,12 +126,24 @@ class FormService:
                 else:
                     logger.info(f"📝 SERVICE: Using existing session for intro {form_name} (resume)")
             
-            # 6. Check if form already has answers (resume functionality)
+            # 7. Check if form already has answers (resume functionality)
             # But allow showing intro if user explicitly navigated back (voltar button)
             
             if not show_intro:
                 # Check if user has already started this form and redirect to the last answered question
+                # First check session (fast path)
                 latest_question = FormSessionService.get_latest_answered_question(form_name)
+                
+                # If session is empty, check database (fallback for expired sessions)
+                if latest_question == 0:
+                    from .utils import get_latest_answered_question
+                    latest_question = get_latest_answered_question(
+                        context['user_email'], 
+                        form_name, 
+                        int(prof_id), 
+                        token
+                    )
+                    logger.info(f"🔍 SERVICE: Session empty, checked database - latest answered: {latest_question}")
                 
                 if latest_question > 0:
                     total_questions = len(questions_module.QUESTIONS)
@@ -109,7 +155,7 @@ class FormService:
                         # Some questions answered, go to last answered question
                         return redirect(url_for(f'{form_name}.question', question_number=latest_question, token=token, prof=prof_id))
             
-            # 6.5. Validate form access (only for normal navigation, not voltar)
+            # 8. Validate form access (only for normal navigation, not voltar)
             if not show_intro:
                 should_redirect, redirect_url, error_msg = FormService.validate_form_access_and_redirect(
                     context['patient_id'], int(prof_id), form_name, token
@@ -121,10 +167,10 @@ class FormService:
                 elif error_msg:
                     logger.warning(f"Form validation error: {error_msg}")
             
-            # 7. Get patient info
+            # 9. Get patient info
             patient = db.session.get(Patient, context['patient_id'])
             
-            # 8. Prepare template variables
+            # 10. Prepare template variables
             existing_answers = get_all_answers_from_database(
                 context['user_email'], 
                 form_name, 
@@ -187,7 +233,12 @@ class FormService:
                     "Você não pode responder formulários que você mesmo enviou. Por favor, acesse os resultados pelo dashboard."
                 )
             
-            # 5. Validate token and get context
+            # 5. Check if form is completed - redirect to completion page if so
+            completed_redirect = FormService.check_and_redirect_if_completed(token, form_name, prof_id)
+            if completed_redirect:
+                return completed_redirect
+            
+            # 6. Validate token and get context
             is_valid, error_msg, context = FormValidator.validate_token_and_get_context(
                 token, int(prof_id), form_name
             )
@@ -196,9 +247,14 @@ class FormService:
                 logger.error(f"❌ SERVICE: Token validation failed for question {question_number}: {error_msg}")
                 return ResponseHelper.validation_error(error_msg)
             
+            # Check if form is completed (backup check after validation)
+            if context.get('_is_completed'):
+                logger.info(f"✅ SERVICE: Form is completed, redirecting to completion page")
+                return redirect(url_for(f'{form_name}.show_completion', token=token, prof=prof_id))
+            
             logger.info(f"✅ SERVICE: Question {question_number} validation successful for patient: {context['user_email']}")
             
-            # 6. Get or create session
+            # 7. Get or create session
             session_data = FormSessionService.get_session(form_name)
             if not session_data:
                 # Create new session if needed
@@ -222,14 +278,14 @@ class FormService:
                 
                 logger.info(f"📝 SERVICE: Using existing session for question {question_number}")
             
-            # 7. Get answers from session (faster than database)
+            # 8. Get answers from session (faster than database)
             all_session_answers = FormSessionService.get_all_answers(form_name)
             current_answer = all_session_answers.get(str(question_number))
             
             logger.info(f"🔍 SERVICE: Question {question_number} - Current answer from session: {current_answer}")
             logger.info(f"🔍 SERVICE: Question {question_number} - All session answers: {all_session_answers}")
             
-            # 8. Build template context
+            # 9. Build template context
             question_data = questions_module.QUESTIONS[question_number - 1]
             
             template_vars = {
@@ -387,6 +443,14 @@ class FormService:
             if not is_valid:
                 logger.error(f"❌ SERVICE: Token validation failed: {error_msg}")
                 return ResponseHelper.validation_error(error_msg)
+            
+            # Check if form is already completed (user pressed finalizar again after browser back)
+            if context.get('_is_completed'):
+                logger.info(f"✅ SERVICE: Form already completed, redirecting to completion page")
+                return ResponseHelper.success_response({
+                    'success': True,
+                    'redirect_url': url_for(f'{form_name}.show_completion', token=token, prof=prof_id)
+                })
             
             logger.info(f"✅ SERVICE: Token validation successful for patient: {context['user_email']}")
             

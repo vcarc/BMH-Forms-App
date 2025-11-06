@@ -4,6 +4,7 @@ from app.models import Patient, FormResult
 from app.blueprints.forms_management import bp
 from app.blueprints.forms_management.utils import is_email_configured, get_form_info, send_forms_email
 from app.blueprints.auth.utils import sanitize_input, validate_email_format, validate_name_format
+from app.services.cache_management_service import CacheManagementService
 # SimpleFormStateManager removed - using FormStatusService instead
 import json
 import secrets
@@ -300,7 +301,7 @@ def reenviar(result_id):
 @bp.route('/resend-form/<int:result_id>', methods=['POST'])
 def resend_form(result_id):
     """Resend cancelled forms to the patient"""
-    import secrets  # Move import to top of function
+    import secrets
     
     if 'user_email' not in session or 'user_id' not in session:
         return redirect(url_for('auth.login'))
@@ -315,7 +316,6 @@ def resend_form(result_id):
         submission_token = request.form.get('submission_token')
         if not submission_token:
             # Generate a new token for direct resends from dashboard
-            import secrets
             submission_token = secrets.token_urlsafe(16)
             session['submission_token'] = submission_token
         elif submission_token != session.get('submission_token'):
@@ -393,31 +393,24 @@ def resend_form(result_id):
     
     # Coming from dashboard - handle form_ids
     if not form_ids:
-        # Try single form ID as fallback
         form_ids_raw = request.form.get('form_ids')
         if form_ids_raw:
-            # Handle comma-separated string format
             if ',' in form_ids_raw:
                 form_ids = [int(id.strip()) for id in form_ids_raw.split(',') if id.strip()]
             else:
-                # Single ID
                 form_ids = [int(form_ids_raw)]
-    
-    # Convert to integers, handling comma-separated strings in list elements
-    processed_form_ids = []
-    for form_id in form_ids:
-        if ',' in str(form_id):
-            # Handle comma-separated string
-            processed_form_ids.extend([int(id.strip()) for id in str(form_id).split(',') if id.strip()])
-        else:
-            # Single ID
-            processed_form_ids.append(int(form_id))
-    
-    form_ids = processed_form_ids
-    
-    if not form_ids:
-        # Legacy support for single form resend
-        form_ids = [int(result_id)]
+        elif result_id and result_id != 0:
+            # Legacy support for single form resend via URL parameter
+            form_ids = [result_id]
+    else:
+        # Convert list elements to integers, handling comma-separated strings
+        processed_form_ids = []
+        for form_id in form_ids:
+            if ',' in str(form_id):
+                processed_form_ids.extend([int(id.strip()) for id in str(form_id).split(',') if id.strip()])
+            else:
+                processed_form_ids.append(int(form_id))
+        form_ids = processed_form_ids
     
     if not form_ids:
         flash('Nenhum formulário para reenviar.', 'warning')
@@ -444,21 +437,20 @@ def resend_form(result_id):
         flash('Paciente não encontrado.', 'error')
         return redirect(url_for('dashboard.index'))
     
-    # Get form names for the forms being resent
-    form_names = []
-    form_results = []
+    # Get cancelled forms in a single query (more efficient than multiple get_form_result calls)
+    cancelled_forms = FormResult.query.filter(
+        FormResult.id.in_(form_ids),
+        FormResult.professional_id == user_id,
+        FormResult.submission_status == 'cancelled'
+    ).all()
     
-    for form_id in form_ids:
-        success, result, error = get_form_result(form_id)
-        if success and result['submission_status'] == 'cancelled':
-            form_results.append(result)
-            form_names.append(result['form_name'])
-    
-    if not form_results:
+    if not cancelled_forms:
         flash('Nenhum formulário cancelado encontrado para reenviar.', 'warning')
         return redirect(url_for('dashboard.index'))
     
-    # Map form names to display names
+    form_names = [form.form_name for form in cancelled_forms]
+    
+    # Form display names mapping
     form_info = {
         'form1': {'name': 'Escala de Estágios de Mudança'},
         'form2': {'name': 'Roda da Saúde'},
@@ -498,10 +490,11 @@ def resend_form(result_id):
         # If forms were previously sent, show confirmation page
         if previously_sent_info:
             # Store form IDs in session for the confirmation page
+            # IMPORTANT: DO NOT include 'selected_forms' when resending cancelled forms
+            # Only include 'form_ids' so the route knows to call resend_cancelled_forms
             session['pending_forms'] = {
-                'selected_forms': form_names,
                 'form_ids': form_ids,
-                'form_type': 'existing_patient',
+                'form_type': 'resend_cancelled',  # Mark this as a resend operation
                 'patient_name': patient.name
             }
             # Mark that we're coming from the dashboard
@@ -519,18 +512,14 @@ def resend_form(result_id):
     try:
         from app.services.form_status_service import FormStatusService
         
-        # Use the form IDs that were passed in the request
-        cancelled_form_ids = []
-        for form_id in form_ids:
-            form_result = db.session.get(FormResult, form_id)
-            if form_result and form_result.submission_status == 'cancelled':
-                cancelled_form_ids.append(form_id)
+        # Ensure form_ids are integers
+        cancelled_form_ids = [int(fid) for fid in form_ids]
         
         if not cancelled_form_ids:
-            flash('Nenhum formulário cancelado encontrado para reenviar.', 'warning')
+            flash('Nenhum formulário encontrado para reenviar.', 'warning')
             return redirect(url_for('dashboard.index'))
         
-        # Use FormStatusService to resend cancelled forms
+        # Resend cancelled forms (service will delete old and create new)
         service = FormStatusService()
         success, result_data, error = service.resend_cancelled_forms(cancelled_form_ids, user_id)
         
@@ -642,7 +631,6 @@ def cancel_form(result_id=None):
     
     # If no formIds provided, show warning
     flash('Nenhum formulário especificado para cancelar.', 'warning')
-    return redirect(url_for('dashboard.index'))
     return redirect(url_for('dashboard.index')) 
 
 

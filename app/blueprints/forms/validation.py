@@ -69,6 +69,10 @@ class FormValidator:
                 'patient': patient
             }
             
+            # Copy any additional flags from form_data (e.g. _is_completed)
+            if '_is_completed' in form_data:
+                context['_is_completed'] = form_data['_is_completed']
+            
             return True, "", context
             
         except Exception as e:

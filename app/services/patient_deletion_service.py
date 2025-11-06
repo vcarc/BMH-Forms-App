@@ -65,7 +65,7 @@ class PatientDeletionService:
             db.session.delete(patient)
             db.session.commit()
             
-            # Invalidate related caches
+            # Invalidate patient caches (dashboard cache removed - no longer cached)
             cache_service = CacheManagementService()
             cache_service.invalidate_patient_caches(professional_id)
             
@@ -129,7 +129,7 @@ class PatientDeletionService:
             Patient.query.filter_by(professional_id=professional_id).delete()
             db.session.commit()
             
-            # Invalidate related caches
+            # Invalidate patient caches (dashboard cache removed - no longer cached)
             cache_service = CacheManagementService()
             cache_service.invalidate_patient_caches(professional_id)
             

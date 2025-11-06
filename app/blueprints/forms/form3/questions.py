@@ -126,7 +126,7 @@ QUESTIONS = [
     {"category": "Ouvidos", "text": "Zunido, perda da audição"},
     {"category": "Nariz", "text": "Entupido"},
     {"category": "Nariz", "text": "Problemas de Seios Nasais (Sinusite)"},
-    {"category": "Nariz", "text": "Corrimento nasal, espirros, lacrimejamento e coceira dos olhos"},
+    {"category": "Nariz", "text": "Corrimento nasal, espirros, lacrimejamento e coceira dos olhos (todos juntos)"},
     {"category": "Nariz", "text": "Ataques de espirros"},
     {"category": "Nariz", "text": "Excessiva formação de muco"},
     {"category": "Boca / Garganta", "text": "Tosse crônica"},

@@ -1,4 +1,4 @@
-from flask import render_template, redirect, url_for, session, request, flash, jsonify
+from flask import render_template, redirect, url_for, session, request, flash, jsonify, make_response
 from datetime import datetime, timedelta
 from app.blueprints.dashboard import bp
 from app.models import User, Patient, FormResult
@@ -33,4 +33,12 @@ def index():
     dashboard_data = dashboard_service.get_dashboard_data(user_id, filters)
     
     # Render template with all data
-    return render_template('dashboard/dashboard.html', **dashboard_data)
+    response = make_response(render_template('dashboard/dashboard.html', **dashboard_data))
+    
+    # Add cache-busting headers to ensure fresh data
+    # This prevents browser from caching the HTML response
+    response.headers['Cache-Control'] = 'no-cache, no-store, must-revalidate'
+    response.headers['Pragma'] = 'no-cache'
+    response.headers['Expires'] = '0'
+    
+    return response

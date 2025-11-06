@@ -3,8 +3,9 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>BMH - {% block title %}{% endblock %}</title>
+    <link rel="icon" type="image/x-icon" href="{{ url_for('static', filename='favicon.ico') }}">
     <link href="{{ url_for('static', filename='dist/css/output.css') }}" rel="stylesheet">
     <link href="{{ url_for('static', filename='css/print.css') }}" rel="stylesheet">
     {% block head %}{% endblock %}
@@ -40,6 +41,8 @@
             right: 0;
             z-index: 40;
             background-color: white;
+            /* Add safe area support for iOS Safari */
+            padding-bottom: env(safe-area-inset-bottom);
         }
 
         /* Fixed width containers for consistent layout */
@@ -115,7 +118,7 @@
                         <div class="hidden md:flex items-center">
                             {% if request.endpoint != 'home.home' %}
                             <span class="mr-4 text-[#333333] min-w-36">
-                                <span id="time-greeting" style="visibility: hidden;">Olá, {{ format_first_name(session.get('full_name', '')) }}!</span>
+                                <span id="time-greeting">{{ get_greeting() }}</span>
                             </span>
                             {% endif %}
                             {% if session.get('is_admin') %}
@@ -133,6 +136,7 @@
                             </a>
                         </div>
                     {% else %}
+                        {% if not is_form_response_page() %}
                         <div class="hidden md:flex items-center space-x-4">
                             <a href="{{ url_for('auth.login') }}" 
                                class="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-lg text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] transition-all duration-200">
@@ -143,6 +147,7 @@
                                 Criar Conta
                             </a>
                         </div>
+                        {% endif %}
                     {% endif %}
 
                     <!-- Mobile menu button -->
@@ -167,9 +172,9 @@
                 {% if session.get('user_email') %}
                     <!-- User info moved to top -->
                     <div class="px-3 py-2">
-                        <div class="text-base font-medium text-[#333333]" id="mobile-time-greeting" style="visibility: hidden;">
+                        <div class="text-base font-medium text-[#333333]" id="mobile-time-greeting">
                             {% if request.endpoint != 'home.home' %}
-                                Olá, {{ format_first_name(session.get('full_name', '')) }}!
+                                {{ get_greeting() }}
                             {% endif %}
                         </div>
                         <p class="mt-1 text-sm text-gray-500">{{ session.get('user_email') }}</p>
@@ -197,6 +202,7 @@
                         </div>
                     </div>
                 {% else %}
+                    {% if not is_form_response_page() %}
                     <div class="border-t border-gray-200 mt-2 pt-4 pb-3">
                         <div class="flex flex-col space-y-2 px-2">
                             <a href="{{ url_for('auth.login') }}" class="w-full inline-flex justify-center items-center px-4 py-2 text-sm font-medium rounded-lg text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] transition-all duration-200">
@@ -207,6 +213,7 @@
                             </a>
                         </div>
                     </div>
+                    {% endif %}
                 {% endif %}
             </div>
         </div>
