@@ -78,10 +78,9 @@ backups/
 *.backup
 
 # Development scripts
-setup-env.sh
-
-# Nginx and SSL files (not needed for web container build)
+setup-env.sh# Nginx and SSL files (not needed for web container build)
 nginx/
 *.pem
 *.key
 *.crt
+

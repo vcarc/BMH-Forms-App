@@ -30,7 +30,20 @@ class ProductionConfig:
             return ProductionConfig._parameter_cache[parameter_name]
         
         try:
-            ssm_client = boto3.client('ssm', region_name=os.getenv('AWS_REGION', 'sa-east-1'))
+            # Use AWS credentials from environment if provided (passed from host via load_secrets.sh)
+            # Otherwise boto3 will use default credential chain (IAM role, etc.)
+            aws_access_key_id = os.getenv('AWS_ACCESS_KEY_ID')
+            aws_secret_access_key = os.getenv('AWS_SECRET_ACCESS_KEY')
+            
+            # Build client with credentials if provided, otherwise use default chain
+            client_kwargs = {
+                'region_name': os.getenv('AWS_REGION', 'sa-east-1')
+            }
+            if aws_access_key_id and aws_secret_access_key:
+                client_kwargs['aws_access_key_id'] = aws_access_key_id
+                client_kwargs['aws_secret_access_key'] = aws_secret_access_key
+            
+            ssm_client = boto3.client('ssm', **client_kwargs)
             response = ssm_client.get_parameter(
                 Name=parameter_name,
                 WithDecryption=decrypt
@@ -127,6 +140,8 @@ class ProductionConfig:
     def init_app(app):
         """Initialize application with production settings"""
         # Load secrets from AWS Parameter Store
+        # AWS credentials (AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY) should be
+        # passed as environment variables from the host (fetched via load_secrets.sh)
         try:
             # Flask Configuration
             app.config['SECRET_KEY'] = ProductionConfig.get_parameter('/bmh/prod/secret-key')
