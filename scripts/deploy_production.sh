@@ -105,10 +105,32 @@ else
     cat > load_secrets.sh << 'EOF'
 #!/bin/bash
 # Load secrets from Parameter Store into environment variables
+# This script should be sourced before running docker-compose:
+#   source load_secrets.sh
+#   docker-compose -f docker-compose.prod.yml up -d
+#
+# SECURITY NOTE:
+# The AWS credentials fetched here are passed to the container as environment variables.
+# These credentials should have minimal IAM permissions - only ssm:GetParameter for /bmh/prod/*.
 
-export DB_ROOT_PASSWORD=$(aws ssm get-parameter \
-    --name /bmh/prod/db-root-password \
+# AWS credentials for container to access Parameter Store
+export AWS_ACCESS_KEY_ID=$(aws ssm get-parameter \
+    --name /bmh/prod/aws-access-key \
     --with-decryption \
+    --query Parameter.Value \
+    --output text \
+    --region sa-east-1 | tr -d '\n\r')
+
+export AWS_SECRET_ACCESS_KEY=$(aws ssm get-parameter \
+    --name /bmh/prod/aws-secret-key \
+    --with-decryption \
+    --query Parameter.Value \
+    --output text \
+    --region sa-east-1 | tr -d '\n\r')
+
+# Database and Redis secrets (needed by docker-compose)
+export DB_USER=$(aws ssm get-parameter \
+    --name /bmh/prod/db-user \
     --query Parameter.Value \
     --output text \
     --region sa-east-1)
@@ -120,8 +142,9 @@ export DB_PASSWORD=$(aws ssm get-parameter \
     --output text \
     --region sa-east-1)
 
-export DB_USER=$(aws ssm get-parameter \
-    --name /bmh/prod/db-user \
+export DB_ROOT_PASSWORD=$(aws ssm get-parameter \
+    --name /bmh/prod/db-root-password \
+    --with-decryption \
     --query Parameter.Value \
     --output text \
     --region sa-east-1)
