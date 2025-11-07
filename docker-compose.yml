@@ -35,6 +35,7 @@ services:
       - FLASK_ENV=development  # Set the Flask environment
       - SCHEDULER_API_ENABLED=true  # Enable scheduler API for monitoring
       - SCHEDULER_TIMEZONE=UTC  # Set timezone for scheduler
+      - REDIS_URL=redis://redis:6379/0  # Override with password-less Redis for development
     depends_on:
       db:
         condition: service_healthy  # Wait for the db service to be healthy
