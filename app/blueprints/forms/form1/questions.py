@@ -65,5 +65,9 @@ SCALE_LEFT = "Discordo Totalmente"
 SCALE_RIGHT = "Concordo Totalmente"
 THANK_YOU_MESSAGE = "O formulário foi completado com sucesso. Obrigado(a) pela sua participação."
 
+# Answer validation range (1-5 scale)
+MIN_ANSWER = 1
+MAX_ANSWER = 5
+
 def get_questions():
     return QUESTIONS

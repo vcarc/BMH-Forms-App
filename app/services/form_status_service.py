@@ -397,10 +397,10 @@ class FormStatusService:
     
     def expire_old_forms(self, hours: int = 24) -> Tuple[bool, int, str]:
         """
-        Cancel pending forms older than specified hours.
+        Cancel old forms (pending + incorrectly completed forms).
         
         Args:
-            hours: Number of hours after which pending forms are cancelled
+            hours: Number of hours after which forms are cancelled
             
         Returns:
             Tuple of (success, cancelled_count, error_message)
@@ -408,22 +408,75 @@ class FormStatusService:
         try:
             cutoff_time = TimeService.get_current_utc() - timedelta(hours=hours)
             
-            expired_forms = FormResult.query.filter(
-                FormResult.submission_status == 'pending',
-                FormResult.created_at < cutoff_time
-            ).all()
+            # Cancel pending forms (normal expiration)
+            pending_count = self._cancel_pending_forms(cutoff_time)
             
-            for form in expired_forms:
-                form.submission_status = 'cancelled'
+            # Cancel incorrectly completed forms (cleanup/safety)
+            incorrect_count = self._cancel_incorrectly_completed_forms(cutoff_time)
             
             db.session.commit()
-            logger.info(f"Cancelled {len(expired_forms)} pending forms older than {hours}h")
-            return True, len(expired_forms), ""
+            
+            total_cancelled = pending_count + incorrect_count
+            
+            if incorrect_count > 0:
+                logger.warning(f"Fixed {incorrect_count} incorrectly completed forms (no UserResponse data)")
+            
+            logger.info(f"Cancelled {total_cancelled} forms: {pending_count} pending, {incorrect_count} incorrectly completed")
+            return True, total_cancelled, ""
             
         except Exception as e:
             db.session.rollback()
-            logger.error(f"Error cancelling old pending forms: {str(e)}")
+            logger.error(f"Error cancelling old forms: {str(e)}")
             return False, 0, str(e)
+    
+    def _cancel_pending_forms(self, cutoff_time) -> int:
+        """Cancel pending forms older than cutoff (single responsibility)."""
+        expired_forms = FormResult.query.filter(
+            FormResult.submission_status == 'pending',
+            FormResult.created_at < cutoff_time
+        ).all()
+        
+        for form in expired_forms:
+            form.submission_status = 'cancelled'
+        
+        return len(expired_forms)
+    
+    def _cancel_incorrectly_completed_forms(self, cutoff_time) -> int:
+        """
+        Cancel completed forms that have no UserResponse records (cleanup).
+        
+        This catches forms that were incorrectly marked as completed without
+        saving answers to the database (database as source of truth).
+        """
+        from app.models import UserResponse
+        
+        old_completed = FormResult.query.filter(
+            FormResult.submission_status == 'completed',
+            FormResult.created_at < cutoff_time
+        ).all()
+        
+        incorrectly_completed = 0
+        
+        for form in old_completed:
+            # Check if UserResponse records exist (database validation)
+            query = UserResponse.query.filter_by(
+                user_identifier=form.user_identifier,
+                form_name=form.form_name,
+                professional_id=form.professional_id
+            )
+            
+            if form.form_token:
+                query = query.filter_by(form_token=form.form_token)
+            
+            # If no UserResponse records, this form is incorrectly completed
+            if query.count() == 0:
+                form.submission_status = 'cancelled'
+                incorrectly_completed += 1
+                logger.warning(
+                    f"Form {form.id} ({form.form_name}) marked completed but has no UserResponse records - cancelling"
+                )
+        
+        return incorrectly_completed
     
     def cleanup_expired_forms(self, hours: int = 48) -> Tuple[bool, int, str]:
         """

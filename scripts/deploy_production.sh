@@ -113,48 +113,36 @@ else
 # The AWS credentials fetched here are passed to the container as environment variables.
 # These credentials should have minimal IAM permissions - only ssm:GetParameter for /bmh/prod/*.
 
-# AWS credentials for container to access Parameter Store
-export AWS_ACCESS_KEY_ID=$(aws ssm get-parameter \
-    --name /bmh/prod/aws-access-key \
-    --with-decryption \
-    --query Parameter.Value \
-    --output text \
-    --region sa-east-1 | tr -d '\n\r')
+set -euo pipefail
 
-export AWS_SECRET_ACCESS_KEY=$(aws ssm get-parameter \
-    --name /bmh/prod/aws-secret-key \
-    --with-decryption \
-    --query Parameter.Value \
-    --output text \
-    --region sa-east-1 | tr -d '\n\r')
+REGION="sa-east-1"
+export AWS_REGION="$REGION"
+
+# Helper functions
+get() { aws ssm get-parameter --name "$1" --with-decryption --query 'Parameter.Value' --output text --region "$REGION"; }
+get_plain() { aws ssm get-parameter --name "$1" --query 'Parameter.Value' --output text --region "$REGION"; }
+
+echo "Loading secrets from SSM..."
+
+# Core app
+# IMPORTANT: Always unset any existing credentials first to prevent partial credential errors
+# This clears any stale credentials from previous failed runs. The AWS CLI will still work
+# because it uses IAM role/aws configure credentials, not environment variables.
+unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
+
+# Fetch both into variables first (don't export yet)
+AWS_ACCESS_KEY_ID="$(get /bmh/prod/aws-access-key | tr -d '\n\r')"
+AWS_SECRET_ACCESS_KEY="$(get /bmh/prod/aws-secret-key | tr -d '\n\r')"
+
+# NOW export both together atomically
+export AWS_ACCESS_KEY_ID
+export AWS_SECRET_ACCESS_KEY
 
 # Database and Redis secrets (needed by docker-compose)
-export DB_USER=$(aws ssm get-parameter \
-    --name /bmh/prod/db-user \
-    --query Parameter.Value \
-    --output text \
-    --region sa-east-1)
-
-export DB_PASSWORD=$(aws ssm get-parameter \
-    --name /bmh/prod/db-password \
-    --with-decryption \
-    --query Parameter.Value \
-    --output text \
-    --region sa-east-1)
-
-export DB_ROOT_PASSWORD=$(aws ssm get-parameter \
-    --name /bmh/prod/db-root-password \
-    --with-decryption \
-    --query Parameter.Value \
-    --output text \
-    --region sa-east-1)
-
-export REDIS_PASSWORD=$(aws ssm get-parameter \
-    --name /bmh/prod/redis-password \
-    --with-decryption \
-    --query Parameter.Value \
-    --output text \
-    --region sa-east-1)
+export DB_USER="$(get_plain /bmh/prod/db-user)"
+export DB_PASSWORD="$(get /bmh/prod/db-password)"
+export DB_ROOT_PASSWORD="$(get /bmh/prod/db-root-password)"
+export REDIS_PASSWORD="$(get /bmh/prod/redis-password)"
 
 echo "✅ Secrets loaded into environment"
 EOF

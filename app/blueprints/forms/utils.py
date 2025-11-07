@@ -79,67 +79,134 @@ def validate_answers(answers, total_questions):
 
 def save_form_result(user_identifier, form_name, professional_id, result_data, form_token=None):
     """
-    Save form result data using session information. Update the record to completed.
-    Form answers are already stored in UserResponse table, result_data as simple text.
+    Mark form as completed and save result data.
+    
+    IMPORTANT: This function validates that UserResponse records exist before
+    marking the form as completed (database as source of truth).
+    
+    Args:
+        user_identifier: Patient email
+        form_name: Form name (form1, form2, etc.)
+        professional_id: Professional ID
+        result_data: Calculated scores/results
+        form_token: Specific form instance token
+        
+    Returns:
+        Tuple of (success: bool, result_id: int, error_message: str)
     """
     try:
-        # Find the specific FormResult using form_token if provided, otherwise fall back to general search
-        if form_token:
-            form_result = FormResult.query.filter_by(
-                form_token=form_token,
-                submission_status='pending'
-            ).first()
-        else:
-            # Fallback: Find the most recent pending FormResult for this user and form
-            form_result = FormResult.query.filter_by(
-                user_identifier=user_identifier,
-                form_name=form_name,
-                professional_id=str(professional_id),
-                submission_status='pending'
-            ).order_by(FormResult.created_at.desc()).first()
+        # Find the FormResult record
+        form_result = _find_pending_form_result(
+            user_identifier=user_identifier,
+            form_name=form_name,
+            professional_id=professional_id,
+            form_token=form_token
+        )
         
         if not form_result:
-            return False, None, 'FormResult not found.'
+            return False, None, 'FormResult not found'
         
-        # Update the form result
+        # CRITICAL: Validate UserResponse records exist (database as source of truth)
+        if not _validate_user_responses_exist(form_result, form_token):
+            logger.error(f"Cannot mark form {form_result.id} as completed: no UserResponse records found")
+            return False, None, 'Cannot complete form: no answers found in database'
+        
+        # Mark as completed
         form_result.submission_status = 'completed'
-        # Don't store form_data - answers are in UserResponse table
-        # Store result_data as simple text summary
-        if isinstance(result_data, dict) and 'total_score' in result_data:
-            form_result.result_data = f"Score: {result_data['total_score']}"
-        elif isinstance(result_data, str):
-            form_result.result_data = result_data
-        else:
-            form_result.result_data = str(result_data)
+        form_result.result_data = _format_result_data(result_data)
         
         # Update patient completion state
-        from app.models import Patient
-        patient = Patient.query.filter_by(
-            email=form_result.user_identifier,
-            professional_id=form_result.professional_id
-        ).first()
+        _update_patient_completion_state(form_result)
         
-        if patient:
-            # Use FormStatusService instead of legacy patient method
-            from app.services.form_status_service import FormStatusService
-            service = FormStatusService()
-            service.mark_form_completed(patient.id, form_result.form_name)
-        
+        # Commit changes
         db.session.commit()
         
-        # Cache completed result (never changes - dashboard no longer cached)
-        from app.services.cache_management_service import CacheManagementService
-        cache_service = CacheManagementService()
+        # Cache completed result
+        _cache_completed_result(form_result.id)
         
-        # Cache the completed result (never changes)
-        cache_service.get_completed_form_result(form_result.id)
-        cache_service.get_form_result_summary(form_result.id)
-        
+        logger.info(f"✅ Form {form_result.id} marked as completed with validated data")
         return True, form_result.id, None
+        
     except Exception as e:
         db.session.rollback()
         logger.error(f"Error in save_form_result: {str(e)}")
         return False, None, str(e)
+
+
+def _find_pending_form_result(user_identifier, form_name, professional_id, form_token=None):
+    """Find pending FormResult (single responsibility)."""
+    if form_token:
+        return FormResult.query.filter_by(
+            form_token=form_token,
+            submission_status='pending'
+        ).first()
+    else:
+        return FormResult.query.filter_by(
+            user_identifier=user_identifier,
+            form_name=form_name,
+            professional_id=str(professional_id),
+            submission_status='pending'
+        ).order_by(FormResult.created_at.desc()).first()
+
+
+def _validate_user_responses_exist(form_result, form_token=None):
+    """
+    Validate that UserResponse records exist (database as source of truth).
+    
+    Returns:
+        bool: True if UserResponse records found, False otherwise
+    """
+    from app.models import UserResponse
+    
+    query = UserResponse.query.filter_by(
+        user_identifier=form_result.user_identifier,
+        form_name=form_result.form_name,
+        professional_id=form_result.professional_id
+    )
+    
+    if form_token:
+        query = query.filter_by(form_token=form_token)
+    
+    count = query.count()
+    logger.debug(f"Validation: Found {count} UserResponse records for form {form_result.id}")
+    return count > 0
+
+
+def _format_result_data(result_data):
+    """Format result data for storage (single responsibility)."""
+    import json
+    
+    if isinstance(result_data, dict):
+        # Store as JSON string for consistency
+        return json.dumps(result_data)
+    elif isinstance(result_data, str):
+        return result_data
+    else:
+        return str(result_data)
+
+
+def _update_patient_completion_state(form_result):
+    """Update patient completion state (single responsibility)."""
+    from app.models import Patient
+    
+    patient = Patient.query.filter_by(
+        email=form_result.user_identifier,
+        professional_id=form_result.professional_id
+    ).first()
+    
+    if patient:
+        from app.services.form_status_service import FormStatusService
+        service = FormStatusService()
+        service.mark_form_completed(patient.id, form_result.form_name)
+
+
+def _cache_completed_result(result_id):
+    """Cache completed result (single responsibility)."""
+    from app.services.cache_management_service import CacheManagementService
+    
+    cache_service = CacheManagementService()
+    cache_service.get_completed_form_result(result_id)
+    cache_service.get_form_result_summary(result_id)
 
 
 def save_form_result_from_session(user_identifier, form_name, professional_id, result_data):
