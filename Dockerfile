@@ -16,7 +16,7 @@ FROM python:3.9-slim
 # Set the working directory inside the container
 WORKDIR /app
 
-# Install system dependencies for Chromium (Puppeteer)
+# Install system dependencies for Playwright
 RUN apt-get update && apt-get install -y \
     build-essential \
     libffi-dev \
@@ -26,23 +26,35 @@ RUN apt-get update && apt-get install -y \
     wget \
     unzip \
     curl \
-    # Chromium and dependencies for Puppeteer
-    chromium \
-    chromium-driver \
-    fonts-noto-color-emoji \
-    libxss1 \
-    libappindicator3-1 \
+    # System dependencies for Playwright Chromium
     libnss3 \
+    libnspr4 \
+    libatk1.0-0 \
+    libatk-bridge2.0-0 \
+    libcups2 \
+    libdrm2 \
+    libdbus-1-3 \
+    libxkbcommon0 \
+    libxcomposite1 \
+    libxdamage1 \
+    libxfixes3 \
+    libxrandr2 \
     libgbm1 \
+    libpango-1.0-0 \
+    libcairo2 \
     libasound2 \
+    libatspi2.0-0 \
+    libxshmfence1 \
+    fonts-noto-color-emoji \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy the requirements.txt file into the container
 COPY requirements.txt .
 
-# Install dependencies from the requirements.txt file
-RUN pip install --no-cache-dir -r requirements.txt
+# Install Python dependencies and Playwright browsers
+RUN pip install --no-cache-dir -r requirements.txt && \
+    playwright install chromium
 
 # Create directory for temporary files
 RUN mkdir -p /app/app/static/tmp && chmod 777 /app/app/static/tmp
@@ -60,9 +72,8 @@ EXPOSE 5001
 ENV FLASK_APP=app
 ENV FLASK_ENV=development
 
-# Set Puppeteer to use system Chromium
-ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true
-ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
+# Install Playwright browsers (Chromium)
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
 # Run the Flask app
 CMD ["flask", "run", "--host=0.0.0.0"]

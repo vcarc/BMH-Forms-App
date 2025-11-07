@@ -84,3 +84,5 @@ nginx/
 *.key
 *.crt
 
+
+setup-env.sh

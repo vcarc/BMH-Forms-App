@@ -101,7 +101,7 @@ def download_result_pdf(short_id):
     
     patient_name, professional_name = ResultTemplateService.get_patient_and_professional_info(result, form_result)
     
-    # Note: PDF generation doesn't need the full template processing since it uses Puppeteer
+    # Note: PDF generation doesn't need the full template processing since it uses Playwright
     # to load the actual result page with print_mode=1, but we keep this for consistency
     form_display_name = ResultTemplateService.get_form_display_name(result['form_name'])
     
@@ -121,7 +121,7 @@ def download_result_pdf(short_id):
             }
         )
     
-    # Generate PDF using Puppeteer (expensive operation)
+    # Generate PDF using Playwright (expensive operation)
     print(f"[PDF DEBUG] Starting PDF generation for form: {result['form_name']}")
     print(f"[PDF DEBUG] Result data keys: {list(result.keys()) if result else 'None'}")
     
