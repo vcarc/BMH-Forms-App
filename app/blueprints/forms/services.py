@@ -483,70 +483,149 @@ class FormService:
             
             # 7. Process form completion
             try:
-                from app.blueprints.forms.utils import save_form_result, save_answer_to_database
-                import importlib
-                
-                # Import scoring module
-                scoring_module = importlib.import_module(f'app.blueprints.forms.{form_name}.scoring')
-                
-                # Get answers from session and save them all to database
-                session_answers = FormSessionService.get_all_answers(form_name)
-                
-                logger.info(f"🔍 SERVICE: Found {len(session_answers)} answers in session for completion: {session_answers}")
-                
-                # Convert string keys to integer keys for validation
-                answers = {int(q_id): answer for q_id, answer in session_answers.items()}
-                
-                logger.info(f"🔍 SERVICE: Converted answers for validation: {answers}")
-                
-                # Save all session answers to database now
-                for question_id, answer in session_answers.items():
-                    db_success = save_answer_to_database(
-                        user_identifier=context['user_email'],
-                        form_name=form_name,
-                        question_id=int(question_id),
-                        answer=int(answer),
-                        professional_id=int(prof_id),
-                        form_token=token
-                    )
-                    if not db_success:
-                        logger.error(f"❌ SERVICE: Failed to save answer Q{question_id} to database during completion")
-                        return ResponseHelper.internal_error(f"Failed to save answer {question_id}")
-                
-                logger.info(f"✅ SERVICE: All {len(session_answers)} answers saved to database")
-                
-                # Calculate scores
-                result_data = scoring_module.process_responses(answers)
-                
-                # Save result using existing logic
-                save_success, result_id, save_error = save_form_result(
-                    user_identifier=context['user_email'],
+                # Process completion: save to DB, validate, calculate scores, mark complete
+                success, redirect_url, error = FormService._complete_form_with_validation(
                     form_name=form_name,
-                    professional_id=int(prof_id),
-                    result_data=result_data,
-                    form_token=token
+                    context=context,
+                    token=token,
+                    prof_id=int(prof_id)
                 )
                 
-                if not save_success:
-                    logger.error(f"❌ SERVICE: Failed to save form result: {save_error}")
-                    return ResponseHelper.internal_error(f"Failed to save results: {save_error}")
+                if not success:
+                    logger.error(f"❌ SERVICE: Form completion failed: {error}")
+                    return ResponseHelper.internal_error(error)
                 
-                logger.info(f"✅ SERVICE: Form completion successful, result_id: {result_id}")
-                
-                # 8. Clear session after successful completion
+                # Clear session after successful completion
                 FormSessionService.clear_session(form_name)
                 
-                # 9. Return success response with redirect to completion page
-                redirect_url = url_for(f'{form_name}.show_completion', token=token, prof=int(prof_id))
+                logger.info(f"✅ SERVICE: Form completion successful")
                 return ResponseHelper.success_response(redirect_url=redirect_url)
                 
             except Exception as e:
                 logger.error(f"❌ SERVICE: Error during form processing: {e}")
+                import traceback
+                logger.error(f"Traceback: {traceback.format_exc()}")
                 return ResponseHelper.internal_error("Error processing form completion")
         
         except Exception as e:
             logger.error(f"❌ SERVICE: Unexpected error in form completion: {e}")
             return ResponseHelper.internal_error("Unexpected error during completion")
+
+    @staticmethod
+    def _complete_form_with_validation(form_name: str, context: dict, token: str, prof_id: int):
+        """
+        Complete form with database validation (single responsibility).
+        
+        Steps:
+        1. Save answers from session to database
+        2. Verify answers in database
+        3. Calculate scores from database (source of truth)
+        4. Mark form as completed
+        
+        Returns:
+            Tuple of (success: bool, redirect_url: str, error: str)
+        """
+        from app.blueprints.forms.utils import (
+            save_form_result, 
+            save_answer_to_database,
+            get_all_answers_from_database
+        )
+        from flask import url_for
+        import importlib
+        
+        try:
+            # Step 1: Get answers from session
+            session_answers = FormSessionService.get_all_answers(form_name)
+            expected_count = len(session_answers)
+            
+            logger.info(f"📝 COMPLETE: Completing {form_name} with {expected_count} answers")
+            
+            # Step 2: Save all answers to database
+            save_success = FormService._save_answers_to_database(
+                session_answers=session_answers,
+                user_identifier=context['user_email'],
+                form_name=form_name,
+                professional_id=prof_id,
+                form_token=token
+            )
+            
+            if not save_success:
+                return False, None, "Failed to save answers to database"
+            
+            # Step 3: Verify database has all answers (DATABASE AS SOURCE OF TRUTH)
+            db_answers = get_all_answers_from_database(
+                user_identifier=context['user_email'],
+                form_name=form_name,
+                professional_id=prof_id,
+                form_token=token
+            )
+            
+            # Validate answer count matches
+            if len(db_answers) != expected_count:
+                logger.error(f"❌ COMPLETE: Database validation failed - expected {expected_count} answers, got {len(db_answers)}")
+                return False, None, f"Data validation failed: expected {expected_count} answers, found {len(db_answers)}"
+            
+            logger.info(f"✅ COMPLETE: Database verified with {len(db_answers)} answers")
+            
+            # Step 4: Calculate scores from DATABASE data (not session!)
+            scoring_module = importlib.import_module(f'app.blueprints.forms.{form_name}.scoring')
+            result_data = scoring_module.process_responses(db_answers)
+            
+            logger.info(f"✅ COMPLETE: Scores calculated from database")
+            
+            # Step 5: Mark form as completed (with validation)
+            save_success, result_id, save_error = save_form_result(
+                user_identifier=context['user_email'],
+                form_name=form_name,
+                professional_id=prof_id,
+                result_data=result_data,
+                form_token=token
+            )
+            
+            if not save_success:
+                return False, None, f"Failed to mark form as completed: {save_error}"
+            
+            logger.info(f"✅ COMPLETE: Form marked as completed (result_id: {result_id})")
+            
+            # Generate redirect URL
+            redirect_url = url_for(f'{form_name}.show_completion', token=token, prof=prof_id)
+            return True, redirect_url, None
+            
+        except Exception as e:
+            logger.error(f"❌ COMPLETE: Exception during form completion: {str(e)}")
+            import traceback
+            logger.error(f"Traceback: {traceback.format_exc()}")
+            return False, None, f"Unexpected error: {str(e)}"
+    
+    @staticmethod
+    def _save_answers_to_database(session_answers: dict, user_identifier: str, 
+                                  form_name: str, professional_id: int, form_token: str) -> bool:
+        """
+        Save all answers from session to database (single responsibility).
+        
+        Returns:
+            bool: True if all answers saved successfully, False otherwise
+        """
+        from app.blueprints.forms.utils import save_answer_to_database
+        
+        logger.info(f"💾 SAVE: Saving {len(session_answers)} answers to database")
+        
+        for question_id, answer in session_answers.items():
+            db_success = save_answer_to_database(
+                user_identifier=user_identifier,
+                form_name=form_name,
+                question_id=int(question_id),
+                answer=int(answer),
+                professional_id=professional_id,
+                form_token=form_token
+            )
+            
+            if not db_success:
+                logger.error(f"❌ SAVE: Failed to save answer for question {question_id}")
+                return False
+        
+        logger.info(f"✅ SAVE: All {len(session_answers)} answers saved successfully")
+        return True
 
     @staticmethod
     def handle_completion_page_request(form_name, questions_module):

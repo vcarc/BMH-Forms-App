@@ -178,7 +178,7 @@ class FormSessionService:
     @classmethod
     def store_answer(cls, form_name: str, question_id: int, answer: int) -> bool:
         """
-        Store an answer in the session.
+        Store an answer in the session with form-specific validation.
         
         Args:
             form_name: Name of the form
@@ -186,23 +186,28 @@ class FormSessionService:
             answer: Answer value
             
         Returns:
-            bool: True if answer stored successfully
+            bool: True if answer stored successfully, False if validation fails
         """
         try:
             if cls.SESSION_KEY not in session or form_name not in session[cls.SESSION_KEY]:
                 logger.warning(f"⚠️ SESSION: No session found for {form_name}, cannot store answer")
                 return False
             
-            # Validate answer is within valid range (0-4)
-            if answer < 0 or answer > 4:
-                logger.warning(f"⚠️ SESSION: Invalid answer {answer} for question {question_id}, defaulting to 0")
-                answer = 0
+            # FIXED: Use form-specific validation instead of hardcoded range
+            # Import here to avoid circular dependencies
+            from .validation_utils import validate_answer
+            
+            is_valid, error_msg = validate_answer(form_name, answer)
+            if not is_valid:
+                # Fail fast - don't silently corrupt data by converting to 0
+                logger.error(f"❌ SESSION: {error_msg} for question {question_id}")
+                return False
             
             # Ensure answers dict exists
             if 'answers' not in session[cls.SESSION_KEY][form_name]:
                 session[cls.SESSION_KEY][form_name]['answers'] = {}
             
-            # Store the answer
+            # Store the validated answer
             session[cls.SESSION_KEY][form_name]['answers'][str(question_id)] = answer
             session[cls.SESSION_KEY][form_name]['last_activity'] = datetime.utcnow().isoformat()
             

@@ -189,6 +189,10 @@ SCALE_LEFT = "Nunca ou Quase Nunca"
 SCALE_RIGHT = "Frequentemente e Severo"
 THANK_YOU_MESSAGE = "O questionário foi completado com sucesso. Obrigado(a) pela sua participação."
 
+# Answer validation range (0-4 scale)
+MIN_ANSWER = 0
+MAX_ANSWER = 4
+
 def get_questions():
     return QUESTIONS
 
