@@ -39,6 +39,9 @@ async def generate_pdf():
         crashpad_dir = os.path.join("{user_data_dir}", "crashpad")
         os.makedirs(crashpad_dir, exist_ok=True)
         
+        # Get Chromium path from environment or use default
+        chromium_path = os.getenv('PUPPETEER_EXECUTABLE_PATH', '/usr/bin/chromium')
+        
         browser = await launch(
             headless=True,
             executablePath=chromium_path,
@@ -50,7 +53,7 @@ async def generate_pdf():
                 "--disable-gpu",
                 "--disable-software-rasterizer",
                 "--disable-extensions",
-                f"--crash-dumps-dir={{crashpad_dir}}"  # Provide crashpad database directory to fix "chrome_crashpad_handler: --database is required"
+                f"--crash-dumps-dir={{{crashpad_dir}}}"  # Provide crashpad database directory to fix "chrome_crashpad_handler: --database is required"
             ]
         )
         
