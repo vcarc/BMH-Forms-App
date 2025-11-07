@@ -104,7 +104,7 @@ class ResponseHelper:
         return ResponseHelper.error_response(message, status_code=400)
     
     @staticmethod
-    def unauthorized_error(message: str = "Access denied") -> Any:
+    def unauthorized_error(message: str = "Acesso negado") -> Any:
         """
         Return unauthorized error response.
         
@@ -117,7 +117,7 @@ class ResponseHelper:
         return ResponseHelper.error_response(message, status_code=403)
     
     @staticmethod
-    def internal_error(message: str = "Internal server error") -> Any:
+    def internal_error(message: str = "Erro interno") -> Any:
         """
         Return internal server error response.
         

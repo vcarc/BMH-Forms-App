@@ -71,7 +71,7 @@ class FormService:
             user_id = session.get('user_id')
             if FormValidator.check_professional_self_answer(int(prof_id), user_id):
                 return ResponseHelper.unauthorized_error(
-                    "Você não pode responder formulários que você mesmo enviou. Por favor, acesse os resultados pelo dashboard."
+                    "Você não pode responder formulários que você mesmo enviou."
                 )
             
             # 4. Check if form is completed - redirect to completion page if so
@@ -230,7 +230,7 @@ class FormService:
             user_id = session.get('user_id')
             if FormValidator.check_professional_self_answer(int(prof_id), user_id):
                 return ResponseHelper.unauthorized_error(
-                    "Você não pode responder formulários que você mesmo enviou. Por favor, acesse os resultados pelo dashboard."
+                    "Você não pode responder formulários que você mesmo enviou."
                 )
             
             # 5. Check if form is completed - redirect to completion page if so
@@ -344,7 +344,7 @@ class FormService:
             
             # Get JSON data
             if not request.is_json:
-                return ResponseHelper.validation_error("Request must be JSON")
+                return ResponseHelper.validation_error("Requisição inválida")
             
             data = request.get_json()
             question_id = data.get('question_id')
@@ -378,20 +378,20 @@ class FormService:
                     user_email=context['user_email']
                 )
                 if not success:
-                    return ResponseHelper.internal_error("Failed to create session")
+                    return ResponseHelper.internal_error("Erro ao criar sessão")
                 
                 session_data = FormSessionService.get_session(form_name)
             
             # 4. Validate session token
             if not FormSessionService.validate_session_token(form_name, token):
                 FormSessionService.clear_session(form_name)
-                return ResponseHelper.validation_error("Session token mismatch")
+                return ResponseHelper.validation_error("Sessão expirada")
             
             # 5. Store answer in session only (database save happens on form completion)
             session_success = FormSessionService.store_answer(form_name, int(question_id), int(answer))
             if not session_success:
                 logger.error(f"❌ SERVICE: Failed to store answer in session Q{question_id}: {answer}")
-                return ResponseHelper.internal_error("Failed to store answer")
+                return ResponseHelper.internal_error("Erro ao salvar resposta")
             
             logger.info(f"✅ SERVICE: Answer stored in session Q{question_id}: {answer} (will save to DB on completion)")
             
@@ -400,7 +400,7 @@ class FormService:
             
         except Exception as e:
             logger.error(f"❌ SERVICE: Error saving answer: {e}")
-            return ResponseHelper.internal_error("Error saving answer")
+            return ResponseHelper.internal_error("Erro ao salvar resposta")
 
     @staticmethod
     def handle_complete_form_request(form_name, questions_module):
@@ -426,13 +426,13 @@ class FormService:
             
             # 2. Basic parameter validation
             if not token or not prof_id:
-                return ResponseHelper.validation_error("Missing token or professional ID")
+                return ResponseHelper.validation_error("Link expirado ou inválido")
             
             # 3. Check for professional self-answer
             user_id = session.get('user_id')
             if FormValidator.check_professional_self_answer(int(prof_id), user_id):
                 return ResponseHelper.unauthorized_error(
-                    "You cannot answer forms you sent. Please access results via dashboard."
+                    "Você não pode responder formulários que você mesmo enviou."
                 )
             
             # 4. Validate token and get context
@@ -505,11 +505,11 @@ class FormService:
                 logger.error(f"❌ SERVICE: Error during form processing: {e}")
                 import traceback
                 logger.error(f"Traceback: {traceback.format_exc()}")
-                return ResponseHelper.internal_error("Error processing form completion")
+                return ResponseHelper.internal_error("Erro ao processar formulário")
         
         except Exception as e:
             logger.error(f"❌ SERVICE: Unexpected error in form completion: {e}")
-            return ResponseHelper.internal_error("Unexpected error during completion")
+            return ResponseHelper.internal_error("Erro inesperado")
 
     @staticmethod
     def _complete_form_with_validation(form_name: str, context: dict, token: str, prof_id: int):
@@ -550,7 +550,7 @@ class FormService:
             )
             
             if not save_success:
-                return False, None, "Failed to save answers to database"
+                return False, None, "Erro ao salvar respostas"
             
             # Step 3: Verify database has all answers (DATABASE AS SOURCE OF TRUTH)
             db_answers = get_all_answers_from_database(
@@ -563,7 +563,7 @@ class FormService:
             # Validate answer count matches
             if len(db_answers) != expected_count:
                 logger.error(f"❌ COMPLETE: Database validation failed - expected {expected_count} answers, got {len(db_answers)}")
-                return False, None, f"Data validation failed: expected {expected_count} answers, found {len(db_answers)}"
+                return False, None, f"Validação falhou: esperado {expected_count} respostas, encontrado {len(db_answers)}"
             
             logger.info(f"✅ COMPLETE: Database verified with {len(db_answers)} answers")
             
@@ -583,7 +583,7 @@ class FormService:
             )
             
             if not save_success:
-                return False, None, f"Failed to mark form as completed: {save_error}"
+                return False, None, f"Erro ao finalizar formulário: {save_error}"
             
             logger.info(f"✅ COMPLETE: Form marked as completed (result_id: {result_id})")
             
@@ -595,7 +595,7 @@ class FormService:
             logger.error(f"❌ COMPLETE: Exception during form completion: {str(e)}")
             import traceback
             logger.error(f"Traceback: {traceback.format_exc()}")
-            return False, None, f"Unexpected error: {str(e)}"
+            return False, None, f"Erro inesperado: {str(e)}"
     
     @staticmethod
     def _save_answers_to_database(session_answers: dict, user_identifier: str, 
@@ -652,7 +652,7 @@ class FormService:
             
             # 2. Basic parameter validation
             if not token or not prof_id:
-                return ResponseHelper.validation_error("Missing token or professional ID")
+                return ResponseHelper.validation_error("Link expirado ou inválido")
             
             # 3. Validate token and get context
             is_valid, error_msg, context = FormValidator.validate_token_and_get_context(
@@ -778,7 +778,7 @@ class FormService:
         
         except Exception as e:
             logger.error(f"❌ SERVICE: Error in completion page: {e}")
-            return ResponseHelper.internal_error("Error displaying completion page")
+            return ResponseHelper.internal_error("Erro ao exibir página")
 
     @staticmethod
     def get_session_aware_active_form(patient_id: int, professional_id: int) -> str:
@@ -923,7 +923,7 @@ class FormService:
             correct_form = FormService.get_session_aware_active_form(patient_id, professional_id)
             
             if not correct_form:
-                return False, None, "No pending forms found"
+                return False, None, "Nenhum formulário pendente encontrado"
             
             # If user is on the correct form, no redirect needed
             if correct_form == current_form_name:
@@ -938,7 +938,7 @@ class FormService:
             ).order_by(FormResult.created_at.desc()).first()
             
             if not correct_form_result:
-                return False, None, f"Could not find pending form result for {correct_form}"
+                return False, None, f"Formulário {correct_form} não encontrado"
             
             # Create redirect URL
             redirect_url = url_for(f'{correct_form}.intro', token=correct_form_result.form_token, prof=professional_id)
@@ -946,4 +946,4 @@ class FormService:
             
         except Exception as e:
             logger.error(f"Error validating form access: {str(e)}")
-            return False, None, f"Error validating form access: {str(e)}"
+            return False, None, f"Erro ao validar acesso: {str(e)}"
