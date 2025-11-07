@@ -34,17 +34,23 @@ async def generate_pdf():
         from pyppeteer import launch
         print("[PUPPETEER] Starting PDF generation...")
         
+        # Create crashpad directory for crash handler database
+        import os
+        crashpad_dir = os.path.join("{user_data_dir}", "crashpad")
+        os.makedirs(crashpad_dir, exist_ok=True)
+        
         browser = await launch(
             headless=True,
             executablePath=chromium_path,
-            userDataDir=user_data_dir,
+            userDataDir="{user_data_dir}",
             args=[
                 "--no-sandbox",
                 "--disable-setuid-sandbox", 
                 "--disable-dev-shm-usage",
                 "--disable-gpu",
                 "--disable-software-rasterizer",
-                "--disable-extensions"
+                "--disable-extensions",
+                f"--crash-dumps-dir={{crashpad_dir}}"  # Provide crashpad database directory to fix "chrome_crashpad_handler: --database is required"
             ]
         )
         
