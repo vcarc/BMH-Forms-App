@@ -88,7 +88,6 @@ services:
       --collation-server=utf8mb4_unicode_ci
       --innodb-buffer-pool-size=256M
       --max-connections=200
-      --query-cache-size=32M
       --slow-query-log=1
       --slow-query-log-file=/var/lib/mysql/slow.log
       --long-query-time=2
