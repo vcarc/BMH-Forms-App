@@ -6,12 +6,15 @@ FROM node:18-alpine AS css-builder
 
 WORKDIR /build
 COPY package*.json ./
-RUN npm ci --only=production
+# Install all dependencies (including devDependencies) needed for CSS build
+# This is safe in multi-stage build - devDependencies won't be in final image
+RUN npm ci
 
 COPY tailwind.config.js postcss.config.js ./
 COPY app/static/src/css ./app/static/src/css
 RUN mkdir -p ./app/static/dist/css
 RUN npm run build:css
+# Note: node_modules not copied to final stage, so devDependencies excluded from production image
 
 # Main Python stage
 FROM python:3.9-slim
