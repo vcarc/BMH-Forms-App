@@ -67,11 +67,16 @@ RUN apt-get update && apt-get install -y \
 # Copy requirements first for better caching
 COPY requirements.txt .
 
-# Install Python dependencies and Playwright browsers
-# Must be done as root before switching to appuser
-RUN pip install --no-cache-dir --upgrade pip && \
+# Set Playwright browsers path BEFORE installing (so browsers install to correct location)
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+
+# Create directory for Playwright browsers and install Python dependencies
+RUN mkdir -p /ms-playwright && \
+    pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt && \
-    playwright install chromium
+    playwright install chromium && \
+    chown -R appuser:appuser /ms-playwright && \
+    chmod -R 750 /ms-playwright
 
 # Create necessary directories with proper permissions
 RUN mkdir -p /app/logs /app/app/static/tmp && \
@@ -90,9 +95,6 @@ COPY .dockerignore ./
 
 # Set proper ownership
 RUN chown -R appuser:appuser /app
-
-# Set Playwright browsers path
-ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
 # Switch to non-root user
 USER appuser
