@@ -769,6 +769,95 @@ class FormStatusService:
             logger.error(f"Error getting form progress for patient {patient_id}: {str(e)}")
             return {'total': 0, 'completed': 0, 'pending': 0, 'cancelled': 0, 'expired': 0}
     
+    def get_session_progress(self, patient_id: int, current_form_token: str) -> Dict[str, int]:
+        """
+        Calculate progress for the current form session.
+        
+        A "session" includes:
+        - All forms from the current batch (same created_at timestamp)
+        - The next reachable pending form (if any exists from other batches)
+        
+        This provides a consistent user experience where the progress counter
+        matches what the user will actually navigate through.
+        
+        Example:
+            Batch 1: form1 (completed), form2 (pending)
+            Batch 2: form3 (just completed) <- current
+            
+            Progress shown on form3 completion: "1/2"
+            (1 completed in session, 2 total including form2 which will be shown next)
+        
+        Args:
+            patient_id: Patient's database ID
+            current_form_token: Token of the form just completed
+            
+        Returns:
+            Dict with 'completed', 'total', 'remaining' counts for the session
+        """
+        try:
+            from app.models import FormResult
+            
+            # 1. Find current form to get batch info
+            current_form = FormResult.query.filter_by(
+                form_token=current_form_token,
+                patient_id=patient_id
+            ).first()
+            
+            if not current_form:
+                logger.warning(f"Current form not found for token {current_form_token}, using fallback")
+                return {'completed': 1, 'total': 1, 'remaining': 0}
+            
+            # 2. Get all forms from current batch (same created_at and professional)
+            batch_forms = FormResult.query.filter_by(
+                patient_id=patient_id,
+                professional_id=current_form.professional_id,
+                created_at=current_form.created_at
+            ).all()
+            
+            # 3. Check if there's a next form that will be shown to the user
+            next_form_name = self.get_next_form(patient_id, current_form.form_name)
+            
+            # 4. If there's a next form, check if it's from a different batch
+            next_form_in_session = None
+            if next_form_name:
+                # Get the pending form result for the next form
+                next_form_result = FormResult.query.filter_by(
+                    patient_id=patient_id,
+                    form_name=next_form_name,
+                    submission_status='pending'
+                ).order_by(FormResult.created_at.desc()).first()
+                
+                # Check if it's from a different batch
+                if next_form_result and next_form_result.created_at != current_form.created_at:
+                    next_form_in_session = next_form_result
+                    logger.info(f"Next form {next_form_name} is from different batch, including in session")
+            
+            # 5. Calculate session totals
+            # Session = batch forms + next form from different batch (if exists)
+            completed_in_batch = len([f for f in batch_forms if f.submission_status == 'completed'])
+            total_in_batch = len(batch_forms)
+            
+            # Include next form from different batch in the total
+            total_in_session = total_in_batch + (1 if next_form_in_session else 0)
+            completed_in_session = completed_in_batch
+            remaining_in_session = total_in_session - completed_in_session
+            
+            logger.info(
+                f"Session progress for patient {patient_id}: "
+                f"{completed_in_session}/{total_in_session} "
+                f"(batch: {total_in_batch}, next from other batch: {1 if next_form_in_session else 0})"
+            )
+            
+            return {
+                'completed': completed_in_session,
+                'total': total_in_session,
+                'remaining': remaining_in_session
+            }
+            
+        except Exception as e:
+            logger.error(f"Error calculating session progress: {str(e)}")
+            return {'completed': 1, 'total': 1, 'remaining': 0}
+    
     def validate_form_access(self, patient_id: int, form_name: str) -> Tuple[bool, str]:
         """
         Validate if a patient can access a specific form.
