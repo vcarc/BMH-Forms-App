@@ -665,36 +665,15 @@ class FormService:
             
             logger.info(f"✅ SERVICE: Completion page validation successful for patient: {context['user_email']}")
             
-            # 4. Calculate CORRECT progress (only current batch forms)
+            # 4. Calculate session-aware progress using service (SRP - business logic in service layer)
             service = FormStatusService()
             patient = context['patient']
             
-            # Find the current form to get its creation timestamp
-            current_form = FormResult.query.filter_by(
-                form_token=token,
-                patient_id=patient.id
-            ).first()
+            # Get session progress (includes current batch + any pending forms that will be shown next)
+            progress_data = service.get_session_progress(patient.id, token)
             
-            if current_form:
-                # Get all forms from the same batch (same timestamp and professional)
-                batch_forms = FormResult.query.filter_by(
-                    patient_id=patient.id,
-                    professional_id=str(prof_id),
-                    created_at=current_form.created_at
-                ).all()
-                
-                # Count only forms from THIS batch
-                total_forms = len(batch_forms)
-                completed_forms = len([f for f in batch_forms if f.submission_status == 'completed'])
-                
-                logger.info(f"✅ SERVICE: Found {total_forms} forms in current batch, {completed_forms} completed")
-            else:
-                # Fallback if we can't find the current form
-                total_forms = 1
-                completed_forms = 1
-                logger.warning(f"⚠️ SERVICE: Could not find current form, using fallback 1/1")
-            
-            current_form_number = completed_forms
+            current_form_number = progress_data['completed']
+            total_forms = progress_data['total']
             progress_text = f"{current_form_number}/{total_forms}"
             progress_percent = (current_form_number / total_forms * 100) if total_forms > 0 else 100
             
@@ -702,7 +681,7 @@ class FormService:
             circle_circumference = 166
             stroke_dashoffset = circle_circumference - (circle_circumference * (current_form_number / total_forms)) if total_forms > 0 else 0
             
-            logger.info(f"✅ SERVICE: Progress calculated as {progress_text} ({progress_percent}%)")
+            logger.info(f"✅ SERVICE: Session progress calculated as {progress_text} ({progress_percent}%)")
             
             # 5. Check for next form and create proper session
             next_form = service.get_next_form(patient.id, form_name)
