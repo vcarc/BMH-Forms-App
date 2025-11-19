@@ -625,10 +625,10 @@ def run_scheduler_job(job_id):
 @bp.route('/scheduler/expire-forms', methods=['POST'])
 @admin_required
 def manual_expire_forms():
-    """Manually trigger form expiration."""
+    """Manually trigger form expiration (uses FORM_LINK_EXPIRATION_HOURS from config, default: 7 days)."""
     try:
         service = FormStatusService()
-        success, expired_count, error = service.expire_old_forms(hours=24)
+        success, expired_count, error = service.expire_old_forms()  # Uses config value
         if success:
             flash(f'Manually expired {expired_count} forms using FormStatusService.', 'success')
         else:

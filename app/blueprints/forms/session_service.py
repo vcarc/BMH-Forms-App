@@ -14,7 +14,18 @@ class FormSessionService:
     """Simple session management for form workflows."""
     
     SESSION_KEY = 'form_sessions'
-    SESSION_TIMEOUT_HOURS = 24
+    
+    @classmethod
+    def get_session_timeout_hours(cls) -> int:
+        """
+        Get session timeout hours from config.
+        Form sessions should match form link expiration time.
+        """
+        try:
+            return current_app.config.get('FORM_LINK_EXPIRATION_HOURS', 168)
+        except RuntimeError:
+            # Outside app context (e.g., during import), return default
+            return 168
     
     @classmethod
     def create_session(cls, token: str, professional_id: int, form_name: str, 
@@ -150,7 +161,8 @@ class FormSessionService:
         """
         try:
             created_at = datetime.fromisoformat(session_data['created_at'])
-            expiry_time = created_at + timedelta(hours=cls.SESSION_TIMEOUT_HOURS)
+            timeout_hours = cls.get_session_timeout_hours()
+            expiry_time = created_at + timedelta(hours=timeout_hours)
             return datetime.utcnow() > expiry_time
             
         except Exception as e:
