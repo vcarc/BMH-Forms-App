@@ -4,6 +4,7 @@ Form Status Service - Handles all form lifecycle operations.
 
 from typing import List, Dict, Tuple, Optional
 from datetime import datetime, timedelta
+from flask import current_app
 from app.services.time_service import TimeService
 import logging
 from app.extensions import db, cache
@@ -395,17 +396,22 @@ class FormStatusService:
             logger.error(f"Error deleting forms: {str(e)}")
             return False, {}, str(e)
     
-    def expire_old_forms(self, hours: int = 24) -> Tuple[bool, int, str]:
+    def expire_old_forms(self, hours: Optional[int] = None) -> Tuple[bool, int, str]:
         """
         Cancel old forms (pending + incorrectly completed forms).
         
         Args:
-            hours: Number of hours after which forms are cancelled
+            hours: Number of hours after which forms are cancelled.
+                   If None, uses FORM_LINK_EXPIRATION_HOURS from config (default: 168 = 7 days)
             
         Returns:
             Tuple of (success, cancelled_count, error_message)
         """
         try:
+            # Use config value if hours not provided
+            if hours is None:
+                hours = current_app.config.get('FORM_LINK_EXPIRATION_HOURS', 168)
+            
             cutoff_time = TimeService.get_current_utc() - timedelta(hours=hours)
             
             # Cancel pending forms (normal expiration)
@@ -918,11 +924,12 @@ class FormStatusService:
             if not form_result:
                 return False, "Link expirado ou inválido", None
             
-            # Check if form is pending (can be accessed) but enforce 24h timeout as a failsafe
+            # Check if form is pending (can be accessed) but enforce expiration timeout as a failsafe
             if form_result.submission_status == 'pending':
-                # Failsafe: if this pending form is older than 24h, cancel it now
+                # Failsafe: if this pending form is older than expiration time, cancel it now
                 try:
-                    if form_result.created_at and (TimeService.get_current_utc() - form_result.created_at) > timedelta(hours=24):
+                    expiration_hours = current_app.config.get('FORM_LINK_EXPIRATION_HOURS', 168)
+                    if form_result.created_at and (TimeService.get_current_utc() - form_result.created_at) > timedelta(hours=expiration_hours):
                         form_result.submission_status = 'cancelled'
                         db.session.commit()
                         return False, "Link expirado ou inválido", None
