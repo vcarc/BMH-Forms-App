@@ -61,3 +61,6 @@ class Config:
     CACHE_TIMEOUT_DATABASE_MANAGER = 180  # 3 minutes for user/member data
     CACHE_TIMEOUT_PATIENTS = 60  # 1 minute for patient data
     CACHE_TIMEOUT_FORM_RESULTS = 30  # 30 seconds for form results
+    
+    # Form link expiration - how long patient links remain valid
+    FORM_LINK_EXPIRATION_HOURS = 168  # 7 days (changed from 24 hours)

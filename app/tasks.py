@@ -120,13 +120,13 @@ def init_scheduler(app):
         # Don't raise the exception - allow the app to start even if scheduler fails
 
 def expire_forms_task():
-    """Expire forms older than 24 hours."""
+    """Expire forms older than configured expiration time (default: 7 days)."""
     try:
         with scheduler.app.app_context():
-            # Use FormStatusService to expire old forms
+            # Use FormStatusService to expire old forms (uses FORM_LINK_EXPIRATION_HOURS from config)
             from app.services.form_status_service import FormStatusService
             service = FormStatusService()
-            success, expired_count, error = service.expire_old_forms(hours=24)
+            success, expired_count, error = service.expire_old_forms()
             
             if success and expired_count > 0:
                 logger.info(f"Form expiration task: Expired {expired_count} forms")
