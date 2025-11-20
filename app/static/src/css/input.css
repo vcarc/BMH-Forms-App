@@ -14,11 +14,24 @@
   /* Hide reCAPTCHA badge (v3 should be invisible) */
   .grecaptcha-badge,
   .rc-anchor-center-container,
-  .rc-anchor {
+  .rc-anchor,
+  .rc-anchor-error,
+  .rc-anchor-error-msg,
+  .rc-anchor-error-msg-container,
+  .rc-response-error,
+  .rc-doscaptcha-body,
+  .rc-doscaptcha-header,
+  .rc-doscaptcha-footer,
+  .rc-doscaptcha-error,
+  #rc-anchor-alert,
+  [class*="rc-anchor-error"],
+  [class*="rc-response-error"],
+  [id*="rc-anchor-alert"] {
     visibility: hidden !important;
     opacity: 0 !important;
     position: absolute !important;
     left: -9999px !important;
+    display: none !important;
   }
 
   /* Base label style */
