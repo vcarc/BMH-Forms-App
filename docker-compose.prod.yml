@@ -126,6 +126,29 @@ services:
     networks:
       - bmh-network
 
+  phpmyadmin:
+    image: phpmyadmin/phpmyadmin:latest
+    environment:
+      PMA_HOST: db
+      PMA_PORT: 3306
+      PMA_USER: root
+      PMA_PASSWORD: ${DB_ROOT_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+      # Security settings
+      UPLOAD_LIMIT: 50M
+      MAX_EXECUTION_TIME: 300
+      MEMORY_LIMIT: 256M
+      # Allow access from nginx proxy
+      PMA_ABSOLUTE_URI: https://${DOMAIN}/phpmyadmin/
+    expose:
+      - "80"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - bmh-network
+
   # Note: Simple setup for single AWS Lightsail instance
   # SSL can be handled by Lightsail's built-in SSL or Let's Encrypt
 
