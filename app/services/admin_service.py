@@ -133,6 +133,13 @@ class AdminService:
                 'is_admin': row.is_admin
             }
             
+            # Generate badges based on member attributes
+            member_dict['badges'] = self._generate_member_badges(
+                is_registered=is_registered,
+                is_cvs=member_dict['is_cvs'],
+                is_admin=row.is_admin
+            )
+            
             all_members.append(member_dict)
             if row.cvs_id:
                 cvs_members_list.append(member_dict)
@@ -152,6 +159,13 @@ class AdminService:
                 'is_admin': False
             }
             
+            # Generate badges for CVS-only members
+            member_dict['badges'] = self._generate_member_badges(
+                is_registered=False,
+                is_cvs=True,
+                is_admin=False
+            )
+            
             all_members.append(member_dict)
             cvs_members_list.append(member_dict)
         
@@ -170,6 +184,75 @@ class AdminService:
         self.cache_service.cache_members_data(search_query, member_type, result)
         
         return result
+    
+    def _generate_member_badges(self, is_registered: bool, is_cvs: bool, is_admin: bool) -> List[Dict[str, str]]:
+        """
+        Generate status badges for a member based on their attributes.
+        
+        This method centralizes badge generation logic following DRY principles.
+        Badges are returned in priority order for consistent display.
+        
+        Badge logic (improved thinking):
+        - Primary membership type: CVS membership is a primary type, not an add-on
+          * If CVS member and registered → "Membro CVS" (primary type)
+          * If CVS member but not registered → "Pré Registrado" + "Membro CVS" (status + type)
+          * If registered but not CVS → "Membro BMH" (primary type)
+          * If not registered and not CVS → "Pré Registrado" (status only)
+        - Additional attributes: Admin (shown as additional badge if applicable)
+        
+        This approach treats CVS as a primary membership type rather than just an
+        additional attribute, which better reflects the business logic.
+        
+        Args:
+            is_registered: Whether the user has registered (has password)
+            is_cvs: Whether the user is a CVS member
+            is_admin: Whether the user has admin privileges
+            
+        Returns:
+            List of badge dictionaries with 'text' and 'class' keys
+        """
+        badges = []
+        
+        # Determine primary membership type and registration status
+        if is_cvs:
+            # CVS members: CVS is their primary membership type
+            if is_registered:
+                # Registered CVS member: show only primary type
+                badges.append({
+                    'text': 'Membro CVS',
+                    'class': 'bg-green-100 text-green-800'
+                })
+            else:
+                # Pre-registered CVS member: show status + type
+                badges.append({
+                    'text': 'Pré Registrado',
+                    'class': 'bg-gray-100 text-gray-800'
+                })
+                badges.append({
+                    'text': 'Membro CVS',
+                    'class': 'bg-green-100 text-green-800'
+                })
+        else:
+            # Non-CVS members: registration status determines primary type
+            if is_registered:
+                badges.append({
+                    'text': 'Membro BMH',
+                    'class': 'bg-blue-100 text-blue-800'
+                })
+            else:
+                badges.append({
+                    'text': 'Pré Registrado',
+                    'class': 'bg-gray-100 text-gray-800'
+                })
+        
+        # Admin badge (shown as additional badge if user is admin)
+        if is_admin:
+            badges.append({
+                'text': 'Admin',
+                'class': 'bg-purple-100 text-purple-800'
+            })
+        
+        return badges
     
     def get_member_counts(self) -> Tuple[int, int, int]:
         """Get member counts (cvs_count, registered_count, total_count)."""
