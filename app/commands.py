@@ -225,11 +225,11 @@ def cleanup_duplicate_forms_command():
 @click.command('expire-forms')
 @with_appcontext
 def expire_forms_command():
-    """Manually expire forms that have been pending for more than 24 hours."""
+    """Manually expire forms that have been pending longer than configured expiration time (default: 7 days)."""
     try:
         from app.services.form_status_service import FormStatusService
         service = FormStatusService()
-        success, expired_count, error = service.expire_old_forms(hours=24)
+        success, expired_count, error = service.expire_old_forms()  # Uses FORM_LINK_EXPIRATION_HOURS from config
         if success:
             click.echo(f"Expired {expired_count} forms using FormStatusService")
         else:
