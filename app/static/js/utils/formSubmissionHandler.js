@@ -128,28 +128,127 @@ class RecaptchaHandler {
         this.siteKey = form.getAttribute('data-captcha-site-key');
         this.action = action;
         this.tokenInput = form.querySelector('#recaptchaToken');
+        this.scriptLoadTimeout = 8000;
+        this.scriptPollInterval = 150;
+        this.scriptReadyPromise = null;
+        this.errorMessageElement = null;
+    }
+
+    async waitForGrecaptcha() {
+        if (typeof grecaptcha !== 'undefined') {
+            return grecaptcha;
+        }
+
+        if (!this.requiresCaptcha) {
+            return null;
+        }
+
+        if (!this.scriptReadyPromise) {
+            this.scriptReadyPromise = new Promise((resolve, reject) => {
+                const startTime = Date.now();
+
+                const checkScript = () => {
+                    if (typeof grecaptcha !== 'undefined') {
+                        resolve(grecaptcha);
+                        return;
+                    }
+
+                    if (Date.now() - startTime >= this.scriptLoadTimeout) {
+                        reject(new Error('reCAPTCHA script did not load in time'));
+                        return;
+                    }
+
+                    setTimeout(checkScript, this.scriptPollInterval);
+                };
+
+                checkScript();
+            }).catch((error) => {
+                // Reset promise so future attempts can retry
+                this.scriptReadyPromise = null;
+                throw error;
+            });
+        }
+
+        return this.scriptReadyPromise;
+    }
+
+    getOrCreateErrorElement() {
+        if (this.errorMessageElement) {
+            return this.errorMessageElement;
+        }
+
+        const messageEl = document.createElement('p');
+        messageEl.className = 'mt-2 text-sm text-red-600 recaptcha-inline-error';
+        messageEl.setAttribute('role', 'alert');
+        messageEl.style.display = 'none';
+
+        const submitBtn = this.form.querySelector('[type="submit"]');
+        if (submitBtn) {
+            submitBtn.insertAdjacentElement('beforebegin', messageEl);
+        } else {
+            this.form.appendChild(messageEl);
+        }
+
+        this.errorMessageElement = messageEl;
+        return messageEl;
+    }
+
+    showError(message) {
+        if (!this.requiresCaptcha) return;
+        const el = this.getOrCreateErrorElement();
+        el.textContent = message;
+        el.style.display = 'block';
+    }
+
+    clearError() {
+        if (this.errorMessageElement) {
+            this.errorMessageElement.textContent = '';
+            this.errorMessageElement.style.display = 'none';
+        }
     }
 
     async executeRecaptcha() {
-        if (!this.requiresCaptcha || !this.siteKey || typeof grecaptcha === 'undefined') {
+        if (!this.requiresCaptcha) {
             return true;
         }
 
-        return new Promise((resolve) => {
-            grecaptcha.ready(() => {
-                grecaptcha.execute(this.siteKey, { action: this.action })
-                    .then((token) => {
-                        if (this.tokenInput) {
-                            this.tokenInput.value = token;
-                        }
-                        resolve(true);
-                    })
-                    .catch((error) => {
-                        formSubmissionDebug.error('reCAPTCHA error:', error);
-                        resolve(true); // Don't block user on reCAPTCHA errors
-                    });
+        if (!this.siteKey) {
+            formSubmissionDebug.error('reCAPTCHA site key missing on form');
+            this.showError('Configuração de segurança indisponível. Tente novamente mais tarde.');
+            return false;
+        }
+
+        try {
+            const grecaptchaInstance = await this.waitForGrecaptcha();
+
+            if (!grecaptchaInstance) {
+                this.showError('Não foi possível carregar a verificação de segurança. Atualize a página.');
+                return false;
+            }
+
+            const token = await new Promise((resolve, reject) => {
+                grecaptchaInstance.ready(() => {
+                    grecaptchaInstance.execute(this.siteKey, { action: this.action })
+                        .then(resolve)
+                        .catch(reject);
+                });
             });
-        });
+
+            if (!token) {
+                throw new Error('Empty reCAPTCHA token returned');
+            }
+
+            if (this.tokenInput) {
+                this.tokenInput.value = token;
+            }
+
+            this.clearError();
+            return true;
+        } catch (error) {
+            formSubmissionDebug.error('reCAPTCHA error:', error);
+            this.showError('Falha na verificação de segurança. Atualize a página e tente novamente.');
+            return false;
+        }
     }
 }
 
