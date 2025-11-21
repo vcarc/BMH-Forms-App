@@ -33,9 +33,13 @@ const formSubmissionDebug = {
     }
 };
 
+// Import CountdownTimer component (using absolute path for browser ES6 modules)
+import { CountdownTimer } from '/static/js/components/CountdownTimer.js';
+
 /**
  * Rate Limiter Component
  * Handles countdown timer for rate-limited forms
+ * Uses the reusable CountdownTimer component
  */
 class RateLimiter {
     constructor(form) {
@@ -46,9 +50,9 @@ class RateLimiter {
         this.countdown = document.getElementById('countdown');
         this.submitBtn = form.querySelector('[type="submit"]');
         this.buttonText = this.submitBtn.querySelector('span') || this.submitBtn;
-        this.timer = null;
+        this.countdownTimer = null;
 
-        if (this.isRateLimited) {
+        if (this.isRateLimited && this.countdown) {
             this.startCountdown();
         }
     }
@@ -56,27 +60,25 @@ class RateLimiter {
     startCountdown() {
         if (!this.countdown) return;
 
-        const updateCountdown = () => {
-            // Format time as MM:SS
-            const formattedTime = this.remainingMinutes + ':' + String(this.remainingSeconds).padStart(2, '0');
-            this.countdown.textContent = formattedTime;
-
-            // Decrease time
-            if (this.remainingSeconds > 0) {
-                this.remainingSeconds--;
-            } else if (this.remainingMinutes > 0) {
-                this.remainingMinutes--;
-                this.remainingSeconds = 59;
-            } else {
-                // Time's up - enable form
-                this.enableForm();
-                clearInterval(this.timer);
+        // Use the reusable CountdownTimer component
+        this.countdownTimer = new CountdownTimer(
+            this.countdown,
+            this.remainingMinutes,
+            this.remainingSeconds,
+            {
+                format: (m, s) => {
+                    // Format time as MM:SS (same as before)
+                    return m + ':' + String(s).padStart(2, '0');
+                },
+                onComplete: () => {
+                    // Time's up - enable form
+                    this.enableForm();
+                }
             }
-        };
+        );
 
-        // Update immediately and then every second
-        updateCountdown();
-        this.timer = setInterval(updateCountdown, 1000);
+        // Start the countdown
+        this.countdownTimer.start();
     }
 
     enableForm() {
@@ -111,8 +113,8 @@ class RateLimiter {
     }
 
     cleanup() {
-        if (this.timer) {
-            clearInterval(this.timer);
+        if (this.countdownTimer) {
+            this.countdownTimer.cleanup();
         }
     }
 }
