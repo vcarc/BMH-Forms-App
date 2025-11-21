@@ -58,52 +58,60 @@ def login():
             flash('Senha é obrigatória.', 'error')
             return render_template('auth/login.html', prefill_email=email)
 
-        # SECURITY: Check rate limiting first (before any user validation)
-        login_rate_limit = get_login_attempts_db(email)
+        # CRITICAL: Check password FIRST before rate limiting
+        # This ensures legitimate users with correct passwords can always login,
+        # even if they're in cooldown (they may have been unblocked or cooldown expired)
+        user = User.query.filter_by(email=email).first()
+        password_correct = user and user.check_password(password)
         
-        if login_rate_limit['is_in_cooldown']:
-            # User is in cooldown - show time remaining
-            remaining_min = login_rate_limit['remaining_minutes']
-            remaining_sec = login_rate_limit['remaining_seconds']
-            
-            if remaining_min > 0:
-                time_msg = f"{remaining_min} minuto{'s' if remaining_min != 1 else ''}"
-                if remaining_sec > 0:
-                    time_msg += f" e {remaining_sec} segundo{'s' if remaining_sec != 1 else ''}"
-            else:
-                time_msg = f"{remaining_sec} segundo{'s' if remaining_sec != 1 else ''}"
-            
-            flash(f'Muitas tentativas. Aguarde {time_msg} antes de tentar novamente.', 'warning')
-            
-            return render_template('auth/login.html', 
-                                 is_rate_limited=True,
-                                 remaining_minutes=remaining_min,
-                                 remaining_seconds=remaining_sec,
-                                 prefill_email=email)
-
-        # Check current attempt count for progressive messaging
+        # Get rate limiting info
+        login_rate_limit = get_login_attempts_db(email)
         current_attempts = login_rate_limit['attempts_count']
         free_attempts = login_rate_limit['free_attempts']
         requires_captcha = login_rate_limit['requires_captcha']
         
-        # reCAPTCHA verification if required
-        if requires_captcha:
-            recaptcha_token = request.form.get('g-recaptcha-response') or request.form.get('recaptcha_token')
-            is_valid, score, error_msg = verify_recaptcha(recaptcha_token, 'login')
-            
-            if not is_valid:
-                current_app.logger.warning(f"reCAPTCHA failed for login attempt: {mask_email(email)}: {error_msg}")
-                flash('Falha na verificação de segurança. Tente novamente.', 'error')
-                return render_template('auth/login.html',
-                                     requires_captcha=True,
-                                     captcha_site_key=current_app.config.get('RECAPTCHA_SITE_KEY'),
-                                     prefill_email=email)
-
-        # Find the user by email
-        user = User.query.filter_by(email=email).first()
+        # Get reCAPTCHA token (but don't verify yet - we'll check password first)
+        recaptcha_token = request.form.get('g-recaptcha-response') or request.form.get('recaptcha_token')
         
-        if user and user.check_password(password):
-            # SUCCESS! Clear login attempts and proceed
+        # If password is correct, allow login immediately (bypass cooldown)
+        # This is the key fix: correct password = always allow, regardless of cooldown
+        
+        # Handle based on password result
+        if password_correct:
+            # CORRECT PASSWORD - Use reCAPTCHA score for risk assessment, not hard blocking
+            # This ensures legitimate users can always login with correct credentials
+            if requires_captcha:
+                recaptcha_valid, recaptcha_score, error_msg = verify_recaptcha(recaptcha_token, 'login')
+                
+                # Log reCAPTCHA score for security monitoring (but don't block)
+                if recaptcha_score is not None:
+                    if recaptcha_score < 0.3:
+                        # Very low score - log for security monitoring
+                        current_app.logger.warning(
+                            f"Very low reCAPTCHA score for successful login: {mask_email(email)} "
+                            f"(score: {recaptcha_score:.2f}) - Consider requiring additional verification"
+                        )
+                    elif recaptcha_score < 0.5:
+                        # Low score - log for monitoring
+                        current_app.logger.info(
+                            f"Low reCAPTCHA score for successful login: {mask_email(email)} "
+                            f"(score: {recaptcha_score:.2f})"
+                        )
+                    else:
+                        # Good score
+                        current_app.logger.info(
+                            f"Successful login with good reCAPTCHA score: {mask_email(email)} "
+                            f"(score: {recaptcha_score:.2f})"
+                        )
+                
+                # If reCAPTCHA token is missing or invalid, log but don't block
+                if not recaptcha_valid:
+                    current_app.logger.warning(
+                        f"reCAPTCHA verification failed for successful login: {mask_email(email)} "
+                        f"(error: {error_msg}) - Allowing login but logging for security"
+                    )
+            
+            # Always allow login with correct password (reCAPTCHA is just for risk assessment)
             clear_login_attempts_db(email)
             
             # Check if the user has confirmed their email
@@ -126,6 +134,61 @@ def login():
             session['full_name'] = user.full_name
             return redirect(url_for('home.home'))
         else:
+            # WRONG PASSWORD - Check cooldown and reCAPTCHA
+            # Only block wrong passwords if in cooldown or reCAPTCHA fails
+            
+            # Check if user is in cooldown (only for wrong passwords)
+            if login_rate_limit['is_in_cooldown']:
+                # User is in cooldown - show time remaining
+                remaining_min = login_rate_limit['remaining_minutes']
+                remaining_sec = login_rate_limit['remaining_seconds']
+                
+                if remaining_min > 0:
+                    time_msg = f"{remaining_min} minuto{'s' if remaining_min != 1 else ''}"
+                    if remaining_sec > 0:
+                        time_msg += f" e {remaining_sec} segundo{'s' if remaining_sec != 1 else ''}"
+                else:
+                    time_msg = f"{remaining_sec} segundo{'s' if remaining_sec != 1 else ''}"
+                
+                flash(f'Muitas tentativas. Aguarde {time_msg} antes de tentar novamente.', 'warning')
+                
+                return render_template('auth/login.html', 
+                                     is_rate_limited=True,
+                                     remaining_minutes=remaining_min,
+                                     remaining_seconds=remaining_sec,
+                                     prefill_email=email)
+            
+            # Not in cooldown, but wrong password - use reCAPTCHA to help block bots
+            if requires_captcha:
+                recaptcha_valid, recaptcha_score, error_msg = verify_recaptcha(recaptcha_token, 'login')
+                
+                # Block if reCAPTCHA verification fails (missing token or API error)
+                if not recaptcha_valid:
+                    record_login_attempt_db(email)
+                    current_app.logger.warning(
+                        f"Login blocked: wrong password + reCAPTCHA failed: {mask_email(email)} "
+                        f"(error: {error_msg})"
+                    )
+                    flash('Falha na verificação de segurança. Tente novamente.', 'error')
+                    return render_template('auth/login.html',
+                                         requires_captcha=True,
+                                         captcha_site_key=current_app.config.get('RECAPTCHA_SITE_KEY'),
+                                         prefill_email=email)
+                
+                # If reCAPTCHA passed but score is very low, also block (likely bot)
+                if recaptcha_score is not None and recaptcha_score < 0.3:
+                    record_login_attempt_db(email)
+                    current_app.logger.warning(
+                        f"Login blocked: wrong password + very low reCAPTCHA score: {mask_email(email)} "
+                        f"(score: {recaptcha_score:.2f})"
+                    )
+                    flash('Falha na verificação de segurança. Tente novamente.', 'error')
+                    return render_template('auth/login.html',
+                                         requires_captcha=True,
+                                         captcha_site_key=current_app.config.get('RECAPTCHA_SITE_KEY'),
+                                         prefill_email=email)
+            
+            # Normal failed login (wrong password, reCAPTCHA OK or not required)
             # FAILED LOGIN - Record attempt first, then show messaging based on updated count
             record_login_attempt_db(email)
             
