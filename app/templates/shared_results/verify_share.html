@@ -97,33 +97,36 @@ document.addEventListener('DOMContentLoaded', function() {
     const resendText = document.getElementById('resendText');
     const countdownText = document.getElementById('countdownText');
     let verifiedEmail = '';
-    let countdownInterval;
+    let countdownTimer = null;
 
-    function startCountdown() {
-        let timeLeft = 60;
+    async function startCountdown() {
+        // Import CountdownTimer component
+        const { CountdownTimer } = await import('/static/js/components/CountdownTimer.js');
+        
+        // Clean up existing timer if any
+        if (countdownTimer) {
+            countdownTimer.cleanup();
+        }
+        
         resendOtpButton.disabled = true;
         countdownText.classList.remove('hidden');
         
-        if (countdownInterval) {
-            clearInterval(countdownInterval);
-        }
-
-        function updateCountdown() {
-            if (timeLeft > 0) {
-                const minutes = Math.floor(timeLeft / 60);
-                const seconds = timeLeft % 60;
-                countdownText.textContent = `(${minutes}:${seconds.toString().padStart(2, '0')})`;
-                timeLeft--;
-            } else {
-                clearInterval(countdownInterval);
+        // Use the reusable CountdownTimer component (60 seconds = 1 minute, 0 seconds)
+        countdownTimer = new CountdownTimer(countdownText, 1, 0, {
+            format: (m, s) => {
+                // Format as (M:SS) to match original display
+                return `(${m}:${s.toString().padStart(2, '0')})`;
+            },
+            onComplete: () => {
+                // Countdown complete - enable button
                 resendOtpButton.disabled = false;
                 countdownText.classList.add('hidden');
                 resendText.textContent = 'Reenviar código';
+                countdownTimer = null;
             }
-        }
-
-        updateCountdown();
-        countdownInterval = setInterval(updateCountdown, 1000);
+        });
+        
+        countdownTimer.start();
     }
 
     emailForm.addEventListener('submit', async function(e) {
