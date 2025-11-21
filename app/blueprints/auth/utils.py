@@ -819,6 +819,7 @@ def verify_recaptcha(recaptcha_token, action='forgot_password'):
     # If no token provided but reCAPTCHA is configured, that's suspicious
     if not recaptcha_token:
         current_app.logger.warning("No reCAPTCHA token provided but reCAPTCHA is configured")
+        # Return score 0.0 to indicate high risk, but still return score for risk assessment
         return False, 0.0, "No reCAPTCHA token provided"
     
     verify_url = current_app.config.get('RECAPTCHA_VERIFY_URL')
@@ -836,14 +837,16 @@ def verify_recaptcha(recaptcha_token, action='forgot_password'):
         response = requests.post(verify_url, data=data, timeout=10)
         result = response.json()
         
+        # Get the score (0.0 - 1.0, higher is more likely human)
+        # Always try to get the score, even if verification failed
+        score = result.get('score', 0.0)
+        
         # Check if verification was successful
         if not result.get('success', False):
             error_codes = result.get('error-codes', [])
-            current_app.logger.warning(f"reCAPTCHA verification failed: {error_codes}")
-            return False, 0.0, f"reCAPTCHA verification failed: {', '.join(error_codes)}"
-        
-        # Get the score (0.0 - 1.0, higher is more likely human)
-        score = result.get('score', 0.0)
+            current_app.logger.warning(f"reCAPTCHA verification failed: {error_codes}, score: {score}")
+            # Return the score even on failure for risk assessment purposes
+            return False, score, f"reCAPTCHA verification failed: {', '.join(error_codes)}"
         
         # Verify the action matches (optional but recommended)
         returned_action = result.get('action', '')
