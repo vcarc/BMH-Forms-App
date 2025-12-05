@@ -137,10 +137,126 @@ export class CountdownTimer {
             seconds: this.remainingSeconds
         };
     }
+
+    /**
+     * Static method to auto-initialize all countdown timers from data attributes
+     * Finds elements with .countdown-timer class and data-minutes/data-seconds attributes
+     * 
+     * @param {HTMLElement|string} container - Container element or selector to search within (optional, defaults to document)
+     */
+    static autoInit(container = null) {
+        const searchContainer = container ? 
+            (typeof container === 'string' ? document.querySelector(container) : container) : 
+            document;
+        
+        if (!searchContainer) return;
+
+        const countdownElements = searchContainer.querySelectorAll('.countdown-timer:not([data-timer-initialized])');
+        
+        countdownElements.forEach((element) => {
+            // Skip if already initialized
+            if (element.dataset.timerInitialized === 'true') {
+                return;
+            }
+
+            // Read from data attributes
+            const minutes = parseInt(element.getAttribute('data-minutes')) || 0;
+            const seconds = parseInt(element.getAttribute('data-seconds')) || 0;
+
+            // Only initialize if there's time remaining
+            if (minutes > 0 || seconds > 0) {
+                // Parse format type from data attribute (optional)
+                const formatType = element.getAttribute('data-format') || 'default';
+                
+                // Build options
+                const options = {
+                    format: CountdownTimer.getFormatFunction(formatType),
+                    onComplete: () => {
+                        // Handle completion callback from data attribute
+                        const completeAction = element.getAttribute('data-on-complete');
+                        if (completeAction === 'update-parent') {
+                            // Special case: update parent element (for security panel)
+                            const parentSpan = element.parentElement;
+                            if (parentSpan && parentSpan.classList.contains('inline-flex')) {
+                                parentSpan.className = 'inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-800';
+                                parentSpan.innerHTML = 'Desbloqueado';
+                            }
+                        }
+                    }
+                };
+
+                // Create and start timer
+                const timer = new CountdownTimer(element, minutes, seconds, options);
+                timer.start();
+
+                // Mark as initialized
+                element.dataset.timerInitialized = 'true';
+                element.countdownTimerInstance = timer;
+            }
+        });
+    }
+
+    /**
+     * Get format function based on format type
+     * @param {string} formatType - Format type identifier
+     * @returns {Function} Format function
+     */
+    static getFormatFunction(formatType) {
+        switch (formatType) {
+            case 'minutes-seconds':
+                // Format as "Xm Ys"
+                return (m, s) => {
+                    if (m > 0 && s > 0) {
+                        return `${m}m ${s}s`;
+                    } else if (m > 0) {
+                        return `${m}m`;
+                    } else {
+                        return `${s}s`;
+                    }
+                };
+            case 'time':
+                // Format as "M:SS"
+                return (m, s) => {
+                    return `${m}:${s.toString().padStart(2, '0')}`;
+                };
+            case 'default':
+            default:
+                // Default format: MM:SS
+                return (m, s) => {
+                    return m + ':' + String(s).padStart(2, '0');
+                };
+        }
+    }
 }
 
-// Also make available globally for non-module usage
+// Auto-initialize on DOM content loaded
 if (typeof window !== 'undefined') {
+    // Initialize on page load
+    const initCountdownTimers = () => {
+        CountdownTimer.autoInit();
+    };
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', () => {
+            initCountdownTimers();
+        });
+    } else {
+        initCountdownTimers();
+    }
+
+    // Listen for tab changes to initialize timers in newly visible tabs
+    document.addEventListener('tabChanged', (e) => {
+        const { targetId } = e.detail;
+        const tabContent = document.getElementById(targetId);
+        if (tabContent) {
+            // Small delay to ensure tab is visible
+            setTimeout(() => {
+                CountdownTimer.autoInit(tabContent);
+            }, 100);
+        }
+    });
+
+    // Make available globally
     window.CountdownTimer = CountdownTimer;
 }
 

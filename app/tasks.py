@@ -94,8 +94,8 @@ def init_scheduler(app):
     scheduler.add_job(
         id='cleanup_security_attempts',
         func=cleanup_security_attempts_task,
-        trigger='cron',
-        hour=3,  # Run at 3 AM daily
+        trigger='interval',
+        minutes=15,  # Run every 15 minutes to clean up expired attempts (1 hour old)
         replace_existing=True,
         max_instances=1
     )
@@ -155,14 +155,16 @@ def cleanup_tokens_task():
         logger.error(f"Error in cleanup_tokens_task: {str(e)}")
 
 def cleanup_security_attempts_task():
-    """Clean up old security attempt records."""
+    """Clean up expired security attempt records (older than 1 hour)."""
     try:
         with scheduler.app.app_context():
-            cleaned_count = SecurityAttempt.cleanup_old_attempts()
+            # Delete attempts older than 1 hour (automatic unblocking)
+            # This ensures users disappear from blocked users panel when attempts expire
+            cleaned_count = SecurityAttempt.cleanup_old_attempts(hours_to_keep=1)
             if cleaned_count > 0:
-                logger.info(f"Security attempts cleanup task: Cleaned {cleaned_count} old records")
+                logger.info(f"Security attempts cleanup task: Cleaned {cleaned_count} expired records (older than 1 hour)")
             else:
-                logger.debug("Security attempts cleanup task: No records to clean")
+                logger.debug("Security attempts cleanup task: No expired records to clean")
     except Exception as e:
         logger.error(f"Error in cleanup_security_attempts_task: {str(e)}")
 

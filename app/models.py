@@ -425,11 +425,17 @@ class SecurityAttempt(db.Model):
     attempted_at = db.Column(db.DateTime, default=lambda: __import__('app.services.time_service', fromlist=['TimeService']).TimeService.get_current_utc(), index=True)
     was_successful = db.Column(db.Boolean, default=False)
     attempt_count = db.Column(db.Integer, nullable=False)  # Track which attempt number this was
+    # failure_reason column will be added via migration - commented out until migration runs
+    # failure_reason = db.Column(db.String(50), nullable=True)  # 'rate_limit', 'recaptcha_failed', 'recaptcha_missing', 'invalid_credentials', 'rate_limit_cooldown', None (success)
     
     @classmethod
-    def cleanup_old_attempts(cls, days_to_keep=30):
-        """Remove attempts older than specified days to prevent database bloat"""
-        cutoff_date = __import__('app.services.time_service', fromlist=['TimeService']).TimeService.get_current_utc() - timedelta(days=days_to_keep)
+    def cleanup_old_attempts(cls, hours_to_keep=1):
+        """
+        Remove attempts older than specified hours to prevent database bloat.
+        Default is 1 hour - this automatically unblocks users after expiration.
+        When attempts are deleted, users disappear from the blocked users panel.
+        """
+        cutoff_date = __import__('app.services.time_service', fromlist=['TimeService']).TimeService.get_current_utc() - timedelta(hours=hours_to_keep)
         
         old_attempts = cls.query.filter(
             cls.attempted_at < cutoff_date
@@ -440,12 +446,108 @@ class SecurityAttempt(db.Model):
         
         if old_attempts:
             db.session.commit()
-            print(f"Cleaned up {len(old_attempts)} old security attempts")
+            print(f"Cleaned up {len(old_attempts)} expired security attempts (older than {hours_to_keep} hour(s))")
         
         return len(old_attempts)
     
     def __repr__(self):
         return f'<SecurityAttempt {self.email} - {self.attempt_type} - #{self.attempt_count}>'
+
+
+class SecuritySettings(db.Model):
+    """Model for storing runtime-configurable security settings"""
+    __tablename__ = 'security_settings'
+    
+    id = db.Column(db.Integer, primary_key=True)
+    setting_key = db.Column(db.String(100), unique=True, nullable=False, index=True)
+    setting_value = db.Column(db.Text, nullable=True)
+    setting_type = db.Column(db.String(20), nullable=False, server_default='string')  # string, int, float, bool, json
+    description = db.Column(db.String(500), nullable=True)
+    updated_by = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=True)
+    updated_at = db.Column(db.DateTime, nullable=False, default=lambda: __import__('app.services.time_service', fromlist=['TimeService']).TimeService.get_current_utc())
+    
+    # Relationship to user
+    updated_by_user = db.relationship('User', foreign_keys=[updated_by])
+    
+    @classmethod
+    def get_setting(cls, key, default=None):
+        """Get a setting value, converting to appropriate type"""
+        try:
+            # Check if table exists
+            from sqlalchemy import inspect
+            inspector = inspect(db.engine)
+            if cls.__tablename__ not in inspector.get_table_names():
+                return default
+            
+            setting = cls.query.filter_by(setting_key=key).first()
+        except Exception:
+            # Table doesn't exist yet or query failed, return default
+            return default
+        
+        if not setting or setting.setting_value is None:
+            return default
+        
+        value = setting.setting_value
+        
+        # Convert based on type
+        if setting.setting_type == 'int':
+            try:
+                return int(value)
+            except (ValueError, TypeError):
+                return default
+        elif setting.setting_type == 'float':
+            try:
+                return float(value)
+            except (ValueError, TypeError):
+                return default
+        elif setting.setting_type == 'bool':
+            return str(value).lower() in ('true', '1', 'yes', 'on')
+        elif setting.setting_type == 'json':
+            try:
+                import json
+                return json.loads(value)
+            except (json.JSONDecodeError, TypeError):
+                return default
+        else:  # string
+            return value
+    
+    @classmethod
+    def set_setting(cls, key, value, setting_type='string', updated_by=None, description=None):
+        """Set a setting value, converting to string for storage"""
+        from app.services.time_service import TimeService
+        
+        # Convert value to string based on type
+        if setting_type == 'json':
+            import json
+            value_str = json.dumps(value)
+        elif setting_type == 'bool':
+            value_str = 'true' if value else 'false'
+        else:
+            value_str = str(value)
+        
+        setting = cls.query.filter_by(setting_key=key).first()
+        if setting:
+            setting.setting_value = value_str
+            setting.setting_type = setting_type
+            setting.updated_by = updated_by
+            setting.updated_at = TimeService.get_current_utc()
+            if description:
+                setting.description = description
+        else:
+            setting = cls(
+                setting_key=key,
+                setting_value=value_str,
+                setting_type=setting_type,
+                updated_by=updated_by,
+                description=description
+            )
+            db.session.add(setting)
+        
+        db.session.commit()
+        return setting
+    
+    def __repr__(self):
+        return f'<SecuritySettings {self.setting_key}={self.setting_value}>'
 
 
 class APSchedulerJob(db.Model):

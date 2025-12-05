@@ -64,3 +64,29 @@ class Config:
     
     # Form link expiration - how long patient links remain valid
     FORM_LINK_EXPIRATION_HOURS = 168  # 7 days (changed from 24 hours)
+    
+    # Rate Limiting Defaults (can be overridden in database via SecuritySettings)
+    DEFAULT_RATE_LIMIT_CONFIGS = {
+        'login': {
+            'free_attempts': 4,  # First 4 attempts have no delays
+            'delay_schedule': {5: 1, 6: 3, 7: 10},  # Delays start at attempt 5: 1min, 3min, 10min
+            'captcha_threshold': 5,  # CAPTCHA starting at attempt 5
+            'session_key': 'login_attempts'
+        },
+        'forgot_password': {
+            'free_attempts': 0,  # No free attempts
+            'delay_schedule': {1: 1, 2: 3, 3: 10},  # Delays start immediately: 1min, 3min, 10min  
+            'captcha_threshold': 2,  # CAPTCHA starting at attempt 2
+            'session_key': 'reset_attempts'
+        }
+    }
+    
+    # Password Policy Defaults (can be overridden in database via SecuritySettings)
+    DEFAULT_PASSWORD_POLICY = {
+        'min_length': 8,
+        'max_length': 128,
+        'requires_uppercase': True,
+        'requires_lowercase': True,
+        'requires_number': True,
+        'requires_special': True
+    }

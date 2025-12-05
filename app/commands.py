@@ -251,10 +251,10 @@ def cleanup_tokens_command():
 @click.command('cleanup-security-attempts')
 @with_appcontext
 def cleanup_security_attempts_command():
-    """Clean up old security attempt records."""
+    """Clean up expired security attempt records (older than 1 hour)."""
     try:
-        cleaned_count = SecurityAttempt.cleanup_old_attempts()
-        click.echo(f"Cleaned {cleaned_count} old security attempt records")
+        cleaned_count = SecurityAttempt.cleanup_old_attempts(hours_to_keep=1)
+        click.echo(f"Cleaned {cleaned_count} expired security attempt records (older than 1 hour)")
     except Exception as e:
         click.echo(f"Error: {str(e)}")
 
