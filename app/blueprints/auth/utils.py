@@ -2,6 +2,7 @@ import re
 import secrets
 import logging
 from datetime import datetime, timedelta, timezone
+from typing import Dict, List, Tuple, Optional
 from app.services.time_service import TimeService
 from flask import url_for, session, render_template, current_app
 import requests
@@ -138,25 +139,72 @@ def format_portuguese_name(name):
     
     return ' '.join(formatted_words)
 
-# Rate limiting configurations
+# Legacy constant for backward compatibility - use get_rate_limit_config() instead
 RATE_LIMIT_CONFIGS = {
     'login': {
-        'free_attempts': 4,  # First 4 attempts have no delays
-        'delay_schedule': {5: 1, 6: 3, 7: 10},  # Delays start at attempt 5: 1min, 3min, 10min
-        'captcha_threshold': 5,  # CAPTCHA starting at attempt 5
+        'free_attempts': 4,
+        'delay_schedule': {5: 1, 6: 3, 7: 10},
+        'captcha_threshold': 5,
         'session_key': 'login_attempts'
     },
     'forgot_password': {
-        'free_attempts': 0,  # No free attempts
-        'delay_schedule': {1: 1, 2: 3, 3: 10},  # Delays start immediately: 1min, 3min, 10min  
-        'captcha_threshold': 2,  # CAPTCHA starting at attempt 2
+        'free_attempts': 0,
+        'delay_schedule': {1: 1, 2: 3, 3: 10},
+        'captcha_threshold': 2,
         'session_key': 'reset_attempts'
     }
 }
 
-def is_recaptcha_configured():
-    """Check if reCAPTCHA is properly configured"""
+def get_rate_limit_config(attempt_type='login'):
+    """
+    Get rate limit configuration with priority: Database → Config → Default
+    Returns config dict for the specified attempt type
+    """
     try:
+        from app.models import SecuritySettings
+        from flask import current_app
+        
+        # Try to get from database first
+        db_config = SecuritySettings.get_setting(f'rate_limit_{attempt_type}', None)
+        if db_config and isinstance(db_config, dict):
+            # Ensure session_key is set (required for compatibility)
+            if 'session_key' not in db_config:
+                db_config['session_key'] = RATE_LIMIT_CONFIGS.get(attempt_type, {}).get('session_key', f'{attempt_type}_attempts')
+            return db_config
+    except Exception as e:
+        # Fall through to config defaults
+        pass
+    
+    # Fallback to config defaults
+    try:
+        from flask import current_app
+        default_configs = current_app.config.get('DEFAULT_RATE_LIMIT_CONFIGS', RATE_LIMIT_CONFIGS)
+        return default_configs.get(attempt_type, RATE_LIMIT_CONFIGS.get(attempt_type, {}))
+    except Exception:
+        # Last resort: use hardcoded defaults
+        return RATE_LIMIT_CONFIGS.get(attempt_type, {})
+
+def is_recaptcha_configured():
+    """
+    Check if reCAPTCHA is properly configured and enabled.
+    Priority: Database override → Config keys check
+    If disabled in database, returns False even if keys exist in environment.
+    """
+    try:
+        from app.models import SecuritySettings
+        from flask import current_app
+        
+        # Check database override first - if explicitly disabled, return False
+        try:
+            db_enabled = SecuritySettings.get_setting('recaptcha_enabled', None)
+            if db_enabled is False:
+                # Explicitly disabled in database, even if keys exist
+                return False
+        except Exception:
+            # Table doesn't exist, continue to check keys
+            pass
+        
+        # If enabled in DB or not set, check if keys exist
         secret_key = current_app.config.get('RECAPTCHA_SECRET_KEY')
         site_key = current_app.config.get('RECAPTCHA_SITE_KEY')
         
@@ -177,9 +225,16 @@ def is_recaptcha_configured():
         if secret_key in placeholder_values or site_key in placeholder_values:
             return False
             
+        # If enabled in DB or not set, and keys are valid, return True
         return True
-    except:
-        return False
+    except Exception:
+        # On error, fall back to checking keys only
+        try:
+            secret_key = current_app.config.get('RECAPTCHA_SECRET_KEY')
+            site_key = current_app.config.get('RECAPTCHA_SITE_KEY')
+            return bool(secret_key and site_key)
+        except:
+            return False
 
 def validate_cpf(cpf, validation_mode='user_registration'):
     """
@@ -646,7 +701,7 @@ def get_session_attempts(email, attempt_type='login'):
 
 def record_session_attempt(email, attempt_type='login'):
     """Generic attempt recording for any attempt type"""
-    config = RATE_LIMIT_CONFIGS.get(attempt_type, RATE_LIMIT_CONFIGS['login'])
+    config = get_rate_limit_config(attempt_type)
     session_key = config['session_key']
     
     if session_key not in session:
@@ -806,7 +861,18 @@ def verify_recaptcha(recaptcha_token, action='forgot_password'):
     """
     Verify reCAPTCHA v3 token with Google's API
     Returns (is_valid, score, error_message)
+    Checks database setting first - if disabled, allows request even if keys exist
     """
+    # Check database setting first - if disabled, allow request
+    try:
+        from app.models import SecuritySettings
+        db_enabled = SecuritySettings.get_setting('recaptcha_enabled', None)
+        if db_enabled is False:
+            current_app.logger.info("reCAPTCHA disabled in database - allowing request")
+            return True, 1.0, None
+    except Exception:
+        pass  # Fall through to key check
+    
     # Check if reCAPTCHA is configured
     secret_key = current_app.config.get('RECAPTCHA_SECRET_KEY')
     site_key = current_app.config.get('RECAPTCHA_SITE_KEY')
@@ -823,7 +889,15 @@ def verify_recaptcha(recaptcha_token, action='forgot_password'):
         return False, 0.0, "No reCAPTCHA token provided"
     
     verify_url = current_app.config.get('RECAPTCHA_VERIFY_URL')
-    minimum_score = current_app.config.get('RECAPTCHA_MINIMUM_SCORE', 0.5)
+    
+    # Get minimum score from database first, then config
+    try:
+        from app.models import SecuritySettings
+        minimum_score = SecuritySettings.get_setting('recaptcha_minimum_score', None)
+        if minimum_score is None:
+            minimum_score = current_app.config.get('RECAPTCHA_MINIMUM_SCORE', 0.5)
+    except Exception:
+        minimum_score = current_app.config.get('RECAPTCHA_MINIMUM_SCORE', 0.5)
     
     # Prepare verification request
     data = {
@@ -873,7 +947,7 @@ def get_db_attempts(email, attempt_type='login'):
     Database-based rate limiting that replicates exact session behavior
     Returns dict with same structure as get_session_attempts
     """
-    config = RATE_LIMIT_CONFIGS.get(attempt_type, RATE_LIMIT_CONFIGS['login'])
+    config = get_rate_limit_config(attempt_type)
     free_attempts = config['free_attempts']
     delay_schedule = config['delay_schedule']
     
@@ -885,7 +959,13 @@ def get_db_attempts(email, attempt_type='login'):
         attempt_type=attempt_type
     ).order_by(SecurityAttempt.attempted_at.desc()).all()
     
-    # Clean up old attempts based on progressive delays (same logic as session)
+    # Clean up old attempts based on progressive delays AND automatic expiration
+    # Industry best practice: Automatically expire all attempts after 1 hour
+    # This fully unblocks users (rate limiting + CAPTCHA reset) and prevents permanent blocks
+    # After 1 hour, users start fresh: no rate limiting, no CAPTCHA requirement
+    # Note: Database cleanup task still removes old records after 30 days for maintenance
+    expiration_cutoff = current_time - timedelta(hours=1)
+    
     valid_attempts = []
     for attempt in all_attempts:
         attempt_count = attempt.attempt_count
@@ -895,27 +975,84 @@ def get_db_attempts(email, attempt_type='login'):
         if attempt_time and attempt_time.tzinfo is None:
             attempt_time = attempt_time.replace(tzinfo=timezone.utc)
         
+        # Automatic expiration: Remove attempts older than 1 hour (industry best practice)
+        # This fully unblocks users and prevents permanent blocks
+        if attempt_time < expiration_cutoff:
+            # Attempt is older than 1 hour - skip it (will be cleaned up by scheduled task)
+            continue
+        
         # Only apply delays after free attempts are exhausted
         if attempt_count <= free_attempts:
-            # Free attempts never expire (until success)
+            # Free attempts expire after 1 hour (handled above)
             valid_attempts.append(attempt)
         else:
             # Determine cooldown period for this attempt
             delay_minutes = delay_schedule.get(attempt_count, max(delay_schedule.values()))
             cutoff_time = current_time - timedelta(minutes=delay_minutes)
             
-            # Keep attempt if still within cooldown period
+            # Keep attempt if still within cooldown period (and not expired by 1-hour rule)
             if attempt_time > cutoff_time:
                 valid_attempts.append(attempt)
     
     attempts_count = len(valid_attempts)
     
-    # Check if user is currently in cooldown (only applies after free attempts)
-    if attempts_count > free_attempts:
-        # Get the most recent attempt to calculate remaining time
+    # Check if user is currently in cooldown
+    # Use valid_attempts (already filtered by 1-hour expiration) to check cooldown
+    # This ensures users are fully unblocked after 1 hour (cooldown + CAPTCHA reset)
+    if valid_attempts:
+        # Get the most recent valid attempt (already filtered by 1-hour expiration)
         latest_attempt = valid_attempts[0]  # Already ordered by desc
         latest_time = latest_attempt.attempted_at
         latest_count = latest_attempt.attempt_count
+        
+        # Ensure latest_time is timezone-aware for comparison
+        if latest_time and latest_time.tzinfo is None:
+            latest_time = latest_time.replace(tzinfo=timezone.utc)
+        
+        # Only check cooldown if this attempt is beyond free attempts
+        if latest_count > free_attempts:
+            # Calculate when user can try again based on this latest attempt
+            delay_minutes = delay_schedule.get(latest_count, max(delay_schedule.values()))
+            time_until_reset = latest_time + timedelta(minutes=delay_minutes)
+            remaining_time = time_until_reset - current_time
+            
+            if remaining_time.total_seconds() > 0:
+                # User is in cooldown from the latest attempt
+                remaining_min = max(0, int(remaining_time.total_seconds() / 60))
+                remaining_sec = max(0, int(remaining_time.total_seconds() % 60))
+                # Log cooldown detection at DEBUG level (only for troubleshooting)
+                logging.debug(
+                    f"get_db_attempts: User in cooldown - email={email[:10]}..., "
+                    f"latest_count={latest_count}, free_attempts={free_attempts}, "
+                    f"remaining={remaining_min}m {remaining_sec}s"
+                )
+                return {
+                    'has_recent_request': True,
+                    'is_in_cooldown': True,
+                    'attempts_count': attempts_count,
+                    'free_attempts': free_attempts,
+                    'latest_attempt_count': latest_count,
+                    'delay_minutes': delay_minutes,
+                    'remaining_minutes': remaining_min,
+                    'remaining_seconds': remaining_sec,
+                    'requires_captcha': (attempts_count >= config['captcha_threshold']) and is_recaptcha_configured()
+                }
+            else:
+                # Cooldown expired but user still has attempts > free_attempts
+                # Log at DEBUG level (only for troubleshooting)
+                logging.debug(
+                    f"get_db_attempts: Cooldown expired - email={email[:10]}..., "
+                    f"latest_count={latest_count}, free_attempts={free_attempts}, "
+                    f"remaining_time={remaining_time.total_seconds()}s"
+                )
+    
+    # Fallback: Check if user has exceeded free attempts based on valid attempts count
+    # This handles edge cases where all attempts have expired but we still want to track the count
+    if attempts_count > free_attempts and valid_attempts:
+        # Get the most recent valid attempt to calculate remaining time
+        latest_valid_attempt = valid_attempts[0]  # Already ordered by desc
+        latest_time = latest_valid_attempt.attempted_at
+        latest_count = latest_valid_attempt.attempt_count
         
         # Ensure latest_time is timezone-aware for comparison
         if latest_time and latest_time.tzinfo is None:
@@ -956,16 +1093,48 @@ def get_db_attempts(email, attempt_type='login'):
         'requires_captcha': requires_captcha
     }
 
-def record_db_attempt(email, attempt_type='login', was_successful=False):
+def record_db_attempt(email, attempt_type='login', was_successful=False, failure_reason=None):
     """Record attempt in database with same logic as session system"""
-    current_attempts = SecurityAttempt.query.filter_by(
+    # Get the maximum attempt_count from existing valid attempts to ensure continuity
+    # This handles cases where old attempts have expired
+    config = get_rate_limit_config(attempt_type)
+    free_attempts = config['free_attempts']
+    delay_schedule = config['delay_schedule']
+    current_time = TimeService.get_current_utc()
+    
+    # Get all attempts to find max attempt_count from valid attempts only
+    all_attempts = SecurityAttempt.query.filter_by(
         email=email,
         attempt_type=attempt_type
-    ).count()
+    ).all()
     
-    next_attempt_number = current_attempts + 1
+    max_attempt_count = 0
+    valid_attempts_count = 0
+    for attempt in all_attempts:
+        attempt_time = attempt.attempted_at
+        if attempt_time and attempt_time.tzinfo is None:
+            attempt_time = attempt_time.replace(tzinfo=timezone.utc)
+        
+        # Check if this attempt is still valid (same logic as get_db_attempts)
+        is_valid = False
+        if attempt.attempt_count <= free_attempts:
+            # Free attempts never expire
+            is_valid = True
+        else:
+            delay_minutes = delay_schedule.get(attempt.attempt_count, max(delay_schedule.values()))
+            cutoff_time = current_time - timedelta(minutes=delay_minutes)
+            if attempt_time > cutoff_time:
+                is_valid = True
+        
+        if is_valid:
+            max_attempt_count = max(max_attempt_count, attempt.attempt_count)
+            valid_attempts_count += 1
     
-    # Record the attempt
+    # Next attempt number should be max + 1, or valid_attempts_count + 1, whichever is higher
+    # This ensures we don't reuse attempt numbers from expired attempts
+    next_attempt_number = max(max_attempt_count + 1, valid_attempts_count + 1)
+    
+    # Record the attempt (failure_reason column will be added via migration)
     attempt = SecurityAttempt(
         email=email,
         attempt_type=attempt_type,
@@ -994,9 +1163,9 @@ def get_login_attempts_db(email):
     """Get login attempts with database storage"""
     return get_db_attempts(email, 'login')
 
-def record_login_attempt_db(email, was_successful=False):
+def record_login_attempt_db(email, was_successful=False, failure_reason=None):
     """Record login attempt in database"""
-    return record_db_attempt(email, 'login', was_successful)
+    return record_db_attempt(email, 'login', was_successful, failure_reason)
 
 def clear_login_attempts_db(email):
     """Clear login attempts after successful login"""
@@ -1006,6 +1175,56 @@ def get_reset_attempts_db(email):
     """Get forgot password attempts with database storage"""
     return get_db_attempts(email, 'forgot_password')
 
-def record_reset_attempt_db(email):
+def record_reset_attempt_db(email, failure_reason=None):
     """Record forgot password attempt in database"""
-    return record_db_attempt(email, 'forgot_password', was_successful=True)
+    return record_db_attempt(email, 'forgot_password', was_successful=True, failure_reason=failure_reason)
+
+# ============================================================================
+# RATE LIMITING UI HELPERS (DRY - Shared by login and forgot password)
+# ============================================================================
+
+def format_cooldown_time_message(remaining_minutes: int, remaining_seconds: int) -> str:
+    """
+    Format cooldown time into a user-friendly message.
+    
+    Args:
+        remaining_minutes: Minutes remaining in cooldown
+        remaining_seconds: Seconds remaining in cooldown
+        
+    Returns:
+        Formatted time message string
+    """
+    if remaining_minutes > 0:
+        time_msg = f"{remaining_minutes} minuto{'s' if remaining_minutes != 1 else ''}"
+        if remaining_seconds > 0:
+            time_msg += f" e {remaining_seconds} segundo{'s' if remaining_seconds != 1 else ''}"
+    else:
+        time_msg = f"{remaining_seconds} segundo{'s' if remaining_seconds != 1 else ''}"
+    
+    return time_msg
+
+def check_rate_limit_cooldown(rate_limit_info: Dict, action_name: str = 'tentar novamente') -> Tuple[bool, Optional[str], Optional[int], Optional[int]]:
+    """
+    Check if user is in cooldown and return formatted message.
+    
+    This is a DRY helper to avoid duplication between login and forgot_password routes.
+    Follows separation of concerns: rate limiting logic is separate from route handling.
+    
+    Args:
+        rate_limit_info: Rate limit information dict from get_db_attempts()
+        action_name: Action name for the message (e.g., 'tentar novamente', 'fazer login')
+        
+    Returns:
+        Tuple of (is_in_cooldown: bool, time_message: str or None, remaining_minutes: int or None, remaining_seconds: int or None)
+    """
+    if not rate_limit_info.get('is_in_cooldown', False):
+        return False, None, None, None
+    
+    remaining_min = rate_limit_info.get('remaining_minutes', 0)
+    remaining_sec = rate_limit_info.get('remaining_seconds', 0)
+    
+    # Format time message using helper function
+    time_msg = format_cooldown_time_message(remaining_min, remaining_sec)
+    cooldown_message = f'Muitas tentativas. Aguarde {time_msg} antes de {action_name}.'
+    
+    return True, cooldown_message, remaining_min, remaining_sec

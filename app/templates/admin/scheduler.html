@@ -61,18 +61,18 @@
             <h3 class="text-lg font-semibold text-[#333333] mb-4">Ações Rápidas</h3>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
             <form method="POST" action="{{ url_for('admin.manual_expire_forms') }}" class="inline">
-                    <button type="submit" class="w-full flex items-center justify-center p-4 border-2 border-dashed border-gray-300 rounded-lg hover:border-[#eee651] hover:bg-gray-50 transition-colors">
-                        <svg class="w-6 h-6 text-gray-400 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <button type="submit" class="w-full flex items-center justify-center p-4 text-sm font-medium text-[#333333] bg-white border border-gray-300 rounded-md hover:bg-gray-50 transition-colors">
+                        <svg class="w-5 h-5 mr-2 text-gray-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
                         </svg>
-                        <span class="font-medium text-[#333333]">Executar Expiração de Formulários</span>
+                        <span>Executar Expiração de Formulários</span>
                     </button>
                 </form>
-                <button onclick="location.reload()" class="w-full flex items-center justify-center p-4 border-2 border-dashed border-gray-300 rounded-lg hover:border-[#eee651] hover:bg-gray-50 transition-colors">
-                    <svg class="w-6 h-6 text-gray-400 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <button onclick="location.reload()" class="w-full flex items-center justify-center p-4 text-sm font-medium text-[#333333] bg-white border border-gray-300 rounded-md hover:bg-gray-50 transition-colors">
+                    <svg class="w-5 h-5 mr-2 text-gray-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
                     </svg>
-                    <span class="font-medium text-[#333333]">Atualizar Status</span>
+                    <span>Atualizar Status</span>
                 </button>
             </div>
     </div>
@@ -117,14 +117,14 @@
                                 <h4 class="text-base sm:text-lg font-semibold text-[#333333]">
                                     {% if job.name == 'expire_forms' %}Expiração de Formulários
                                     {% elif job.name == 'cleanup_tokens' %}Limpeza de Tokens
-                                    {% elif job.name == 'cleanup_security_attempts' %}Limpeza de Segurança
+                                    {% elif job.name == 'cleanup_security_attempts' %}Limpeza de Tentativas de Acesso
                                     {% elif job.name == 'delete_old_cancelled_forms' %}Remoção de Formulários Antigos
                                     {% else %}{{ job.name }}{% endif %}
                                 </h4>
                                 <p class="text-sm text-gray-600">
                                     {% if job.name == 'expire_forms' %}Cancela formulários pendentes automaticamente
                                     {% elif job.name == 'cleanup_tokens' %}Remove tokens expirados do sistema
-                                    {% elif job.name == 'cleanup_security_attempts' %}Limpa registros de tentativas de segurança
+                                    {% elif job.name == 'cleanup_security_attempts' %}Remove tentativas de acesso expiradas e desbloqueia usuários automaticamente
                                     {% elif job.name == 'delete_old_cancelled_forms' %}Remove formulários cancelados antigos
                                     {% else %}Tarefa automática do sistema{% endif %}
                                 </p>
@@ -248,7 +248,7 @@
                     
                     <div class="flex justify-start sm:justify-end">
                                 <form method="POST" action="{{ url_for('admin.run_scheduler_job', job_id=job.id) }}" class="inline">
-                            <button type="submit" class="px-4 py-2 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg transition-colors duration-200">
+                            <button type="submit" class="px-4 py-2 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-md transition-colors duration-200">
                                 Executar Agora
                                     </button>
                                 </form>
@@ -280,7 +280,7 @@
             </div>
             <div class="border-l-4 border-purple-500 pl-4">
                     <h4 class="font-semibold text-[#333333]">cleanup_security_attempts</h4>
-                    <p class="text-sm text-gray-600">Remove registros antigos de tentativas de login e outras atividades de segurança. Isso mantém o banco de dados otimizado e remove dados sensíveis antigos. Executa diariamente às 3h.</p>
+                    <p class="text-sm text-gray-600">Remove registros de tentativas de acesso expiradas (mais de 1 hora) e desbloqueia usuários automaticamente. Isso mantém o banco de dados otimizado e remove dados sensíveis antigos. Executa a cada 15 minutos.</p>
                 </div>
             <div class="border-l-4 border-orange-500 pl-4">
                     <h4 class="font-semibold text-[#333333]">delete_old_cancelled_forms</h4>
