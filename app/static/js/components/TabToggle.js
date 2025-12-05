@@ -148,9 +148,18 @@ class TabToggle {
     
     /**
      * Check if this should be activated as the first tab
+     * Only activates if no hash is present and no tab is already active
      */
     shouldActivateAsFirstTab() {
         if (!this.tabContainer) return false;
+        
+        // Don't auto-activate if hash navigation is enabled and there's a hash in URL
+        if (this.tabContainer.hasAttribute('data-hash-navigation')) {
+            const hash = window.location.hash.replace('#', '');
+            if (hash) {
+                return false; // Hash navigation will handle it
+            }
+        }
         
         const allTabs = this.tabContainer.querySelectorAll('[data-tab-target]');
         const activeTab = this.tabContainer.querySelector('[data-tab-target].active, [data-tab-target][aria-selected="true"]');
@@ -225,6 +234,14 @@ class TabToggle {
         
         // Update state
         this.state.activeTab = targetId;
+        
+        // Update URL hash if hash navigation is enabled on container
+        if (container.hasAttribute('data-hash-navigation')) {
+            const tabName = targetId.replace('content-', '');
+            if (window.location.hash !== `#${tabName}`) {
+                window.history.pushState(null, '', `#${tabName}`);
+            }
+        }
         
         // Call callbacks
         this.callCallback('onChange', { targetId, activeButton });
@@ -604,7 +621,8 @@ class TabToggle {
     static initializeAll() {
         const instances = [];
         
-        // Initialize tab containers with data-tab-container
+        // Initialize tab containers with data-tab-container FIRST
+        // This ensures tab instances exist before hash navigation runs
         const tabContainers = document.querySelectorAll('[data-tab-container]');
         tabContainers.forEach(container => {
             const tabButtons = container.querySelectorAll('[data-tab-target]');
@@ -615,6 +633,10 @@ class TabToggle {
                 }
             });
         });
+        
+        // Initialize hash navigation AFTER tabs are initialized
+        // This ensures hash takes precedence over default tab activation
+        TabToggle.initializeHashNavigation();
         
         // Initialize accordion elements
         const accordionSelectors = [
@@ -655,6 +677,62 @@ class TabToggle {
             element;
         
         return el ? el.tabToggleInstance : null;
+    }
+    
+    /**
+     * Initialize hash navigation for tab containers that have it enabled
+     * Handles initial hash on page load and hashchange events
+     */
+    static initializeHashNavigation() {
+        // Handle hash on page load and hashchange
+        const handleHash = () => {
+            const hash = window.location.hash.replace('#', '');
+            if (!hash) {
+                // No hash - activate first tab if no tab is active
+                const containers = document.querySelectorAll('[data-tab-container][data-hash-navigation]');
+                containers.forEach(container => {
+                    const activeTab = container.querySelector('[data-tab-target].active, [data-tab-target][aria-selected="true"]');
+                    if (!activeTab) {
+                        const firstTab = container.querySelector('[data-tab-target]');
+                        if (firstTab) {
+                            const instance = TabToggle.getInstance(firstTab);
+                            if (instance) {
+                                const targetId = firstTab.getAttribute('data-tab-target');
+                                if (targetId) {
+                                    instance.activateTab(targetId, firstTab);
+                                }
+                            } else {
+                                firstTab.click();
+                            }
+                        }
+                    }
+                });
+                return;
+            }
+            
+            // Find containers with hash navigation enabled
+            const containers = document.querySelectorAll('[data-tab-container][data-hash-navigation]');
+            containers.forEach(container => {
+                const tabButton = container.querySelector(`[data-tab-target="content-${hash}"]`);
+                if (tabButton) {
+                    const instance = TabToggle.getInstance(tabButton);
+                    if (instance) {
+                        instance.activateTab(`content-${hash}`, tabButton);
+                    } else {
+                        tabButton.click();
+                    }
+                }
+            });
+        };
+        
+        // Handle hash on page load - run synchronously after tabs are initialized
+        // Since initializeHashNavigation is called AFTER tabs are initialized in initializeAll(),
+        // and initializeAll() is called when DOM is ready, we can call handleHash() immediately
+        // This prevents any flash/delay
+        handleHash();
+        
+        // Handle hash changes (for browser back/forward or programmatic hash changes)
+        window.addEventListener('hashchange', handleHash);
     }
 }
 

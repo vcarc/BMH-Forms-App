@@ -567,7 +567,7 @@ def scheduler_monitor():
             
             job_details.append({
                 'id': job.id,
-                'name': job.func.__name__,
+                'name': job.id,  # Use job.id instead of func.__name__ to match template expectations
                 'trigger': str(job.trigger),
                 'next_run': next_run,
                 'last_run': job_last_runs.get(job.id),  # Get from database
@@ -580,7 +580,7 @@ def scheduler_monitor():
         
         return render_template('admin/scheduler.html', jobs=job_details, now=now)
     except Exception as e:
-        flash(f'Error accessing scheduler: {str(e)}', 'error')
+        flash(f'Erro ao acessar o agendador: {str(e)}', 'error')
         return redirect(url_for('admin.settings'))
 
 # Moved timezone API to main app routes
@@ -595,7 +595,7 @@ def run_scheduler_job(job_id):
     try:
         job = scheduler.get_job(job_id)
         if not job:
-            flash(f'Job "{job_id}" not found.', 'error')
+            flash(f'Tarefa "{job_id}" não encontrada.', 'error')
             return redirect(url_for('admin.scheduler_monitor'))
         
         # Run the job
@@ -615,10 +615,10 @@ def run_scheduler_job(job_id):
             })
             conn.commit()
         
-        flash(f'Job "{job_id}" completed successfully.', 'success')
+        flash(f'Tarefa "{job_id}" executada com sucesso.', 'success')
         
     except Exception as e:
-        flash(f'Error running job "{job_id}": {str(e)}', 'error')
+        flash(f'Erro ao executar tarefa "{job_id}": {str(e)}', 'error')
     
     return redirect(url_for('admin.scheduler_monitor'))
 
@@ -630,11 +630,11 @@ def manual_expire_forms():
         service = FormStatusService()
         success, expired_count, error = service.expire_old_forms()  # Uses config value
         if success:
-            flash(f'Manually expired {expired_count} forms using FormStatusService.', 'success')
+            flash(f'Expirou manualmente {expired_count} formulário(s).', 'success')
         else:
-            flash(f'Error expiring forms: {error}', 'error')
+            flash(f'Erro ao expirar formulários: {error}', 'error')
     except Exception as e:
-        flash(f'Error expiring forms: {str(e)}', 'error')
+        flash(f'Erro ao expirar formulários: {str(e)}', 'error')
     
     return redirect(url_for('admin.scheduler_monitor'))
 
@@ -984,3 +984,132 @@ def warm_caches():
 def cache_manager():
     """Cache manager page - dedicated page for cache management"""
     return render_template('admin/cache_manager.html')
+
+# ============================================================================
+# SECURITY PANEL ROUTES
+# ============================================================================
+
+@bp.route('/seguranca', methods=['GET'])
+@admin_required
+def security_panel():
+    """Security panel main page"""
+    from app.services.security_management_service import SecurityManagementService
+    
+    service = SecurityManagementService()
+    security_settings = service.get_security_settings()
+    blocked_users = service.get_blocked_users(limit=100)
+    
+    return render_template('admin/security_panel.html',
+                         security_settings=security_settings,
+                         blocked_users=blocked_users)
+
+@bp.route('/security/update-setting', methods=['POST'])
+@admin_required
+def update_security_setting():
+    """Update a security setting"""
+    from app.services.security_management_service import SecurityManagementService
+    from app.models import SecuritySettings
+    import json
+    
+    setting_key = request.form.get('setting_key')
+    setting_type = request.form.get('setting_type', 'string')
+    
+    if not setting_key:
+        flash('Chave de configuração é obrigatória.', 'error')
+        return redirect(url_for('admin.security_panel') + '#settings')
+    
+    # Get admin user ID
+    admin_id = session.get('user_id')
+    
+    # Handle JSON settings (rate limits, password policy) - need to merge with existing
+    if setting_type == 'json':
+        # Get existing value
+        existing_value = SecuritySettings.get_setting(setting_key, None)
+        if existing_value and isinstance(existing_value, dict):
+            # Merge with new value
+            new_value = existing_value.copy()
+        else:
+            # Get default from config
+            from flask import current_app
+            if setting_key.startswith('rate_limit_'):
+                attempt_type = setting_key.replace('rate_limit_', '')
+                default_configs = current_app.config.get('DEFAULT_RATE_LIMIT_CONFIGS', {})
+                new_value = default_configs.get(attempt_type, {}).copy()
+            elif setting_key == 'password_policy':
+                new_value = current_app.config.get('DEFAULT_PASSWORD_POLICY', {}).copy()
+            else:
+                new_value = {}
+        
+        # Update specific field
+        if request.form.get('free_attempts_field'):
+            new_value['free_attempts'] = int(request.form.get('setting_value', 0))
+        elif request.form.get('captcha_threshold_field'):
+            new_value['captcha_threshold'] = int(request.form.get('setting_value', 0))
+        elif request.form.get('delay_schedule_field'):
+            attempt_number = int(request.form.get('attempt_number', 0))
+            delay_minutes = int(request.form.get('delay_minutes', 0))
+            if 'delay_schedule' not in new_value:
+                new_value['delay_schedule'] = {}
+            new_value['delay_schedule'][attempt_number] = delay_minutes
+        elif request.form.get('min_length_field'):
+            new_value['min_length'] = int(request.form.get('setting_value', 8))
+        elif request.form.get('max_length_field'):
+            new_value['max_length'] = int(request.form.get('setting_value', 128))
+        elif request.form.get('requires_uppercase_field'):
+            new_value['requires_uppercase'] = request.form.get('setting_value') == 'true'
+        elif request.form.get('requires_lowercase_field'):
+            new_value['requires_lowercase'] = request.form.get('setting_value') == 'true'
+        elif request.form.get('requires_number_field'):
+            new_value['requires_number'] = request.form.get('setting_value') == 'true'
+        elif request.form.get('requires_special_field'):
+            new_value['requires_special'] = request.form.get('setting_value') == 'true'
+        
+        # Ensure required fields are present for rate limits
+        if setting_key.startswith('rate_limit_'):
+            if 'session_key' not in new_value:
+                attempt_type = setting_key.replace('rate_limit_', '')
+                new_value['session_key'] = f'{attempt_type}_attempts'
+        
+        setting_value = new_value
+    elif setting_type == 'bool':
+        # Convert string 'true'/'false' to boolean
+        setting_value = request.form.get('setting_value') == 'true'
+    else:
+        setting_value = request.form.get('setting_value')
+    
+    service = SecurityManagementService()
+    success, message = service.update_security_setting(
+        setting_key=setting_key,
+        value=setting_value,
+        setting_type=setting_type,
+        admin_id=admin_id
+    )
+    
+    if success:
+        flash(message, 'success')
+    else:
+        flash(message, 'error')
+    
+    return redirect(url_for('admin.security_panel') + '#settings')
+
+@bp.route('/security/clear-attempts', methods=['POST'])
+@admin_required
+def clear_security_attempts():
+    """Clear security attempts for an email"""
+    from app.services.security_management_service import SecurityManagementService
+    
+    email = request.form.get('email')
+    if not email:
+        flash('Email é obrigatório.', 'error')
+        return redirect(url_for('admin.security_panel') + '#blocked')
+    
+    service = SecurityManagementService()
+    success, message, cleared_count = service.clear_security_attempts(email)
+    
+    if success:
+        flash(message, 'success')
+    else:
+        flash(message, 'error')
+    
+    return redirect(url_for('admin.security_panel') + '#blocked')
+
