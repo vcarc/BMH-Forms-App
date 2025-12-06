@@ -31,6 +31,8 @@ class GaugeChart {
         }
         
         this.isPrintMode = isPrintMode;
+        this.animationTriggered = false; // Track if animation has been triggered
+        this.animationTimer = null; // Store timer reference for cleanup
         
         // Debug logging
         // Debug logging removed for production
@@ -59,11 +61,20 @@ class GaugeChart {
 
         this.container.innerHTML = this.generateHTML();
         
-        // Add a small delay to ensure DOM is fully rendered
-        setTimeout(() => {
-            this.animateGauge();
-            this.makeResponsive();
-        }, 50);
+        if (this.isPrintMode) {
+            // In print mode (PDF generation), animate immediately
+            this.animationTriggered = true;
+            // Add a small delay to ensure DOM is fully rendered
+            setTimeout(() => {
+                this.animateGauge();
+            }, 50);
+        } else {
+            // Normal web mode, use intersection observer
+            this.setupIntersectionObserver();
+        }
+        
+        // Note: SVG with viewBox handles scaling automatically, no need for resize handling
+        // The viewBox="0 0 230 230" ensures the gauge scales properly on all screen sizes
     }
 
     generateHTML() {
@@ -180,6 +191,27 @@ class GaugeChart {
         return this.levels[this.levels.length - 1];
     }
 
+    setupIntersectionObserver() {
+        const container = document.getElementById(this.containerId);
+        if (!container) return;
+
+        const observer = new IntersectionObserver((entries) => {
+            entries.forEach(entry => {
+                if (entry.isIntersecting) {
+                    // Chart is now visible, trigger animation
+                    this.animationTriggered = true;
+                    this.animateGauge();
+                    // Stop observing once animation is triggered
+                    observer.unobserve(entry.target);
+                }
+            });
+        }, {
+            threshold: 0.3, // Trigger when 30% of the chart is visible
+            rootMargin: '0px 0px -50px 0px' // Start animation slightly before fully visible
+        });
+
+        observer.observe(container);
+    }
 
     animateGauge() {
         // Animate the progress arc - use scoped selectors
@@ -188,6 +220,12 @@ class GaugeChart {
         const scoreBadge = this.container.querySelector('#score-badge');
         
         if (progressArc && scoreValue) {
+            // Clear any existing animation timer to prevent overlapping animations
+            if (this.animationTimer) {
+                clearInterval(this.animationTimer);
+                this.animationTimer = null;
+            }
+            
             // Reset the stroke-dashoffset to full circumference (empty gauge)
             const radius = 92; // 15% larger than original 80
             const circumference = Math.PI * radius;
@@ -209,11 +247,12 @@ class GaugeChart {
             const increment = this.score / 60; // 60 frames for smooth animation
             const finalColor = this.getCurrentLevel().color;
             
-            const timer = setInterval(() => {
+            this.animationTimer = setInterval(() => {
                 currentScore += increment;
                 if (currentScore >= this.score) {
                     currentScore = this.score;
-                    clearInterval(timer);
+                    clearInterval(this.animationTimer);
+                    this.animationTimer = null;
                 }
                 
                 // Update score display
@@ -245,18 +284,6 @@ class GaugeChart {
         }
     }
 
-    makeResponsive() {
-        // Add responsive behavior - use scoped selector
-        const gaugeContainer = this.container.querySelector('.gauge-chart-container');
-        if (!gaugeContainer) return;
-
-        const resizeObserver = new ResizeObserver(() => {
-            // Recalculate positions if needed
-            this.animateGauge();
-        });
-        
-        resizeObserver.observe(gaugeContainer);
-    }
 }
 
 // Export for use across all forms

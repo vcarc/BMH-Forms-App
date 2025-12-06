@@ -538,14 +538,9 @@
         }, 100);
     });
     
-    // Re-initialize on window resize for responsive behavior
-    window.addEventListener('resize', function() {
-        setTimeout(() => {
-            initializeDepressionGauge();
-            initializeAnxietyGauge();
-            initializeStressGauge();
-        }, 100);
-    });
+    // Note: Window resize handling is now managed internally by each GaugeChart instance
+    // via ResizeObserver, following the same pattern as other chart components.
+    // This prevents unnecessary re-initialization and animation restarts on mobile scroll.
     
     // Initialize TabToggle for accordion functionality
     document.addEventListener('DOMContentLoaded', function() {
