@@ -100,12 +100,19 @@ class EmailVerificationToken(db.Model):
     @classmethod
     def cleanup_expired_tokens(cls, days_to_keep=30):
         """Remove expired or used tokens older than specified days"""
-        cutoff_date = __import__('app.services.time_service', fromlist=['TimeService']).TimeService.get_current_utc() - timedelta(days=days_to_keep)
+        from app.services.time_service import TimeService
+        current_utc = TimeService.get_current_utc()
+        cutoff_date = current_utc - timedelta(days=days_to_keep)
+        
+        # Normalize to naive datetimes for database comparison (MySQL stores naive datetimes)
+        current_utc_naive = TimeService.to_naive_utc(current_utc)
+        cutoff_date_naive = TimeService.to_naive_utc(cutoff_date)
+        
         expired_tokens = cls.query.filter(
             db.or_(
-                cls.expires_at < __import__('app.services.time_service', fromlist=['TimeService']).TimeService.get_current_utc(),  # Expired tokens
+                cls.expires_at < current_utc_naive,  # Expired tokens
                 cls.is_used == True,  # Used tokens
-                cls.created_at < cutoff_date  # Old tokens
+                cls.created_at < cutoff_date_naive  # Old tokens
             )
         ).all()
         
@@ -394,8 +401,14 @@ class PasswordResetToken(db.Model):
     @classmethod
     def cleanup_expired_tokens(cls):
         """Remove expired tokens from database"""
+        from app.services.time_service import TimeService
+        current_utc = TimeService.get_current_utc()
+        
+        # Normalize to naive datetime for database comparison (MySQL stores naive datetimes)
+        current_utc_naive = TimeService.to_naive_utc(current_utc)
+        
         expired_tokens = cls.query.filter(
-            cls.expires_at < __import__('app.services.time_service', fromlist=['TimeService']).TimeService.get_current_utc()
+            cls.expires_at < current_utc_naive
         ).all()
         
         for token in expired_tokens:
@@ -435,10 +448,14 @@ class SecurityAttempt(db.Model):
         Default is 1 hour - this automatically unblocks users after expiration.
         When attempts are deleted, users disappear from the blocked users panel.
         """
-        cutoff_date = __import__('app.services.time_service', fromlist=['TimeService']).TimeService.get_current_utc() - timedelta(hours=hours_to_keep)
+        from app.services.time_service import TimeService
+        cutoff_date = TimeService.get_current_utc() - timedelta(hours=hours_to_keep)
+        
+        # Normalize to naive datetime for database comparison (MySQL stores naive datetimes)
+        cutoff_date_naive = TimeService.to_naive_utc(cutoff_date)
         
         old_attempts = cls.query.filter(
-            cls.attempted_at < cutoff_date
+            cls.attempted_at < cutoff_date_naive
         ).all()
         
         for attempt in old_attempts:

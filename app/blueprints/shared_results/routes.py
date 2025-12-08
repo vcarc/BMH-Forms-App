@@ -166,7 +166,7 @@ def view_shared_result(share_id):
     # Use the centralized service to prepare template variables
     from app.services.result_template_service import ResultTemplateService
     
-    patient_name, professional_name = ResultTemplateService.get_patient_and_professional_info(result, form_result)
+    patient_name, professional_name, is_self_evaluation = ResultTemplateService.get_patient_and_professional_info(result, form_result)
     
     template_vars = ResultTemplateService.prepare_template_vars(
         result=result,
@@ -178,6 +178,12 @@ def view_shared_result(share_id):
         user_id=None,
         form_result_obj=None
     )
+    
+    # Add is_self_evaluation flag to template vars
+    template_vars['is_self_evaluation'] = is_self_evaluation
+    
+    # Add share_id for PDF download
+    template_vars['share_id'] = share_id
     
     # Return the form-specific result template
     return render_template(f'results/{result["form_name"]}/view_result.html', **template_vars)
@@ -209,7 +215,7 @@ def shared_result(token):
     # Use the centralized service to prepare template variables
     from app.services.result_template_service import ResultTemplateService
     
-    patient_name, professional_name = ResultTemplateService.get_patient_and_professional_info(result, form_result)
+    patient_name, professional_name, is_self_evaluation = ResultTemplateService.get_patient_and_professional_info(result, form_result)
     
     template_vars = ResultTemplateService.prepare_template_vars(
         result=result,
@@ -221,6 +227,9 @@ def shared_result(token):
         user_id=None,
         form_result_obj=None
     )
+    
+    # Add is_self_evaluation flag to template vars
+    template_vars['is_self_evaluation'] = is_self_evaluation
     
     # Add legacy-specific variables
     template_vars['token'] = token  # Pass the token to the template for any actions that need it

@@ -326,6 +326,12 @@ class Modal {
         const deleteId = trigger.dataset.deleteId;
         const patientName = trigger.dataset.patientName;
         const formName = trigger.dataset.formName;
+        const isSelfEvaluation = trigger.dataset.isSelfEvaluation === 'true';
+        
+        // Determine the correct URL based on whether it's self-evaluation or patient form
+        const deleteUrl = isSelfEvaluation
+            ? (window.selfEvalDeleteUrl || '/paciente-zero/delete')
+            : window.deleteResultUrl.replace('SHORT_ID_PLACEHOLDER', deleteId);
         
         // console.log('Modal: deleteId:', deleteId, 'patientName:', patientName, 'formName:', formName);
         // console.log('Modal: Modal.showDeleteModal exists:', !!Modal.showDeleteModal);
@@ -339,7 +345,17 @@ class Modal {
                     // Create and submit form
                     const form = document.createElement('form');
                     form.method = 'POST';
-                    form.action = window.deleteResultUrl.replace('SHORT_ID_PLACEHOLDER', deleteId);
+                    form.action = deleteUrl;
+                    
+                    // For self-evaluation, we need to pass short_id
+                    if (isSelfEvaluation) {
+                        const shortIdInput = document.createElement('input');
+                        shortIdInput.type = 'hidden';
+                        shortIdInput.name = 'short_id';
+                        shortIdInput.value = deleteId;
+                        form.appendChild(shortIdInput);
+                    }
+                    
                     document.body.appendChild(form);
                     form.submit();
                 }
@@ -354,12 +370,18 @@ class Modal {
         const patientName = trigger.dataset.patientName;
         const formName = trigger.dataset.formName;
         const formIds = trigger.dataset.formIds;
+        const isSelfEvaluation = trigger.dataset.isSelfEvaluation === 'true';
+        
+        // Determine the correct URL based on whether it's self-evaluation or patient form
+        const deleteUrl = isSelfEvaluation
+            ? (window.selfEvalDeleteUrl || '/paciente-zero/delete')
+            : window.deleteResultUrl.replace('SHORT_ID_PLACEHOLDER', deleteId);
         
         // Use the new ModalDelete.showDeleteModal for batch deletion
         if (Modal.showDeleteModal) {
             // Fix: formIds is a comma-separated string, not JSON
             const parsedFormIds = formIds.split(',').map(id => parseInt(id.trim()));
-            const date = formName.replace('Formulários cancelados de ', '');
+            const date = formName.replace('Avaliações canceladas de ', '').replace('Formulários cancelados de ', '');
             
             Modal.showDeleteModal({
                 title: 'Excluir Formulários Cancelados',
@@ -369,7 +391,7 @@ class Modal {
                     // Create and submit form with form IDs
                     const form = document.createElement('form');
                     form.method = 'POST';
-                    form.action = window.deleteResultUrl.replace('SHORT_ID_PLACEHOLDER', deleteId);
+                    form.action = deleteUrl;
                     
                     const formIdsInput = document.createElement('input');
                     formIdsInput.type = 'hidden';
@@ -404,10 +426,16 @@ class Modal {
         const date = trigger.dataset.date;
         const patientName = trigger.dataset.patientName;
         const formIds = trigger.dataset.formIds;
+        const isSelfEvaluation = trigger.dataset.isSelfEvaluation === 'true';
+        
+        // Determine the correct URL based on whether it's self-evaluation or patient form
+        const cancelUrl = isSelfEvaluation 
+            ? (window.selfEvalCancelUrl || '/paciente-zero/cancel')
+            : (window.cancelFormUrl || '/forms_management/cancelar/0');
         
         // console.log('Modal: date:', date, 'patientName:', patientName, 'formIds:', formIds);
         // console.log('Modal: Modal.showCancelFormModal exists:', !!Modal.showCancelFormModal);
-        // console.log('Modal: window.cancelFormUrl:', window.cancelFormUrl);
+        // console.log('Modal: cancelUrl:', cancelUrl);
         
         // Use the new ModalCancel.showCancelFormModal
         if (Modal.showCancelFormModal) {
@@ -419,7 +447,7 @@ class Modal {
                 title: 'Cancelar Link',
                 description: `Tem certeza que deseja cancelar o link enviado para ${patientName} em ${date}?`,
                 formData: { formIds: formIds },
-                formAction: window.cancelFormUrl || '/forms_management/cancelar/0'
+                formAction: cancelUrl
             });
             // console.log('Modal: Modal.showCancelFormModal called successfully');
         } else {

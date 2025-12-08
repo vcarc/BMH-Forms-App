@@ -105,6 +105,10 @@ def create_app(test_config=None):
     from app.blueprints.forms_management import bp as forms_management_bp
     app.register_blueprint(forms_management_bp, url_prefix='/avaliacoes')
     
+    # Register the self_evaluation blueprint
+    from app.blueprints.self_evaluation import bp as self_evaluation_bp
+    app.register_blueprint(self_evaluation_bp, url_prefix='/paciente-zero')
+    
     # Register the admin blueprint
     from app.blueprints.admin import bp as admin_bp
     app.register_blueprint(admin_bp, url_prefix='/admin')

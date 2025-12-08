@@ -204,7 +204,8 @@ def index():
                                  patient_name=patient_name,
                                  recipient_email=recipient_email,
                                  previously_sent_info=previously_sent_info,
-                                 new_forms_names=new_forms_names)
+                                 new_forms_names=new_forms_names,
+                                 is_self_evaluation=False)
 
         # Debug: Print form processing information
         # print(f"DEBUG: Force resend: {force_resend}")
@@ -506,7 +507,8 @@ def resend_form(result_id):
                                 patient_name=patient.name,
                                 recipient_email=patient_email,
                                 previously_sent_info=previously_sent_info,
-                                new_forms_names=[])
+                                new_forms_names=[],
+                                is_self_evaluation=False)
     
     # Use FormStatusService to resend cancelled forms
     try:

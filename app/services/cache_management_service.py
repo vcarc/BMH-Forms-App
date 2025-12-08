@@ -177,6 +177,39 @@ class CacheManagementService:
         cache.set(cache_key, pdf_content, timeout=CacheTTL.STATIC_DATA)
         logger.debug(f"Cached PDF for {short_id}")
     
+    def clear_pdf_caches(self) -> None:
+        """Clear all cached PDFs by pattern matching."""
+        try:
+            # Get cache prefix from config
+            cache_prefix = current_app.config.get('CACHE_KEY_PREFIX', 'bmh_cache:')
+            pdf_pattern = f"{cache_prefix}pdf:*"
+            
+            # Access Redis client directly for pattern deletion
+            if hasattr(cache, 'cache') and hasattr(cache.cache, '_write_client'):
+                redis_client = cache.cache._write_client
+                
+                # Use SCAN to find all PDF keys (safer than KEYS for production)
+                deleted_count = 0
+                cursor = 0
+                while True:
+                    cursor, keys = redis_client.scan(cursor, match=pdf_pattern, count=100)
+                    if keys:
+                        # Delete keys in batches
+                        redis_client.delete(*keys)
+                        deleted_count += len(keys)
+                    if cursor == 0:
+                        break
+                
+                logger.info(f"Cleared {deleted_count} PDF cache entries")
+            else:
+                # Fallback: clear all caches if Redis client not available
+                logger.warning("Redis client not available, clearing all caches as fallback")
+                cache.clear()
+                
+        except Exception as e:
+            logger.error(f"Error clearing PDF caches: {str(e)}")
+            raise
+    
     # ============================================================================
     # MEMBER CACHING (Admin data)
     # ============================================================================
@@ -314,8 +347,8 @@ class CacheManagementService:
                 logger.info("Completed results are immutable - no clearing needed")
                 
             elif component == 'generated_pdfs':
-                # Generated PDFs are immutable - no clearing needed
-                logger.info("Generated PDFs are immutable - no clearing needed")
+                # Clear all cached PDFs
+                self.clear_pdf_caches()
                 
             elif component == 'dashboard_stats':
                 # Dashboard uses no caching - no action needed
