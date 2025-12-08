@@ -49,12 +49,16 @@ RUN apt-get update && apt-get install -y \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
+# Set Playwright browsers path BEFORE installation
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+
 # Copy the requirements.txt file into the container
 COPY requirements.txt .
 
 # Install Python dependencies and Playwright browsers
 RUN pip install --no-cache-dir -r requirements.txt && \
-    playwright install chromium
+    playwright install chromium && \
+    playwright install-deps chromium || true
 
 # Create directory for temporary files
 RUN mkdir -p /app/app/static/tmp && chmod 777 /app/app/static/tmp
@@ -71,9 +75,6 @@ EXPOSE 5001
 # Set environment variables for Flask
 ENV FLASK_APP=app
 ENV FLASK_ENV=development
-
-# Install Playwright browsers (Chromium)
-ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
 # Run the Flask app
 CMD ["flask", "run", "--host=0.0.0.0"]

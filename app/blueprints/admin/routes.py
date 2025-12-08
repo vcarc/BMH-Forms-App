@@ -786,7 +786,9 @@ def clear_component_caches(component):
         cache_service = CacheManagementService()
         
         # Get optional professional_id from request
-        professional_id = request.json.get('professional_id') if request.is_json else None
+        # Use get_json(silent=True) to handle empty JSON body gracefully
+        json_data = request.get_json(silent=True) if request.is_json else None
+        professional_id = json_data.get('professional_id') if json_data else None
         
         cache_service.clear_component_caches(component, professional_id)
         

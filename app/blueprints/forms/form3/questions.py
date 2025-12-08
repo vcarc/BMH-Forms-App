@@ -187,7 +187,6 @@ FOCUS_COLOR = "#f9f7c9"
 COMPLETION_TIME = "3 minutos para completar"
 SCALE_LEFT = "Nunca ou Quase Nunca"
 SCALE_RIGHT = "Frequentemente e Severo"
-THANK_YOU_MESSAGE = "O questionário foi completado com sucesso. Obrigado(a) pela sua participação."
 
 # Answer validation range (0-4 scale)
 MIN_ANSWER = 0

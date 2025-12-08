@@ -288,6 +288,7 @@ def get_form_result(result_id):
         # Create a clean dictionary with the result data
         clean_result = {
             'id': result.id,
+            'short_id': result.short_id,  # Include short_id for URL generation
             'user_identifier': result.user_identifier,
             'form_name': result.form_name,
             'professional_id': result.professional_id,

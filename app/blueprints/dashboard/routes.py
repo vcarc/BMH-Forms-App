@@ -32,6 +32,10 @@ def index():
     dashboard_service = DashboardService()
     dashboard_data = dashboard_service.get_dashboard_data(user_id, filters)
     
+    # Get personal self-evaluation results (grouped by date)
+    personal_results_grouped = dashboard_service.get_personal_results(user_id)
+    dashboard_data['personal_results_grouped'] = personal_results_grouped
+    
     # Render template with all data
     response = make_response(render_template('dashboard/dashboard.html', **dashboard_data))
     

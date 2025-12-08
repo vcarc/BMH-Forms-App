@@ -52,7 +52,6 @@ FOCUS_COLOR = "#f9f7c9"
 COMPLETION_TIME = "3 minutos para completar"
 SCALE_LEFT = "Não se aplicou de maneira alguma"
 SCALE_RIGHT = "Aplicou-se muito, na maioria do tempo"
-THANK_YOU_MESSAGE = "O questionário foi completado com sucesso. Obrigado(a) pela sua participação."
 
 # Answer validation range (0-3 scale)
 MIN_ANSWER = 0

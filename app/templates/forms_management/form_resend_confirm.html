@@ -33,84 +33,131 @@
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
                 </svg>
                 <div class="text-sm">
-                    {% if new_forms_names %}
-                        <p class="mb-2">Serão enviadas as seguintes avaliações para {{ patient_name }}:</p>
-                        {% for name in new_forms_names %}
-                            <p class="mb-1">• <span class="font-semibold">{{ name }}</span></p>
-                        {% endfor %}
-                    {% endif %}
-                    
-                    {% if previously_sent_info %}
+                    {% if is_self_evaluation %}
+                        {# Self-evaluation specific messaging #}
+                        {% if previously_sent_info %}
+                            <p class="mb-2">Você já completou as seguintes avaliações:</p>
+                            {% for form in previously_sent_info %}
+                                <div class="mb-2">
+                                    <p class="mb-1">• <span class="font-semibold">{{ form.name }}</span> em 
+                                        <span class="formatted-time" data-utc="{{ form.timestamp_utc }}">
+                                            {{ form.timestamp_utc }}
+                                        </span>
+                                    </p>
+                                    <p class="text-sm inline-block">
+                                        <span class="{% if form.status == 'completed' %}label-status-completed{% elif form.status == 'cancelled' %}label-status-cancelled{% else %}label-status-pending{% endif %}">
+                                            Estado: {% if form.status == 'completed' %}
+                                                Concluído
+                                            {% elif form.status == 'cancelled' %}
+                                                Cancelado
+                                            {% else %}
+                                                Pendente
+                                            {% endif %}
+                                        </span>
+                                    </p>
+                                </div>
+                            {% endfor %}
+                            <p class="mt-4">
+                                {% if previously_sent_info|length == 1 %}
+                                    Deseja fazer esta avaliação novamente?
+                                {% else %}
+                                    Deseja fazer estas avaliações novamente?
+                                {% endif %}
+                            </p>
+                        {% endif %}
+                    {% else %}
+                        {# Patient form messaging #}
                         {% if new_forms_names %}
-                            <p class="mt-4 mb-2">E serão reenviadas as seguintes avaliações:</p>
-                        {% else %}
-                            <p class="mb-2">As seguintes avaliações já foram enviadas para {{ patient_name }}:</p>
+                            <p class="mb-2">Serão enviadas as seguintes avaliações para {{ patient_name }}:</p>
+                            {% for name in new_forms_names %}
+                                <p class="mb-1">• <span class="font-semibold">{{ name }}</span></p>
+                            {% endfor %}
                         {% endif %}
-                        {% for form in previously_sent_info %}
-                            <div class="mb-2">
-                                <p class="mb-1">• <span class="font-semibold">{{ form.name }}</span> em 
-                                    <span class="formatted-time" data-utc="{{ form.timestamp_utc }}">
-                                        {{ form.timestamp_utc }}
-                                    </span>
-                                </p>
-                                <p class="text-sm inline-block">
-                                    <span class="{% if form.status == 'completed' %}label-status-completed{% elif form.status == 'cancelled' %}label-status-cancelled{% else %}label-status-pending{% endif %}">
-                                        Estado: {% if form.status == 'completed' %}
-                                            Concluído
-                                        {% elif form.status == 'cancelled' %}
-                                            Cancelado
-                                        {% else %}
-                                            Pendente
-                                        {% endif %}
-                                    </span>
-                                </p>
-                            </div>
-                        {% endfor %}
-                    {% endif %}
-                    
-                    <p class="mt-4">
-                        {% if new_forms_names and previously_sent_info %}
-                            Deseja enviar estas avaliações?
-                        {% elif new_forms_names %}
-                            Deseja enviar estas avaliações?
-                        {% else %}
-                            {% if previously_sent_info|length == 1 %}
-                                Deseja reenviar esta avaliação?
+                        
+                        {% if previously_sent_info %}
+                            {% if new_forms_names %}
+                                <p class="mt-4 mb-2">E serão reenviadas as seguintes avaliações:</p>
                             {% else %}
-                                Deseja reenviar estas avaliações?
+                                <p class="mb-2">As seguintes avaliações já foram enviadas para {{ patient_name }}:</p>
                             {% endif %}
+                            {% for form in previously_sent_info %}
+                                <div class="mb-2">
+                                    <p class="mb-1">• <span class="font-semibold">{{ form.name }}</span> em 
+                                        <span class="formatted-time" data-utc="{{ form.timestamp_utc }}">
+                                            {{ form.timestamp_utc }}
+                                        </span>
+                                    </p>
+                                    <p class="text-sm inline-block">
+                                        <span class="{% if form.status == 'completed' %}label-status-completed{% elif form.status == 'cancelled' %}label-status-cancelled{% else %}label-status-pending{% endif %}">
+                                            Estado: {% if form.status == 'completed' %}
+                                                Concluído
+                                            {% elif form.status == 'cancelled' %}
+                                                Cancelado
+                                            {% else %}
+                                                Pendente
+                                            {% endif %}
+                                        </span>
+                                    </p>
+                                </div>
+                            {% endfor %}
                         {% endif %}
-                    </p>
+                        
+                        <p class="mt-4">
+                            {% if new_forms_names and previously_sent_info %}
+                                Deseja enviar estas avaliações?
+                            {% elif new_forms_names %}
+                                Deseja enviar estas avaliações?
+                            {% else %}
+                                {% if previously_sent_info|length == 1 %}
+                                    Deseja reenviar esta avaliação?
+                                {% else %}
+                                    Deseja reenviar estas avaliações?
+                                {% endif %}
+                            {% endif %}
+                        </p>
+                    {% endif %}
                 </div>
             </div>
             
             <div class="flex justify-between">
-                <a href="{{ url_for('dashboard.index' if session.get('from_dashboard') else 'forms_management.index') }}" class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-gray-100 hover:bg-gray-200 rounded-lg focus:outline-none">
-                    Cancelar
-                </a>
-                
-                <form id="sendEmailForm" method="POST" action="{{ url_for('forms_management.resend_form', result_id=0) }}" data-loading-form data-loading-text="Enviando..." data-no-spinner>
-                    {% if session.pending_forms %}
-                        {% if session.pending_forms.form_ids %}
-                            {% for form_id in session.pending_forms.form_ids %}
-                                <input type="hidden" name="form_ids" value="{{ form_id }}">
-                            {% endfor %}
+                {% if is_self_evaluation %}
+                    <a href="{{ url_for('self_evaluation.self_evaluation') }}" class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-gray-100 hover:bg-gray-200 rounded-lg focus:outline-none">
+                        Cancelar
+                    </a>
+                    
+                    <form id="confirmForm" method="POST" action="{{ url_for('self_evaluation.confirm') }}" data-loading-form data-loading-text="Iniciando..." data-no-spinner>
+                        <button type="submit" class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg focus:outline-none focus:ring-1 focus:ring-[#f9f7c9] shadow-sm transition-colors">
+                            Fazer Novamente
+                        </button>
+                    </form>
+                {% else %}
+                    <a href="{{ url_for('dashboard.index' if session.get('from_dashboard') else 'forms_management.index') }}" class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-gray-100 hover:bg-gray-200 rounded-lg focus:outline-none">
+                        Cancelar
+                    </a>
+                    
+                    <form id="sendEmailForm" method="POST" action="{{ url_for('forms_management.resend_form', result_id=0) }}" data-loading-form data-loading-text="Enviando..." data-no-spinner>
+                        {% if session.pending_forms %}
+                            {% if session.pending_forms.form_ids %}
+                                {% for form_id in session.pending_forms.form_ids %}
+                                    <input type="hidden" name="form_ids" value="{{ form_id }}">
+                                {% endfor %}
+                            {% endif %}
+                            {% if session.pending_forms.selected_forms %}
+                                {% for form_name in session.pending_forms.selected_forms %}
+                                    <input type="hidden" name="forms" value="{{ form_name }}">
+                                {% endfor %}
+                            {% endif %}
+                            <input type="hidden" name="form_type" value="{{ session.pending_forms.form_type }}">
+                            <input type="hidden" name="patient_name" value="{{ session.pending_forms.patient_name }}">
                         {% endif %}
-                        {% if session.pending_forms.selected_forms %}
-                            {% for form_name in session.pending_forms.selected_forms %}
-                                <input type="hidden" name="forms" value="{{ form_name }}">
-                            {% endfor %}
-                        {% endif %}
-                        <input type="hidden" name="form_type" value="{{ session.pending_forms.form_type }}">
-                        <input type="hidden" name="patient_name" value="{{ session.pending_forms.patient_name }}">
-                    {% endif %}
-                    <input type="hidden" name="recipient_email" value="{{ recipient_email }}">
-                    <input type="hidden" name="force_resend" value="true">
-                    <input type="hidden" name="submission_token" value="{{ session.submission_token }}">
-                    <button type="submit" class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg focus:outline-none focus:ring-1 focus:ring-[#f9f7c9] shadow-sm transition-colors">
-                        Reenviar
-                    </button>
-                </form>
+                        <input type="hidden" name="recipient_email" value="{{ recipient_email }}">
+                        <input type="hidden" name="force_resend" value="true">
+                        <input type="hidden" name="submission_token" value="{{ session.submission_token }}">
+                        <button type="submit" class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg focus:outline-none focus:ring-1 focus:ring-[#f9f7c9] shadow-sm transition-colors">
+                            Reenviar
+                        </button>
+                    </form>
+                {% endif %}
             </div>
         </div>
     </div>

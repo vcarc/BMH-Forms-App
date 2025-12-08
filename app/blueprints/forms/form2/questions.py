@@ -50,7 +50,6 @@ FOCUS_COLOR = "#f9f7c9"
 COMPLETION_TIME = "3 minutos para completar"
 SCALE_LEFT = "Discordo Totalmente"
 SCALE_RIGHT = "Concordo Totalmente"
-THANK_YOU_MESSAGE = "O questionário foi completado com sucesso. Obrigado(a) pela sua participação."
 
 # Answer validation range (1-5 scale)
 MIN_ANSWER = 1

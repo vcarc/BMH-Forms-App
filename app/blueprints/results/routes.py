@@ -2,7 +2,7 @@ from flask import render_template, request, redirect, url_for, flash, session, m
 from app.models import User, FormResult, Patient, ResultEmailLog
 from app.blueprints.results import bp
 from app.blueprints.forms.utils import get_form_result, delete_form_result, delete_form_result_by_short_id
-from app.blueprints.results.utils import send_result_email_with_pdf
+from app.blueprints.results.utils import send_result_email_with_pdf, check_result_access
 from app.services.form_status_service import FormStatusService
 from app import db
 from datetime import datetime
@@ -65,16 +65,19 @@ def delete_result(short_id):
 @bp.route('/<short_id>/pdf')
 def download_result_pdf(short_id):
     """Download result as PDF"""
-    if 'user_id' not in session:
-        return redirect(url_for('auth.login'))
-    
     # Get the form result by short_id
-    from app.models import FormResult
     form_result = FormResult.get_by_short_id(short_id)
     
     if not form_result:
         flash('Resultado não encontrado.', 'error')
         return redirect(url_for('dashboard.index'))
+    
+    # Check permissions using shared helper function
+    is_authorized, is_shared_view, token, share_id = check_result_access(form_result, allow_internal_request=False)
+    
+    if not is_authorized:
+        flash('Por favor, faça login para acessar este resultado.', 'error')
+        return redirect(url_for('auth.login'))
     
     # Convert to dictionary format for compatibility
     result = {
@@ -89,17 +92,10 @@ def download_result_pdf(short_id):
         'submission_status': form_result.submission_status
     }
     
-    # Check permissions
-    user_id = session['user_id']
-    is_admin = session.get('is_admin', False)
-    if not is_admin and str(user_id) != result.get('professional_id'):
-        flash('Você não tem permissão para acessar este resultado.', 'error')
-        return redirect(url_for('dashboard.index'))
-    
     # Use the centralized service to prepare template variables
     from app.services.result_template_service import ResultTemplateService
     
-    patient_name, professional_name = ResultTemplateService.get_patient_and_professional_info(result, form_result)
+    patient_name, professional_name, is_self_evaluation = ResultTemplateService.get_patient_and_professional_info(result, form_result)
     
     # Note: PDF generation doesn't need the full template processing since it uses Playwright
     # to load the actual result page with print_mode=1, but we keep this for consistency
@@ -124,16 +120,25 @@ def download_result_pdf(short_id):
     # Generate PDF using Playwright (expensive operation)
     print(f"[PDF DEBUG] Starting PDF generation for form: {result['form_name']}")
     print(f"[PDF DEBUG] Result data keys: {list(result.keys()) if result else 'None'}")
+    print(f"[PDF DEBUG] Is self-evaluation: {is_self_evaluation}")
     
     try:
         from app.blueprints.results.pdf_utils import generate_pdf_response_from_url
-        pdf_response = generate_pdf_response_from_url(short_id, patient_name, form_display_name)
+        # Generate PDF - pass token/share_id if it's a shared view
+        pdf_token = None
+        pdf_share_id = None
+        if is_shared_view:
+            if token:
+                pdf_token = token
+            elif share_id:
+                pdf_share_id = share_id
+        pdf_response = generate_pdf_response_from_url(short_id, patient_name, form_display_name, token=pdf_token, share_id=pdf_share_id)
         
         # Extract PDF content and cache it
         pdf_content = pdf_response.get_data()
         cache_service.cache_pdf(short_id, pdf_content)
         
-        logger.info(f"Generated and cached PDF for {short_id}")
+        logger.info(f"Generated and cached PDF for {short_id} (self-eval: {is_self_evaluation})")
         return pdf_response
     except Exception as e:
         print(f"[PDF DEBUG] ERROR in PDF generation: {str(e)}")
@@ -228,7 +233,8 @@ def send_result_email(short_id):
             result=result,
             user=user,
             share_url=share_url,
-            attach_pdf=attach_pdf
+            attach_pdf=attach_pdf,
+            form_result_obj=form_result  # Pass form_result to determine self-evaluation
         )
         
         if success:
@@ -260,29 +266,28 @@ def send_result_email(short_id):
 @bp.route('/<short_id>')
 def view_result(short_id):
     """View detailed results for a completed form."""
-    from flask import session, redirect, url_for, flash, render_template, request
-    
     # Check for print mode parameter
     is_print_mode = request.args.get('print_mode') == '1'
     
-    # Allow internal requests from Puppeteer (localhost) for PDF generation
-    is_internal_request = request.remote_addr in ['127.0.0.1', 'localhost'] and is_print_mode
-    
     if is_print_mode:
-        print(f"[VIEW RESULT] Print mode detected - Remote addr: {request.remote_addr}, Internal: {is_internal_request}")
+        print(f"[VIEW RESULT] Print mode detected - Remote addr: {request.remote_addr}")
     
-    # Check if user is logged in (skip check for internal Puppeteer requests)
-    if not is_internal_request and ('user_email' not in session or 'user_id' not in session):
-        flash('Por favor, faça login para acessar este resultado.', 'error')
-        return redirect(url_for('auth.login'))
-        
     # Get the form result by short_id
-    from app.models import FormResult
     form_result = FormResult.get_by_short_id(short_id)
     
     if not form_result:
         flash('Resultado não encontrado.', 'error')
         return redirect(url_for('dashboard.index'))
+    
+    # Check permissions using shared helper function (allow internal requests for PDF generation)
+    is_authorized, is_shared_view, token, share_id = check_result_access(form_result, allow_internal_request=is_print_mode)
+    
+    if not is_authorized:
+        flash('Por favor, faça login para acessar este resultado.', 'error')
+        return redirect(url_for('auth.login'))
+    
+    # Check if this is an internal request (Playwright for PDF generation)
+    is_internal_request = is_print_mode and request.remote_addr in ['127.0.0.1', 'localhost']
     
     # Check cache first for completed result
     from app.services.cache_management_service import CacheManagementService
@@ -303,36 +308,41 @@ def view_result(short_id):
             'submission_status': form_result.submission_status
         }
     
-    # Check permissions (skip for internal Puppeteer requests)
-    if not is_internal_request:
-        user_id = session.get('user_id')
-        is_admin = session.get('is_admin', False)
-        if not is_admin and str(user_id) != result.get('professional_id'):
-            flash('Você não tem permissão para acessar este resultado.', 'error')
-            return redirect(url_for('dashboard.index'))
-    else:
-        # For internal requests, we still need user_id for later use
+    # Get user_id for template
+    if is_internal_request:
         user_id = result.get('professional_id')
+    else:
+        user_id = session.get('user_id')
         
     # Use the centralized service to prepare template variables
     from app.services.result_template_service import ResultTemplateService
     
-    patient_name, professional_name = ResultTemplateService.get_patient_and_professional_info(result, form_result)
+    patient_name, professional_name, is_self_evaluation = ResultTemplateService.get_patient_and_professional_info(result, form_result)
     
     template_vars = ResultTemplateService.prepare_template_vars(
         result=result,
         patient_name=patient_name,
         professional_name=professional_name,
-        is_shared_view=False,
+        is_shared_view=is_shared_view,
         is_print_mode=is_print_mode,
         include_share_url=not is_internal_request,
         user_id=user_id,
         form_result_obj=form_result
     )
     
+    # Add is_self_evaluation flag to template vars
+    template_vars['is_self_evaluation'] = is_self_evaluation
+    
     # Add form_name for template selection
     template_vars['form_name'] = result['form_name']
-    template_vars['token'] = None
+    
+    # Add token/share_id for shared views (needed for PDF download links)
+    if is_shared_view:
+        template_vars['token'] = token
+        template_vars['share_id'] = share_id
+    else:
+        template_vars['token'] = None
+        template_vars['share_id'] = None
     
     # Return the form-specific result template
     return render_template(f'results/{result["form_name"]}/view_result.html', **template_vars)
