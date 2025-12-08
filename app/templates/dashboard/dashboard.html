@@ -8,12 +8,219 @@
     <div class="text-center mb-10 w-full max-w-2xl mx-auto">
         <h2 class="text-2xl font-semibold text-[#333333]">Dashboard</h2>
         <p class="text-[#333333] mt-4 text-sm sm:text-base">
-            Visualize os resultados dos formulários preenchidos pelos seus pacientes.
+            Acompanhe suas avaliações e as dos seus pacientes em um único lugar.
         </p>
     </div>
 
     <!-- Dashboard Content -->
     <div class="w-full max-w-4xl mx-auto">
+        <!-- Paciente Zero Section -->
+        <div class="mb-8">
+            <!-- Section Header -->
+            <div class="mb-4">
+                <h3 class="text-xl font-semibold text-[#333333]">Paciente Zero</h3>
+                <p class="text-sm text-gray-600 mt-1">Encontre aqui suas avaliações e acompanhe sua evolução</p>
+            </div>
+            
+            {% if personal_results_grouped %}
+            <!-- Paciente Zero Card (matching patient card style) -->
+            <div class="bg-white rounded-xl border border-gray-200 shadow-lg overflow-hidden">
+                <!-- Paciente Zero Header -->
+                <div class="p-4 cursor-pointer hover:bg-gray-50 transition-colors duration-200" 
+                     data-accordion-trigger
+                     data-accordion-target="#paciente-zero-tests">
+                    <div class="flex items-center justify-between">
+                        <div class="flex items-center space-x-4">
+                            <div class="flex-shrink-0">
+                                <div class="w-10 h-10 rounded-full bg-[#eee651] flex items-center justify-center">
+                                    <span class="text-lg font-medium text-[#333333]">
+                                        {{ personal_results_grouped.name[:1] }}
+                                    </span>
+                                </div>
+                            </div>
+                            <div>
+                                <h3 class="text-lg font-medium text-[#333333]">{{ personal_results_grouped.name }}</h3>
+                                <p class="text-sm text-gray-500">
+                                    Última atividade: {{ time_service.get_relative_time(personal_results_grouped.last_activity) }}
+                                </p>
+                                <div class="block md:hidden mt-1">
+                                    <span class="text-sm font-medium bg-gray-100 text-gray-800 rounded-full px-2.5 py-0.5">
+                                        {{ personal_results_grouped.tests|length }} {% if personal_results_grouped.tests|length == 1 %}Avaliação{% else %}Avaliações{% endif %}
+                                    </span>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="flex items-center space-x-3">
+                            <div class="hidden md:flex">
+                                <span class="px-2.5 py-0.5 rounded-full text-sm font-medium bg-gray-100 text-gray-800">
+                                    {{ personal_results_grouped.tests|length }} {% if personal_results_grouped.tests|length == 1 %}Avaliação{% else %}Avaliações{% endif %}
+                                </span>
+                            </div>
+                            <svg class="h-5 w-5 text-gray-400 transform transition-transform duration-200" 
+                                 xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" data-accordion-icon>
+                                <path fill-rule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clip-rule="evenodd" />
+                            </svg>
+                        </div>
+                    </div>
+                </div>
+                
+                <!-- Paciente Zero Tests -->
+                <div id="paciente-zero-tests" class="border-t border-gray-200 overflow-visible transition-all duration-300 max-h-0 opacity-0 invisible"
+                     style="max-height: 0; opacity: 0;">
+                    {% for date in personal_results_grouped.sorted_dates %}
+                        <div class="px-4 py-3 bg-gray-50 border-b border-gray-200">
+                            <div class="flex items-center justify-between">
+                                <h4 class="text-sm font-medium text-gray-600">
+                                    {{ date }}
+                                </h4>
+                                
+                                <!-- Check if any forms for this date are pending or cancelled -->
+                                {% set pending_forms = [] %}
+                                {% set cancelled_forms = [] %}
+                                {% set first_pending_form = [] %}
+                                {% for test in personal_results_grouped.tests_by_date[date] %}
+                                    {% if test.status == 'pending' %}
+                                        {% set _ = pending_forms.append(test.id) %}
+                                        {% if first_pending_form|length == 0 %}
+                                            {% set _ = first_pending_form.append(test) %}
+                                        {% endif %}
+                                    {% elif test.status == 'cancelled' %}
+                                        {% set _ = cancelled_forms.append(test.id) %}
+                                    {% endif %}
+                                {% endfor %}
+                                
+                                <!-- Date-level action buttons for pending and cancelled forms -->
+                                {% if pending_forms|length > 0 or cancelled_forms|length > 0 %}
+                                <div class="flex space-x-2">
+                                    {% if pending_forms|length > 0 and first_pending_form|length > 0 %}
+                                    <!-- Batch-level Continuar button - links to first pending form in batch -->
+                                    {% set first_form = first_pending_form[0] %}
+                                    <a href="{{ url_for(first_form.form_name + '.root', token=first_form.form_token, prof=first_form.professional_id) }}" 
+                                       class="inline-flex items-center px-3 py-1 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors duration-200 h-[26px] whitespace-nowrap">
+                                        Continuar
+                                    </a>
+                                    {% endif %}
+                                    
+                                    {% if cancelled_forms|length > 0 %}
+                                    <button class="inline-flex items-center px-3 py-1 text-xs font-medium text-white bg-red-600 hover:bg-red-700 rounded-md transition-colors duration-200 h-[26px]"
+                                            data-modal-trigger
+                                            data-modal-type="delete-batch"
+                                            data-delete-id="{{ cancelled_forms[0] }}"
+                                            data-patient-name="{{ personal_results_grouped.name }}"
+                                            data-form-name="Avaliações canceladas de {{ date }}"
+                                            data-form-ids="{{ cancelled_forms|join(',') }}"
+                                            data-is-self-evaluation="true">
+                                        Excluir
+                                    </button>
+                                    {% endif %}
+                                    
+                                    {% if pending_forms|length > 0 %}
+                                    <button class="inline-flex items-center px-3 py-1 text-xs font-medium text-white bg-orange-500 hover:bg-orange-600 rounded-md transition-colors duration-200 h-[26px]"
+                                            data-modal-trigger
+                                            data-modal-type="cancel-form"
+                                            data-date="{{ date }}"
+                                            data-patient-name="{{ personal_results_grouped.name }}"
+                                            data-form-ids="{{ pending_forms|join(',') }}"
+                                            data-is-self-evaluation="true">
+                                        Cancelar
+                                    </button>
+                                    {% endif %}
+                                </div>
+                                {% endif %}
+                            </div>
+                        </div>
+                        <div class="divide-y divide-gray-200">
+                            {% for test in personal_results_grouped.tests_by_date[date] %}
+                                <div class="p-4 hover:bg-gray-50 transition-colors duration-200">
+                                    <div class="flex items-center justify-between">
+                                        <div class="flex items-center space-x-3">
+                                            <!-- Status Indicator -->
+                                            <div class="flex-shrink-0">
+                                                <span class="inline-flex items-center justify-center w-6 h-6 rounded-full 
+                                                    {% if test.status == 'completed' %}
+                                                        bg-green-100 text-green-800
+                                                    {% elif test.status == 'cancelled' %}
+                                                        bg-red-100 text-red-800
+                                                    {% else %}
+                                                        bg-yellow-100 text-yellow-800
+                                                    {% endif %}">
+                                                    <span class="w-2 h-2 rounded-full
+                                                        {% if test.status == 'completed' %}
+                                                            bg-green-500
+                                                        {% elif test.status == 'cancelled' %}
+                                                            bg-red-500
+                                                        {% else %}
+                                                            bg-yellow-500
+                                                        {% endif %}">
+                                                    </span>
+                                                </span>
+                                            </div>
+                                            <div>
+                                                <h5 class="text-sm font-medium text-[#333333]">{{ test.form_display_name }}</h5>
+                                                <p class="text-xs text-gray-500">
+                                                    <span class="{% if test.status == 'completed' %}label-status-completed{% elif test.status == 'cancelled' %}label-status-cancelled{% else %}label-status-pending{% endif %}">{{ test.status_display }}</span>
+                                                    {% if test.status == 'cancelled' %}
+                                                    <span class="italic text-xs text-gray-400"> (será excluído automaticamente em 48h)</span>
+                                                    {% endif %}
+                                                </p>
+                                            </div>
+                                        </div>
+                                        <div class="flex items-center space-x-2">
+                                            {% if test.status == 'completed' %}
+                                            <!-- Completed form - show view details and delete -->
+                                            <a href="{{ url_for('results.view_result', short_id=test.short_id) }}" 
+                                               class="inline-flex items-center px-3 py-1 text-xs font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-md transition-colors duration-200 h-[26px] whitespace-nowrap">
+                                                Ver Detalhes
+                                            </a>
+                                            <button class="inline-flex items-center px-3 py-1 text-xs font-medium text-white bg-red-600 hover:bg-red-700 rounded-md transition-colors duration-200 h-[26px]"
+                                                    data-modal-trigger
+                                                    data-modal-type="delete-single"
+                                                    data-delete-id="{{ test.short_id }}"
+                                                    data-patient-name="{{ personal_results_grouped.name }}"
+                                                    data-form-name="{{ test.form_display_name }}"
+                                                    data-is-self-evaluation="true">
+                                                Excluir
+                                            </button>
+                                            {% elif test.status == 'pending' %}
+                                            <!-- Pending form - no individual continue button (handled at batch level) -->
+                                            {% elif test.status == 'cancelled' %}
+                                            <!-- Cancelled form - no individual action button (handled at date level) -->
+                                            {% endif %}
+                                        </div>
+                                    </div>
+                                </div>
+                            {% endfor %}
+                        </div>
+                    {% endfor %}
+                </div>
+            </div>
+            {% else %}
+            <!-- Empty State for Paciente Zero -->
+            <div class="text-center py-8 bg-white rounded-xl border border-gray-200 shadow-lg">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-12 w-12 mx-auto text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                </svg>
+                <h3 class="mt-4 text-lg font-medium text-gray-600">Nenhuma avaliação encontrada</h3>
+                <p class="mt-1 text-sm text-gray-500">Comece por você, faça todas as avaliações do BMH e acompanhe sua evolução ao longo do tempo.</p>
+                <a href="{{ url_for('self_evaluation.self_evaluation') }}" class="mt-4 inline-flex items-center px-4 py-2 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg shadow-md transition-colors duration-300">
+                    Começar
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 ml-1" viewBox="0 0 20 20" fill="currentColor">
+                        <path fill-rule="evenodd" d="M10.293 5.293a1 1 0 011.414 0l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414-1.414L12.586 11H5a1 1 0 110-2h7.586l-2.293-2.293a1 1 0 010-1.414z" clip-rule="evenodd" />
+                    </svg>
+                </a>
+            </div>
+            {% endif %}
+        </div>
+
+        <!-- Patients Section -->
+        <div class="mb-6">
+            <!-- Section Header -->
+            <div class="mb-4">
+                <h3 class="text-xl font-semibold text-[#333333]">Pacientes</h3>
+                <p class="text-sm text-gray-600 mt-1">Gerencie e acompanhe as avaliações enviadas aos seus pacientes</p>
+            </div>
+        </div>
+
         <!-- Filter Bar -->
         <div class="bg-white rounded-xl border border-gray-200 shadow-lg mb-6">
             <!-- Filter Toggle Button -->
@@ -373,7 +580,7 @@
                                                        class="inline-flex items-center px-3 py-1 text-xs font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-md transition-colors duration-200 h-[26px] whitespace-nowrap">
                                                         Ver Detalhes
                                                     </a>
-                                                    <button class="inline-flex items-center px-3 py-1 text-xs font-medium text-xs font-medium text-white bg-red-600 hover:bg-red-700 rounded-md transition-colors duration-200 h-[26px]"
+                                                    <button class="inline-flex items-center px-3 py-1 text-xs font-medium text-white bg-red-600 hover:bg-red-700 rounded-md transition-colors duration-200 h-[26px]"
                                                             data-modal-trigger
                                                             data-modal-type="delete-single"
                                                             data-delete-id="{{ test.short_id }}"
@@ -406,6 +613,9 @@
     window.dashboardIndexUrl = "{{ url_for('dashboard.index') }}";
     window.deleteResultUrl = "{{ url_for('results.delete_result', short_id='SHORT_ID_PLACEHOLDER') }}";
     window.cancelFormUrl = "{{ url_for('forms_management.cancelar', result_id=0) }}";
+    // Self-evaluation routes
+    window.selfEvalCancelUrl = "{{ url_for('self_evaluation.cancel_forms') }}";
+    window.selfEvalDeleteUrl = "{{ url_for('self_evaluation.delete_forms') }}";
 </script>
 
 {% endblock %}

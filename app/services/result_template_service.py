@@ -234,31 +234,50 @@ class ResultTemplateService:
             form_result_obj: FormResult object (optional, for patient lookup)
         
         Returns:
-            Tuple of (patient_name, professional_name)
+            Tuple of (patient_name, professional_name, is_self_evaluation)
         """
+        # Check if this is a self-evaluation (patient_id is None)
+        is_self_evaluation = False
+        if form_result_obj:
+            is_self_evaluation = form_result_obj.patient_id is None
+        elif result.get('patient_id') is None:
+            is_self_evaluation = True
+        
         # Check cache first (names rarely change - safe to cache)
-        cache_key = f"patient_professional_names:{result.get('user_identifier', 'unknown')}:{result.get('professional_id', 'unknown')}"
+        cache_key = f"patient_professional_names:{result.get('user_identifier', 'unknown')}:{result.get('professional_id', 'unknown')}:{is_self_evaluation}"
         cached_info = cache.get(cache_key)
         if cached_info:
             logger.debug(f"Returning cached patient/professional names")
-            return cached_info['patient_name'], cached_info['professional_name']
+            return cached_info['patient_name'], cached_info['professional_name'], is_self_evaluation
+        
+        # Get professional information first (needed for self-evaluations)
+        # professional_id is stored as string, but User.id is integer
+        professional = None
+        if result['professional_id']:
+            try:
+                professional_id_int = int(result['professional_id'])
+                professional = db.session.get(User, professional_id_int)
+            except (ValueError, TypeError):
+                logger.warning(f"Invalid professional_id format: {result['professional_id']}")
+        professional_name = professional.full_name if professional else "Não especificado"
         
         # Get patient information
         patient = None
-        if form_result_obj and form_result_obj.patient_id:
-            patient = db.session.get(Patient, form_result_obj.patient_id)
+        if not is_self_evaluation:
+            if form_result_obj and form_result_obj.patient_id:
+                patient = db.session.get(Patient, form_result_obj.patient_id)
+            
+            if not patient and result['user_identifier']:
+                patient = Patient.query.filter_by(
+                    email=result['user_identifier'],
+                    professional_id=result['professional_id']
+                ).first()
         
-        if not patient and result['user_identifier']:
-            patient = Patient.query.filter_by(
-                email=result['user_identifier'],
-                professional_id=result['professional_id']
-            ).first()
-        
-        patient_name = patient.name if patient else result['user_identifier']
-        
-        # Get professional information
-        professional = db.session.get(User, result['professional_id']) if result['professional_id'] else None
-        professional_name = professional.full_name if professional else "Não especificado"
+        # For self-evaluations, use professional name; otherwise use patient name or email
+        if is_self_evaluation:
+            patient_name = professional_name
+        else:
+            patient_name = patient.name if patient else result['user_identifier']
         
         # Cache the names (they rarely change)
         cache.set(cache_key, {
@@ -267,4 +286,4 @@ class ResultTemplateService:
         }, timeout=1800)  # 30 minutes
         logger.debug(f"Cached patient/professional names")
         
-        return patient_name, professional_name
+        return patient_name, professional_name, is_self_evaluation

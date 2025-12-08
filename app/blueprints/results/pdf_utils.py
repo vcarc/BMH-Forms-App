@@ -65,16 +65,25 @@ async def generate_pdf():
             print("[PLAYWRIGHT] Page loaded, waiting for JS/charts to render...")
             await asyncio.sleep(2)
             
-            # Generate PDF with same options as before
+            # Generate PDF with margins to allow footer space
+            # Bottom margin of 20mm provides space for footer text
             pdf_options = {{
                 "format": "A4",
                 "print_background": True,
                 "margin": {{
                     "top": "0mm",
                     "right": "0mm",
-                    "bottom": "0mm",
+                    "bottom": "20mm",  # Space for footer
                     "left": "0mm"
-                }}
+                }},
+                "display_header_footer": True,
+                "header_template": "<div></div>",  # Empty header - only footer will show
+                "footer_template": """
+                    <div style="font-size: 10px; color: #666; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; width: 100%; display: flex; justify-content: space-between; padding: 0 15mm;">
+                        <span>Confidencial - Uso Profissional</span>
+                        <span>Página <span class="pageNumber"></span> de <span class="totalPages"></span></span>
+                    </div>
+                """
             }}
             
             print("[PLAYWRIGHT] Generating PDF...")
@@ -164,10 +173,17 @@ if __name__ == "__main__":
             os.unlink(temp_pdf_path)
 
 
-def generate_pdf_response_from_url(short_id, patient_name, form_display_name):
+def generate_pdf_response_from_url(short_id, patient_name, form_display_name, token=None, share_id=None):
     """
     Generate PDF by loading URL using Playwright (exactly like browser print preview).
     This replaces the old pyppeteer approach with modern Playwright.
+    
+    Args:
+        short_id: The short ID of the result
+        patient_name: Patient name for filename
+        form_display_name: Form display name for filename
+        token: Optional token for legacy shared results (share_token)
+        share_id: Optional share_id for new shared results system
     """
     print(f"[PDF] Generating PDF from URL for result: {short_id}")
     print(f"[PDF] Patient: {patient_name}, Form: {form_display_name}")
@@ -177,6 +193,12 @@ def generate_pdf_response_from_url(short_id, patient_name, form_display_name):
         # In Docker, Flask runs on localhost:5000
         # Note: results blueprint is registered with /resultados prefix
         result_url = f"http://localhost:5000/resultados/{short_id}?print_mode=1"
+        if token:
+            # Add token parameter for legacy shared results
+            result_url += f"&token={token}"
+        elif share_id:
+            # Add share_id parameter for new shared results system
+            result_url += f"&share_id={share_id}"
         print(f"[PDF] Loading URL: {result_url}")
         
         # Run Playwright in a separate process - gives 100% print preview accuracy

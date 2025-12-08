@@ -59,6 +59,51 @@ export class FormSPA {
     }
 
     /**
+     * Check if form is completed (checks both token-specific and legacy name-based keys)
+     * Token-specific check ensures different form instances (same form_name, different token) are handled correctly
+     * Legacy name-based check maintains backward compatibility with patient flow
+     * 
+     * IMPORTANT: When token is provided, ONLY check token-specific key (don't fall back to name-based)
+     * This prevents issues with self-evaluation where multiple form instances exist with same form_name
+     * 
+     * @param {string} formName - Name of the form
+     * @param {string} token - Token for the current form instance (optional, for token-specific check)
+     * @returns {boolean} - True if form is marked as completed
+     */
+    isFormCompleted(formName, token = null) {
+        // If token is provided, ONLY check token-specific key (don't fall back to name-based)
+        // This is critical for self-evaluation where multiple form instances exist
+        if (token) {
+            const tokenKey = `form_${formName}_${token}_completed`;
+            return sessionStorage.getItem(tokenKey) === 'true';
+        }
+        
+        // Only fall back to legacy name-based key if no token provided (patient flow with single form instance)
+        const nameKey = `form_${formName}_completed`;
+        return sessionStorage.getItem(nameKey) === 'true';
+    }
+
+    /**
+     * Set form as completed (sets both token-specific and legacy name-based keys)
+     * Token-specific key ensures different form instances are handled correctly
+     * Legacy name-based key maintains backward compatibility with patient flow
+     * 
+     * @param {string} formName - Name of the form
+     * @param {string} token - Token for the current form instance (optional, but recommended)
+     */
+    setFormCompleted(formName, token = null) {
+        // Set token-specific key (new, more precise)
+        if (token) {
+            const tokenKey = `form_${formName}_${token}_completed`;
+            sessionStorage.setItem(tokenKey, 'true');
+        }
+        
+        // Also set legacy name-based key (for backward compatibility with patient flow)
+        const nameKey = `form_${formName}_completed`;
+        sessionStorage.setItem(nameKey, 'true');
+    }
+
+    /**
      * Check if form is completed and redirect if necessary
      * Uses sessionStorage for performance (no server call)
      */
@@ -69,10 +114,10 @@ export class FormSPA {
         if (!isFormPage) return;
         
         const formName = this.state.formName;
-        const isCompleted = sessionStorage.getItem(`form_${formName}_completed`) === 'true';
+        const token = document.querySelector('meta[name="token"]')?.content;
+        const isCompleted = this.isFormCompleted(formName, token);
         
         if (isCompleted) {
-            const token = document.querySelector('meta[name="token"]')?.content;
             const prof = document.querySelector('meta[name="professional-id"]')?.content;
             
             console.log('FormSPA: Form already completed, redirecting to completion page');
@@ -88,11 +133,11 @@ export class FormSPA {
         // Detect browser back/forward button press
         window.addEventListener('popstate', (event) => {
             const formName = this.state.formName;
-            const isCompleted = sessionStorage.getItem(`form_${formName}_completed`) === 'true';
+            const token = document.querySelector('meta[name="token"]')?.content;
+            const isCompleted = this.isFormCompleted(formName, token);
             
             if (isCompleted) {
                 // Form is completed - redirect to completion page immediately
-                const token = document.querySelector('meta[name="token"]')?.content;
                 const prof = document.querySelector('meta[name="professional-id"]')?.content;
                 
                 console.log('FormSPA: Browser back on completed form, redirecting');
@@ -202,7 +247,8 @@ export class FormSPA {
         } else if (path.includes('/completion')) {
             // We're on completion page - set flag to prevent back navigation
             const formName = this.state.formName;
-            sessionStorage.setItem(`form_${formName}_completed`, 'true');
+            const token = document.querySelector('meta[name="token"]')?.content;
+            this.setFormCompleted(formName, token);
             console.log(`FormSPA: Set completion flag for ${formName} (on completion page)`);
         }
     }
@@ -315,11 +361,11 @@ export class FormSPA {
         try {
             // Check if form is completed before making server call
             const formName = this.state.formName;
-            const isCompleted = sessionStorage.getItem(`form_${formName}_completed`) === 'true';
+            const token = document.querySelector('meta[name="token"]')?.content;
+            const isCompleted = this.isFormCompleted(formName, token);
             
             if (isCompleted) {
                 // Redirect to completion page immediately (no server call)
-                const token = document.querySelector('meta[name="token"]')?.content;
                 const prof = document.querySelector('meta[name="professional-id"]')?.content;
                 
                 console.log('FormSPA: Form completed, redirecting instead of loading question');
@@ -328,7 +374,6 @@ export class FormSPA {
             }
             
             // Get token and prof from meta tags for SPA navigation
-            const token = document.querySelector('meta[name="token"]')?.content;
             const prof = document.querySelector('meta[name="professional-id"]')?.content;
             
             // Build URL with required parameters
@@ -342,7 +387,7 @@ export class FormSPA {
             // Check if server redirected to completion page (form is completed - shouldn't happen with flag check)
             if (response.url.includes('/completion')) {
                 console.log('FormSPA: Server redirected to completion, setting flag and following redirect');
-                sessionStorage.setItem(`form_${formName}_completed`, 'true');
+                this.setFormCompleted(formName, token);
                 window.location.href = response.url;
                 return;
             }
@@ -375,11 +420,11 @@ export class FormSPA {
         try {
             // Check if form is completed before making server call
             const formName = this.state.formName;
-            const isCompleted = sessionStorage.getItem(`form_${formName}_completed`) === 'true';
+            const token = document.querySelector('meta[name="token"]')?.content;
+            const isCompleted = this.isFormCompleted(formName, token);
             
             if (isCompleted) {
                 // Redirect to completion page immediately (no server call)
-                const token = document.querySelector('meta[name="token"]')?.content;
                 const prof = document.querySelector('meta[name="professional-id"]')?.content;
                 
                 console.log('FormSPA: Form completed, redirecting instead of loading intro');
@@ -388,7 +433,6 @@ export class FormSPA {
             }
             
             // Get token and prof from meta tags for SPA navigation
-            const token = document.querySelector('meta[name="token"]')?.content;
             const prof = document.querySelector('meta[name="professional-id"]')?.content;
             
             // Check if we're explicitly showing intro (voltar button)
@@ -411,7 +455,7 @@ export class FormSPA {
             // Check if server redirected to completion page (form is completed - shouldn't happen with flag check)
             if (response.url.includes('/completion')) {
                 console.log('FormSPA: Server redirected to completion, setting flag and following redirect');
-                sessionStorage.setItem(`form_${formName}_completed`, 'true');
+                this.setFormCompleted(formName, token);
                 window.location.href = response.url;
                 return;
             }
@@ -646,7 +690,8 @@ export class FormSPA {
                 if (result.success) {
                     // Set completion flag in sessionStorage for instant redirect on back button
                     const formName = this.state.formName;
-                    sessionStorage.setItem(`form_${formName}_completed`, 'true');
+                    const token = document.querySelector('meta[name="token"]')?.content;
+                    this.setFormCompleted(formName, token);
                     console.log(`FormSPA: Set completion flag for ${formName}`);
                     
                     // Use the redirect URL from the server response
