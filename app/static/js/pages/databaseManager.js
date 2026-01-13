@@ -69,8 +69,9 @@ class DatabaseManager {
         try {
             this.initializeComponents();
             debug.log('DatabaseManager: Components initialized');
-        this.initializeModals();
+        this.initializeModals().then(() => {
             debug.log('DatabaseManager: Modals initialized');
+        });
             this.initializeEventListeners();
             debug.log('DatabaseManager: Event listeners initialized');
             this.exposeGlobalMethods();
@@ -122,29 +123,39 @@ class DatabaseManager {
     /**
      * Initialize all modals with enhanced confirmation logic
      */
-    initializeModals() {
+    async initializeModals() {
         debug.log('DatabaseManager: Initializing modals');
-        if (!window.Modal) {
+        
+        // Wait for Modal to be available (modules load asynchronously)
+        let modal = window.Modal;
+        if (!modal) {
+            await new Promise((resolve) => {
+                const checkModal = setInterval(() => {
+                    if (window.Modal) {
+                        clearInterval(checkModal);
+                        modal = window.Modal;
+                        resolve();
+                    }
+                }, 50);
+                setTimeout(() => {
+                    clearInterval(checkModal);
+                    resolve();
+                }, 2000);
+            });
+        }
+        
+        if (!modal) {
             debug.warn('DatabaseManager: Modal component not available');
             return;
         }
 
-        // Delete modals now use dynamic Modal.showDeleteModal() instead of HTML templates
+        // Patient details modal now uses the universal app-modal from base.html
+        // No special initialization needed
+        debug.log('DatabaseManager: Patient details modal will use universal app-modal');
 
-        // Add member modal now uses dynamic Modal.showFormModal() - no initialization needed
-
-        // Edit member modal now uses dynamic Modal.showFormModal() - no initialization needed
-
-                // Patient details modal (display only - no confirm/cancel actions)
-        this.components.modals.patientDetails = window.Modal.init('patient-details-modal');
-        debug.log('DatabaseManager: Patient details modal initialized');
-
-                // Patient deletion modals now use dynamic Modal.showDeleteModal() approach
-
-            // Initialize Modal event delegation
-            window.Modal.initEventDelegation();
-            debug.log('DatabaseManager: Modal event delegation initialized');
-        }
+        // Modal event delegation is now handled automatically by ModalTrigger.js
+        debug.log('DatabaseManager: Modal system initialized');
+    }
 
     /**
      * Initialize all event listeners using data attributes
@@ -163,7 +174,9 @@ class DatabaseManager {
         // Use event delegation with capture phase for higher priority over TabToggle
         document.addEventListener('click', (e) => this.handleGlobalClick(e), true);
         document.addEventListener('tabChanged', () => this.handleTabChange());
-        
+
+        // Patient details modal now uses new Modal.js system - no special handlers needed
+
         // Initialize accordion states - TabToggle will handle the interaction
         this.initializeAccordions();
         debug.log('DatabaseManager: Event listeners initialized');
@@ -190,7 +203,7 @@ class DatabaseManager {
         }
 
         // Check if click is inside a modal - if so, don't interfere
-        const modalElement = e.target.closest('#dynamic-delete-modal, #dynamic-form-modal, #dynamic-member-modal, .modal, [role="dialog"]');
+        const modalElement = e.target.closest('#app-modal');
         if (modalElement) {
             debug.log('DatabaseManager: Click inside modal, ignoring to let modal handle it');
             return; // Let the modal handle its own events
@@ -350,20 +363,16 @@ class DatabaseManager {
     // ===========================================
 
     /**
-     * Show add member modal using consolidated Modal.showMemberModal()
+     * Show add member modal using new handler system
      */
-    showAddMemberModal() {
+    async showAddMemberModal() {
         debug.log('DatabaseManager: showAddMemberModal called');
         
         try {
-            const ModalClass = window.Modal || Modal;
+            const { handleMember } = await import('../components/modal/handlers/MemberHandler.js');
+            const { modal } = await import('../components/modal/Modal.js');
             
-            if (!ModalClass || !ModalClass.showMemberModal) {
-                debug.error('Modal.showMemberModal not available');
-                return;
-            }
-            
-            ModalClass.showMemberModal({
+            handleMember('member-add', {
                 mode: 'add',
                 memberData: {}, // Empty data for new member
                 onSubmit: (data) => {
@@ -372,7 +381,7 @@ class DatabaseManager {
                 onCancel: () => {
                     debug.log('DatabaseManager: Add member cancelled');
                 }
-            });
+            }, modal);
             
             debug.log('DatabaseManager: Add member modal shown successfully');
         } catch (error) {
@@ -381,39 +390,30 @@ class DatabaseManager {
     }
 
     /**
-     * Show delete all users modal using dynamic Modal.showDeleteModal()
+     * Show delete all users modal using new handler system
      */
-    showDeleteAllModal() {
+    async showDeleteAllModal() {
         debug.log('DatabaseManager: showDeleteAllModal() called');
         try {
-            // Try window.Modal first, fallback to Modal
-            const ModalClass = window.Modal || Modal;
-            debug.log('DatabaseManager: ModalClass found:', ModalClass);
+            const { handleDelete } = await import('../components/modal/handlers/DeleteHandler.js');
+            const { modal } = await import('../components/modal/Modal.js');
             
-            if (!ModalClass || !ModalClass.showDeleteModal) {
-                debug.error('Modal.showDeleteModal not available', { ModalClass, showDeleteModal: ModalClass?.showDeleteModal });
-                return;
-            }
-            
-            debug.log('DatabaseManager: About to call ModalClass.showDeleteModal');
-            
-            ModalClass.showDeleteModal({
+            handleDelete('delete', {
                 title: 'Excluir Usuários Não-Administradores',
-                description: 'Esta ação irá remover permanentemente todos os usuários não-administradores e seus dados associados (pacientes, resultados de formulários e registros de email).',
-                extraWarning: 'Contas de administrador e seus dados serão preservados.',
+                description: 'Esta ação irá remover permanentemente todos os usuários não-administradores e seus dados associados (pacientes, resultados de formulários e registros de email). Contas de administrador e seus dados serão preservados.',
                 onConfirm: () => {
                     debug.log('DatabaseManager: Modal confirmed, submitting form');
                     const form = document.getElementById('delete-all-form');
                     debug.log('DatabaseManager: Form found:', form);
                     if (form) {
                         form.submit();
-            } else {
+                    } else {
                         debug.error('DatabaseManager: delete-all-form not found');
                     }
                 }
-            });
+            }, modal);
             
-            debug.log('DatabaseManager: Modal.showDeleteModal called successfully');
+            debug.log('DatabaseManager: Delete modal shown successfully');
         } catch (error) {
             debug.error('Error showing delete modal:', error);
         }
@@ -422,7 +422,7 @@ class DatabaseManager {
     /**
      * Show edit member modal
      */
-    showEditMemberModal(button) {
+    async showEditMemberModal(button) {
         // Extract member data from button attributes
         const memberData = {
             id: button.dataset.id,
@@ -438,14 +438,10 @@ class DatabaseManager {
         debug.log('DatabaseManager: showEditMemberModal called for:', memberData);
         
         try {
-            const ModalClass = window.Modal || Modal;
+            const { handleMember } = await import('../components/modal/handlers/MemberHandler.js');
+            const { modal } = await import('../components/modal/Modal.js');
             
-            if (!ModalClass || !ModalClass.showMemberModal) {
-                debug.error('Modal.showMemberModal not available');
-                return;
-            }
-            
-            ModalClass.showMemberModal({
+            handleMember('member-edit', {
                 mode: 'edit',
                 memberData: memberData,
                 onSubmit: (data) => {
@@ -454,7 +450,7 @@ class DatabaseManager {
                 onCancel: () => {
                     debug.log('DatabaseManager: Edit member cancelled');
                 }
-            });
+            }, modal);
             
             debug.log('DatabaseManager: Edit member modal shown successfully');
         } catch (error) {
@@ -463,38 +459,33 @@ class DatabaseManager {
     }
 
     /**
-     * Show delete member modal using dynamic Modal.showDeleteModal()
+     * Show delete member modal using new handler system
      */
-    showDeleteMemberModal(button) {
+    async showDeleteMemberModal(button) {
         const memberId = button.dataset.id;
         const memberName = button.dataset.name;
         
         debug.log('DatabaseManager: showDeleteMemberModal called for:', { memberId, memberName });
         
         try {
-            const ModalClass = window.Modal || Modal;
+            const { handleDelete } = await import('../components/modal/handlers/DeleteHandler.js');
+            const { modal } = await import('../components/modal/Modal.js');
             
-            if (!ModalClass || !ModalClass.showDeleteModal) {
-                debug.error('Modal.showDeleteModal not available for delete member');
-                return;
-            }
-            
-            ModalClass.showDeleteModal({
+            handleDelete('delete', {
                 title: 'Excluir Usuário',
                 description: `Tem certeza que deseja excluir ${memberName}? Todos os dados do usuário, incluindo pacientes e resultados de formulários, serão removidos permanentemente.`,
-                extraWarning: 'Esta operação não pode ser desfeita.',
                 onConfirm: () => {
                     debug.log('DatabaseManager: Member delete confirmed, submitting form');
                     // Submit the delete form or make AJAX call
-        const form = document.createElement('form');
-        form.method = 'POST';
+                    const form = document.createElement('form');
+                    form.method = 'POST';
                     form.action = `/admin/excluir-membro/${memberId}`;
                     
                     form.appendChild(document.createElement('input'));
-        document.body.appendChild(form);
-        form.submit();
+                    document.body.appendChild(form);
+                    form.submit();
                 }
-            });
+            }, modal);
             
             debug.log('DatabaseManager: Delete member modal shown successfully');
         } catch (error) {
@@ -520,7 +511,7 @@ class DatabaseManager {
         form.submit();
     }
 
-    // LabelManager initialization is now handled directly in ModalMember.js
+    // LabelManager initialization is now handled directly in MemberHandler.js
     // when the member modal is created dynamically
 
     // ===========================================
@@ -528,25 +519,130 @@ class DatabaseManager {
     // ===========================================
 
     /**
-     * Show patient details modal
+     * Show patient details modal using new Modal.js system
      */
     async showPatientDetailsModal(professionalId) {
         debug.log('DatabaseManager: showPatientDetailsModal called for:', professionalId);
         this.state.currentProfessionalId = professionalId;
         
-        // Reset modal content - with null checks
-        const modalProfName = document.getElementById('modal-professional-name');
-        const modalProfEmail = document.getElementById('modal-professional-email');
-        const modalPatientCount = document.getElementById('modal-patient-count');
-        const container = document.getElementById('patients-list-container');
+        // Wait for Modal to be available
+        let modal = window.Modal;
+        if (!modal) {
+            await new Promise((resolve) => {
+                const checkModal = setInterval(() => {
+                    if (window.Modal) {
+                        clearInterval(checkModal);
+                        modal = window.Modal;
+                        resolve();
+                    }
+                }, 50);
+                setTimeout(() => {
+                    clearInterval(checkModal);
+                    resolve();
+                }, 2000);
+            });
+        }
         
-        if (modalProfName) modalProfName.textContent = 'Carregando...';
-        if (modalProfEmail) modalProfEmail.textContent = '';
-        if (modalPatientCount) modalPatientCount.textContent = '';
-        if (container) container.innerHTML = this.getLoadingHTML();
+        if (!modal) {
+            debug.error('DatabaseManager: Modal not available');
+            return;
+        }
         
-        // Show modal using Modal.js API
-        this.components.modals.patientDetails.show();
+        // Show modal with loading state
+        const loadingHTML = this.getLoadingHTML();
+        const self = this; // Store reference for callbacks
+        
+        // Set up persistent event delegation for patient modal buttons
+        if (!this.patientModalButtonHandler) {
+            this.patientModalButtonHandler = (e) => {
+                const button = e.target.closest('button');
+                if (!button) return;
+                
+                debug.log('DatabaseManager: Button clicked in patient modal:', button.id, button);
+                
+                const buttonId = button.id;
+                const action = button.getAttribute('data-action');
+                
+                if (buttonId === 'patient-modal-close-btn') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    debug.log('DatabaseManager: Close button clicked');
+                    self.hidePatientDetailsModal();
+                } else if (buttonId === 'delete-all-patients-btn' || action === 'delete-all-patients') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    debug.log('DatabaseManager: Delete all button clicked');
+                    const profId = button.getAttribute('data-professional-id');
+                    const profName = button.getAttribute('data-professional-name');
+                    if (profId && profName) {
+                        // Close patient details modal first, then show delete modal
+                        self.hidePatientDetailsModal();
+                        setTimeout(() => {
+                            self.showDeleteAllPatientsModal(profId, profName);
+                        }, 100);
+                    }
+                } else if (action === 'delete-patient') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    debug.log('DatabaseManager: Delete patient button clicked');
+                    const patientId = button.getAttribute('data-patient-id');
+                    const patientName = button.getAttribute('data-patient-name');
+                    if (patientId && patientName) {
+                        // Close patient details modal first, then show delete modal
+                        self.hidePatientDetailsModal();
+                        setTimeout(() => {
+                            self.showDeletePatientModal(patientId, patientName);
+                        }, 100);
+                    }
+                }
+            };
+        }
+        
+        debug.log('DatabaseManager: Showing patient details modal');
+        modal.show({
+            title: '<h3 class="text-lg font-medium text-gray-900">Carregando...</h3>',
+            body: `
+                <div class="p-4 sm:p-6 overflow-y-auto max-h-[calc(95vh-140px)] sm:max-h-[calc(90vh-140px)]">
+                    <div id="patients-list-container">${loadingHTML}</div>
+                </div>
+                <div class="flex flex-col space-y-2 sm:flex-row sm:justify-end sm:space-y-0 sm:space-x-3 p-4 sm:p-6 border-t border-gray-200">
+                    <button type="button" id="patient-modal-close-btn" class="w-full sm:w-auto px-4 py-2 bg-gray-200 text-gray-800 rounded-lg hover:bg-gray-300">
+                        Fechar
+                    </button>
+                </div>
+            `,
+            hideConfirm: true,
+            hideCancel: true,
+            preserveSize: true, // Don't reset size when showing patient details modal
+            onClose: () => {
+                debug.log('DatabaseManager: Patient modal onClose called');
+                // Remove event handler when modal closes
+                if (self.patientModalButtonHandler && modal.body) {
+                    modal.body.removeEventListener('click', self.patientModalButtonHandler);
+                }
+                // Reset modal container size
+                if (modalContainer) {
+                    modalContainer.className = modalContainer.className.replace('max-w-2xl', 'max-w-md');
+                }
+            }
+        });
+        
+        // Attach persistent event delegation handler
+        if (modal.body && this.patientModalButtonHandler) {
+            modal.body.addEventListener('click', this.patientModalButtonHandler);
+            debug.log('DatabaseManager: Event handler attached to modal body');
+        } else {
+            debug.error('DatabaseManager: Could not attach event handler - modal.body:', modal.body, 'handler:', this.patientModalButtonHandler);
+        }
+        
+        // Update modal container to be larger (after show() to ensure it's not reset)
+        const modalContainer = document.querySelector('#app-modal > div');
+        if (modalContainer) {
+            modalContainer.className = modalContainer.className.replace(/max-w-\w+/g, 'max-w-2xl');
+        }
+        
+        // Store modal reference for updates
+        this.patientDetailsModal = modal;
         
         // Load patient data
         await this.loadPatientData(professionalId);
@@ -575,48 +671,74 @@ class DatabaseManager {
     }
 
     /**
-     * Display patient data in modal
+     * Display patient data in modal using new Modal.js system
      */
     displayPatientData(data) {
         debug.log('DatabaseManager: Displaying patient data:', data);
-        // Update modal header - with null checks
-        const modalProfName = document.getElementById('modal-professional-name');
-        const modalProfEmail = document.getElementById('modal-professional-email');
-        const modalPatientCount = document.getElementById('modal-patient-count');
         
-        if (modalProfName) modalProfName.textContent = `Pacientes de ${data.professional.name}`;
-        if (modalProfEmail) modalProfEmail.textContent = data.professional.email;
-        if (modalPatientCount) modalPatientCount.textContent = 
-            `${data.patients.length} paciente${data.patients.length !== 1 ? 's' : ''} cadastrado${data.patients.length !== 1 ? 's' : ''}`;
-        
-        // Setup delete all button
-        const deleteAllBtn = document.getElementById('delete-all-patients-btn');
-        if (deleteAllBtn) {
-        if (data.patients.length > 0) {
-            deleteAllBtn.classList.remove('hidden');
-            deleteAllBtn.setAttribute('data-professional-id', data.professional.id);
-            deleteAllBtn.setAttribute('data-professional-name', data.professional.name);
-        } else {
-            deleteAllBtn.classList.add('hidden');
-            }
-        }
-        
-        // Display patients
-        const container = document.getElementById('patients-list-container');
-        if (!container) return;
-        
-        if (data.patients.length === 0) {
-            container.innerHTML = this.getEmptyStateHTML();
+        if (!this.patientDetailsModal) {
+            debug.error('DatabaseManager: Patient details modal not available');
             return;
         }
         
-        container.innerHTML = this.generatePatientsHTML(data.patients);
+        // Build header HTML (title element is already a div with flex-1, so we just need the content)
+        const patientCount = data.patients.length;
+        const headerHTML = `
+            <h3 class="text-lg sm:text-xl font-semibold text-gray-900 truncate">Pacientes de ${data.professional.name}</h3>
+            <p class="text-sm text-gray-600 truncate">${data.professional.email}</p>
+            <p class="text-xs text-gray-500 mt-1">${patientCount} paciente${patientCount !== 1 ? 's' : ''} cadastrado${patientCount !== 1 ? 's' : ''}</p>
+        `;
+        
+        // Build patients content
+        let patientsHTML = '';
+        if (data.patients.length === 0) {
+            patientsHTML = this.getEmptyStateHTML();
+        } else {
+            patientsHTML = this.generatePatientsHTML(data.patients);
+        }
+        
+        // Build footer with delete all button if there are patients
+        const deleteAllBtnHTML = data.patients.length > 0 ? `
+            <button type="button" id="delete-all-patients-btn" 
+                    class="w-full sm:w-auto px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 transition-colors text-sm"
+                    data-action="delete-all-patients"
+                    data-professional-id="${data.professional.id}"
+                    data-professional-name="${data.professional.name}">
+                Excluir Todos os Pacientes
+            </button>
+        ` : '<div></div>';
+        
+        const footerHTML = `
+            <div class="flex flex-col space-y-2 sm:flex-row sm:justify-between sm:items-center sm:space-y-0 p-4 sm:p-6 border-t border-gray-200">
+                ${deleteAllBtnHTML}
+                <button type="button" id="patient-modal-close-btn" class="w-full sm:w-auto px-4 py-2 bg-gray-200 text-gray-800 rounded-lg hover:bg-gray-300">
+                    Fechar
+                </button>
+            </div>
+        `;
+        
+        // Update modal content
+        if (this.patientDetailsModal && this.patientDetailsModal.title) {
+            this.patientDetailsModal.title.innerHTML = headerHTML;
+        }
+        
+        if (this.patientDetailsModal && this.patientDetailsModal.dynamicContent) {
+            this.patientDetailsModal.dynamicContent.innerHTML = `
+                <div class="p-4 sm:p-6 overflow-y-auto max-h-[calc(95vh-140px)] sm:max-h-[calc(90vh-140px)]">
+                    <div id="patients-list-container">${patientsHTML}</div>
+                </div>
+                ${footerHTML}
+            `;
+            
+            // Event delegation is already set up in showPatientDetailsModal, 
+            // so buttons should work automatically
+        }
         
         // Initialize timestamp converter for new content
         if (window.TimestampConverter) {
             new window.TimestampConverter();
+        }
     }
-}
 
 /**
      * Generate HTML for patients list using PatientCard component
@@ -683,50 +805,42 @@ class DatabaseManager {
     }
 
     /**
-     * Show delete patient modal using dynamic Modal.showDeleteModal()
+     * Show delete patient modal using new handler system
      */
-    showDeletePatientModal(patientId, patientName) {
+    async showDeletePatientModal(patientId, patientName) {
         debug.log('DatabaseManager: showDeletePatientModal called for:', { patientId, patientName });
         try {
-            const ModalClass = window.Modal || Modal;
+            const { handleDelete } = await import('../components/modal/handlers/DeleteHandler.js');
+            const { modal } = await import('../components/modal/Modal.js');
             
-            if (!ModalClass || !ModalClass.showDeleteModal) {
-                debug.error('Modal.showDeleteModal not available');
-                return;
-            }
-            
-            ModalClass.showDeleteModal({
+            handleDelete('delete', {
                 title: 'Excluir Paciente',
                 description: `Excluir o paciente ${patientName}? Todos os dados e histórico de formulários serão removidos permanentemente.`,
                 onConfirm: () => {
                     this.deletePatientById(patientId);
                 }
-            });
+            }, modal);
         } catch (error) {
             debug.error('Error showing delete patient modal:', error);
+        }
     }
-}
 
-/**
-     * Show delete all patients modal using dynamic Modal.showDeleteModal()
+    /**
+     * Show delete all patients modal using new handler system
      */
-    showDeleteAllPatientsModal(professionalId, professionalName) {
+    async showDeleteAllPatientsModal(professionalId, professionalName) {
         debug.log('DatabaseManager: showDeleteAllPatientsModal called for:', { professionalId, professionalName });
         try {
-            const ModalClass = window.Modal || Modal;
+            const { handleDelete } = await import('../components/modal/handlers/DeleteHandler.js');
+            const { modal } = await import('../components/modal/Modal.js');
             
-            if (!ModalClass || !ModalClass.showDeleteModal) {
-                debug.error('Modal.showDeleteModal not available');
-                return;
-            }
-            
-            ModalClass.showDeleteModal({
+            handleDelete('delete', {
                 title: 'Excluir Todos os Pacientes',
                 description: `Excluir TODOS os pacientes de ${professionalName}? Todo o histórico e dados serão perdidos permanentemente.`,
                 onConfirm: () => {
                     this.deleteAllPatientsForProfessional(professionalId);
                 }
-            });
+            }, modal);
         } catch (error) {
             debug.error('Error showing delete all patients modal:', error);
         }
@@ -799,8 +913,17 @@ class DatabaseManager {
      */
     hidePatientDetailsModal() {
         debug.log('DatabaseManager: Hiding patient details modal');
-        if (this.components.modals.patientDetails) {
-            this.components.modals.patientDetails.hide();
+        if (this.patientDetailsModal) {
+            // Remove event handler
+            if (this.patientModalButtonHandler && this.patientDetailsModal.body) {
+                this.patientDetailsModal.body.removeEventListener('click', this.patientModalButtonHandler);
+            }
+            this.patientDetailsModal.hide();
+            // Reset modal container size
+            const modalContainer = document.querySelector('#app-modal > div');
+            if (modalContainer) {
+                modalContainer.className = modalContainer.className.replace('max-w-2xl', 'max-w-md');
+            }
         }
     }
 
@@ -809,14 +932,17 @@ class DatabaseManager {
      */
     showPatientDataError(message) {
         debug.error('DatabaseManager: Showing patient data error:', message);
-        document.getElementById('patients-list-container').innerHTML = `
-            <div class="text-center py-8 text-red-600">
-                <p>Erro: ${message}</p>
-                <button onclick="window.location.reload()" class="mt-2 text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] px-3 py-1 rounded text-sm">
-                    Tentar Novamente
-                </button>
-            </div>
-        `;
+        const container = document.getElementById('patients-list-container');
+        if (container) {
+            container.innerHTML = `
+                <div class="text-center py-8 text-red-600">
+                    <p>Erro: ${message}</p>
+                    <button onclick="window.location.reload()" class="mt-2 text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] px-3 py-1 rounded text-sm">
+                        Tentar Novamente
+                    </button>
+                </div>
+            `;
+        }
     }
 
     // ===========================================
@@ -1018,7 +1144,7 @@ class DatabaseManager {
         }
     }
 
-    // LabelManager initialization moved to ModalMember.js
+    // LabelManager initialization moved to MemberHandler.js
 
     /**
      * Expose methods globally for compatibility and TabToggle integration

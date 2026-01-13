@@ -450,56 +450,13 @@
 
 
 
-<!-- Patient Details Modal -->
-<div id="patient-details-modal" class="fixed inset-0 bg-gray-500 bg-opacity-75 flex items-center justify-center z-50 hidden">
-    <div class="bg-white rounded-lg max-w-2xl w-full mx-2 sm:mx-4 max-h-[95vh] sm:max-h-[90vh] overflow-hidden">
-        <!-- Modal Header -->
-        <div class="flex justify-between items-start p-4 sm:p-6 border-b border-gray-200">
-            <div class="flex-1 min-w-0 pr-4">
-                <h3 class="text-lg sm:text-xl font-semibold text-gray-900 truncate" id="modal-professional-name">Pacientes de [Professional]</h3>
-                <p class="text-sm text-gray-600 truncate" id="modal-professional-email">[Email]</p>
-                <p class="text-xs text-gray-500 mt-1" id="modal-patient-count">[N] pacientes cadastrados</p>
-            </div>
-            <button type="button" 
-                    class="text-gray-400 hover:text-gray-500 flex-shrink-0" 
-                    data-modal-close="patient-details-modal">
-                <svg class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-                </svg>
-            </button>
-        </div>
-        
-        <!-- Modal Body -->
-        <div class="p-4 sm:p-6 overflow-y-auto max-h-[calc(95vh-140px)] sm:max-h-[calc(90vh-140px)]">
-            <div id="patients-list-container">
-                <!-- Patient details will be loaded here -->
-            </div>
-        </div>
-        
-        <!-- Modal Footer -->
-        <div class="flex flex-col space-y-2 sm:flex-row sm:justify-between sm:items-center sm:space-y-0 p-4 sm:p-6 border-t border-gray-200">
-            <button type="button" class="w-full sm:w-auto px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 transition-colors text-sm hidden"
-                    data-action="delete-all-patients">
-                Excluir Todos os Pacientes
-            </button>
-            <button type="button" 
-                    class="w-full sm:w-auto px-4 py-2 bg-gray-200 text-gray-800 rounded-lg hover:bg-gray-300"
-                    data-modal-close="patient-details-modal">
-                Fechar
-            </button>
-        </div>
-    </div>
-</div>
+<!-- Patient Details Modal now uses the universal app-modal from base.html -->
 
 
 {% endblock %}
 
 {% block scripts %}
-<!-- Load required components (not already loaded in base.html) -->
-<script type="module" src="{{ url_for('static', filename='js/components/modal/Modal.js') }}"></script>
-<script type="module" src="{{ url_for('static', filename='js/components/modal/ModalDelete.js') }}"></script>
-<script type="module" src="{{ url_for('static', filename='js/components/modal/ModalForm.js') }}"></script>
-<script type="module" src="{{ url_for('static', filename='js/components/modal/ModalMember.js') }}"></script>
+<!-- Modal components are now loaded globally in base.html -->
 <script src="{{ url_for('static', filename='js/components/LabelManager.js') }}"></script>
 <script src="{{ url_for('static', filename='js/components/Search.js') }}"></script>
 <script src="{{ url_for('static', filename='js/components/PatientCard.js') }}"></script>

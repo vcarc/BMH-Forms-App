@@ -182,9 +182,9 @@
                                         {% endif %}
                                     </td>
                                     <td class="px-4 py-3 whitespace-nowrap text-sm font-medium">
-                                        <form method="POST" action="{{ url_for('admin.clear_security_attempts') }}" class="inline">
+                                        <form method="POST" action="{{ url_for('admin.clear_security_attempts') }}" class="inline" id="unblock-form-{{ user.email|replace('@', '_')|replace('.', '_') }}">
                                             <input type="hidden" name="email" value="{{ user.email }}">
-                                            <button type="submit" class="text-blue-600 hover:text-blue-900 text-xs whitespace-nowrap" onclick="return confirm('Desbloquear {{ user.email }}?')">Desbloquear</button>
+                                            <button type="button" class="text-blue-600 hover:text-blue-900 text-xs whitespace-nowrap" data-action="unblock" data-email="{{ user.email }}" data-form-id="unblock-form-{{ user.email|replace('@', '_')|replace('.', '_') }}">Desbloquear</button>
                                         </form>
                                     </td>
                                 </tr>
