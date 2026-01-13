@@ -517,9 +517,51 @@ class CacheManager {
 
 
     async clearAllCaches() {
-        const confirmed = confirm('Tem certeza que deseja limpar TODOS os caches do site? Esta ação afetará todos os usuários.');
-        if (!confirmed) return;
-
+        // Use modal instead of confirm - wait for Modal to be available
+        let modal = window.Modal;
+        if (!modal) {
+            // Wait for Modal to be initialized (modules load asynchronously)
+            await new Promise((resolve) => {
+                const checkModal = setInterval(() => {
+                    if (window.Modal) {
+                        clearInterval(checkModal);
+                        modal = window.Modal;
+                        resolve();
+                    }
+                }, 50);
+                // Timeout after 2 seconds
+                setTimeout(() => {
+                    clearInterval(checkModal);
+                    if (!window.Modal) {
+                        console.error('CacheManager: Modal not available after timeout');
+                    }
+                    resolve();
+                }, 2000);
+            });
+        }
+        
+        if (!modal) {
+            console.error('CacheManager: Modal not available');
+            return;
+        }
+        
+        modal.show({
+            title: 'Limpar Todos os Caches',
+            description: 'Tem certeza que deseja limpar TODOS os caches do site?',
+            confirmText: 'Limpar Caches',
+            confirmClass: 'px-4 py-2 bg-orange-500 hover:bg-orange-600 text-white rounded-lg text-sm',
+            iconColor: 'orange',
+            iconType: 'warning',
+            warningText: 'Esta ação afetará todos os usuários e pode causar lentidão temporária no sistema.',
+            warningColor: 'orange',
+            onConfirm: () => {
+                this.executeClearAllCaches();
+                return true;
+            }
+        });
+    }
+    
+    async executeClearAllCaches() {
         this.setButtonLoading(this.elements.clearAllButton, true);
 
         try {
