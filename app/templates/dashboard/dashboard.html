@@ -103,8 +103,7 @@
                                     
                                     {% if cancelled_forms|length > 0 %}
                                     <button class="inline-flex items-center px-3 py-1 text-xs font-medium text-white bg-red-600 hover:bg-red-700 rounded-md transition-colors duration-200 h-[26px]"
-                                            data-modal-trigger
-                                            data-modal-type="delete-batch"
+                                            data-action="delete-batch"
                                             data-delete-id="{{ cancelled_forms[0] }}"
                                             data-patient-name="{{ personal_results_grouped.name }}"
                                             data-form-name="Avaliações canceladas de {{ date }}"
@@ -116,8 +115,7 @@
                                     
                                     {% if pending_forms|length > 0 %}
                                     <button class="inline-flex items-center px-3 py-1 text-xs font-medium text-white bg-orange-500 hover:bg-orange-600 rounded-md transition-colors duration-200 h-[26px]"
-                                            data-modal-trigger
-                                            data-modal-type="cancel-form"
+                                            data-action="cancel-form"
                                             data-date="{{ date }}"
                                             data-patient-name="{{ personal_results_grouped.name }}"
                                             data-form-ids="{{ pending_forms|join(',') }}"
@@ -173,8 +171,7 @@
                                                 Ver Detalhes
                                             </a>
                                             <button class="inline-flex items-center px-3 py-1 text-xs font-medium text-white bg-red-600 hover:bg-red-700 rounded-md transition-colors duration-200 h-[26px]"
-                                                    data-modal-trigger
-                                                    data-modal-type="delete-single"
+                                                    data-action="delete-single"
                                                     data-delete-id="{{ test.short_id }}"
                                                     data-patient-name="{{ personal_results_grouped.name }}"
                                                     data-form-name="{{ test.form_display_name }}"
@@ -513,8 +510,7 @@
                                                 </button>
                                             </form>
                                             <button class="inline-flex items-center px-3 py-1 text-xs font-medium text-white bg-red-600 hover:bg-red-700 rounded-md transition-colors duration-200 h-[26px]"
-                                                    data-modal-trigger
-                                                    data-modal-type="delete-batch"
+                                                    data-action="delete-batch"
                                                     data-delete-id="{{ cancelled_forms[0] }}"
                                                     data-patient-name="{{ patient_data.name }}"
                                                     data-form-name="Formulários cancelados de {{ date }}"
@@ -525,8 +521,7 @@
                                             
                                             {% if pending_forms|length > 0 %}
                                             <button class="inline-flex items-center px-3 py-1 text-xs font-medium text-white bg-orange-500 hover:bg-orange-600 rounded-md transition-colors duration-200 h-[26px]"
-                                                    data-modal-trigger
-                                                    data-modal-type="cancel-form"
+                                                    data-action="cancel-form"
                                                     data-date="{{ date }}"
                                                     data-patient-name="{{ patient_data.name }}"
                                                     data-form-ids="{{ pending_forms|join(',') }}">
@@ -581,8 +576,7 @@
                                                         Ver Detalhes
                                                     </a>
                                                     <button class="inline-flex items-center px-3 py-1 text-xs font-medium text-white bg-red-600 hover:bg-red-700 rounded-md transition-colors duration-200 h-[26px]"
-                                                            data-modal-trigger
-                                                            data-modal-type="delete-single"
+                                                            data-action="delete-single"
                                                             data-delete-id="{{ test.short_id }}"
                                                             data-patient-name="{{ patient_data.name }}"
                                                             data-form-name="{{ test.form_display_name }}">
@@ -624,10 +618,7 @@
 <!-- Load required components for dropdowns and search -->
 <script src="{{ url_for('static', filename='js/components/Dropdown.js') }}"></script>
 <script src="{{ url_for('static', filename='js/components/Search.js') }}"></script>
-<!-- Load Modal components in correct order -->
-<script type="module" src="{{ url_for('static', filename='js/components/modal/Modal.js') }}"></script>
-<script type="module" src="{{ url_for('static', filename='js/components/modal/ModalDelete.js') }}"></script>
-<script type="module" src="{{ url_for('static', filename='js/components/modal/ModalCancel.js') }}"></script>
+<!-- Modal components are now loaded globally in base.html -->
 <!-- Load Dashboard page-specific JavaScript -->
 <script src="{{ url_for('static', filename='js/pages/dashboard.js') }}"></script>
 {% endblock %}

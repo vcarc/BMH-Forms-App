@@ -1,464 +1,368 @@
+// Modal.js - Pure UI component, NO business logic
 class Modal {
-    constructor(options = {}) {
-        this.id = options.id;
-        this.onClose = options.onClose || (() => {});
-        this.onConfirm = options.onConfirm;
-        this.onShow = options.onShow || (() => {});
-        this.backdrop = options.backdrop !== false;
+    constructor(id) {
+        this.modal = document.getElementById(id);
+        if (!this.modal) {
+            console.error(`Modal: Element with id "${id}" not found`);
+            return;
+        }
         
-        // Enhanced confirmation options
-        this.requireConfirmText = options.requireConfirmText || null; // e.g., "CONFIRMAR"
-        this.confirmationInputId = options.confirmationInputId || null;
-        this.onConfirmationFail = options.onConfirmationFail || (() => {});
+        // Core elements
+        this.title = this.modal.querySelector('[data-modal-title]');
+        this.body = this.modal.querySelector('[data-modal-body]');
+        this.confirm = this.modal.querySelector('[data-modal-confirm]');
+        this.cancel = this.modal.querySelector('[data-modal-cancel]');
+        this.close = this.modal.querySelector('[data-modal-close]');
         
-        // Custom validation function
-        this.customValidation = options.customValidation || null; // Custom validation before confirm
+        // Optional template elements (for template-based pattern)
+        this.templateContent = this.modal.querySelector('[data-modal-template-content]');
+        this.icon = this.modal.querySelector('[data-modal-icon]');
+        this.description = this.modal.querySelector('[data-modal-description]');
+        this.warning = this.modal.querySelector('[data-modal-warning]');
+        this.warningContent = this.modal.querySelector('[data-modal-warning-content]');
+        this.inputContainer = this.modal.querySelector('[data-modal-input-container]');
+        this.input = this.modal.querySelector('[data-modal-input]');
+        this.inputLabel = this.modal.querySelector('[data-modal-input-label]');
+        this.dynamicContent = this.modal.querySelector('[data-modal-dynamic-content]');
         
-        this.modal = document.getElementById(this.id);
-        this.closeButtons = this.modal.querySelectorAll('[data-modal-close]');
-        this.confirmButton = this.modal.querySelector('[data-modal-confirm]');
-        this.cancelButton = this.modal.querySelector('[data-modal-cancel]');
-        this.confirmationInput = this.confirmationInputId ? 
-            document.getElementById(this.confirmationInputId) : null;
+        // If title is a div, we can use innerHTML; if it's an h3, use textContent
+        this.titleIsDiv = this.title && this.title.tagName === 'DIV';
         
-        this.setupEventListeners();
+        // Bind close handlers
+        this.close?.addEventListener('click', () => this.hide());
+        this.cancel?.addEventListener('click', () => this.hide());
+        
+        // Escape key handler
+        this.keyHandler = (e) => {
+            if (e.key === 'Escape' && !this.modal.classList.contains('hidden')) {
+                this.hide();
+            }
+        };
+        document.addEventListener('keydown', this.keyHandler);
     }
 
-    setupEventListeners() {
-        // Close button handlers
-        this.closeButtons.forEach(button => {
-            button.addEventListener('click', () => this.hide());
-        });
-
-        // Confirm button handler with enhanced validation
-        if (this.confirmButton && this.onConfirm) {
-            this.confirmButton.addEventListener('click', () => {
-                // Check type-to-confirm validation if required
-                if (this.requireConfirmText && this.confirmationInput) {
-                    const inputValue = this.confirmationInput.value.trim();
-                    if (inputValue !== this.requireConfirmText) {
-                        this.onConfirmationFail();
-                        return; // Don't proceed with confirmation
-                    }
-                }
-                
-                // Run custom validation if provided
-                if (this.customValidation) {
-                    const validationResult = this.customValidation();
-                    if (validationResult === false) {
-                        return; // Don't proceed if validation fails
-                    }
-                }
-                
-                // Proceed with confirmation
-                const result = this.onConfirm();
-                
-                // Only auto-hide if onConfirm doesn't return false
-                if (result !== false) {
-                    this.hide();
-                }
-            });
+    show(options = {}) {
+        // Reset modal size before showing (unless preserveSize is true)
+        if (!options.preserveSize) {
+            this._resetModalSize();
         }
-
-        // Cancel button handler
-        if (this.cancelButton) {
-            this.cancelButton.addEventListener('click', () => this.hide());
+        // Reset all optional elements to hidden state first
+        this._resetOptionalElements();
+        
+        // Set title (supports HTML if title is a div, otherwise text only)
+        if (options.title && this.title) {
+            if (this.titleIsDiv) {
+                this.title.innerHTML = options.title;
+            } else {
+                this.title.textContent = options.title;
+            }
         }
-
-        // Backdrop click handler - DISABLED to prevent accidental closing
-        // if (this.backdrop) {
-        //     this.modal.addEventListener('click', (event) => {
-        //         if (event.target === this.modal) {
-        //             this.hide();
-        //         }
-        //     });
-        // }
-    }
-
-    show() {
+        
+        // TEMPLATE-BASED PATTERN: Handle optional elements
+        if (options.useTemplatePattern !== false && !options.body) {
+            // Show template content wrapper
+            if (this.templateContent) {
+                this.templateContent.classList.remove('hidden');
+            }
+            
+            // Icon
+            if (options.iconHTML && this.icon) {
+                this.icon.innerHTML = options.iconHTML;
+                this.icon.classList.remove('hidden');
+            } else if (options.iconType && this.icon) {
+                // Icon type provided, generate SVG
+                const iconSVG = this._getIconSVG(options.iconType, options.iconColor || 'blue');
+                this.icon.innerHTML = iconSVG;
+                this.icon.classList.remove('hidden');
+            }
+            
+            // Description
+            if (options.description !== undefined && this.description) {
+                if (options.description) {
+                    this.description.innerHTML = options.description;
+                    this.description.classList.remove('hidden');
+                } else {
+                    this.description.classList.add('hidden');
+                }
+            }
+            
+            // Warning box
+            if (options.warningText && this.warning && this.warningContent) {
+                this.warningContent.innerHTML = options.warningText;
+                // Set warning box color classes
+                const warningColor = options.warningColor || 'blue';
+                this.warning.className = this._getWarningBoxClasses(warningColor);
+                // Apply text color to content if it contains text elements
+                const textElements = this.warningContent.querySelectorAll('p');
+                const textColorClass = this._getWarningTextClasses(warningColor);
+                textElements.forEach(el => {
+                    if (!el.className.includes('text-')) {
+                        el.className = `${el.className} ${textColorClass}`.trim();
+                    }
+                });
+                this.warning.classList.remove('hidden');
+            }
+            
+            // Confirmation input
+            if (options.showInput && this.inputContainer && this.input) {
+                if (options.inputLabel) {
+                    this.inputLabel.innerHTML = options.inputLabel;
+                } else if (options.inputText) {
+                    this.inputLabel.innerHTML = `Digite <strong>${options.inputText}</strong> para proceder:`;
+                }
+                if (options.inputPlaceholder) {
+                    this.input.placeholder = options.inputPlaceholder;
+                }
+                if (options.inputText) {
+                    this.input.dataset.requiredText = options.inputText;
+                }
+                if (options.inputId) {
+                    this.input.id = options.inputId;
+                }
+                this.inputContainer.classList.remove('hidden');
+            }
+            
+            // Dynamic content (for forms and complex content)
+            if (options.dynamicContent && this.dynamicContent) {
+                this.dynamicContent.innerHTML = options.dynamicContent;
+                // Hide template content when using dynamic content
+                if (this.templateContent) this.templateContent.classList.add('hidden');
+            }
+        }
+        
+        // UNIFIED APPROACH: If body HTML is provided, use dynamicContent (preserves template structure)
+        if (options.body && this.dynamicContent) {
+            this.dynamicContent.innerHTML = options.body;
+            // Hide template content when using body HTML
+            if (this.templateContent) this.templateContent.classList.add('hidden');
+        }
+        
+        // Set up event delegation for buttons inside body (after content is set)
+        if (options.onBodyButtonClick && this.body) {
+            // Remove old listener if exists
+            if (this.bodyButtonHandler) {
+                this.body.removeEventListener('click', this.bodyButtonHandler);
+            }
+            // Create new handler
+            this.bodyButtonHandler = (e) => {
+                const button = e.target.closest('button');
+                if (button && button.id) {
+                    options.onBodyButtonClick(button.id, button, e);
+                }
+            };
+            this.body.addEventListener('click', this.bodyButtonHandler);
+        }
+        
+        // Configure confirm button
+        if (this.confirm) {
+            if (options.confirmText) {
+                this.confirm.textContent = options.confirmText;
+            }
+            if (options.confirmClass || options.confirmClasses) {
+                this.confirm.className = options.confirmClass || options.confirmClasses;
+            }
+            if (options.hideConfirm) {
+                this.confirm.classList.add('hidden');
+            } else {
+                this.confirm.classList.remove('hidden');
+            }
+            
+            // Register confirm callback
+            if (options.onConfirm) {
+                this.confirm.onclick = () => {
+                    // Validate confirmation input if required
+                    if (options.showInput && this.input) {
+                        const requiredText = this.input.dataset.requiredText || options.inputText;
+                        if (requiredText && !this.validateConfirmationInput(requiredText)) {
+                            return false; // Don't close
+                        }
+                    }
+                    
+                    const result = options.onConfirm();
+                    if (result !== false) {
+                        this.hide();
+                    }
+                };
+            } else {
+                this.confirm.onclick = null;
+            }
+        }
+        
+        // Configure cancel button
+        if (this.cancel) {
+            if (options.cancelText) {
+                this.cancel.textContent = options.cancelText;
+            }
+            if (options.cancelClass || options.cancelClasses) {
+                this.cancel.className = options.cancelClass || options.cancelClasses;
+            }
+            if (options.hideCancel) {
+                this.cancel.classList.add('hidden');
+            } else {
+                this.cancel.classList.remove('hidden');
+            }
+        }
+        
+        // Register onClose callback
+        this.onCloseCallback = options.onClose || null;
+        
+        // Show modal
         this.modal.classList.remove('hidden');
         this.modal.classList.add('flex');
         
-        // Enhanced auto-focus and input management
-        if (this.confirmationInput) {
-            this.confirmationInput.value = '';
-            setTimeout(() => this.confirmationInput.focus(), 100);
+        // Auto-focus input if shown
+        if (options.showInput && this.input) {
+            setTimeout(() => {
+                this.input.focus();
+            }, 100);
         }
-        
-        this.onShow();
-        return this;
+    }
+    
+    _resetOptionalElements() {
+        // Reset all optional elements to hidden
+        if (this.templateContent) {
+            this.templateContent.classList.add('hidden');
+        }
+        if (this.icon) {
+            this.icon.classList.add('hidden');
+            this.icon.innerHTML = '';
+        }
+        if (this.description) {
+            this.description.classList.add('hidden');
+            this.description.innerHTML = '';
+        }
+        if (this.warning) {
+            this.warning.classList.add('hidden');
+            if (this.warningContent) this.warningContent.innerHTML = '';
+        }
+        if (this.inputContainer) {
+            this.inputContainer.classList.add('hidden');
+            if (this.input) {
+                this.input.value = '';
+                this.input.classList.remove('border-red-500');
+            }
+        }
+        if (this.dynamicContent) {
+            this.dynamicContent.innerHTML = '';
+        }
+    }
+    
+    _getIconSVG(iconType, iconColor) {
+        const icons = {
+            info: {
+                blue: `<svg class="mx-auto mb-4 text-blue-600 w-12 h-12" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+                </svg>`,
+                orange: `<svg class="mx-auto mb-4 text-orange-600 w-12 h-12" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+                </svg>`,
+                red: `<svg class="mx-auto mb-4 text-red-600 w-12 h-12" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path>
+                </svg>`
+            },
+            warning: {
+                blue: `<svg class="mx-auto mb-4 text-blue-600 w-12 h-12" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path>
+                </svg>`,
+                orange: `<svg class="mx-auto mb-4 text-orange-600 w-12 h-12" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+                </svg>`,
+                red: `<svg class="mx-auto mb-4 text-red-600 w-12 h-12" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path>
+                </svg>`
+            }
+        };
+        return icons[iconType]?.[iconColor] || icons.info.blue;
+    }
+    
+    _getWarningBoxClasses(color) {
+        const classes = {
+            blue: 'bg-blue-50 border border-blue-300 rounded-lg p-3 mb-4',
+            orange: 'bg-orange-50 border border-orange-300 rounded-lg p-3 mb-4',
+            red: 'bg-yellow-50 border border-yellow-300 rounded-lg p-3 mb-4'
+        };
+        return classes[color] || classes.blue;
+    }
+    
+    _getWarningTextClasses(color) {
+        const classes = {
+            blue: 'text-blue-800',
+            orange: 'text-orange-800',
+            red: 'text-yellow-800'
+        };
+        return classes[color] || classes.blue;
     }
 
     hide() {
-        this.modal.classList.remove('flex');
         this.modal.classList.add('hidden');
-        this.onClose();
-        return this;
-    }
-
-    setContent(content) {
-        const contentContainer = this.modal.querySelector('[data-modal-content]');
-        if (contentContainer) {
-            contentContainer.innerHTML = content;
+        // Clear callbacks
+        if (this.confirm) {
+            this.confirm.onclick = null;
         }
-        return this;
-    }
-
-    updateConfirmButton(options = {}) {
-        if (this.confirmButton) {
-            if (options.text) this.confirmButton.textContent = options.text;
-            if (options.classes) {
-                this.confirmButton.className = options.classes;
-            }
+        // Remove body button handler if exists
+        if (this.bodyButtonHandler && this.body) {
+            this.body.removeEventListener('click', this.bodyButtonHandler);
+            this.bodyButtonHandler = null;
         }
-        return this;
-    }
-
-    // Enhanced content setting with specific element targeting
-    setDescription(description, elementId = null) {
-        const target = elementId ? 
-            document.getElementById(elementId) : 
-            this.modal.querySelector('p[id*="description"], .description');
-        
-        if (target) {
-            target.textContent = description;
+        // Reset optional elements
+        this._resetOptionalElements();
+        // Reset modal size
+        this._resetModalSize();
+        // Call onClose if provided
+        if (this.onCloseCallback) {
+            this.onCloseCallback();
+            this.onCloseCallback = null;
         }
-        return this;
     }
-
-    // Update confirmation requirements dynamically
-    setConfirmationRequirements(options = {}) {
-        if (options.requireConfirmText !== undefined) {
-            this.requireConfirmText = options.requireConfirmText;
+    
+    _resetModalSize() {
+        const modalContainer = document.querySelector('#app-modal > div');
+        if (modalContainer) {
+            modalContainer.className = modalContainer.className.replace(/max-w-\w+/g, 'max-w-md');
         }
-        if (options.confirmationInputId) {
-            this.confirmationInputId = options.confirmationInputId;
-            this.confirmationInput = document.getElementById(options.confirmationInputId);
+    }
+    
+    // Helper to get confirmation input value (for validation)
+    getConfirmationInputValue() {
+        return this.input ? this.input.value.trim() : '';
+    }
+    
+    // Helper to validate confirmation input
+    validateConfirmationInput(requiredText) {
+        if (!this.input) return true;
+        const value = this.input.value.trim();
+        if (value !== requiredText) {
+            this.input.classList.add('border-red-500');
+            this.input.focus();
+            return false;
         }
-        if (options.onConfirmationFail) {
-            this.onConfirmationFail = options.onConfirmationFail;
-        }
-        return this;
+        this.input.classList.remove('border-red-500');
+        return true;
     }
+}
 
-    // Set dynamic content in named elements
-    setElementContent(elementId, content) {
-        const element = document.getElementById(elementId);
-        if (element) {
-            element.textContent = content;
-        }
-        return this;
-    }
+// Export singleton instance
+let modal = null;
 
-    static init(modalId, options = {}) {
-        return new Modal({ id: modalId, ...options });
-    }
-
-    // Convenience method for delete confirmations
-    static initDeleteModal(modalId, options = {}) {
-        const defaults = {
-            requireConfirmText: options.requireTypeConfirm ? 'CONFIRMAR' : null,
-            confirmationInputId: options.requireTypeConfirm ? 
-                modalId.replace('-modal', '-confirmation') : null,
-            onConfirmationFail: options.onConfirmationFail || (() => {
-                if (window.FlashMessages) {
-                    window.FlashMessages.addFlashMessage(
-                        'Digite "CONFIRMAR" para proceder com a exclusão.', 
-                        'error'
-                    );
-                }
-            })
-        };
-        
-        return new Modal({ 
-            id: modalId, 
-            ...defaults,
-            ...options 
-        });
-    }
-
-    // Convenience method for form modals with validation
-    static initFormModal(modalId, options = {}) {
-        const defaults = {
-            onConfirm: options.onConfirm || (() => {
-                // Default: submit the form inside the modal
-                const form = document.querySelector(`#${modalId} form`);
-                if (form) {
-                    form.submit();
-                    return false; // Prevent auto-hide since form submission handles it
-                }
-            })
-        };
-        
-        // Handle onClose separately to avoid overwriting
-        let finalOnClose;
-        if (options.clearFormOnClose) {
-            finalOnClose = () => {
-                // Generic form clearing functionality
-                Modal.clearModalForm(modalId);
-                if (options.onClose) {
-                    options.onClose();
-                }
-            };
+// Initialize modal when DOM is ready
+function initializeModal() {
+    if (!modal) {
+        const modalElement = document.getElementById('app-modal');
+        if (modalElement) {
+            modal = new Modal('app-modal');
+            window.Modal = modal;
         } else {
-            finalOnClose = options.onClose;
-        }
-        
-        return new Modal({ 
-            id: modalId, 
-            ...defaults,
-            ...options,
-            onClose: finalOnClose 
-        });
-    }
-
-    // Clear form within a modal
-    static clearModalForm(modalId) {
-        const modal = document.getElementById(modalId);
-        if (!modal) return;
-        
-        const form = modal.querySelector('form');
-        if (!form) return;
-        
-        // Reset the form
-        form.reset();
-        
-        // Clear validation errors
-        const errorElements = form.querySelectorAll('.border-red-500, .border-red-300');
-        errorElements.forEach(element => {
-            element.classList.remove('border-red-500', 'border-red-300');
-        });
-        
-        // Clear any error messages
-        const errorMessages = form.querySelectorAll('.text-red-500, .text-red-600');
-        errorMessages.forEach(element => {
-            element.textContent = '';
-        });
-    }
-
-    // Global event delegation for modals
-    static initEventDelegation() {
-        // // console.log('Modal: Initializing event delegation');
-        // // console.log('Modal: Modal class exists:', !!Modal);
-        // // console.log('Modal: Modal methods available:', Object.getOwnPropertyNames(Modal));
-        document.addEventListener('click', (event) => {
-            const trigger = event.target.closest('[data-modal-trigger]');
-            if (trigger) {
-                // console.log('Modal: Trigger found:', trigger.dataset.modalType);
-                // console.log('Modal: Trigger element:', trigger);
-                event.preventDefault();
-                Modal.handleTrigger(trigger);
-            }
-            
-            // Handle close buttons separately
-            const closeButton = event.target.closest('[data-modal-close]');
-            if (closeButton) {
-                event.preventDefault();
-                Modal.handleClose(closeButton);
-            }
-        });
-        // console.log('Modal: Event delegation initialized successfully');
-    }
-
-    static handleTrigger(trigger) {
-        // console.log('Modal: handleTrigger called with modalType:', trigger.dataset.modalType);
-        // console.log('Modal: trigger element:', trigger);
-        // console.log('Modal: trigger dataset:', trigger.dataset);
-        if (trigger.dataset.modalType) {
-            const modalType = trigger.dataset.modalType;
-            
-            if (modalType === 'delete') {
-                // console.log('Modal: Handling delete');
-                Modal.handleDelete(trigger);
-            } else if (modalType === 'delete-single') {
-                // console.log('Modal: Handling delete-single');
-                Modal.handleDeleteSingle(trigger);
-            } else if (modalType === 'delete-batch') {
-                // console.log('Modal: Handling delete-batch');
-                Modal.handleDeleteBatch(trigger);
-            } else if (modalType === 'cancel') {
-                // console.log('Modal: Handling cancel');
-                Modal.handleCancel(trigger);
-            } else if (modalType === 'cancel-form') {
-                // console.log('Modal: Handling cancel-form');
-                Modal.handleCancelForm(trigger);
-            } else {
-                console.warn('Modal: Unknown modal type:', modalType);
-            }
-        } else {
-            console.warn('Modal: No modal type found in trigger dataset');
-        }
-    }
-
-    // Handle close buttons with data-modal-close
-    static handleClose(trigger) {
-        const modalId = trigger.dataset.modalClose;
-        const modal = document.getElementById(modalId);
-        if (modal) {
-            modal.classList.remove('flex');
-            modal.classList.add('hidden');
-        }
-    }
-
-    // Utility methods for handling data attributes
-    static handleDelete(trigger) {
-        const deleteId = trigger.dataset.deleteId;
-        const patientName = trigger.dataset.patientName;
-        const formName = trigger.dataset.formName;
-        const formIds = trigger.dataset.formIds;
-        
-        // Call the global function that was previously inline
-        if (window.showDeleteModal) {
-            if (formIds) {
-                // Handle batch delete with form IDs
-                // Fix: formIds is a comma-separated string, not JSON
-                const parsedFormIds = formIds.split(',').map(id => parseInt(id.trim()));
-                window.showDeleteModal(deleteId, patientName, formName, parsedFormIds);
-            } else {
-                // Handle single delete
-                window.showDeleteModal(deleteId, patientName, formName);
-            }
-        }
-    }
-
-    static handleDeleteSingle(trigger) {
-        // console.log('Modal: handleDeleteSingle called');
-        const deleteId = trigger.dataset.deleteId;
-        const patientName = trigger.dataset.patientName;
-        const formName = trigger.dataset.formName;
-        const isSelfEvaluation = trigger.dataset.isSelfEvaluation === 'true';
-        
-        // Determine the correct URL based on whether it's self-evaluation or patient form
-        const deleteUrl = isSelfEvaluation
-            ? (window.selfEvalDeleteUrl || '/paciente-zero/delete')
-            : window.deleteResultUrl.replace('SHORT_ID_PLACEHOLDER', deleteId);
-        
-        // console.log('Modal: deleteId:', deleteId, 'patientName:', patientName, 'formName:', formName);
-        // console.log('Modal: Modal.showDeleteModal exists:', !!Modal.showDeleteModal);
-        
-        // Use the new ModalDelete.showDeleteModal for single deletion
-        if (Modal.showDeleteModal) {
-            Modal.showDeleteModal({
-                title: 'Excluir Resultado',
-                description: `Excluir os resultados de ${patientName} referentes ao formulário ${formName}?`,
-                onConfirm: () => {
-                    // Create and submit form
-                    const form = document.createElement('form');
-                    form.method = 'POST';
-                    form.action = deleteUrl;
-                    
-                    // For self-evaluation, we need to pass short_id
-                    if (isSelfEvaluation) {
-                        const shortIdInput = document.createElement('input');
-                        shortIdInput.type = 'hidden';
-                        shortIdInput.name = 'short_id';
-                        shortIdInput.value = deleteId;
-                        form.appendChild(shortIdInput);
-                    }
-                    
-                    document.body.appendChild(form);
-                    form.submit();
-                }
-            });
-        } else {
-            console.error('Modal: Modal.showDeleteModal is not available');
-        }
-    }
-
-    static handleDeleteBatch(trigger) {
-        const deleteId = trigger.dataset.deleteId;
-        const patientName = trigger.dataset.patientName;
-        const formName = trigger.dataset.formName;
-        const formIds = trigger.dataset.formIds;
-        const isSelfEvaluation = trigger.dataset.isSelfEvaluation === 'true';
-        
-        // Determine the correct URL based on whether it's self-evaluation or patient form
-        const deleteUrl = isSelfEvaluation
-            ? (window.selfEvalDeleteUrl || '/paciente-zero/delete')
-            : window.deleteResultUrl.replace('SHORT_ID_PLACEHOLDER', deleteId);
-        
-        // Use the new ModalDelete.showDeleteModal for batch deletion
-        if (Modal.showDeleteModal) {
-            // Fix: formIds is a comma-separated string, not JSON
-            const parsedFormIds = formIds.split(',').map(id => parseInt(id.trim()));
-            const date = formName.replace('Avaliações canceladas de ', '').replace('Formulários cancelados de ', '');
-            
-            Modal.showDeleteModal({
-                title: 'Excluir Formulários Cancelados',
-                description: `Excluir os formulários cancelados de ${patientName} do dia ${date}?`,
-                extraWarning: 'Eles serão excluídos automaticamente em 48h.',
-                onConfirm: () => {
-                    // Create and submit form with form IDs
-                    const form = document.createElement('form');
-                    form.method = 'POST';
-                    form.action = deleteUrl;
-                    
-                    const formIdsInput = document.createElement('input');
-                    formIdsInput.type = 'hidden';
-                    formIdsInput.name = 'formIds';
-                    formIdsInput.value = formIds;
-                    form.appendChild(formIdsInput);
-                    
-                    document.body.appendChild(form);
-                    form.submit();
-                }
-            });
-        }
-    }
-
-    static handleCancel(trigger) {
-        const date = trigger.dataset.date;
-        const patientName = trigger.dataset.patientName;
-        const formIds = trigger.dataset.formIds;
-        
-        // Call the global function that was previously inline
-        if (window.showCancelLinkModal) {
-            // Fix: formIds is a comma-separated string, not JSON
-            const parsedFormIds = formIds.split(',').map(id => parseInt(id.trim()));
-            window.showCancelLinkModal(date, patientName, parsedFormIds);
-        }
-    }
-
-    static handleCancelForm(trigger) {
-        // console.log('Modal: handleCancelForm called');
-        // console.log('Modal: trigger element:', trigger);
-        // console.log('Modal: trigger dataset:', trigger.dataset);
-        const date = trigger.dataset.date;
-        const patientName = trigger.dataset.patientName;
-        const formIds = trigger.dataset.formIds;
-        const isSelfEvaluation = trigger.dataset.isSelfEvaluation === 'true';
-        
-        // Determine the correct URL based on whether it's self-evaluation or patient form
-        const cancelUrl = isSelfEvaluation 
-            ? (window.selfEvalCancelUrl || '/paciente-zero/cancel')
-            : (window.cancelFormUrl || '/forms_management/cancelar/0');
-        
-        // console.log('Modal: date:', date, 'patientName:', patientName, 'formIds:', formIds);
-        // console.log('Modal: Modal.showCancelFormModal exists:', !!Modal.showCancelFormModal);
-        // console.log('Modal: cancelUrl:', cancelUrl);
-        
-        // Use the new ModalCancel.showCancelFormModal
-        if (Modal.showCancelFormModal) {
-            // console.log('Modal: About to call Modal.showCancelFormModal');
-            // Fix: formIds is a comma-separated string, not JSON
-            const parsedFormIds = formIds.split(',').map(id => parseInt(id.trim()));
-            // console.log('Modal: parsedFormIds:', parsedFormIds);
-            Modal.showCancelFormModal({
-                title: 'Cancelar Link',
-                description: `Tem certeza que deseja cancelar o link enviado para ${patientName} em ${date}?`,
-                formData: { formIds: formIds },
-                formAction: cancelUrl
-            });
-            // console.log('Modal: Modal.showCancelFormModal called successfully');
-        } else {
-            console.error('Modal: Modal.showCancelFormModal is not available');
-            console.error('Modal: Available Modal methods:', Object.getOwnPropertyNames(Modal));
+            // Retry if element not found yet
+            setTimeout(initializeModal, 50);
         }
     }
 }
 
-// Make Modal available globally (for backward compatibility)
-window.Modal = Modal;
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initializeModal);
+} else {
+    // DOM already loaded, but element might not be in base.html yet
+    setTimeout(initializeModal, 0);
+}
 
-// ES6 module export
-export { Modal };
+export { Modal, modal };

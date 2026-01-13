@@ -148,66 +148,25 @@ class DashboardManager {
 
     /**
      * Initialize Modal.js event delegation
+     * Event delegation is now handled automatically by ModalTrigger.js
      */
     initializeModals() {
-        // // console.log('Dashboard: initializeModals called');
-        // // console.log('Dashboard: window.Modal exists:', !!window.Modal);
-        // // console.log('Dashboard: Modal.initEventDelegation exists:', !!(window.Modal && Modal.initEventDelegation));
-        // // console.log('Dashboard: Modal.showCancelFormModal exists:', !!(window.Modal && Modal.showCancelFormModal));
-        // // console.log('Dashboard: window.cancelFormUrl:', window.cancelFormUrl);
-        
-        if (window.Modal && Modal.initEventDelegation) {
-            Modal.initEventDelegation();
-            // // console.log('Dashboard: Modal event delegation initialized');
-        } else {
-            // console.error('Dashboard: Modal or initEventDelegation not available');
-            // console.error('Dashboard: Available window properties:', Object.getOwnPropertyNames(window).filter(name => name.toLowerCase().includes('modal')));
-        }
+        // ModalTrigger.js handles event delegation automatically
+        // No initialization needed here
     }
 
     /**
      * Setup delete buttons with short_id replacement
+     * Now uses modal system instead of confirm/alert
      */
     setupDeleteButtons() {
-        document.addEventListener('click', (e) => {
-            if (e.target.matches('[data-delete-result]')) {
-                e.preventDefault();
-                const shortId = e.target.getAttribute('data-delete-result');
-                const deleteUrl = this.config.urls.deleteResult.replace('SHORT_ID_PLACEHOLDER', shortId);
-                
-                if (confirm('Tem certeza que deseja excluir este resultado?')) {
-                    fetch(deleteUrl, {
-                        method: 'POST',
-                        headers: {
-                            'Content-Type': 'application/json',
-                        }
-                    })
-                    .then(response => response.json())
-                    .then(data => {
-                        if (data.success) {
-                            window.location.reload();
-                        } else {
-                            alert('Erro ao excluir: ' + data.error);
-                        }
-                    })
-                    .catch(error => {
-                        // console.error('Error:', error);
-                        alert('Erro ao excluir resultado');
-                    });
-                }
-            }
-        });
+        // Delete buttons now handled by ModalTrigger.js via data-action attributes
+        // This method kept for backward compatibility but no longer needed
+        // The [data-delete-result] buttons should be converted to use data-action="delete-single"
     }
 }
 
 // Initialize dashboard when DOM is ready
 document.addEventListener('DOMContentLoaded', () => {
-    // // console.log('Dashboard: DOM loaded, initializing DashboardManager');
-    // // console.log('Dashboard: Available scripts loaded:', {
-    //     'Modal': !!window.Modal,
-    //     'ModalDelete': !!window.ModalDelete,
-    //     'ModalCancel': !!window.ModalCancel,
-    //     'cancelFormUrl': window.cancelFormUrl
-    // });
     new DashboardManager();
 }); 
