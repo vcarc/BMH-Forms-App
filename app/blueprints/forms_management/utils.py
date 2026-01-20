@@ -71,26 +71,8 @@ def send_forms_email(recipient_email, patient_name, selected_forms, form_links, 
                                   form_count=len(selected_forms),
                                   professional_name=professional_name)
         
-        # Send email using the centralized email functionality (subject from old_routes.py)
-        subject = f"{'Avaliações' if len(selected_forms) > 1 else 'Avaliação'} para preenchimento - BMH"
-        return send_email(subject=subject,
-                         recipients=[recipient_email],
-                         html_body=html_body,
-                         reply_to=professional_email)
-        
-    except Exception as e:
-        logging.error(f"Error sending forms email: {str(e)}")
-        return False 
-        subject = f"{'Avaliações' if len(selected_forms) > 1 else 'Avaliação'} para preenchimento - BMH"
-        return send_email(subject=subject,
-                         recipients=[recipient_email],
-                         html_body=html_body,
-                         reply_to=professional_email)
-        
-    except Exception as e:
-        logging.error(f"Error sending forms email: {str(e)}")
-        return False 
-        subject = f"{'Avaliações' if len(selected_forms) > 1 else 'Avaliação'} para preenchimento - BMH"
+        # Send email using the centralized email functionality
+        subject = f"Preencha {'suas avaliações' if len(selected_forms) > 1 else 'sua avaliação'} - 360BMH"
         return send_email(subject=subject,
                          recipients=[recipient_email],
                          html_body=html_body,

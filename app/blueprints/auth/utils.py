@@ -804,7 +804,7 @@ def send_confirmation_email(user, token):
         
         # Use centralized email system
         success = send_email(
-            subject='Confirme sua conta',
+            subject='Confirme sua conta - 360BMH',
             recipients=[user.email],
             html_body=html_body
         )
@@ -841,7 +841,7 @@ def send_reset_email(user, token):
         
         # Use centralized email system
         success = send_email(
-            subject='Redefinição de Senha',
+            subject='Redefinição de Senha - 360BMH',
             recipients=[user.email],
             html_body=html_body
         )
