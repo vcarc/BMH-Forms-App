@@ -2,11 +2,10 @@
 import os
 import importlib
 from flask import Flask, redirect, url_for, request, jsonify, session
-from datetime import datetime
+from datetime import datetime, timedelta
 from flask_sqlalchemy import SQLAlchemy
 from flask_session import Session
 from flask_migrate import Migrate
-from datetime import timedelta
 from config import Config
 
 # Create extensions outside create_app but don't initialize them
@@ -18,6 +17,21 @@ from app.extensions import db, limiter, cache
 def create_app(test_config=None):
     app = Flask(__name__, static_folder='static')
     
+    # Simple middleware to trust X-Forwarded-Proto from nginx (for HTTPS URLs)
+    # This is all we need - Flask will use this to set request.scheme correctly
+    original_wsgi_app = app.wsgi_app
+    def trust_proxy_scheme(environ, start_response):
+        if 'HTTP_X_FORWARDED_PROTO' in environ:
+            original_scheme = environ.get('wsgi.url_scheme', 'not set')
+            new_scheme = environ['HTTP_X_FORWARDED_PROTO']
+            environ['wsgi.url_scheme'] = new_scheme
+            # Log when middleware modifies the scheme (only in development for debugging)
+            if os.getenv('FLASK_ENV') == 'development':
+                import logging
+                logging.debug(f"ProxyFix: Changed scheme from {original_scheme} to {new_scheme} (from X-Forwarded-Proto)")
+        return original_wsgi_app(environ, start_response)
+    app.wsgi_app = trust_proxy_scheme
+    
     # Add response_class for pytest-flask compatibility
     from flask import Response
     app.response_class = Response
@@ -25,7 +39,6 @@ def create_app(test_config=None):
     # Static file version for cache busting
     # Uses environment variable if set, otherwise uses app version
     # This should be set at build time (e.g., git commit hash, build timestamp)
-    import os
     app.config['STATIC_FILE_VERSION'] = os.getenv('STATIC_FILE_VERSION', '1.0.0')
     
     # Make static file version available to templates
