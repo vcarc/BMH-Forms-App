@@ -3,7 +3,7 @@ from app import db
 from app.models import User, CVSMember, Patient, FormResult, ResultEmailLog, OTPCode, EmailVerificationToken, PasswordResetToken, UserResponse
 from app.blueprints.admin import bp
 from app.blueprints.admin.decorators import admin_required
-from app.blueprints.admin.utils import update_cvs_members
+from app.blueprints.admin.utils import update_cvs_members, send_test_email
 from app.services.form_status_service import FormStatusService
 from app.services.admin_service import AdminService
 import pandas as pd
@@ -258,29 +258,13 @@ def test_email():
             }
         
         # Get custom subject if provided
-        subject = request.form.get('teste_assunto') or 'BMH - Teste de Email'
+        custom_subject = request.form.get('teste_assunto')
         
-        # Email body with custom configuration details if used
-        config_info = ""
-        if use_custom:
-            config_info = f" (usando configuração personalizada: {custom_settings['MAIL_SERVER']}:{custom_settings['MAIL_PORT']})"
-        
-        # Email body - using the original simple format
-        html_body = f"""
-        <html>
-        <body style="font-family: Arial, sans-serif; color: #333333; line-height: 1.5;">
-            <h2>Teste de Email</h2>
-            <p>Este é um email de teste enviado em {TimeService.format_datetime(TimeService.get_current_utc(), 'datetime-full')} UTC{config_info}.</p>
-            <p>Se você está recebendo este email, a configuração de email está funcionando corretamente.</p>
-        </body>
-        </html>
-        """
-        
-        success = send_email(
-            subject=subject,
-            recipients=[test_email],
-            html_body=html_body,
-            custom_settings=custom_settings
+        # Send test email using utility function
+        success = send_test_email(
+            recipient_email=test_email,
+            custom_subject=custom_subject,
+            custom_settings=custom_settings if use_custom else None
         )
         
         if success:

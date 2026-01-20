@@ -116,7 +116,7 @@ def send_result_email_with_pdf(recipient_email, result, user, share_url, attach_
             pdf_attachment = None
     
     # Send email using the existing email functionality
-    subject = f'Resultado do Formulário: {form_display_name}'
+    subject = 'Resultado - 360BMH'
     return send_email(subject=subject,
                      recipients=[recipient_email],
                      html_body=html_body,
