@@ -42,6 +42,7 @@ PARAMETERS = [
     ('/bmh/prod/mail-server', 'SMTP server hostname', False),
     ('/bmh/prod/mail-sender', 'Default email sender address', False),
     ('/bmh/prod/recaptcha-site-key', 'Google reCAPTCHA site key (public)', False),
+    ('/bmh/prod/domain', 'Application domain name (e.g., forms.casadosinsights.com.br)', False),
 ]
 
 def create_or_update_parameter(ssm_client, name, value, description, is_secure=True):
@@ -138,6 +139,19 @@ def main():
         
         elif param_name == '/bmh/prod/mail-server':
             value = input("Enter value [email-smtp.sa-east-1.amazonaws.com]: ").strip() or 'email-smtp.sa-east-1.amazonaws.com'
+        
+        elif param_name == '/bmh/prod/domain':
+            value = input("Enter domain (e.g., forms.casadosinsights.com.br): ").strip()
+            if not value:
+                print("❌ Domain is required!")
+                sys.exit(1)
+            # Validate it's just a domain (no protocol/slash)
+            if value.startswith('http://') or value.startswith('https://'):
+                print("⚠️  Warning: Domain should not include protocol. Removing it...")
+                value = value.replace('https://', '').replace('http://', '').strip()
+            if value.endswith('/'):
+                print("⚠️  Warning: Domain should not include trailing slash. Removing it...")
+                value = value.rstrip('/')
         
         else:
             # Regular input
