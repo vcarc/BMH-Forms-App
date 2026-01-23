@@ -59,6 +59,13 @@ else
     fi
 fi
 
+# Substitute environment variables in nginx config (if DOMAIN is set)
+if [ -n "$DOMAIN" ]; then
+    log "Substituting DOMAIN variable ($DOMAIN) in nginx config..."
+    envsubst '${DOMAIN}' < /etc/nginx/nginx.conf > /tmp/nginx.conf
+    mv /tmp/nginx.conf /etc/nginx/nginx.conf
+fi
+
 # Test nginx configuration
 log "Testing nginx configuration..."
 nginx -t
