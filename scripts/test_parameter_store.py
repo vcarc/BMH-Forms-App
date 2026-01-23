@@ -15,6 +15,7 @@ TEST_PARAMETERS = [
     '/bmh/prod/secret-key',
     '/bmh/prod/db-password',
     '/bmh/prod/redis-password',
+    '/bmh/prod/domain',
 ]
 
 def test_parameter_store():

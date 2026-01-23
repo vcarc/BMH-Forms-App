@@ -4,6 +4,11 @@ set -e
 echo "🚀 BMH Forms App - Production Deployment Script"
 echo "=============================================="
 echo
+echo "This script handles full production deployment:"
+echo "  • First-time setup (Parameter Store, SSL, directories)"
+echo "  • Code updates (rebuilds containers, runs migrations)"
+echo "  • For quick code-only updates, use: ./scripts/quick_update.sh"
+echo
 
 # Colors for output
 RED='\033[0;31m'
@@ -18,6 +23,30 @@ if [ ! -f "docker-compose.prod.yml" ]; then
     exit 1
 fi
 
+# Check Docker prerequisites
+echo "🔍 Checking Docker prerequisites..."
+if ! command -v docker &> /dev/null; then
+    echo -e "${RED}❌ Docker is not installed${NC}"
+    echo "Please install Docker first: https://docs.docker.com/get-docker/"
+    exit 1
+fi
+
+if ! command -v docker-compose &> /dev/null; then
+    echo -e "${RED}❌ Docker Compose is not installed${NC}"
+    echo "Please install Docker Compose first: https://docs.docker.com/compose/install/"
+    exit 1
+fi
+
+# Verify Docker is running
+if ! docker info > /dev/null 2>&1; then
+    echo -e "${RED}❌ Docker daemon is not running${NC}"
+    echo "Please start Docker and try again"
+    exit 1
+fi
+
+echo -e "${GREEN}✅ Docker prerequisites met${NC}"
+echo
+
 # Check AWS CLI
 echo "🔍 Checking AWS CLI configuration..."
 if ! aws sts get-caller-identity > /dev/null 2>&1; then
@@ -28,11 +57,12 @@ fi
 echo -e "${GREEN}✅ AWS CLI configured${NC}"
 echo
 
-# Check if Parameter Store is set up
+# Check if Parameter Store is set up (only prompt on first deployment)
 echo "🔍 Checking Parameter Store setup..."
 if ! python3 scripts/test_parameter_store.py > /dev/null 2>&1; then
     echo -e "${YELLOW}⚠️  Parameter Store not set up yet${NC}"
     echo
+    echo "This appears to be a first-time deployment."
     echo "You need to set up secrets in AWS Parameter Store first."
     echo "Choose an option:"
     echo "  1. Run interactive setup script (recommended)"
@@ -63,6 +93,8 @@ if ! python3 scripts/test_parameter_store.py > /dev/null 2>&1; then
             ;;
     esac
     echo
+else
+    echo -e "${GREEN}✅ Parameter Store configured${NC}"
 fi
 
 # Verify Parameter Store is working
@@ -76,23 +108,9 @@ else
 fi
 echo
 
-# Set domain configuration
-echo "🌐 Setting domain configuration..."
-if [ -z "$DOMAIN" ]; then
-    echo "Domain not specified. Please provide a domain:"
-    echo "Usage: DOMAIN=yourdomain.com ./scripts/deploy_production.sh"
-    echo "Or set it interactively:"
-    read -p "Enter your domain (e.g., forms.casadosinsights.com.br): " DOMAIN
-fi
-
-if [ -z "$DOMAIN" ]; then
-    echo -e "${RED}❌ Domain is required${NC}"
-    exit 1
-fi
-
-export DOMAIN="$DOMAIN"
+# Domain will be loaded from Parameter Store via load_secrets.sh
+# Just verify it's set after loading secrets
 export SSL_MODE="production"
-echo -e "${GREEN}✅ Domain configured: $DOMAIN${NC}"
 
 # Load secrets for Docker Compose
 echo "📥 Loading secrets from Parameter Store..."
@@ -144,12 +162,71 @@ export DB_PASSWORD="$(get /bmh/prod/db-password)"
 export DB_ROOT_PASSWORD="$(get /bmh/prod/db-root-password)"
 export REDIS_PASSWORD="$(get /bmh/prod/redis-password)"
 
+# Domain configuration (required - must be in Parameter Store)
+# Use error handling to provide clear message if missing
+DOMAIN_PARAM=$(get_plain /bmh/prod/domain 2>/dev/null || echo "")
+if [ -z "$DOMAIN_PARAM" ]; then
+    echo "❌ Error: /bmh/prod/domain not found in Parameter Store" >&2
+    echo "Please add it: aws ssm put-parameter --name /bmh/prod/domain --value 'yourdomain.com' --type String --region sa-east-1" >&2
+    exit 1
+fi
+export DOMAIN="$DOMAIN_PARAM"
+
 echo "✅ Secrets loaded into environment"
 EOF
     chmod +x load_secrets.sh
     source load_secrets.sh
     echo -e "${GREEN}✅ Secrets loaded${NC}"
 fi
+
+# Verify DOMAIN is set
+if [ -z "$DOMAIN" ]; then
+    echo -e "${RED}❌ DOMAIN not found in Parameter Store${NC}"
+    echo "Please add it to Parameter Store:"
+    echo "  aws ssm put-parameter --name /bmh/prod/domain --value 'yourdomain.com' --type String --region sa-east-1"
+    exit 1
+fi
+
+echo -e "${GREEN}✅ Domain configured: $DOMAIN${NC}"
+echo
+
+# Set static file version for cache busting (use git commit or timestamp)
+if [ -d ".git" ]; then
+    STATIC_FILE_VERSION=$(git rev-parse --short HEAD 2>/dev/null || echo "")
+fi
+if [ -z "$STATIC_FILE_VERSION" ]; then
+    STATIC_FILE_VERSION=$(date +%Y%m%d-%H%M%S)
+fi
+export STATIC_FILE_VERSION="$STATIC_FILE_VERSION"
+echo "📦 Static file version: $STATIC_FILE_VERSION"
+echo
+
+# Create necessary directories with proper permissions
+echo "📁 Creating necessary directories..."
+mkdir -p ./logs
+mkdir -p ./backups
+mkdir -p ./nginx/ssl
+mkdir -p ./nginx/certbot/.well-known/acme-challenge
+mkdir -p ./app/static/tmp  # For PDF generation and temporary files
+
+# Set permissions for directories
+# Logs and backups: writable by current user (will be fixed by docker-entrypoint.sh in container)
+chmod 755 ./logs ./backups 2>/dev/null || true
+
+# SSL directory: readable by nginx container (needs to be accessible)
+# Note: SSL certs may be owned by root if generated with sudo, but nginx container runs as nginx user
+# We'll set permissions to allow group/other read if needed
+chmod 755 ./nginx/ssl 2>/dev/null || true
+
+# Certbot webroot: needs to be writable for Let's Encrypt challenges
+chmod 755 ./nginx/certbot 2>/dev/null || true
+chmod 755 ./nginx/certbot/.well-known 2>/dev/null || true
+chmod 755 ./nginx/certbot/.well-known/acme-challenge 2>/dev/null || true
+
+# Temp directory for PDF generation: needs to be writable by app container
+chmod 777 ./app/static/tmp 2>/dev/null || true
+
+echo -e "${GREEN}✅ Directories created${NC}"
 echo
 
 # Check SSL certificates
@@ -204,6 +281,20 @@ if [ ! -f "$SSL_CERT" ] || [ ! -f "$SSL_KEY" ]; then
     esac
 else
     echo -e "${GREEN}✅ SSL certificates found${NC}"
+    # Ensure SSL certificates are readable (may be owned by root if generated with sudo)
+    # Nginx container needs to read them, so ensure permissions allow it
+    if [ -f "./nginx/ssl/cert.pem" ] && [ -f "./nginx/ssl/key.pem" ]; then
+        # Try to make readable (non-destructive, only if needed)
+        chmod 644 ./nginx/ssl/cert.pem 2>/dev/null || true
+        chmod 600 ./nginx/ssl/key.pem 2>/dev/null || true
+    fi
+    # Also check Let's Encrypt structure
+    if [ -d "./nginx/ssl/live" ]; then
+        # Ensure Let's Encrypt directories are accessible
+        find ./nginx/ssl/live -type d -exec chmod 755 {} \; 2>/dev/null || true
+        find ./nginx/ssl/live -type f -name "*.pem" -exec chmod 644 {} \; 2>/dev/null || true
+        find ./nginx/ssl/live -type f -name "privkey.pem" -exec chmod 600 {} \; 2>/dev/null || true
+    fi
 fi
 
 # Deploy with Docker Compose
@@ -211,12 +302,47 @@ echo "🐳 Deploying with Docker Compose..."
 docker-compose -f docker-compose.prod.yml up -d --build
 
 # Wait for services to be healthy
-echo "⏳ Waiting for services to start..."
-sleep 10
+echo "⏳ Waiting for services to be healthy..."
+wait_for_service_health() {
+    local service_name=$1
+    local max_attempts=${2:-30}
+    local attempt=1
+    
+    while [ $attempt -le $max_attempts ]; do
+        local health_status=$(docker-compose -f docker-compose.prod.yml ps $service_name 2>/dev/null | grep -o "(healthy)" || echo "")
+        local status=$(docker-compose -f docker-compose.prod.yml ps $service_name 2>/dev/null | grep -o "Up" || echo "")
+        
+        if [ "$health_status" = "(healthy)" ] || ([ "$status" = "Up" ] && [ "$service_name" = "nginx" ]); then
+            echo -e "${GREEN}✅ $service_name is healthy${NC}"
+            return 0
+        fi
+        
+        echo -n "."
+        sleep 2
+        attempt=$((attempt + 1))
+    done
+    
+    echo
+    echo -e "${YELLOW}⚠️  $service_name took longer than expected to become healthy${NC}"
+    echo "Continuing anyway - check logs if issues occur"
+    return 1
+}
 
+wait_for_service_health "db" 30
+wait_for_service_health "redis" 20
+wait_for_service_health "web" 40
+# Nginx doesn't have healthcheck, just check if it's up
+if docker-compose -f docker-compose.prod.yml ps nginx | grep -q "Up"; then
+    echo -e "${GREEN}✅ nginx is running${NC}"
+else
+    echo -e "${YELLOW}⚠️  nginx is not running${NC}"
+fi
+
+echo
 # Check service status
-echo "🔍 Checking service status..."
+echo "🔍 Service status:"
 docker-compose -f docker-compose.prod.yml ps
+echo
 
 # Database deployment using migrations (best practice)
 echo "🗄️  Database schema deployment (migrations method)..."
@@ -231,6 +357,19 @@ if [ $? -ne 0 ]; then
 fi
 
 echo "✅ Database migrations completed successfully"
+echo
+
+# Check if admin user exists (optional - just inform)
+echo "👤 Checking admin users..."
+ADMIN_COUNT=$(docker-compose -f docker-compose.prod.yml exec -T web flask list-admins 2>/dev/null | grep -c "^-" || echo "0")
+if [ "$ADMIN_COUNT" -eq "0" ]; then
+    echo -e "${YELLOW}⚠️  No admin users found${NC}"
+    echo "Create an admin user with:"
+    echo "  docker-compose -f docker-compose.prod.yml exec web flask create-admin --email admin@example.com --name 'Admin Name' --cpf '123.456.789-00'"
+else
+    echo -e "${GREEN}✅ Admin users found: $ADMIN_COUNT${NC}"
+fi
+echo
 
 # Test application
 echo "🧪 Testing application..."

@@ -9,7 +9,7 @@ services:
       - "80:80"
       - "443:443"
     volumes:
-      - ./nginx/ssl:/etc/nginx/ssl
+      - ./nginx/ssl:/etc/letsencrypt:ro  # Mount Let's Encrypt directory structure (read-only)
       - ./nginx/certbot:/var/www/certbot
       - static_files:/app/static
     environment:
@@ -40,6 +40,7 @@ services:
       - SCHEDULER_TIMEZONE=America/Sao_Paulo  # Set to Brazil timezone
       - LOG_LEVEL=INFO
       - USE_HTTPS=true  # SSL configured for ${DOMAIN}
+      - STATIC_FILE_VERSION=${STATIC_FILE_VERSION:-1.0.0}  # Cache busting for static files
       # Gunicorn configuration
       - GUNICORN_WORKERS=${GUNICORN_WORKERS:-2}  # Number of worker processes
       - GUNICORN_THREADS=${GUNICORN_THREADS:-2}  # Threads per worker
@@ -145,6 +146,32 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - bmh-network
+
+  certbot:
+    image: certbot/certbot:latest
+    container_name: bmh-certbot
+    volumes:
+      # Mount the Let's Encrypt directory (certbot can see your existing cert)
+      - ./nginx/ssl:/etc/letsencrypt
+      # Mount webroot for HTTP-01 challenge
+      - ./nginx/certbot:/var/www/certbot
+    environment:
+      - DOMAIN=${DOMAIN}
+    command: >
+      sh -c "
+        trap exit TERM; 
+        while :; do 
+          sleep 12h & wait $${!}; 
+          certbot renew 
+            --webroot 
+            --webroot-path=/var/www/certbot 
+            --quiet 
+            --deploy-hook 'docker exec $$(docker ps -qf name=nginx) nginx -s reload' || true; 
+        done
+      "
     restart: unless-stopped
     networks:
       - bmh-network
