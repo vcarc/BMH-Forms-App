@@ -96,6 +96,32 @@
           </div>
         </div>
       </div>
+
+      <!-- Box 4: Comparativo -->
+      <div class="bg-white rounded-2xl border border-gray-200 shadow-lg overflow-hidden hover:shadow-xl transition-shadow duration-300">
+        <div class="flex">
+          <div class="p-6 flex-1">
+            <h2 class="text-lg text-[#333333] mb-2 font-medium">Comparativo</h2>
+            <p class="text-[#333333] text-sm mb-6">
+              Compare resultados de diferentes períodos para acompanhar a sua evolução e a dos seus pacientes.
+            </p>
+            <a href="{{ url_for('compare.select_compare') }}" 
+               class="inline-flex items-center px-4 py-2 bg-[#eee651] hover:bg-[#e8da2d] text-[#333333] rounded-lg text-sm font-medium transition-colors duration-300">
+              Comparar
+              <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 ml-1" viewBox="0 0 20 20" fill="currentColor">
+                <path fill-rule="evenodd" d="M10.293 5.293a1 1 0 011.414 0l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414-1.414L12.586 11H5a1 1 0 110-2h7.586l-2.293-2.293a1 1 0 010-1.414z" clip-rule="evenodd" />
+              </svg>
+            </a>
+          </div>
+          <div class="hidden md:flex items-center justify-center p-6">
+            <div class="w-16 h-16 rounded-full flex items-center justify-center">
+              <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8 text-[#333333]" viewBox="0 0 20 20" fill="currentColor">
+                <path d="M2 11a1 1 0 011-1h2a1 1 0 011 1v5a1 1 0 01-1 1H3a1 1 0 01-1-1v-5zM8 7a1 1 0 011-1h2a1 1 0 011 1v9a1 1 0 01-1 1H9a1 1 0 01-1-1V7zM14 4a1 1 0 011-1h2a1 1 0 011 1v12a1 1 0 01-1 1h-2a1 1 0 01-1-1V4z" />
+              </svg>
+            </div>
+          </div>
+        </div>
+      </div>
         
       {% if session.get('is_admin') %}
       <!-- Admin Link -->

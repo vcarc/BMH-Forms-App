@@ -203,9 +203,12 @@ def send_result_email(short_id):
             # Import TimeService for consistent formatting
             from app.services.time_service import TimeService
             
+            # Frontend expects confirm_url to redirect user to confirmation page (already-sent message + Reenviar)
+            confirm_url = url_for('results.prepare_send_result', short_id=short_id)
             return jsonify({
                 'success': False,
                 'confirm_resend': True,
+                'confirm_url': confirm_url,
                 'last_sent': TimeService.format_datetime(last_log.sent_at, 'datetime-full'),
                 'form_name': form_display_name
             })
@@ -389,9 +392,9 @@ def reenviar():
     """Portuguese alias for result_resend_confirm"""
     return result_resend_confirm()
 
-@bp.route('/<short_id>/enviar', methods=['POST'])
+@bp.route('/<short_id>/enviar', methods=['GET', 'POST'])
 def prepare_send_result(short_id):
-    """Prepare to send result email - show confirmation page"""
+    """Prepare to send result email - show confirmation page. GET so confirm_url redirect works."""
     if 'user_id' not in session:
         return redirect(url_for('auth.login'))
     

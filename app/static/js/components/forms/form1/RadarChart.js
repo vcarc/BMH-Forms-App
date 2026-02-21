@@ -1,27 +1,37 @@
 // RadarChart Component
+// Accepts rootElement (DOM node that contains #radar-chart) or containerId (string) for backward compat
 class RadarChart {
-    constructor(containerId, data, config, isPrintMode = false) {
-        this.containerId = containerId;
+    constructor(containerOrRoot, data, config, isPrintMode = false) {
         this.data = data; // { precontemplation: X, contemplation: Y, action: Z, maintenance: W }
         this.config = config; // Backend configuration data
         this.isPrintMode = isPrintMode; // Whether we're in print mode (PDF generation)
         this.animationTriggered = false; // Track if animation has been triggered
-        this.init();
-    }
-
-    init() {
-        const container = document.getElementById(this.containerId);
-        if (!container) {
-            console.error('Container not found:', this.containerId);
-            return;
-        }
+        this._resolveRoot(containerOrRoot);
+        if (!this.container) return;
 
         // Define base chart dimensions
         this.size = 400; // Base size for the chart
         this.center = this.size / 2;
         this.radius = 150; // Radius for the outer circle (scale 5)
 
-        container.innerHTML = this.generateHTML();
+        this.init();
+    }
+
+    _resolveRoot(containerOrRoot) {
+        if (typeof containerOrRoot === 'string') {
+            const el = document.getElementById(containerOrRoot);
+            if (!el) {
+                console.error('Container not found:', containerOrRoot);
+                return;
+            }
+            this.container = el;
+        } else {
+            this.container = containerOrRoot.querySelector('[id^="radar-chart-"]') || containerOrRoot.querySelector('#radar-chart') || containerOrRoot;
+        }
+    }
+
+    init() {
+        this.container.innerHTML = this.generateHTML();
         
         if (this.isPrintMode) {
             // In print mode (PDF generation), animate immediately
@@ -244,8 +254,7 @@ class RadarChart {
     }
 
     setupIntersectionObserver() {
-        const container = document.getElementById(this.containerId);
-        if (!container) return;
+        if (!this.container) return;
 
         const observer = new IntersectionObserver((entries) => {
             entries.forEach(entry => {
@@ -262,12 +271,12 @@ class RadarChart {
             rootMargin: '0px 0px -50px 0px' // Start animation slightly before fully visible
         });
 
-        observer.observe(container);
+        observer.observe(this.container);
     }
 
     animateRadarChart() {
-        // Animate the data polygon
-        const dataPolygon = document.querySelector('.data-polygon');
+        // Animate the data polygon (scoped to container)
+        const dataPolygon = this.container.querySelector('.data-polygon');
         if (dataPolygon) {
             setTimeout(() => {
                 dataPolygon.style.transition = 'opacity 0.8s ease-out, transform 1.2s ease-out';
@@ -278,7 +287,7 @@ class RadarChart {
 
         // Animate the data points with staggered timing (fade in only)
         // Wait for polygon animation to complete (200ms delay + 1200ms duration = 1400ms total)
-        const dataPoints = document.querySelectorAll('.data-point');
+        const dataPoints = this.container.querySelectorAll('.data-point');
         dataPoints.forEach((point, index) => {
             const delay = parseInt(point.dataset.delay) || (index * 200);
             setTimeout(() => {
@@ -289,8 +298,8 @@ class RadarChart {
     }
 
     makeResponsive() {
-        const container = document.querySelector('.radar-chart-container');
-        if (!container) return;
+        // this.container is the div.radar-chart-container
+        if (!this.container) return;
 
         const resizeObserver = new ResizeObserver(() => {
             this.adjustSize();
@@ -300,14 +309,14 @@ class RadarChart {
             }
         });
         
-        resizeObserver.observe(container);
+        resizeObserver.observe(this.container);
         this.adjustSize();
     }
 
     adjustSize() {
-        const container = document.querySelector('.radar-chart-container');
+        if (!this.container) return;
         
-        if (!container) return;
+        const container = this.container;
 
         const containerWidth = container.offsetWidth;
         const newSize = Math.min(containerWidth - 40, 400); // Account for padding, max 400px
@@ -318,7 +327,7 @@ class RadarChart {
         this.radius = (newSize * 150) / 400; // Scale radius proportionally
         
         // Regenerate the chart with new dimensions
-        container.innerHTML = this.generateHTML();
+        this.container.innerHTML = this.generateHTML();
     }
 }
 

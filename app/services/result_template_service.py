@@ -63,9 +63,10 @@ class ResultTemplateService:
         """
         form_name = result['form_name']
         
-        # Base template variables
+        # Base template variables (include form_name so partials can use result.form_name in compare view)
         template_vars = {
             'result': result,
+            'form_name': form_name,
             'patient_name': patient_name,
             'professional_name': professional_name,
             'form_display_name': ResultTemplateService.get_form_display_name(form_name),
@@ -216,11 +217,17 @@ class ResultTemplateService:
     @staticmethod
     def _add_patient_email(template_vars, result):
         """Add patient email if available."""
+        try:
+            prof_id = result.get('professional_id')
+            if prof_id is None:
+                return
+            professional_id = int(prof_id) if not isinstance(prof_id, int) else prof_id
+        except (TypeError, ValueError):
+            return
         patient = Patient.query.filter_by(
             email=result['user_identifier'],
-            professional_id=result['professional_id']
+            professional_id=professional_id
         ).first()
-        
         if patient:
             template_vars['patient_email'] = patient.email
     

@@ -4,21 +4,46 @@
  */
 
 export default class SegmentChart {
-    constructor(containerId, segmentData, config, isPrintMode = false) {
+    constructor(containerIdOrElement, segmentData, config, isPrintMode = false) {
         
-        this.containerId = containerId;
         this.segmentData = segmentData;
         this.config = config;
         this.isPrintMode = isPrintMode;
         this.animationTriggered = false;
-        this.container = document.getElementById(containerId);
+        // Support both id string (result view) and element (compare view: form container)
+        if (typeof containerIdOrElement === 'string') {
+            this.container = document.getElementById(containerIdOrElement);
+            this.containerId = containerIdOrElement;
+        } else if (containerIdOrElement && containerIdOrElement.nodeType === 1) {
+            const el = containerIdOrElement;
+            // Compare view: pass column container; find chart inside it (id = segment-chart-{short_id}). Single result: id string passed.
+            this.container = el.querySelector('[id^="segment-chart-"]') || el.querySelector('#segment-chart') || (el.id && el.id.startsWith('segment-chart') ? el : null) || el;
+            this.containerId = this.container.id || 'segment-chart';
+        } else {
+            this.container = null;
+            this.containerId = null;
+        }
         
         if (!this.container) {
-            console.error(`Container with id '${containerId}' not found`);
+            console.error('SegmentChart: container not found', containerIdOrElement);
             return;
         }
         
         this.init();
+    }
+    
+    /**
+     * Returns 'stacked' for mobile/compare (narrow), 'puzzle' for desktop/iPad
+     */
+    getLayoutMode() {
+        if (!this.container) return 'puzzle';
+        const viewportW = typeof window !== 'undefined' ? window.innerWidth : 800;
+        const rect = this.container.getBoundingClientRect && this.container.getBoundingClientRect();
+        const containerW = rect && rect.width > 0 ? rect.width : viewportW;
+        const isMobile = viewportW <= 768;
+        const isSmallMobile = viewportW <= 480;
+        const isNarrow = containerW <= 599; // compare view or narrow card
+        return (isMobile || isSmallMobile || isNarrow) ? 'stacked' : 'puzzle';
     }
     
     init() {
@@ -156,15 +181,90 @@ export default class SegmentChart {
             return;
         }
         
-        // Use SVG-based rendering for both print and desktop modes
-        this.renderSVGChart();
+        const layoutMode = this.getLayoutMode();
+        if (layoutMode === 'stacked') {
+            this.renderStackedChart();
+        } else {
+            this.renderSVGChart();
+        }
+    }
+    
+    /**
+     * Stacked layout: vertical list of segment cards (mobile and compare view).
+     * Height is proportional to points: smallest score = 65px, highest scales up to keep proportion.
+     */
+    renderStackedChart() {
+        const chartContainer = document.createElement('div');
+        chartContainer.className = 'segment-chart-container segment-chart-stacked';
+
+        const MIN_SEGMENT_HEIGHT_PX = 65;
+        const HEIGHT_RANGE_PX = 100; // extra height from min to max (max segment = 65 + 100 = 165px)
+
+        const scores = this.segments.map(s => s.rawScore);
+        const minScore = Math.min(...scores);
+        const maxScore = Math.max(...scores);
+        const scoreSpan = maxScore - minScore;
+
+        this.segments.forEach((segment, index) => {
+            const flipCard = document.createElement('div');
+            flipCard.className = 'segment-flip-card segment-stacked-card';
+            flipCard.setAttribute('data-segment-index', index);
+            flipCard.setAttribute('data-segment-name', segment.originalName);
+
+            const heightPx = scoreSpan > 0
+                ? MIN_SEGMENT_HEIGHT_PX + ((segment.rawScore - minScore) / scoreSpan) * HEIGHT_RANGE_PX
+                : MIN_SEGMENT_HEIGHT_PX;
+            flipCard.style.height = `${Math.round(heightPx)}px`;
+            flipCard.style.minHeight = `${MIN_SEGMENT_HEIGHT_PX}px`;
+
+            const flipCardInner = document.createElement('div');
+            flipCardInner.className = 'segment-flip-card-inner';
+
+            const frontFace = document.createElement('div');
+            frontFace.className = 'segment-flip-card-front';
+            frontFace.style.background = segment.color;
+            frontFace.style.color = 'rgba(255, 255, 255, 0.9)';
+            if (segment.name.includes(' / ') && segment.name.length > 12) {
+                const parts = segment.name.split(' / ');
+                frontFace.innerHTML = `<span>${parts[0]} / ${parts[1]}</span>`;
+            } else {
+                frontFace.textContent = segment.name;
+            }
+
+            const backFace = document.createElement('div');
+            backFace.className = 'segment-flip-card-back';
+            backFace.style.background = segment.color;
+            backFace.style.color = 'rgba(255, 255, 255, 0.9)';
+            backFace.innerHTML = `
+                <div class="segment-score">${segment.rawScore} pontos</div>
+                <div class="segment-percentage">${segment.percentage}%</div>
+                <div class="segment-tag" style="color: ${segment.color};">${segment.tag}</div>
+            `;
+
+            flipCardInner.appendChild(frontFace);
+            flipCardInner.appendChild(backFace);
+            flipCard.appendChild(flipCardInner);
+
+            flipCard.addEventListener('click', (e) => {
+                e.stopPropagation();
+                this.handleSegmentClick(segment, flipCard);
+            });
+
+            if (!this.isPrintMode) {
+                flipCard.style.opacity = '0';
+            }
+
+            chartContainer.appendChild(flipCard);
+        });
+
+        this.container.appendChild(chartContainer);
     }
     
     renderSVGChart() {
         
-        // Create main chart container
+        // Create main chart container (puzzle/treemap for desktop and iPad)
         const chartContainer = document.createElement('div');
-        chartContainer.className = 'segment-chart-container';
+        chartContainer.className = 'segment-chart-container segment-chart-puzzle';
         chartContainer.style.cssText = `
             position: relative;
             width: 100%;
@@ -177,24 +277,18 @@ export default class SegmentChart {
         // Calculate total score for proportional sizing
         const totalScore = this.segments.reduce((sum, seg) => sum + seg.rawScore, 0);
         
-        // Define viewBox dimensions based on screen size
-        // Mobile needs different layout for better UX, desktop/print use same dimensions
-        const isMobile = window.innerWidth <= 768;
-        const isSmallMobile = window.innerWidth <= 480;
+        const viewportW = typeof window !== 'undefined' ? window.innerWidth : 800;
+        const isMobile = viewportW <= 768;
+        const isSmallMobile = viewportW <= 480;
         
         let viewBoxWidth, viewBoxHeight;
-        
         if (isSmallMobile) {
-            // Small mobile: narrow width, taller height
-            viewBoxWidth = Math.min(window.innerWidth - 40, 400);
-            viewBoxHeight = Math.max(800, window.innerHeight * 0.8);
+            viewBoxWidth = Math.min(viewportW - 40, 400);
+            viewBoxHeight = Math.max(800, (typeof window !== 'undefined' ? window.innerHeight : 600) * 0.8);
         } else if (isMobile) {
-            // Regular mobile: narrow width, medium height
-            viewBoxWidth = Math.min(window.innerWidth - 40, 600);
-            viewBoxHeight = Math.max(700, window.innerHeight * 0.7);
+            viewBoxWidth = Math.min(viewportW - 40, 600);
+            viewBoxHeight = Math.max(700, (typeof window !== 'undefined' ? window.innerHeight : 600) * 0.7);
         } else {
-            // Desktop AND print: use same fixed dimensions (800x600)
-            // SVG viewBox will scale this to fit any container (800px desktop, 723px PDF, etc.)
             viewBoxWidth = 800;
             viewBoxHeight = 600;
         }
@@ -245,14 +339,11 @@ export default class SegmentChart {
             frontFace.style.cssText = `
                 background: ${rect.segment.color};
                 color: rgba(255, 255, 255, 0.9);
-                font-size: 14px;
-                font-weight: 500;
                 text-align: center;
                 display: flex;
                 align-items: center;
                 justify-content: center;
                 padding: 8px;
-                border-radius: 8px;
                 box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
             `;
             
@@ -275,7 +366,6 @@ export default class SegmentChart {
             backFace.style.cssText = `
                 background: ${rect.segment.color};
                 color: rgba(255, 255, 255, 0.9);
-                font-size: 12px;
                 line-height: 1.3;
                 text-align: center;
                 display: flex;
@@ -283,7 +373,6 @@ export default class SegmentChart {
                 align-items: center;
                 justify-content: center;
                 padding: 8px;
-                border-radius: 8px;
                 box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
             `;
             backFace.innerHTML = `
@@ -727,30 +816,43 @@ export default class SegmentChart {
     }
     
     setupIntersectionObserver() {
-        const container = document.getElementById(this.containerId);
+        // Use this.container so each instance observes its own element (compare view has multiple charts)
+        const container = this.container;
         if (!container) return;
+
+        const triggerAnimation = () => {
+            if (this.animationTriggered) return;
+            this.animationTriggered = true;
+            this.animateSegments();
+        };
+
+        // If already in view (e.g. first card or compare view), animate immediately after paint
+        const rect = container.getBoundingClientRect();
+        const inView = rect.top < (typeof window !== 'undefined' ? window.innerHeight : 800) && rect.bottom > 0;
+        if (inView && rect.width > 0) {
+            requestAnimationFrame(() => triggerAnimation());
+            return;
+        }
 
         const observer = new IntersectionObserver((entries) => {
             entries.forEach(entry => {
                 if (entry.isIntersecting) {
-                    // Chart is now visible, trigger animation
-                    this.animationTriggered = true;
-                    this.animateSegments();
-                    // Stop observing once animation is triggered
+                    triggerAnimation();
                     observer.unobserve(entry.target);
                 }
             });
         }, {
-            threshold: 0.3, // Trigger when 30% of the chart is visible
-            rootMargin: '0px 0px -50px 0px' // Start animation slightly before fully visible
+            threshold: 0.05, // Trigger when 5% visible (fixes compare view cards below fold)
+            rootMargin: '0px'
         });
 
         observer.observe(container);
     }
     
     animateSegments() {
-        // Animate each segment with staggered appearance
-        const flipCards = document.querySelectorAll('.segment-flip-card');
+        // Animate each segment with staggered appearance (scope to this chart's container)
+        const root = this.container;
+        const flipCards = root ? root.querySelectorAll('.segment-flip-card') : [];
         flipCards.forEach((flipCard, index) => {
             if (!this.isPrintMode) {
                 flipCard.style.opacity = '0';

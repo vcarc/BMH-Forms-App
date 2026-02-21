@@ -1,0 +1,269 @@
+{% extends "base.html" %}
+
+{% block title %}Comparativo{% endblock %}
+
+{% block content %}
+<div class="max-w-7xl mx-auto px-4 py-16">
+    <!-- Header -->
+    <div class="text-center mb-10 w-full max-w-2xl mx-auto">
+        <h2 class="text-2xl font-semibold text-[#333333]">Comparativo</h2>
+        <p class="text-[#333333] mt-4 text-sm sm:text-base">
+            Selecione primeiro se deseja comparar seus próprios resultados (Autoavaliação) ou os resultados de um paciente. Em seguida, escolha o tipo de avaliação e as datas.
+        </p>
+    </div>
+
+    <!-- Selection Form -->
+    <div class="w-full max-w-4xl mx-auto" id="compare-select-root"
+         data-compare-select
+         data-api-url="{{ url_for('compare.api_comparable_forms') }}"
+         data-max-forms="{{ max_forms }}"
+         data-initial-form-name="{{ form_name or '' }}"
+         data-initial-patient-id="{{ patient_id or '' }}"
+         data-initial-is-self-eval="{{ 'true' if is_self_evaluation else 'false' }}">
+        <div class="bg-white rounded-xl border border-gray-200 shadow-lg p-6">
+            <!-- Form Type Tabs -->
+            <div class="mb-6 border-b border-gray-200" data-tab-container>
+                <ul class="flex flex-wrap -mb-px w-full" role="tablist">
+                    <li class="w-1/2 text-center">
+                        <button id="self-evaluation-tab" 
+                                class="inline-block py-2 px-2 font-medium {% if is_self_evaluation %}text-[#333333] border-[#eee651]{% else %}text-gray-500 border-transparent{% endif %} border-b-2 rounded-t-lg active w-full hover:text-[#333333] hover:border-[#eee651]" 
+                                data-tab-target="self-evaluation-form" 
+                                data-toggle-type="tabs"
+                                data-active-class="text-[#333333] border-[#eee651]"
+                                data-inactive-class="text-gray-500 border-transparent"
+                                type="button" 
+                                role="tab" 
+                                aria-selected="{% if is_self_evaluation %}true{% else %}false{% endif %}">
+                            Autoavaliação
+                        </button>
+                    </li>
+                    <li class="w-1/2 text-center">
+                        <button id="patients-tab" 
+                                class="inline-block py-2 px-4 font-medium {% if not is_self_evaluation %}text-[#333333] border-[#eee651]{% else %}text-gray-500 border-transparent{% endif %} border-b-2 rounded-t-lg w-full hover:text-[#333333] hover:border-[#eee651]" 
+                                data-tab-target="patients-form" 
+                                data-toggle-type="tabs"
+                                data-active-class="text-[#333333] border-[#eee651]"
+                                data-inactive-class="text-gray-500 border-transparent"
+                                type="button" 
+                                role="tab" 
+                                aria-selected="{% if not is_self_evaluation %}true{% else %}false{% endif %}">
+                            Pacientes
+                        </button>
+                    </li>
+                </ul>
+            </div>
+            
+            <!-- Self-Evaluation Form -->
+            <form id="self-evaluation-form" method="POST" action="{{ url_for('compare.create_compare') }}" class="{% if not is_self_evaluation %}hidden{% endif %} space-y-6">
+                <input type="hidden" name="form_ids" id="self-eval-form-ids-input" value="" required>
+                <input type="hidden" name="selected_form_type" id="self-eval-selected-form-type" value="{{ form_name or '' }}">
+                <input type="hidden" name="patient_id" value="">
+                <input type="hidden" name="is_self_evaluation" value="true">
+                
+                <!-- Form Type Selector -->
+                <div class="mb-6">
+                    <label class="block text-sm font-medium text-[#333333] mb-2">
+                        Selecione o tipo de formulário
+                    </label>
+                    <div data-dropdown="single" data-placeholder="Selecione o tipo de formulário">
+                        <div class="dropdown-container w-full h-[38px] px-3 py-2 text-sm rounded-lg border border-gray-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#eee651] cursor-pointer">
+                            <div class="flex items-center justify-between">
+                                <span class="text-content {% if form_name and is_self_evaluation %}text-gray-900{% else %}text-gray-400{% endif %} flex-1 overflow-hidden text-ellipsis whitespace-nowrap pr-2">
+                                    {% if form_name and is_self_evaluation %}{{ form_display_name or form_name }}{% else %}Selecione o tipo de formulário{% endif %}
+                                </span>
+                                <svg class="h-4 w-4 text-gray-400 transform transition-transform duration-200 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
+                                </svg>
+                            </div>
+                        </div>
+                        <div class="dropdown-options hidden absolute z-10 w-full bg-white border border-gray-300 rounded-lg mt-1 shadow-lg max-h-60 overflow-y-auto">
+                            {% for opt in form_type_options %}
+                            <div class="p-2 text-sm hover:bg-gray-100 cursor-pointer h-[38px] flex items-center" data-value="{{ opt.value }}">{{ opt.label }}</div>
+                            {% endfor %}
+                        </div>
+                        <select id="self-eval-form-type-select" style="display: none;">
+                            <option value="">Selecione o tipo de formulário</option>
+                            {% for opt in form_type_options %}
+                            <option value="{{ opt.value }}" {% if form_name == opt.value and is_self_evaluation %}selected{% endif %}>{{ opt.label }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                </div>
+
+                <!-- Date Selector -->
+                <div class="mb-6">
+                    <label class="block text-sm font-medium text-[#333333] mb-2">
+                        Selecione as datas para comparar (mínimo 2, máximo {{ max_forms }})
+                    </label>
+                    <div data-dropdown="multi" data-placeholder="Selecione as datas" data-max-selections="{{ max_forms }}" id="self-eval-dates-dropdown">
+                        <div class="dropdown-container w-full h-[38px] md:overflow-hidden md:whitespace-nowrap px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651] flex items-center cursor-pointer">
+                            <div class="flex flex-wrap md:flex-nowrap items-center gap-2 flex-1 overflow-hidden">
+                                <span class="text-content text-gray-400">Selecione as datas</span>
+                            </div>
+                            <svg class="h-4 w-4 text-gray-400 transform transition-transform duration-200 flex-shrink-0 ml-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
+                            </svg>
+                        </div>
+                        <div class="dropdown-options hidden absolute z-10 w-full bg-white border border-gray-300 rounded-lg mt-1 shadow-lg max-h-60 overflow-y-auto" id="self-eval-dates-dropdown-options">
+                            {% if comparable_forms and is_self_evaluation %}
+                                {% for form in comparable_forms %}
+                                <div class="p-2 text-sm hover:bg-gray-100 cursor-pointer h-[38px] flex items-center" data-value="{{ form.id }}">
+                                    {{ form.display_date }}
+                                </div>
+                                {% endfor %}
+                            {% else %}
+                                <div class="p-2 text-sm text-gray-500 h-[38px] flex items-center cursor-not-allowed">
+                                    Selecione primeiro o tipo de formulário
+                                </div>
+                            {% endif %}
+                        </div>
+                        <select name="form_ids_select" id="self-eval-form-ids-select" multiple style="display: none;">
+                            {% if comparable_forms and is_self_evaluation %}
+                            {% for form in comparable_forms %}
+                            <option value="{{ form.id }}">{{ form.display_date }}</option>
+                            {% endfor %}
+                            {% endif %}
+                        </select>
+                    </div>
+                </div>
+
+                <!-- Action Buttons -->
+                <button type="submit" 
+                        id="self-eval-compare-button"
+                        class="w-full sm:w-auto px-4 py-2 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg shadow-sm transition-all duration-300 disabled:opacity-50 disabled:cursor-not-allowed"
+                        disabled>
+                    Comparar
+                </button>
+            </form>
+            
+            <!-- Patients Form -->
+            <form id="patients-form" method="POST" action="{{ url_for('compare.create_compare') }}" class="{% if is_self_evaluation %}hidden{% endif %} space-y-6">
+                <input type="hidden" name="form_ids" id="patients-form-ids-input" value="" required>
+                <input type="hidden" name="selected_form_type" id="patients-selected-form-type" value="{{ form_name or '' }}">
+                <input type="hidden" name="patient_id" id="patients-patient-id-input" value="{{ patient_id or '' }}">
+                <input type="hidden" name="is_self_evaluation" value="false">
+                
+                <!-- Patient Selector -->
+                <div class="mb-6">
+                    <label class="block text-sm font-medium text-[#333333] mb-2">
+                        Selecione o paciente
+                    </label>
+                    <div class="relative">
+                        <input type="text" id="patients-patient-search" 
+                               class="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651]"
+                               placeholder="Digite para pesquisar pacientes..." 
+                               autocomplete="off"
+                               data-search-mode="dropdown"
+                               data-search-dropdown="patients-patient-dropdown"
+                               data-search-select="patients-patient-select"
+                               data-search-min-chars="2"
+                               data-search-debounce="300"
+                               data-search-fields="textContent,data-name,value"
+                               data-search-placeholder="Digite para pesquisar pacientes..."
+                               data-search-no-results="Nenhum paciente encontrado"
+                               {% if patient_id and not is_self_evaluation %}
+                               {% for patient in patients %}
+                               {% if patient.id == patient_id %}
+                               value="{{ patient.name }}"
+                               {% endif %}
+                               {% endfor %}
+                               {% endif %}>
+                        <select id="patients-patient-select" name="patient_select" class="hidden">
+                            <option value="">Selecione um paciente</option>
+                            {% for patient in patients %}
+                            <option value="{{ patient.id }}" data-name="{{ patient.name.lower() }}" {% if patient_id == patient.id and not is_self_evaluation %}selected{% endif %}>
+                                {{ patient.name }} ({{ patient.email }})
+                            </option>
+                            {% endfor %}
+                        </select>
+                        <div id="patients-patient-dropdown" class="hidden absolute z-10 w-full bg-white border border-gray-300 rounded-lg mt-1 shadow-lg max-h-60 overflow-y-auto">
+                            <!-- Patient options will be populated here by Search.js -->
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Form Type Selector -->
+                <div class="mb-6">
+                    <label class="block text-sm font-medium text-[#333333] mb-2">
+                        Selecione o tipo de formulário
+                    </label>
+                    <div data-dropdown="single" data-placeholder="Selecione o tipo de formulário">
+                        <div class="dropdown-container w-full h-[38px] px-3 py-2 text-sm rounded-lg border border-gray-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#eee651] cursor-pointer">
+                            <div class="flex items-center justify-between">
+                                <span class="text-content {% if form_name and not is_self_evaluation %}text-gray-900{% else %}text-gray-400{% endif %} flex-1 overflow-hidden text-ellipsis whitespace-nowrap pr-2">
+                                    {% if form_name and not is_self_evaluation %}{{ form_display_name or form_name }}{% else %}Selecione o tipo de formulário{% endif %}
+                                </span>
+                                <svg class="h-4 w-4 text-gray-400 transform transition-transform duration-200 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
+                                </svg>
+                            </div>
+                        </div>
+                        <div class="dropdown-options hidden absolute z-10 w-full bg-white border border-gray-300 rounded-lg mt-1 shadow-lg max-h-60 overflow-y-auto">
+                            {% for opt in form_type_options %}
+                            <div class="p-2 text-sm hover:bg-gray-100 cursor-pointer h-[38px] flex items-center" data-value="{{ opt.value }}">{{ opt.label }}</div>
+                            {% endfor %}
+                        </div>
+                        <select id="patients-form-type-select" style="display: none;">
+                            <option value="">Selecione o tipo de formulário</option>
+                            {% for opt in form_type_options %}
+                            <option value="{{ opt.value }}" {% if form_name == opt.value and not is_self_evaluation %}selected{% endif %}>{{ opt.label }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                </div>
+
+                <!-- Date Selector -->
+                <div class="mb-6">
+                    <label class="block text-sm font-medium text-[#333333] mb-2">
+                        Selecione as datas para comparar (mínimo 2, máximo {{ max_forms }})
+                    </label>
+                    <div data-dropdown="multi" data-placeholder="Selecione as datas" data-max-selections="{{ max_forms }}" id="patients-dates-dropdown">
+                        <div class="dropdown-container w-full h-[38px] md:overflow-hidden md:whitespace-nowrap px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651] flex items-center cursor-pointer">
+                            <div class="flex flex-wrap md:flex-nowrap items-center gap-2 flex-1 overflow-hidden">
+                                <span class="text-content text-gray-400">Selecione as datas</span>
+                            </div>
+                            <svg class="h-4 w-4 text-gray-400 transform transition-transform duration-200 flex-shrink-0 ml-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
+                            </svg>
+                        </div>
+                        <div class="dropdown-options hidden absolute z-10 w-full bg-white border border-gray-300 rounded-lg mt-1 shadow-lg max-h-60 overflow-y-auto" id="patients-dates-dropdown-options">
+                            {% if comparable_forms and not is_self_evaluation %}
+                                {% for form in comparable_forms %}
+                                <div class="p-2 text-sm hover:bg-gray-100 cursor-pointer h-[38px] flex items-center" data-value="{{ form.id }}">
+                                    {{ form.display_date }}
+                                </div>
+                                {% endfor %}
+                            {% else %}
+                                <div class="p-2 text-sm text-gray-500 h-[38px] flex items-center cursor-not-allowed">
+                                    Selecione primeiro o paciente e o tipo de formulário
+                                </div>
+                            {% endif %}
+                        </div>
+                        <select name="form_ids_select" id="patients-form-ids-select" multiple style="display: none;">
+                            {% if comparable_forms and not is_self_evaluation %}
+                            {% for form in comparable_forms %}
+                            <option value="{{ form.id }}">{{ form.display_date }}</option>
+                            {% endfor %}
+                            {% endif %}
+                        </select>
+                    </div>
+                </div>
+
+                <!-- Action Buttons -->
+                <button type="submit" 
+                        id="patients-compare-button"
+                        class="w-full sm:w-auto px-4 py-2 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg shadow-sm transition-all duration-300 disabled:opacity-50 disabled:cursor-not-allowed"
+                        disabled>
+                    Comparar
+                </button>
+            </form>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/components/Search.js') }}"></script>
+<script src="{{ url_for('static', filename='js/components/Dropdown.js') }}"></script>
+<script src="{{ url_for('static', filename='js/pages/compare.js') }}"></script>
+{% endblock %}

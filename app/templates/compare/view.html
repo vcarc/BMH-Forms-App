@@ -1,0 +1,300 @@
+{% extends "base.html" %}
+
+{% block title %}Comparativo{% endblock %}
+
+{% block head %}
+{{ super() }}
+<link rel="stylesheet" href="{{ 'css/form-result-container.css'|static_versioned }}">
+<link rel="stylesheet" href="{{ 'css/compare/compare.css'|static_versioned }}">
+{% if form_name == 'form1' %}
+<link rel="stylesheet" href="{{ 'css/forms/form1/readiness-chart.css'|static_versioned }}">
+<link rel="stylesheet" href="{{ 'css/forms/form1/radar-chart.css'|static_versioned }}">
+<link rel="stylesheet" href="{{ 'css/forms/form1/form1-styles.css'|static_versioned }}">
+{% elif form_name == 'form2' %}
+<link rel="stylesheet" href="{{ 'css/components/gauge-chart.css'|static_versioned }}">
+<link rel="stylesheet" href="{{ 'css/forms/form2/category-bar-chart.css'|static_versioned }}">
+<link rel="stylesheet" href="{{ 'css/forms/form2/form2-styles.css'|static_versioned }}">
+{% elif form_name == 'form3' %}
+<link rel="stylesheet" href="{{ 'css/components/gauge-chart.css'|static_versioned }}">
+<link rel="stylesheet" href="{{ 'css/forms/form3/segment-chart.css'|static_versioned }}">
+<link rel="stylesheet" href="{{ 'css/forms/form3/symptom-score-tabs.css'|static_versioned }}">
+<link rel="stylesheet" href="{{ 'css/forms/form3/form3-styles.css'|static_versioned }}">
+{% elif form_name == 'form4' %}
+<link rel="stylesheet" href="{{ 'css/components/gauge-chart.css'|static_versioned }}">
+<link rel="stylesheet" href="{{ 'css/forms/form4/gauge-chart.css'|static_versioned }}">
+<link rel="stylesheet" href="{{ 'css/forms/form4/form4-styles.css'|static_versioned }}">
+{% endif %}
+{% endblock %}
+
+{% block content %}
+<div class="max-w-7xl mx-auto px-4 py-4 flex-grow">
+    <!-- Header -->
+    <div class="mb-6">
+        <a href="{{ url_for('compare.select_compare') }}" class="inline-flex items-center text-[#333333] hover:underline mb-4">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mr-1" viewBox="0 0 20 20" fill="currentColor">
+                <path fill-rule="evenodd" d="M12.707 5.293a1 1 0 010 1.414L9.414 10l3.293 3.293a1 1 0 01-1.414 1.414l-4-4a1 1 0 010-1.414l4-4a1 1 0 011.414 0z" clip-rule="evenodd" />
+            </svg>
+            Voltar
+        </a>
+        
+        <div class="flex flex-col md:flex-row md:justify-between md:items-center mb-4">
+            <h2 class="text-2xl font-semibold text-[#333333]">Comparativo</h2>
+            {% if not comparison_chart %}
+            <div class="text-sm text-gray-600 mt-2 md:mt-0">
+                Comparando {{ forms|length }} avaliações
+            </div>
+            {% endif %}
+        </div>
+        
+        <!-- Info Header (read-only, same as view result page) -->
+        {% if forms|length > 0 %}
+        {% set first_form = forms[0] %}
+        <div class="bg-gray-100 rounded-lg p-4 mt-2">
+            <div class="grid grid-cols-1 md:grid-cols-4 gap-2">
+                <div>
+                    <p class="text-sm text-gray-600">{% if first_form.get('is_self_evaluation') %}Profissional:{% else %}Paciente:{% endif %}</p>
+                    <p class="font-medium truncate">{{ first_form.get('patient_name', 'N/A') }}</p>
+                </div>
+                <div>
+                    <p class="text-sm text-gray-600">Formulário:</p>
+                    <p class="font-medium">{{ form_display_name }}</p>
+                </div>
+                <div>
+                    <p class="text-sm text-gray-600">Período:</p>
+                    <div class="flex flex-wrap gap-2 mt-1">
+                        {% for form in forms %}
+                            <span class="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-gray-200 text-gray-900">
+                                {% if form.get('display_date') %}
+                                    {{ form.get('display_date') }}
+                                {% elif form.get('created_at') %}
+                                    {{ time_service.format_datetime(form.get('created_at'), 'date') }}
+                                {% else %}
+                                    N/A
+                                {% endif %}
+                            </span>
+                        {% endfor %}
+                    </div>
+                </div>
+                <div>
+                    <p class="text-sm text-gray-600">Progresso geral:</p>
+                    <div class="mt-1">
+                        {% if insights.overall_trend == 'improving' %}
+                        <span class="compare-label-badge improving">Evolução Positiva</span>
+                        {% elif insights.overall_trend == 'declining' %}
+                        <span class="compare-label-badge declining">Atenção Necessária</span>
+                        {% else %}
+                        <span class="compare-label-badge stable">Estável</span>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+        </div>
+        {% endif %}
+    </div>
+
+    <!-- Comparison chart section: total + detailed line charts (when available) -->
+    {% if comparison_chart %}
+    <script type="application/json" id="comparison-chart-data">{{ comparison_chart | tojson }}</script>
+    <section class="comparison-chart-section max-w-7xl mx-auto mb-6" id="comparison-chart-section" data-form-name="{{ form_name }}">
+        <div class="flex flex-col md:flex-row md:justify-between md:items-center mb-4">
+            <h3 class="text-lg font-semibold text-[#333333] mb-0">Evolução ao longo do tempo</h3>
+            <div class="text-sm text-gray-600 mt-2 md:mt-0">
+                Comparando {{ forms|length }} avaliações
+            </div>
+        </div>
+        <div class="comparison-charts-grid{% if comparison_chart.charts %} comparison-charts-grid--three{% elif not comparison_chart.total %} comparison-charts-grid--detailed-only{% endif %}">
+            {% if comparison_chart.charts %}
+            {% for chart in comparison_chart.charts %}
+            <div class="comparison-chart-card" id="comparison-chart-{{ loop.index0 }}">
+                <h4 class="comparison-chart-title">{{ chart.label }}</h4>
+                <div class="comparison-chart-canvas" id="comparison-chart-{{ loop.index0 }}-canvas" role="img" aria-label="Gráfico de evolução {{ chart.label }}"></div>
+                <div class="comparison-chart-legend" id="comparison-chart-{{ loop.index0 }}-legend"></div>
+            </div>
+            {% endfor %}
+            {% else %}
+            {% if comparison_chart.total %}
+            <div class="comparison-chart-card" id="comparison-chart-total">
+                <h4 class="comparison-chart-title" id="comparison-chart-total-title">{{ comparison_chart.total.label }}</h4>
+                <div class="comparison-chart-canvas" id="comparison-chart-total-canvas" role="img" aria-label="Gráfico de evolução da pontuação total"></div>
+                <div class="comparison-chart-legend" id="comparison-chart-total-legend"></div>
+            </div>
+            {% endif %}
+            <div class="comparison-chart-card" id="comparison-chart-detailed">
+                <h4 class="comparison-chart-title">{{ comparison_chart.detailed.label if comparison_chart.detailed and comparison_chart.detailed.label else 'Sub-escalas' }}</h4>
+                <div class="comparison-chart-canvas" id="comparison-chart-detailed-canvas" role="img" aria-label="Gráfico de evolução das subescalas"></div>
+                <div class="comparison-chart-legend" id="comparison-chart-detailed-legend"></div>
+            </div>
+            {% endif %}
+        </div>
+    </section>
+    {% endif %}
+
+    <!-- Comparação lado a lado -->
+    <section class="max-w-7xl mx-auto mb-6" aria-labelledby="comparison-side-by-side-heading">
+        <h2 id="comparison-side-by-side-heading" class="text-lg font-semibold text-[#333333] mb-2">Comparação lado a lado</h2>
+        <p class="text-sm text-gray-600 max-w-3xl mb-4">Compare os resultados de cada seção ao mesmo tempo, em uma única visualização.</p>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-6{% if forms|length > 2 %} comparison-many{% endif %}" id="comparison-grid">
+            {% for form in forms %}
+                <div class="compare-form-container form-result-container" data-form-index="{{ loop.index0 }}" data-form-id="{{ form.get('id', 'none') }}">
+                    {% with form=form, form_name=form_name %}
+                    {% if form_name == 'form1' %}
+                        {% include 'compare/_form1.html' %}
+                    {% elif form_name == 'form2' %}
+                        {% include 'compare/_form2.html' %}
+                    {% elif form_name == 'form3' %}
+                        {% include 'compare/_form3.html' %}
+                    {% elif form_name == 'form4' %}
+                        {% include 'compare/_form4.html' %}
+                    {% else %}
+                        <div class="bg-yellow-500 p-4">Unknown form_name: {{ form_name }}</div>
+                    {% endif %}
+                    {% endwith %}
+                </div>
+            {% else %}
+                <div class="bg-red-500 text-white p-4">NO FORMS IN LOOP!</div>
+            {% endfor %}
+        </div>
+    </section>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<!-- Load comparison JavaScript -->
+<script type="module" src="{{ url_for('static', filename='js/components/CompareView.js') }}"></script>
+
+<!-- Comparison line charts: single init via compareChartConfig (reads data-form-name, builds config) -->
+{% if comparison_chart %}
+<script type="module" src="{{ url_for('static', filename='js/components/compareChartConfig.js') }}"></script>
+{% endif %}
+
+<!-- Load form-specific chart components if needed -->
+{% if form_name == 'form1' %}
+<script type="module">
+    import ReadinessChart from "{{ url_for('static', filename='js/components/forms/form1/ReadinessChart.js') }}";
+    import RadarChart from "{{ url_for('static', filename='js/components/forms/form1/RadarChart.js') }}";
+    import { form1ReadinessConfig, form1RadarConfig } from "{{ url_for('static', filename='js/components/forms/form1/config.js') }}";
+    
+    // Initialize charts for each form in comparison (pass container as root)
+    document.addEventListener('DOMContentLoaded', function() {
+        const formContainers = document.querySelectorAll('.compare-form-container');
+        formContainers.forEach((container, index) => {
+            const formData = {{ forms_json|tojson|safe }};
+            if (formData[index] && formData[index].score_data) {
+                const scoreData = formData[index].score_data;
+                
+                // Readiness chart - pass container so chart scopes all lookups to this card
+                if (container.querySelector('[id^="readiness-chart-"]')) {
+                    const score = parseFloat(scoreData.readiness_score) || 0;
+                    new ReadinessChart(container, score, form1ReadinessConfig, false);
+                }
+                
+                // Radar chart - pass container
+                if (container.querySelector('[id^="radar-chart-"]') && scoreData.subscale_means) {
+                    new RadarChart(container, scoreData.subscale_means, form1RadarConfig, false);
+                }
+            }
+        });
+    });
+</script>
+{% elif form_name == 'form2' %}
+<script type="module">
+    import GaugeChart from "{{ url_for('static', filename='js/components/GaugeChart.js') }}";
+    import CategoryBarChart from "{{ url_for('static', filename='js/components/forms/form2/CategoryBarChart.js') }}";
+    import { form2GaugeConfig, form2CategoryConfig } from "{{ url_for('static', filename='js/components/forms/form2/config.js') }}";
+    
+    document.addEventListener('DOMContentLoaded', function() {
+        const formContainers = document.querySelectorAll('.compare-form-container');
+        formContainers.forEach((container, index) => {
+            const formData = {{ forms_json|tojson|safe }};
+            if (formData[index] && formData[index].score_data) {
+                const scoreData = formData[index].score_data;
+                
+                // Gauge chart - pass container
+                if (container.querySelector('[id^="gauge-chart-"]')) {
+                    const score = parseInt(scoreData.total_score) || 0;
+                    new GaugeChart(container, score, form2GaugeConfig, false);
+                }
+                
+                // Category chart - pass container
+                if (container.querySelector('[id^="category-chart-"]') && scoreData.category_scores) {
+                    new CategoryBarChart(container, scoreData.category_scores, form2CategoryConfig, false);
+                }
+            }
+        });
+    });
+</script>
+{% elif form_name == 'form3' %}
+<script type="module">
+    import GaugeChart from "{{ url_for('static', filename='js/components/GaugeChart.js') }}";
+    import SegmentChart from "{{ url_for('static', filename='js/components/forms/form3/SegmentChart.js') }}";
+    import { form3GaugeConfig, form3SegmentConfig } from "{{ url_for('static', filename='js/components/forms/form3/config.js') }}";
+    
+    document.addEventListener('DOMContentLoaded', function() {
+        const formContainers = document.querySelectorAll('.compare-form-container');
+        formContainers.forEach((container, index) => {
+            const formData = {{ forms_json|tojson|safe }};
+            if (formData[index] && formData[index].score_data) {
+                const scoreData = formData[index].score_data;
+                
+                // Gauge chart - pass container
+                if (container.querySelector('[id^="gauge-chart-"]')) {
+                    const score = parseInt(scoreData.total_score) || 0;
+                    new GaugeChart(container, score, form3GaugeConfig, false);
+                }
+                
+                // Segment chart - scope to column container (id = segment-chart-{short_id})
+                const segmentsData = scoreData.segment_scores || {};
+                if (container.querySelector('[id^="segment-chart-"]') && Object.keys(segmentsData).length > 0) {
+                    try {
+                        new SegmentChart(container, segmentsData, form3SegmentConfig, false);
+                    } catch (error) {
+                        console.error('Error initializing segment chart:', error);
+                    }
+                }
+            }
+        });
+    });
+</script>
+{% elif form_name == 'form4' %}
+<script type="module">
+    import GaugeChart from "{{ url_for('static', filename='js/components/GaugeChart.js') }}";
+    import { form4GaugeConfig, form4AnxietyGaugeConfig, form4StressGaugeConfig } from "{{ url_for('static', filename='js/components/forms/form4/config.js') }}";
+    
+    document.addEventListener('DOMContentLoaded', function() {
+        const formContainers = document.querySelectorAll('.compare-form-container');
+        formContainers.forEach((container, index) => {
+            const formData = {{ forms_json|tojson|safe }};
+            const scoreData = formData[index] && formData[index].score_data;
+            const subscales = scoreData && scoreData.subscales;
+            if (subscales) {
+                // Each gauge gets its own element (root = card so optional #gauge-chart-data is scoped)
+                const depressionEl = container.querySelector('[id^="depression-gauge-"]');
+                if (depressionEl && subscales.depression != null) {
+                    const score = parseInt(subscales.depression.score, 10) || 0;
+                    new GaugeChart(depressionEl, score, form4GaugeConfig, false);
+                }
+                const anxietyEl = container.querySelector('[id^="anxiety-gauge-"]');
+                if (anxietyEl && subscales.anxiety != null) {
+                    const score = parseInt(subscales.anxiety.score, 10) || 0;
+                    new GaugeChart(anxietyEl, score, form4AnxietyGaugeConfig, false);
+                }
+                const stressEl = container.querySelector('[id^="stress-gauge-"]');
+                if (stressEl && subscales.stress != null) {
+                    const score = parseInt(subscales.stress.score, 10) || 0;
+                    new GaugeChart(stressEl, score, form4StressGaugeConfig, false);
+                }
+            }
+        });
+    });
+</script>
+{% endif %}
+
+<!-- Initialize TabToggle for accordions -->
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    if (typeof TabToggle !== 'undefined') {
+        TabToggle.initializeAll();
+    }
+});
+</script>
+{% endblock %}

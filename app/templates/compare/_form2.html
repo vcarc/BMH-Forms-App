@@ -1,0 +1,13 @@
+{# Form2 compare: date header + same content as result view #}
+<div class="mb-4 pb-4 border-b border-gray-200">
+  <h3 class="font-semibold text-gray-900 text-lg">{{ form['display_date'] if form.get('display_date') else form['created_at'].strftime('%d/%m/%Y') }}</h3>
+  <p class="text-sm text-gray-600 mt-1">ID: {{ form.get('short_id', 'N/A') }}</p>
+</div>
+{% with 
+  score_data=form['score_data'],
+  form_data=form['form_data'],
+  result=form,
+  questions=form['questions']
+%}
+{% include 'results/form2/_content.html' %}
+{% endwith %}

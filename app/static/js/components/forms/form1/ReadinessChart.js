@@ -1,22 +1,34 @@
 // ReadinessChart Component
+// Accepts rootElement (DOM node that contains #readiness-score-display and #readiness-chart)
+// or containerId (string) for backward compat - then resolves root from chart container
 class ReadinessChart {
-    constructor(containerId, score, config, isPrintMode = false) {
-        this.containerId = containerId;
+    constructor(containerOrRoot, score, config, isPrintMode = false) {
         this.score = parseFloat(score);
         this.config = config; // Backend configuration data
         this.animationTriggered = false; // Track if animation has been triggered
         this.isPrintMode = isPrintMode; // Whether we're in print mode (PDF generation)
+        this._resolveRoot(containerOrRoot);
+        if (!this.root || !this.container) return;
         this.init();
     }
 
-    init() {
-        const container = document.getElementById(this.containerId);
-        if (!container) {
-            console.error('Container not found:', this.containerId);
-            return;
+    _resolveRoot(containerOrRoot) {
+        if (typeof containerOrRoot === 'string') {
+            const el = document.getElementById(containerOrRoot);
+            if (!el) {
+                console.error('Container not found:', containerOrRoot);
+                return;
+            }
+            this.root = el.closest('.bg-white.rounded-xl') || el.parentElement;
+            this.container = el;
+        } else {
+            this.root = containerOrRoot;
+            this.container = this.root.querySelector('[id^="readiness-chart-"]') || this.root.querySelector('#readiness-chart') || this.root;
         }
+    }
 
-        container.innerHTML = this.generateHTML();
+    init() {
+        this.container.innerHTML = this.generateHTML();
         
         // Always animate immediately since this chart is visible on page load
         this.animationTriggered = true;
@@ -29,9 +41,9 @@ class ReadinessChart {
         const stageColor = this.getStageColor();
         const initialWidth = this.isPrintMode ? this.calculateProgressWidth() : 0;
         
-        // Set initial score display value
+        // Set initial score display value (scoped to root)
         if (!this.isPrintMode) {
-            const scoreDisplay = document.getElementById('readiness-score-display');
+            const scoreDisplay = this.root.querySelector('[id^="readiness-score-display-"]') || this.root.querySelector('#readiness-score-display');
             if (scoreDisplay) {
                 scoreDisplay.textContent = '0';
             }
@@ -128,8 +140,8 @@ class ReadinessChart {
 
 
     animateProgressBar() {
-        const progressBar = document.getElementById('progress-bar');
-        const scoreDisplay = document.getElementById('readiness-score-display');
+        const progressBar = this.container.querySelector('#progress-bar');
+        const scoreDisplay = this.root.querySelector('[id^="readiness-score-display-"]') || this.root.querySelector('#readiness-score-display');
         
         if (!progressBar) {
             console.error('Progress bar not found');
@@ -192,7 +204,7 @@ class ReadinessChart {
     }
 
     positionProgressBar() {
-        const progressBar = document.getElementById('progress-bar');
+        const progressBar = this.container.querySelector('#progress-bar');
         if (!progressBar) {
             console.error('Progress bar not found');
             return;
@@ -209,8 +221,8 @@ class ReadinessChart {
     }
 
     showBadgeWithFadeIn() {
-        // Find the badge element in the score section
-        const scoreSection = document.querySelector('.bg-gray-50.rounded-lg');
+        // Find the badge element in the score section (scoped to root)
+        const scoreSection = this.root.querySelector('.bg-gray-50.rounded-lg');
         if (scoreSection) {
             const badge = scoreSection.querySelector('span[class*="rounded-full"]');
             if (badge) {
@@ -224,9 +236,9 @@ class ReadinessChart {
     }
 
     makeResponsive() {
-        // Add responsive behavior
-        const container = document.querySelector('.readiness-chart-container');
-        if (!container) return;
+        // Add responsive behavior (scoped to container)
+        const chartContainer = this.container.querySelector('.readiness-chart-container');
+        if (!chartContainer) return;
 
         const resizeObserver = new ResizeObserver(() => {
             // Only recalculate if animation has already been triggered
@@ -238,7 +250,7 @@ class ReadinessChart {
             }
         });
         
-        resizeObserver.observe(container);
+        resizeObserver.observe(chartContainer);
         
         // Also listen for orientation changes on mobile
         window.addEventListener('orientationchange', () => {

@@ -5,7 +5,7 @@ from app.models import FormResult, EmailVerificationToken, PasswordResetToken, S
 from apscheduler.jobstores.sqlalchemy import SQLAlchemyJobStore  # Add this import
 from apscheduler.events import EVENT_JOB_EXECUTED, EVENT_JOB_ERROR
 # SimpleFormStateManager removed - using FormStatusService instead
-from datetime import timedelta  # Keep timedelta for scheduler configuration
+from datetime import timedelta  # for scheduler config; TimeService used for session expiry
 import logging
 import os
 
@@ -111,10 +111,23 @@ def init_scheduler(app):
         max_instances=1
     )
     
+    # Clean up expired Flask-Session rows (only deletes sessions already past their expiry)
+    scheduler.add_job(
+        id='cleanup_expired_sessions',
+        func=cleanup_expired_sessions_task,
+        trigger='cron',
+        hour=3,  # Run at 3 AM daily
+        replace_existing=True,
+        max_instances=1
+    )
+    
     # Start the scheduler
     try:
         scheduler.start()
-        logger.info("Scheduler started successfully with tasks: expire_forms, cleanup_tokens, cleanup_security_attempts, delete_old_cancelled_forms")
+        logger.info(
+            "Scheduler started successfully with tasks: expire_forms, cleanup_tokens, "
+            "cleanup_security_attempts, delete_old_cancelled_forms, cleanup_expired_sessions"
+        )
     except Exception as e:
         logger.error(f"Failed to start scheduler: {str(e)}")
         # Don't raise the exception - allow the app to start even if scheduler fails
@@ -186,4 +199,45 @@ def delete_old_cancelled_forms_task():
                 logger.error(f"Old cancelled forms deletion error: {error}")
     except Exception as e:
         logger.error(f"Error in delete_old_cancelled_forms_task: {str(e)}")
- 
+
+
+def cleanup_expired_sessions_task():
+    """
+    Delete expired rows from the Flask-Session table (flask_sessions).
+
+    Only removes sessions whose expiry time is already in the past. Flask-Session
+    sets expiry = now + PERMANENT_SESSION_LIFETIME when saving (e.g. 8h in prod,
+    24h in dev), so we never delete a session that could still be valid.
+    Uses TimeService for consistent UTC handling; DB columns are naive UTC, so we
+    compare with naive UTC (TimeService.to_naive_utc).
+    Safe to run in both development and production.
+    """
+    try:
+        with scheduler.app.app_context():
+            from flask import current_app
+            from app.services.time_service import TimeService
+            si = current_app.session_interface
+            if not hasattr(si, 'sql_session_model') or si.sql_session_model is None:
+                logger.warning("cleanup_expired_sessions: session interface has no sql_session_model, skipping")
+                return
+            model = si.sql_session_model
+            # Only delete rows that have already expired (expiry <= now).
+            # Sessions with expiry is NULL (legacy/non-permanent) are also removed.
+            # Use TimeService and naive UTC so comparison matches DB (MySQL naive DATETIME).
+            now_utc = TimeService.to_naive_utc(TimeService.get_current_utc())
+            if now_utc is None:
+                return
+            deleted = model.query.filter(
+                (model.expiry.is_(None)) | (model.expiry <= now_utc)
+            ).delete(synchronize_session=False)
+            db.session.commit()
+            if deleted > 0:
+                logger.info(f"Flask session cleanup: Deleted {deleted} expired session row(s)")
+            else:
+                logger.debug("Flask session cleanup: No expired sessions to delete")
+    except Exception as e:
+        logger.error(f"Error in cleanup_expired_sessions_task: {str(e)}", exc_info=True)
+        try:
+            db.session.rollback()
+        except Exception:
+            pass
