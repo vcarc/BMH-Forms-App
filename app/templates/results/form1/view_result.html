@@ -16,7 +16,7 @@
         <span class="px-2 py-1 text-sm font-medium rounded-full 
             {% if score_data.stage.name == 'Pré-Contemplação' %}estagio-pre-contemplacao
             {% elif score_data.stage.name == 'Contemplação' %}estagio-contemplacao
-            {% elif score_data.stage.name == 'Preparação / Manutenção' %}estagio-preparacao-manutencao
+            {% elif score_data.stage.name == 'Preparação' %}estagio-preparacao-manutencao
             {% elif score_data.stage.name == 'Ação' %}estagio-acao
             {% else %}{{ score_data.stage.badge_class }}{% endif %}">
             {{ score_data.stage.name }}
@@ -36,233 +36,7 @@
 {% endblock %}
 
 {% block result_content %}
-{% if score_data %}
-<div class="max-w-4xl mx-auto space-y-6">
-    <!-- Readiness Score -->
-    <div class="bg-white rounded-xl border border-gray-200 p-6 shadow-lg">
-        <h3 class="font-semibold text-[#333333] mb-4">Pontuação de Prontidão</h3>
-        <div class="mb-6 text-center bg-gray-50 rounded-lg p-6">
-            <div id="readiness-score-display" class="font-bold mb-2 text-lg {{ score_data.stage.text_color if score_data.stage and score_data.stage.text_color else 'text-gray-500' }}">{{ format_readiness_score(score_data.readiness_score) }}</div>
-            {% if score_data.stage and score_data.stage.badge_class %}
-            <span class="px-3 py-1 text-sm font-medium rounded-full {{ score_data.stage.badge_class }} text-white" style="opacity: 0; transform: translateY(10px); transition: opacity 0.6s ease-out, transform 0.6s ease-out;">
-                {{ score_data.stage.name }}
-            </span>
-            {% else %}
-            <span class="px-3 py-1 text-sm font-medium rounded-full bg-gray-100 text-gray-800" style="opacity: 0; transform: translateY(10px); transition: opacity 0.6s ease-out, transform 0.6s ease-out;">
-                N/A
-            </span>
-            {% endif %}
-        </div>
-        
-        <!-- Custom Readiness Chart -->
-        <div id="readiness-chart" class="mt-2" data-score="{{ score_data.readiness_score }}"></div>
-        
-        <div class="mt-4">
-            <p class="text-sm text-gray-700">
-                Esta pontuação é calculada somando as médias de Contemplação, Ação e Manutenção e subtraindo a média de Pré-Contemplação.
-            </p>
-        </div>
-    </div>
-    
-    <!-- Subscale Scores -->
-    <div class="bg-white rounded-xl border border-gray-200 p-6 shadow-lg">
-        <h3 class="font-semibold text-[#333333] mb-4">Pontuações por Sub-escala</h3>
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-2 md:gap-4 mb-2 md:mb-6">
-            <div>
-                <p class="text-sm text-gray-700 font-medium">Pré-Contemplação: <span class="font-semibold">{{ score_data.subscale_means.precontemplation | round(2) }}</span></p>
-                <p class="text-xs text-gray-500 mt-1">O indivíduo não reconhece que tem um problema ou necessidade de mudança.</p>
-            </div>
-            <div>
-                <p class="text-sm text-gray-700 font-medium">Contemplação: <span class="font-semibold">{{ score_data.subscale_means.contemplation | round(2) }}</span></p>
-                <p class="text-xs text-gray-500 mt-1">O indivíduo reconhece que tem um problema e está considerando fazer algo sobre isso.</p>
-            </div>
-            <div>
-                <p class="text-sm text-gray-700 font-medium">Ação: <span class="font-semibold">{{ score_data.subscale_means.action | round(2) }}</span></p>
-                <p class="text-xs text-gray-500 mt-1">O indivíduo está ativamente trabalhando para mudar um comportamento específico.</p>
-            </div>
-            <div>
-                <p class="text-sm text-gray-700 font-medium">Manutenção: <span class="font-semibold">{{ score_data.subscale_means.maintenance | round(2) }}</span></p>
-                <p class="text-xs text-gray-500 mt-1">O indivíduo trabalha para prevenir recaídas e consolidar ganhos.</p>
-            </div>
-        </div>
-        
-        <!-- Radar Chart -->
-        <div id="radar-chart" class="radar-chart-container"></div>
-    </div>
-</div>
-
-<div class="max-w-4xl mx-auto mt-6">
-    <div class="bg-white rounded-xl border border-gray-200 p-6 shadow-lg">
-        <div class="mb-4">
-            <h3 class="font-semibold text-[#333333] mb-2">Respostas Individuais</h3>
-            <p class="text-sm text-gray-700">Clique no botão abaixo para visualizar todas as respostas individuais.</p>
-        </div>
-        
-        <button class="flex items-center justify-between w-full bg-gray-100 rounded-lg p-3 hover:bg-gray-200 transition-colors"
-                data-toggle-type="accordion"
-                data-accordion-target="#responsesContent"
-                data-accordion-style="complex">
-            <span class="text-sm font-medium text-gray-700">Ver respostas individuais</span>
-            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 transform transition-transform duration-200" viewBox="0 0 20 20" fill="currentColor">
-                <path fill-rule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clip-rule="evenodd" />
-            </svg>
-        </button>
-        
-        <div id="responsesContent" class="mt-4 overflow-hidden transition-all duration-300 max-h-0 opacity-0 invisible">
-            <div class="space-y-4">
-                {% for i in range(1, 33) %}
-                <div class="bg-gray-50 rounded-lg p-3 shadow-sm
-                    {% if i|string in form_data %}
-                        {% set question_id = i|string %}
-                        {% set categories = [] %}
-                        {% if question_id|int in subscale_mapping.precontemplation %}
-                            {% set categories = categories + ['precontemplation'] %}
-                        {% endif %}
-                        {% if question_id|int in subscale_mapping.contemplation %}
-                            {% set categories = categories + ['contemplation'] %}
-                        {% endif %}
-                        {% if question_id|int in subscale_mapping.action %}
-                            {% set categories = categories + ['action'] %}
-                        {% endif %}
-                        {% if question_id|int in subscale_mapping.maintenance %}
-                            {% set categories = categories + ['maintenance'] %}
-                        {% endif %}
-                        
-                        {% if question_id|int in omit_questions %}
-                            border-l-4 border-gray-300
-                        {% elif 'precontemplation' in categories %}
-                            border-l-4 border-precontemplation
-                        {% elif 'contemplation' in categories %}
-                            border-l-4 border-contemplation
-                        {% elif 'action' in categories %}
-                            border-l-4 border-action
-                        {% elif 'maintenance' in categories %}
-                            border-l-4 border-preparation
-                        {% else %}
-                            border-l-4 border-gray-300
-                        {% endif %}
-                    {% else %}
-                        border-l-4 border-gray-300
-                    {% endif %}
-                ">
-                    <div class="flex justify-between items-start">
-                        <h4 class="text-sm font-normal text-gray-800 w-3/4 md:w-85">{{ i }}. {{ questions[i-1] | safe }}</h4>
-                        {% if i|string in form_data %}
-                            {% set question_id = i|string %}
-                            {% set categories = [] %}
-                            {% if question_id|int in subscale_mapping.precontemplation %}
-                                {% set categories = categories + ['precontemplation'] %}
-                            {% endif %}
-                            {% if question_id|int in subscale_mapping.contemplation %}
-                                {% set categories = categories + ['contemplation'] %}
-                            {% endif %}
-                            {% if question_id|int in subscale_mapping.action %}
-                                {% set categories = categories + ['action'] %}
-                            {% endif %}
-                            {% if question_id|int in subscale_mapping.maintenance %}
-                                {% set categories = categories + ['maintenance'] %}
-                            {% endif %}
-                            
-                            {% if question_id|int in omit_questions %}
-                                <span class="px-2 py-1 text-xs font-medium rounded-full whitespace-nowrap bg-gray-200 text-gray-800">Omitida</span>
-                            {% elif 'precontemplation' in categories %}
-                                <span class="px-2 py-1 text-xs font-medium rounded-full whitespace-nowrap stage-precontemplation">Pré-Contemplação</span>
-                            {% elif 'contemplation' in categories %}
-                                <span class="px-2 py-1 text-xs font-medium rounded-full whitespace-nowrap stage-contemplation">Contemplação</span>
-                            {% elif 'action' in categories %}
-                                <span class="px-2 py-1 text-xs font-medium rounded-full whitespace-nowrap stage-action">Ação</span>
-                            {% elif 'maintenance' in categories %}
-                                <span class="px-2 py-1 text-xs font-medium rounded-full whitespace-nowrap stage-preparation">Manutenção</span>
-                            {% endif %}
-                        {% endif %}
-                    </div>
-                    <p class="mt-2 text-sm text-gray-700">Resposta: {{ form_data.get(i|string, '') }}</p>
-                </div>
-                {% endfor %}
-            </div>
-        </div>
-    </div>
-</div>
-
-<!-- Sobre a Escala Section -->
-<div class="max-w-4xl mx-auto mt-6">
-    <div class="bg-white rounded-xl border border-gray-200 p-6 shadow-lg">
-        <div class="mb-4">
-            <h3 class="font-semibold text-[#333333] mb-2">Sobre a Escala de Estágios de Mudança</h3>
-            <p class="text-sm text-gray-700">Clique no botão abaixo para visualizar informações sobre a Escala de Estágios de Mudança.</p>
-        </div>
-        
-        <button class="flex items-center justify-between w-full bg-gray-100 rounded-lg p-3 hover:bg-gray-200 transition-colors"
-                data-toggle-type="accordion"
-                data-accordion-target="#escalaContent"
-                data-accordion-style="complex">
-            <span class="text-sm font-medium text-gray-700">Ver informações</span>
-            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 transform transition-transform duration-200" viewBox="0 0 20 20" fill="currentColor">
-                <path fill-rule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clip-rule="evenodd" />
-            </svg>
-        </button>
-        
-        <div id="escalaContent" class="mt-4 overflow-hidden transition-all duration-300 max-h-0 opacity-0 invisible">
-            <div class="bg-gray-50 rounded-lg p-4">
-                <div class="flex flex-col md:flex-row items-start gap-4">
-                    <div class="flex-1">
-                        <p class="text-sm text-gray-700 mb-4">
-                            A Escala de Estágios de Mudança, desenvolvida por McConnaughy, Prochaska e Velicer (1983), é baseada no Modelo Transteórico de Mudança de Comportamento. Este modelo reconhece que a mudança é um processo que ocorre através de estágios distintos, cada um com suas próprias características e necessidades.
-                        </p>
-                        
-                        <h4 class="text-base font-semibold text-gray-800 mb-3">
-                            Como Funciona a Avaliação:
-                        </h4>
-                        <p class="text-sm text-gray-700 mb-4">
-                            A escala utiliza 32 afirmações distribuídas igualmente entre os quatro estágios (8 itens por estágio). Cada afirmação é avaliada em uma escala Likert de 1 a 5 pontos, onde 1 = "Discordo Totalmente" e 5 = "Concordo Totalmente". Sua pontuação indica em qual estágio você se encontra atualmente.
-                        </p>
-                        
-                        <p class="text-sm text-gray-700 mb-4">
-                            <strong>Omitida:</strong> Algumas questões podem aparecer marcadas como "Omitida". Isso significa que essas questões foram omitidas do cálculo das subescalas, ou seja, não são consideradas no cálculo das médias de cada estágio (Pré-Contemplação, Contemplação, Ação e Manutenção).
-                        </p>
-                        
-                        <h4 class="text-base font-semibold text-gray-800 mb-3">
-                            Estágios de Mudança:
-                        </h4>
-                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
-                            <div class="space-y-2">
-                                <p class="text-sm text-gray-700">
-                                    • <strong>Pré-Contemplação:</strong> Neste estágio, a pessoa não reconhece que tem um problema ou não está considerando mudanças. Pode estar resistente ou defensiva em relação ao problema.
-                                </p>
-                                <p class="text-sm text-gray-700">
-                                    • <strong>Contemplação:</strong> A pessoa reconhece que tem um problema e está considerando fazer mudanças, mas ainda não está pronta para agir. Pode estar ambivalente sobre a mudança.
-                                </p>
-                            </div>
-                            <div class="space-y-2">
-                                <p class="text-sm text-gray-700">
-                                    • <strong>Ação:</strong> A pessoa está ativamente fazendo mudanças em seu comportamento. Este é um período de alta motivação e esforço consciente para modificar hábitos.
-                                </p>
-                                <p class="text-sm text-gray-700">
-                                    • <strong>Manutenção:</strong> A pessoa mantém as mudanças positivas por um período prolongado. O foco está em prevenir recaídas e consolidar os novos comportamentos.
-                                </p>
-                            </div>
-                        </div>
-                        
-                        <h4 class="text-base font-semibold text-gray-800 mb-3">
-                            Interpretação dos Resultados:
-                        </h4>
-                        <p class="text-sm text-gray-700 mb-4">
-                            A pontuação de prontidão é calculada somando as médias de Contemplação, Ação e Manutenção e subtraindo a média de Pré-Contemplação. Esta pontuação ajuda a identificar em qual estágio de mudança você se encontra atualmente, fornecendo insights sobre sua motivação e prontidão para mudanças comportamentais.
-                        </p>
-                        <p class="text-sm text-gray-700 mb-4">
-                            É importante consultar o profissional de saúde que enviou este formulário para obter uma interpretação adequada dos resultados e recomendações personalizadas.
-                        </p>
-                        
-                        <p class="text-xs text-gray-600 italic mt-4">
-                            Fonte: McConnaughy, E. A., Prochaska, J. O., & Velicer, W. F. (1983). Stages of change in psychotherapy: Measurement and sample profiles. Psychotherapy: Theory, Research & Practice, 20(3), 368-375. Adaptação brasileira: Yoshida, E. M. P., Primi, R., & Pace, R. (2003). Validade da escala de estágios de mudança. Estudos De Psicologia (campinas), 20(3), 7-21.
-                        </p>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-</div>
-{% endif %}
+{% include 'results/form1/_content.html' %}
 {% endblock %}
 
 {% block result_scripts %}
@@ -274,20 +48,24 @@
     import { form1ReadinessConfig, form1RadarConfig } from "{{ url_for('static', filename='js/components/forms/form1/config.js') }}";
     
     function initializeReadinessChart() {
-        const readinessChartContainer = document.getElementById('readiness-chart');
+        const shortId = document.querySelector('.form-result-container')?.dataset?.shortId || '';
+        const readinessChartContainer = shortId ? document.getElementById('readiness-chart-' + shortId) : document.getElementById('readiness-chart');
         if (readinessChartContainer) {
             const score = parseFloat(readinessChartContainer.dataset.score) || 0;
             const isPrintMode = {{ is_print_mode | tojson | safe }};
-            new ReadinessChart('readiness-chart', score, form1ReadinessConfig, isPrintMode);
+            const root = readinessChartContainer.closest('.bg-white.rounded-xl');
+            new ReadinessChart(root || readinessChartContainer, score, form1ReadinessConfig, isPrintMode);
         }
     }
     
     function initializeRadarChart() {
-        const radarChartContainer = document.getElementById('radar-chart');
+        const shortId = document.querySelector('.form-result-container')?.dataset?.shortId || '';
+        const radarChartContainer = shortId ? document.getElementById('radar-chart-' + shortId) : document.getElementById('radar-chart');
         if (radarChartContainer) {
             const subscaleData = {{ score_data.subscale_means | tojson | safe }};
             const isPrintMode = {{ is_print_mode | tojson | safe }};
-            new RadarChart('radar-chart', subscaleData, form1RadarConfig, isPrintMode);
+            const root = radarChartContainer.closest('.bg-white.rounded-xl');
+            new RadarChart(root || radarChartContainer, subscaleData, form1RadarConfig, isPrintMode);
         }
     }
     

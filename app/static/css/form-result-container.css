@@ -1,0 +1,8 @@
+/* Shared form container context for results and compare.
+ * Layout uses @container form in form-specific CSS so narrow compare cards
+ * get tablet/mobile layout without viewport media queries or overrides. */
+
+.form-result-container {
+    container-type: inline-size;
+    container-name: form;
+}

@@ -233,6 +233,10 @@ def create_app(test_config=None):
     from app.blueprints.shared_results import bp as shared_results_bp
     app.register_blueprint(shared_results_bp)
     
+    # Register the compare blueprint
+    from app.blueprints.compare import bp as compare_bp
+    app.register_blueprint(compare_bp, url_prefix='/comparativo')
+    
     # Dynamically load form directories
     form_modules = []
     forms_dir = os.path.join(os.path.dirname(__file__), 'blueprints', 'forms')

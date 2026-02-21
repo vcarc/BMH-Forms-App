@@ -1,11 +1,10 @@
 // Generic GaugeChart Component - Reusable across all forms
+// Accepts rootElement (DOM node that contains #gauge-chart) or containerId (string) for backward compat
 class GaugeChart {
-    constructor(containerId, score, config, isPrintMode = false) {
-        this.containerId = containerId;
+    constructor(containerOrRoot, score, config, isPrintMode = false) {
         this.score = parseFloat(score);
         
-        // Store container reference for scoped DOM queries
-        this.container = document.getElementById(containerId);
+        this._resolveRoot(containerOrRoot);
         
         // Handle both old config format and new backend config format
         if (config) {
@@ -34,11 +33,8 @@ class GaugeChart {
         this.animationTriggered = false; // Track if animation has been triggered
         this.animationTimer = null; // Store timer reference for cleanup
         
-        // Debug logging
-        // Debug logging removed for production
-        
-        // Get backend data if available (legacy support)
-        const dataScript = document.getElementById('gauge-chart-data');
+        // Get backend data if available (legacy support) - scoped to root
+        const dataScript = this.root ? (this.root.querySelector('[id^="gauge-chart-data-"]') || this.root.querySelector('#gauge-chart-data')) : document.getElementById('gauge-chart-data');
         
         if (dataScript && dataScript.textContent) {
             try {
@@ -52,6 +48,23 @@ class GaugeChart {
         }
         
         this.init();
+    }
+
+    _resolveRoot(containerOrRoot) {
+        if (typeof containerOrRoot === 'string') {
+            const el = document.getElementById(containerOrRoot);
+            if (!el) {
+                console.error('Container not found:', containerOrRoot);
+                this.container = null;
+                this.root = null;
+                return;
+            }
+            this.container = el;
+            this.root = el;
+        } else {
+            this.root = containerOrRoot;
+            this.container = this.root.querySelector('[id^="gauge-chart-"]') || this.root.querySelector('[id^="depression-gauge-"]') || this.root.querySelector('[id^="anxiety-gauge-"]') || this.root.querySelector('[id^="stress-gauge-"]') || this.root.querySelector('#gauge-chart') || (this.root.id && /^(gauge-chart|depression-gauge|anxiety-gauge|stress-gauge)(-|$)/.test(this.root.id) ? this.root : null) || this.root;
+        }
     }
 
     init() {
@@ -192,8 +205,7 @@ class GaugeChart {
     }
 
     setupIntersectionObserver() {
-        const container = document.getElementById(this.containerId);
-        if (!container) return;
+        if (!this.container) return;
 
         const observer = new IntersectionObserver((entries) => {
             entries.forEach(entry => {
@@ -210,7 +222,7 @@ class GaugeChart {
             rootMargin: '0px 0px -50px 0px' // Start animation slightly before fully visible
         });
 
-        observer.observe(container);
+        observer.observe(this.container);
     }
 
     animateGauge() {

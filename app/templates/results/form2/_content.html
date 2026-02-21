@@ -1,0 +1,213 @@
+{# Reusable content partial for form2 results - can be used in single result view or compare view #}
+
+{% if result.form_name == 'form2' %}
+
+{% if score_data %}
+<div class="max-w-4xl mx-auto space-y-6">
+    <!-- Total Score Gauge -->
+    <div class="bg-white rounded-xl border border-gray-200 p-6 shadow-lg">
+        <h3 class="font-semibold text-[#333333] mb-4">Pontuação Total</h3>
+        
+        <!-- Custom Gauge Chart -->
+        <div id="gauge-chart-{{ result.short_id }}" class="mt-2" data-score="{{ score_data.total_score }}"></div>
+        
+        <div class="mt-4">
+            <p class="text-sm text-gray-700">
+                Esta pontuação representa o seu nível geral de saúde e bem-estar, baseado em 6 categorias fundamentais da vida: <span class="font-medium">Ambiente Físico, Nutrição e Estilo de Vida, Bem-Estar Mental e Emocional, Realização e Propósito, Atividade Física e Fitness, e Sono e Repouso</span>.
+            </p>
+            <p class="text-sm text-gray-700 mt-3">
+                Consulte o gráfico abaixo para entender melhor sua pontuação em cada categoria.
+            </p>
+        </div>
+    </div>
+    
+    <!-- Category Scores -->
+    <div class="bg-white rounded-xl border border-gray-200 p-6 shadow-lg">
+        <h3 class="font-semibold text-[#333333] mb-4">Componentes Centrais</h3>
+        
+        <!-- Bar Chart -->
+        <div id="category-chart-{{ result.short_id }}" class="chart-container"></div>
+    </div>
+</div>
+
+<div class="max-w-4xl mx-auto mt-6">
+    <div class="bg-white rounded-xl border border-gray-200 p-6 shadow-lg">
+        <div class="mb-4">
+            <h3 class="font-semibold text-[#333333] mb-2">Respostas Individuais</h3>
+            <p class="text-sm text-gray-700">Clique no botão abaixo para visualizar todas as respostas individuais.</p>
+        </div>
+        
+        <button class="flex items-center justify-between w-full bg-gray-100 rounded-lg p-3 hover:bg-gray-200 transition-colors"
+                data-toggle-type="accordion"
+                data-accordion-target="#responsesContent-{{ result.short_id }}"
+                data-accordion-style="complex">
+            <span class="text-sm font-medium text-gray-700">Ver respostas individuais</span>
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 transform transition-transform duration-200" viewBox="0 0 20 20" fill="currentColor">
+                <path fill-rule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clip-rule="evenodd" />
+            </svg>
+        </button>
+        
+        <div id="responsesContent-{{ result.short_id }}" class="mt-4 overflow-hidden transition-all duration-300 max-h-0 opacity-0 invisible">
+            <div class="space-y-4">
+                {% for i in range(1, questions|length + 1) %}
+                <div class="bg-gray-50 rounded-lg p-3 shadow-sm border-l-4
+                    {% if i >= 1 and i <= 3 %}
+                        border-ambiente-fisico
+                    {% elif i >= 4 and i <= 6 %}
+                        border-nutricao-estilo-vida
+                    {% elif i >= 7 and i <= 9 %}
+                        border-bem-estar-mental-emocional
+                    {% elif i >= 10 and i <= 12 %}
+                        border-realizacao-proposito
+                    {% elif i >= 13 and i <= 15 %}
+                        border-atividade-fisica-fitness
+                    {% elif i >= 16 and i <= 18 %}
+                        border-sono-repouso
+                    {% else %}
+                        border-gray-300
+                    {% endif %}
+                ">
+                    <div class="flex justify-between items-start">
+                        <h4 class="text-sm font-normal text-gray-800 w-3/4 md:w-85">{{ i }}. {{ questions[i-1] | safe }}</h4>
+                        {% if i|string in form_data %}
+                            {% if i >= 1 and i <= 3 %}
+                                <span class="px-2 py-1 text-xs font-medium rounded-full whitespace-nowrap" style="background-color: #dcfce7; color: rgb(34, 197, 94);">Ambiente Físico</span>
+                            {% elif i >= 4 and i <= 6 %}
+                                <span class="px-2 py-1 text-xs font-medium rounded-full whitespace-nowrap" style="background-color: #fed7aa; color: rgb(249, 115, 22);">Nutrição & Estilo de Vida</span>
+                            {% elif i >= 7 and i <= 9 %}
+                                <span class="px-2 py-1 text-xs font-medium rounded-full whitespace-nowrap" style="background-color: #e9d5ff; color: rgb(147, 51, 234);">Bem-Estar Mental & Emocional</span>
+                            {% elif i >= 10 and i <= 12 %}
+                                <span class="px-2 py-1 text-xs font-medium rounded-full whitespace-nowrap" style="background-color: #dbeafe; color: rgb(59, 130, 246);">Realização e Propósito</span>
+                            {% elif i >= 13 and i <= 15 %}
+                                <span class="px-2 py-1 text-xs font-medium rounded-full whitespace-nowrap" style="background-color: #fecaca; color: rgb(239, 68, 68);">Atividade Física e Fitness</span>
+                            {% elif i >= 16 and i <= 18 %}
+                                <span class="px-2 py-1 text-xs font-medium rounded-full whitespace-nowrap" style="background-color: #c7d2fe; color: rgb(99, 102, 241);">Sono e Repouso</span>
+                            {% endif %}
+                        {% endif %}
+                    </div>
+                    <p class="mt-2 text-sm text-gray-700">Resposta: {{ form_data.get(i|string, '') }}</p>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- About Roda da Saúde Section -->
+<div class="max-w-4xl mx-auto mt-6">
+    <div class="bg-white rounded-xl border border-gray-200 p-6 shadow-lg">
+        <div class="mb-4">
+            <h3 class="font-semibold text-[#333333] mb-2">Sobre a Roda da Saúde</h3>
+            <p class="text-sm text-gray-700">Clique no botão abaixo para visualizar informações sobre a Roda da Saúde.</p>
+        </div>
+        
+        <button class="flex items-center justify-between w-full bg-gray-100 rounded-lg p-3 hover:bg-gray-200 transition-colors"
+                data-toggle-type="accordion"
+                data-accordion-target="#rodaContent-{{ result.short_id }}"
+                data-accordion-style="complex">
+            <span class="text-sm font-medium text-gray-700">Ver informações</span>
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 transform transition-transform duration-200" viewBox="0 0 20 20" fill="currentColor">
+                <path fill-rule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clip-rule="evenodd" />
+            </svg>
+        </button>
+        
+        <div id="rodaContent-{{ result.short_id }}" class="mt-4 overflow-hidden transition-all duration-300 max-h-0 opacity-0 invisible">
+            <div class="bg-gray-50 rounded-lg p-4">
+                <div class="flex flex-col md:flex-row items-start gap-4">
+                    <div class="flex-1">
+                        <p class="text-sm text-gray-700 mb-4">
+                            A Roda da Saúde, um conceito criado pela Duke Health and Well-Being, ajuda você a compreender os fatores que influenciam sua saúde e pode ajudá-lo a fazer mudanças positivas para o seu futuro.
+                        </p>
+                        
+                        <h4 class="text-base font-semibold text-gray-800 mb-3">
+                            Como Funciona a Avaliação:
+                        </h4>
+                        <p class="text-sm text-gray-700 mb-4">
+                            A avaliação consiste em 18 questões organizadas em 6 categorias fundamentais da vida. Cada questão é avaliada em uma escala de 1 a 5 pontos, onde 1 = "Discordo Totalmente" e 5 = "Concordo Totalmente". Sua pontuação total representa o seu nível geral de saúde e bem-estar.
+                        </p>
+                        
+                        <h4 class="text-base font-semibold text-gray-800 mb-3">
+                            Componentes Fundamentais:
+                        </h4>
+                        <div class="space-y-2 mb-4">
+                            <p class="text-sm text-gray-700">
+                                • <strong>Consciência Plena:</strong> Consciência plena é estar totalmente presente e atento ao momento atual, o que é essencial para a saúde integral de uma pessoa.
+                            </p>
+                            <p class="text-sm text-gray-700">
+                                • <strong>Comunidade:</strong> A comunidade é formada por atributos compartilhados e conexões entre as pessoas, proporcionando um entendimento melhor do seu lugar no mundo e interligando todos os componentes de saúde e bem-estar.
+                            </p>
+                        </div>
+                    </div>
+                    <div class="flex-shrink-0">
+                        <img src="{{ url_for('static', filename='images/roda_image.png') }}" 
+                             alt="Roda da Saúde" 
+                             class="w-40 h-40 md:w-60 md:h-60 object-contain"
+                             style="width: 250px; height: 250px;">
+                    </div>
+                </div>
+                
+                <div class="flex flex-col md:flex-row items-start gap-4">
+                    <div class="flex-1">
+                        <h4 class="text-base font-semibold text-gray-800 mb-3">
+                            Componentes Centrais:
+                        </h4>
+                        
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+                            <div class="space-y-2">
+                                <p class="text-sm text-gray-700">
+                                    • <strong>Ambiente Físico:</strong> Manter a casa e o lugar onde você vive limpos, seguros e organizados faz bem para a saúde e para a mente. Coisas como barulho, bagunça e falta de segurança podem pesar muito no bem-estar.
+                                </p>
+                                
+                                <p class="text-sm text-gray-700">
+                                    • <strong>Nutrição e Estilo de Vida:</strong> Comer bem dá energia para o corpo e para a mente. Boas escolhas de alimentação e hábitos diários ajudam o corpo a se recuperar e enfrentar os desafios do dia a dia.
+                                </p>
+                                
+                                <p class="text-sm text-gray-700">
+                                    • <strong>Bem-Estar Mental e Emocional:</strong> Cuidar da mente é tão importante quanto do corpo. Isso ajuda a lidar com o estresse, aproveitar melhor a vida e alcançar o seu potencial. Buscar apoio, recursos e práticas de autocuidado faz diferença.
+                                </p>
+                            </div>
+                            
+                            <div class="space-y-2">
+                                <p class="text-sm text-gray-700">
+                                    • <strong>Realização e Propósito:</strong> Ter algo que dá sentido à sua rotina traz mais motivação. Refletir sobre seus valores, pontos fortes e como você se conecta com outras pessoas ajuda a entender melhor seu papel no mundo.
+                                </p>
+                                
+                                <p class="text-sm text-gray-700">
+                                    • <strong>Atividade física e Fitness:</strong> Movimentar o corpo deixa você mais forte, flexível e equilibrado. Não precisa ser nada radical: encontrar uma forma de exercício que você goste já melhora a saúde e o humor.
+                                </p>
+                                
+                                <p class="text-sm text-gray-700">
+                                    • <strong>Sono e Repouso:</strong> Dormir bem é essencial para recuperar energia e manter a saúde em dia. Sono ruim ou insuficiente pode causar vários problemas. Tanto a quantidade quanto a qualidade contam.
+                                </p>
+                            </div>
+                        </div>
+                        
+                        <h4 class="text-base font-semibold text-gray-800 mb-3">
+                            Interpretação dos Resultados:
+                        </h4>
+                        <p class="text-sm text-gray-700 mb-4">
+                            A pontuação total ajuda a identificar o seu nível geral de saúde e bem-estar. Pontuações mais altas indicam um melhor equilíbrio entre os diferentes componentes da saúde. Consulte o gráfico de categorias para entender melhor sua pontuação em cada área específica.
+                        </p>
+                        <p class="text-sm text-gray-700 mb-4">
+                            É importante consultar o profissional de saúde que enviou este formulário para obter uma interpretação adequada dos resultados e recomendações personalizadas.
+                        </p>
+                        
+                        <p class="text-xs text-gray-600 italic mt-4">
+                            Fonte: Duke Health and Well-Being
+                        </p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% else %}
+<!-- No score data available -->
+<div class="max-w-4xl mx-auto">
+    <div class="bg-white rounded-xl border border-gray-200 p-6 shadow-lg">
+        <h3 class="font-semibold text-[#333333] mb-4">Resultado não disponível</h3>
+        <p class="text-sm text-gray-700">Os dados de pontuação não estão disponíveis para este resultado.</p>
+    </div>
+</div>
+{% endif %}
+{% endif %}

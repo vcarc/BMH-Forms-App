@@ -31,8 +31,35 @@ export const form3GaugeConfig = {
     ]
 };
 
+// Segment key → { label, color } in backend order (for comparison line charts and SegmentChart)
+const FORM3_SEGMENT_ORDER = [
+    'cabeça', 'olhos', 'ouvidos', 'nariz', 'boca_garganta', 'pele',
+    'coração', 'pulmões', 'trato_digestivo', 'articulações_músculos',
+    'energia_atividade', 'mente', 'emoções', 'outros'
+];
+export const form3SegmentLabelsAndColors = {
+    cabeça: { label: 'Cabeça', color: 'rgb(120, 150, 160)' },
+    olhos: { label: 'Olhos', color: 'rgb(95, 160, 200)' },
+    ouvidos: { label: 'Ouvidos', color: 'rgb(220, 130, 45)' },
+    nariz: { label: 'Nariz', color: 'rgb(180, 120, 220)' },
+    boca_garganta: { label: 'Boca / Garganta', color: 'rgb(200, 140, 160)' },
+    pele: { label: 'Pele', color: 'rgb(190, 140, 120)' },
+    coração: { label: 'Coração', color: 'rgb(200, 45, 45)' },
+    pulmões: { label: 'Pulmões', color: 'rgb(105, 180, 180)' },
+    trato_digestivo: { label: 'Trato Digestivo', color: 'rgb(125, 170, 100)' },
+    articulações_músculos: { label: 'Articulações / Músculos', color: 'rgb(150, 105, 230)' },
+    energia_atividade: { label: 'Energia / Atividade', color: 'rgb(220, 175, 45)' },
+    mente: { label: 'Mente', color: 'rgb(105, 155, 210)' },
+    emoções: { label: 'Emoções', color: 'rgb(205, 105, 150)' },
+    outros: { label: 'Outros', color: 'rgb(175, 155, 135)' }
+};
+export { FORM3_SEGMENT_ORDER };
+
 // Form3 Segment Chart Configuration
 export const form3SegmentConfig = {
+    // Segment labels/colors for comparison charts (subscales shape)
+    segments: form3SegmentLabelsAndColors,
+    segmentOrder: FORM3_SEGMENT_ORDER,
     // Segment color mapping based on raw point scores
     colorLevels: [
         {

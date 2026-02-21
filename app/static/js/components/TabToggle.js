@@ -200,10 +200,10 @@ class TabToggle {
             btn.classList.remove('active');
         });
         
-        // Hide all content containers
+        // Hide all content containers (scoped so compare view cards don't mix)
         allButtons.forEach(btn => {
             const contentId = btn.getAttribute('data-tab-target');
-            const content = document.getElementById(contentId);
+            const content = this.queryTarget(contentId);
             if (content) {
                 content.classList.add(this.config.hiddenClass);
             }
@@ -226,8 +226,8 @@ class TabToggle {
         activeButton.setAttribute('aria-selected', 'true');
         activeButton.classList.add('active');
         
-        // Show target content
-        const targetContent = document.getElementById(targetId);
+        // Show target content (scoped so compare view cards don't mix)
+        const targetContent = this.queryTarget(targetId);
         if (targetContent) {
             targetContent.classList.remove(this.config.hiddenClass);
         }
@@ -254,6 +254,26 @@ class TabToggle {
     }
     
     /**
+     * Scope for resolving tab/accordion content. In compare view (multiple cards),
+     * each card must resolve targets within itself to avoid mixing. Otherwise document.
+     */
+    getScopeRoot() {
+        const card = this.element.closest('.compare-form-container');
+        return card || document;
+    }
+
+    /**
+     * Resolve element by id (tabs) or selector (accordions) within scope so compare view works.
+     */
+    queryTarget(selectorOrId, scope = this.getScopeRoot()) {
+        const selector = selectorOrId.startsWith('#') ? selectorOrId : '#' + selectorOrId;
+        if (scope === document) {
+            return document.getElementById(selector.slice(1)) || document.querySelector(selector);
+        }
+        return scope.querySelector(selector);
+    }
+
+    /**
      * Initialize accordion functionality with enhanced features
      */
     initAccordion() {
@@ -264,7 +284,7 @@ class TabToggle {
             return;
         }
         
-        const content = document.querySelector(targetId);
+        const content = this.queryTarget(targetId);
         
         if (!content) {
             tabToggleDebug.error('Accordion content element not found:', targetId);
@@ -584,7 +604,7 @@ class TabToggle {
             targetId = '#' + targetId;
         }
         
-        const content = document.querySelector(targetId);
+        const content = this.queryTarget(targetId);
         if (content && !this.state.accordionStates.get(targetId)) {
             this.openAccordion(content, targetId);
         }
@@ -598,7 +618,7 @@ class TabToggle {
             targetId = '#' + targetId;
         }
         
-        const content = document.querySelector(targetId);
+        const content = this.queryTarget(targetId);
         if (content && this.state.accordionStates.get(targetId)) {
             this.closeAccordion(content, targetId);
         }

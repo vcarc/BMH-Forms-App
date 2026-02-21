@@ -18,7 +18,7 @@ export const form1ReadinessConfig = {
         {
             range: [11.01, 13.99],
             color: 'rgb(59, 130, 246)', // Blue
-            label: 'Preparação / Manutenção',
+            label: 'Preparação',
             description: 'Preparando-se para a ação ou mantendo mudanças'
         },
         {
@@ -53,7 +53,7 @@ export const form1RadarConfig = {
         maintenance: {
             label: 'Manutenção',
             angle: 3.1416, // π (Left)
-            color: 'rgb(59, 130, 246)'
+            color: 'rgb(139, 92, 246)'  // violet (distinct from Preparação blue)
         }
     },
     

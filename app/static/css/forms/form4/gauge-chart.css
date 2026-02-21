@@ -6,25 +6,66 @@
     padding-bottom: 0.5rem !important;
 }
 
-/* Form4 specific: Override grid layout to use inline layout for gauge descriptions */
-/* This is needed because Form4 has 3 separate gauges and needs inline legend layout */
-@media (min-width: 769px) {
-    .gauge-descriptions {
-        display: flex !important;
-        flex-direction: row !important;
-        flex-wrap: wrap !important;
-        gap: 12px !important;
-        margin-top: 5px !important;
-        justify-content: flex-start !important;
-        align-items: center !important;
+/* Default: stacked (1 col). Multi-column only on results page via scoped container query below. */
+.form4-gauges-grid {
+    grid-template-columns: 1fr;
+}
+/* Allow grid children to shrink so gauges don't overflow container on desktop */
+.form4-gauges-grid > * {
+    min-width: 0;
+}
+/* Constrain gauge to cell so it scales down in 3-column layout (results page desktop) */
+.form4-gauges-grid .gauge-chart-container {
+    max-width: 100%;
+}
+.form4-gauges-grid .gauge-background {
+    width: 100%;
+    max-width: 230px;
+    height: auto;
+    aspect-ratio: 1;
+    margin-left: auto;
+    margin-right: auto;
+}
+.form4-gauges-grid .gauge-svg {
+    width: 100%;
+    height: 100%;
+}
+/* Results page only: 3 columns when container is wide */
+@container form (min-width: 600px) {
+    .form-result-container .form4-gauges-grid {
+        grid-template-columns: repeat(3, 1fr);
     }
-    
-    .gauge-descriptions-title {
-        width: 100% !important;
-        margin-bottom: 8px !important;
+}
+
+.form4-features-grid {
+    grid-template-columns: 1fr;
+}
+@container form (min-width: 600px) {
+    .form-result-container .form4-features-grid {
+        grid-template-columns: repeat(3, 1fr);
     }
-    
-    .description-item {
-        flex: 0 0 auto !important;
+}
+
+/* Gauge descriptions: row by default; column only on results page when narrow */
+.gauge-descriptions {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 5px;
+    justify-content: flex-start;
+    align-items: center;
+}
+.gauge-descriptions-title {
+    width: 100%;
+    margin-bottom: 8px;
+}
+.gauge-descriptions .description-item {
+    flex: 0 0 auto;
+}
+@container form (max-width: 599px) {
+    .form-result-container .gauge-descriptions {
+        flex-direction: column;
+        align-items: flex-start;
     }
 }

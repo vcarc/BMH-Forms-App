@@ -277,7 +277,7 @@ class DashboardService:
             query = db.session.query(FormResult, Patient).join(
                 Patient, FormResult.patient_id == Patient.id
             ).filter(
-                FormResult.professional_id == professional_id
+                FormResult.professional_id == str(professional_id)
             )
             
             # Apply form name filter if specified (at database level for efficiency)
@@ -295,6 +295,8 @@ class DashboardService:
                 result = FormStatusService.form_result_to_dict(form_result, include_token=False)
                 # Override user_identifier with patient email for consistency
                 result['user_identifier'] = patient.email
+                # Store patient database ID for proper identification
+                result['patient_id'] = patient.id
                 results.append(result)
             
             logger.debug(f"Fetched {len(results)} form results in single query with global ordering")
@@ -749,10 +751,12 @@ class DashboardService:
             if not results:
                 return []
             
-            # Step 1: Group results by patient (using user_identifier/email)
+            # Step 1: Group results by patient (using user_identifier/email for grouping)
             grouped_results = {}
             for result in results:
                 user_identifier = result['user_identifier']
+                # Use actual patient database ID (not email) for the id field
+                patient_db_id = result.get('patient_id')
                 
                 # Initialize patient entry if first time seeing this patient
                 if user_identifier not in grouped_results:
@@ -760,7 +764,7 @@ class DashboardService:
                         'name': result['patient_name'],
                         'tests': [],
                         'last_activity': result['created_at'],
-                        'id': user_identifier
+                        'id': patient_db_id if patient_db_id is not None else user_identifier  # Use database ID, fallback to email if missing
                     }
                 
                 # Add test to patient's list

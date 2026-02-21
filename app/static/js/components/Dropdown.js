@@ -63,9 +63,12 @@ class Dropdown {
     }
     
     parseConfig() {
+        const maxSelectionsRaw = this.wrapper.getAttribute('data-max-selections');
+        const maxSelections = maxSelectionsRaw != null && maxSelectionsRaw !== '' ? parseInt(maxSelectionsRaw, 10) : null;
         return {
             placeholder: this.wrapper.getAttribute('data-placeholder') || 'Selecione uma opção',
-            addAll: this.wrapper.getAttribute('data-add-all') === 'true'
+            addAll: this.wrapper.getAttribute('data-add-all') === 'true',
+            maxSelections: Number.isFinite(maxSelections) && maxSelections > 0 ? maxSelections : null
         };
     }
     
@@ -335,6 +338,9 @@ class Dropdown {
         // // console.log('Dropdown: addMultiSelectOption called with:', value, text);
         if (this.state.selectedItems.has(value)) {
             // // console.log('Dropdown: Value already selected, skipping');
+            return;
+        }
+        if (this.config.maxSelections != null && this.state.selectedItems.size >= this.config.maxSelections) {
             return;
         }
 

@@ -1,5 +1,15 @@
 /* Form1 specific styles */
 
+/* Container-query layout for compare: narrow = stacked, wide = 2 cols */
+.form1-subscales-grid {
+    grid-template-columns: 1fr;
+}
+@container form (min-width: 500px) {
+    .form1-subscales-grid {
+        grid-template-columns: repeat(2, 1fr);
+    }
+}
+
 /* Form1 tabela de pontos color scheme - using actual tabela de pontos colors */
 .estagio-pre-contemplacao {
     color: rgb(239, 68, 68) !important; /* Red - tabela de pontos color */
