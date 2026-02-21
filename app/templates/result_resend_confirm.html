@@ -130,9 +130,12 @@
             .then(data => {
                 if (data.success) {
                     window.location.href = '{{ url_for("results.view_result", short_id=result_id) }}';
-                } else if (data.confirm_resend) {
-                    // Redirect to confirmation page if needed
+                } else if (data.confirm_resend && data.confirm_url) {
+                    // Already sent recently: show confirmation page (already sent at X, Reenviar?)
                     window.location.href = data.confirm_url;
+                } else if (data.confirm_resend) {
+                    // Backend said confirm_resend but no URL (legacy): reload to show confirmation state
+                    window.location.reload();
                 } else {
                     // Show error and reset button
                     window.loadingStateManager.setButtonLoading(submitBtn, false);

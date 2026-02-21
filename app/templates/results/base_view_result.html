@@ -4,6 +4,7 @@
 
 {% block head %}
 {{ super() }}
+<link rel="stylesheet" href="{{ 'css/form-result-container.css'|static_versioned }}">
 <!-- Print styles are handled by print.css via @media print -->
 {% endblock %}
 
@@ -74,7 +75,9 @@
         </div>
     </div>
     
-    {% block result_content %}{% endblock %}
+    <div class="form-result-container" data-short-id="{{ result.short_id }}">
+        {% block result_content %}{% endblock %}
+    </div>
 </div>
 
 <style>

@@ -1,22 +1,33 @@
 // CategoryBarChart Component for Form2
+// Accepts rootElement (DOM node that contains #category-chart) or containerId (string) for backward compat
 class CategoryBarChart {
-    constructor(containerId, categoryData, config = null, isPrintMode = false) {
-        this.containerId = containerId;
+    constructor(containerOrRoot, categoryData, config = null, isPrintMode = false) {
         this.categoryData = categoryData; // Object with category scores
         this.config = config; // Backend configuration
         this.maxScore = config?.max_score || 15; // Maximum score per category (3 questions * 5 points)
         this.animationTriggered = false; // Track if animation has been triggered
         this.isPrintMode = isPrintMode; // Whether we're in print mode (PDF generation)
+        this._resolveRoot(containerOrRoot);
+        if (!this.container) return;
         this.init();
     }
 
-    init() {
-        const container = document.getElementById(this.containerId);
-        if (!container) {
-            return;
+    _resolveRoot(containerOrRoot) {
+        if (typeof containerOrRoot === 'string') {
+            const el = document.getElementById(containerOrRoot);
+            if (!el) {
+                console.error('Container not found:', containerOrRoot);
+                this.container = null;
+                return;
+            }
+            this.container = el;
+        } else {
+            this.container = containerOrRoot.querySelector('[id^="category-chart-"]') || containerOrRoot.querySelector('#category-chart') || (containerOrRoot.id && containerOrRoot.id.startsWith('category-chart') ? containerOrRoot : null) || containerOrRoot;
         }
+    }
 
-        container.innerHTML = this.generateHTML();
+    init() {
+        this.container.innerHTML = this.generateHTML();
         
         if (this.isPrintMode) {
             // In print mode (PDF generation), animate immediately
@@ -93,8 +104,7 @@ class CategoryBarChart {
     }
 
     setupIntersectionObserver() {
-        const container = document.getElementById(this.containerId);
-        if (!container) return;
+        if (!this.container) return;
 
         const observer = new IntersectionObserver((entries) => {
             entries.forEach(entry => {
@@ -111,12 +121,12 @@ class CategoryBarChart {
             rootMargin: '0px 0px -50px 0px' // Start animation slightly before fully visible
         });
 
-        observer.observe(container);
+        observer.observe(this.container);
     }
 
     animateBars() {
-        // Animate each bar fill
-        const barFills = document.querySelectorAll('.bar-fill');
+        // Animate each bar fill (scoped to container)
+        const barFills = this.container.querySelectorAll('.bar-fill');
         barFills.forEach((bar, index) => {
             const targetWidth = bar.dataset.targetWidth;
             setTimeout(() => {
@@ -127,9 +137,9 @@ class CategoryBarChart {
     }
 
     makeResponsive() {
-        // Add responsive behavior
-        const container = document.querySelector('.category-bar-chart-container');
-        if (!container) return;
+        // Add responsive behavior (scoped to container)
+        const chartContainer = this.container.querySelector('.category-bar-chart-container') || this.container;
+        if (!chartContainer) return;
 
         const resizeObserver = new ResizeObserver(() => {
             // Only recalculate if animation has already been triggered
@@ -138,7 +148,7 @@ class CategoryBarChart {
             }
         });
         
-        resizeObserver.observe(container);
+        resizeObserver.observe(chartContainer);
     }
 }
 

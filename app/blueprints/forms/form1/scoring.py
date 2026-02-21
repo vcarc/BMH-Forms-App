@@ -96,7 +96,7 @@ def calculate_scores(form_data: Dict[str, Any]) -> Dict[str, Any]:
             "text_color": "text-orange-500"
         },
         {
-            "name": "Preparação / Manutenção",
+            "name": "Preparação",
             "range": (11.01, 13.99),
             "color": "rgb(59, 130, 246)",  # Blue - tabela de pontos color
             "badge_class": "stage-preparation", 

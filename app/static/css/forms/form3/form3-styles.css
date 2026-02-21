@@ -1,5 +1,15 @@
 /* Form3 specific styles */
 
+/* Container-query layout: under 600px = stacked (mobile), 600px+ = 2 cols. Works in single result and compare. */
+.form3-segment-tables-grid {
+    grid-template-columns: 1fr;
+}
+@container form (min-width: 600px) {
+    .form3-segment-tables-grid {
+        grid-template-columns: repeat(2, 1fr);
+    }
+}
+
 /* Form3 tabela de pontos color scheme - using actual tabela de pontos colors */
 .pontuacao-muito-baixo {
     color: #4CAF50 !important; /* Green - tabela de pontos color */

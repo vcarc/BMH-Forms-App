@@ -3,6 +3,17 @@
 {% block title %}Dashboard{% endblock %}
 
 {% block content %}
+<style>
+    /* Mobile: align action buttons with form title (after status icon). Tailwind pl-9 = 2.25rem. */
+    @media (max-width: 767px) {
+        .dashboard-test-row { flex-direction: column; align-items: flex-start; gap: 0.5rem; margin-bottom: 0.5rem; }
+        .dashboard-test-row-actions { width: 100%; padding-left: 2.25rem; box-sizing: border-box; }
+    }
+    @media (min-width: 768px) {
+        .dashboard-test-row { margin-bottom: 0; }
+        .dashboard-test-row-actions { width: auto; padding-left: 0; }
+    }
+</style>
 <div class="py-16 px-4">
     <!-- Welcome Section -->
     <div class="text-center mb-10 w-full max-w-2xl mx-auto">
@@ -130,7 +141,7 @@
                         <div class="divide-y divide-gray-200">
                             {% for test in personal_results_grouped.tests_by_date[date] %}
                                 <div class="p-4 hover:bg-gray-50 transition-colors duration-200">
-                                    <div class="flex items-center justify-between">
+                                    <div class="dashboard-test-row flex flex-col items-start gap-2 md:flex-row md:items-center md:justify-between md:gap-0">
                                         <div class="flex items-center space-x-3">
                                             <!-- Status Indicator -->
                                             <div class="flex-shrink-0">
@@ -163,9 +174,10 @@
                                                 </p>
                                             </div>
                                         </div>
-                                        <div class="flex items-center space-x-2">
+                                        <div class="dashboard-test-row-actions flex flex-wrap items-center gap-2 justify-start md:justify-end md:flex-nowrap md:space-x-2 md:gap-0">
                                             {% if test.status == 'completed' %}
                                             <!-- Completed form - show view details and delete -->
+                                            <!-- Note: Self-evaluations don't show compare button (only 1 of each form type) -->
                                             <a href="{{ url_for('results.view_result', short_id=test.short_id) }}" 
                                                class="inline-flex items-center px-3 py-1 text-xs font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-md transition-colors duration-200 h-[26px] whitespace-nowrap">
                                                 Ver Detalhes
@@ -535,7 +547,7 @@
                                 <div class="divide-y divide-gray-200">
                                     {% for test in patient_data.tests_by_date[date] %}
                                         <div class="p-4 hover:bg-gray-50 transition-colors duration-200">
-                                            <div class="flex items-center justify-between">
+                                            <div class="dashboard-test-row flex flex-col items-start gap-2 md:flex-row md:items-center md:justify-between md:gap-0">
                                                 <div class="flex items-center space-x-3">
                                                     <!-- Status Indicator -->
                                                     <div class="flex-shrink-0">
@@ -568,13 +580,20 @@
                                                         </p>
                                                     </div>
                                                 </div>
-                                                <div class="flex items-center space-x-2">
+                                                <div class="dashboard-test-row-actions flex flex-wrap items-center gap-2 justify-start md:justify-end md:flex-nowrap md:space-x-2 md:gap-0">
                                                     {% if test.status == 'completed' %}
                                                     <!-- Completed form - show view details and delete -->
                                                     <a href="{{ url_for('results.view_result', short_id=test.short_id) }}" 
                                                        class="inline-flex items-center px-3 py-1 text-xs font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-md transition-colors duration-200 h-[26px] whitespace-nowrap">
                                                         Ver Detalhes
                                                     </a>
+                                                    {% set patient_completed_count = patient_data.tests|selectattr('status', 'equalto', 'completed')|selectattr('form_name', 'equalto', test.form_name)|list|length %}
+                                                    {% if patient_completed_count >= 2 %}
+                                                    <a href="{{ url_for('compare.select_compare', patient_id=patient_data.id, form_name=test.form_name) }}" 
+                                                       class="inline-flex items-center px-3 py-1 text-xs font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-md transition-colors duration-200 h-[26px] whitespace-nowrap">
+                                                        Comparar
+                                                    </a>
+                                                    {% endif %}
                                                     <button class="inline-flex items-center px-3 py-1 text-xs font-medium text-white bg-red-600 hover:bg-red-700 rounded-md transition-colors duration-200 h-[26px]"
                                                             data-action="delete-single"
                                                             data-delete-id="{{ test.short_id }}"
