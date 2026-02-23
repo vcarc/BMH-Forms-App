@@ -604,8 +604,8 @@ class CacheManager {
 
     
     forceRefreshPageData() {
-        // Force refresh any cached data on the page
-        console.log('Forcing refresh of page data...');
+        const debugLog = window.debugLogger && window.debugLogger.log ? (...a) => window.debugLogger.log(...a) : () => {};
+        debugLog('Forcing refresh of page data...');
         
         // Dispatch a custom event that other components can listen to
         const refreshEvent = new CustomEvent('cacheCleared', {

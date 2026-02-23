@@ -4,34 +4,7 @@
  * Replaces repeated inline JavaScript across auth templates
  */
 
-// ===========================================
-// DEBUG CONFIGURATION
-// ===========================================
-const FORM_SUBMISSION_DEBUG_MODE = false; // Set to false to disable all debug logging
-
-// Debug utility function for FormSubmissionHandler
-const formSubmissionDebug = {
-    log: (...args) => {
-        if (FORM_SUBMISSION_DEBUG_MODE) {
-            // console.log('[FORM SUBMISSION DEBUG]', ...args);
-        }
-    },
-    error: (...args) => {
-        if (FORM_SUBMISSION_DEBUG_MODE) {
-            console.error('[FORM SUBMISSION DEBUG ERROR]', ...args);
-        }
-    },
-    warn: (...args) => {
-        if (FORM_SUBMISSION_DEBUG_MODE) {
-            console.warn('[FORM SUBMISSION DEBUG WARN]', ...args);
-        }
-    },
-    info: (...args) => {
-        if (FORM_SUBMISSION_DEBUG_MODE) {
-            console.info('[FORM SUBMISSION DEBUG INFO]', ...args);
-        }
-    }
-};
+const formSubmissionDebug = window.debugLogger || { log: () => {}, warn: () => {}, info: () => {}, error: (...a) => console.error(...a) };
 
 // Import CountdownTimer component (using absolute path for browser ES6 modules)
 import { CountdownTimer } from '/static/js/components/CountdownTimer.js';
