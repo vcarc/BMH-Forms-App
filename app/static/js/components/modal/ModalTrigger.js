@@ -22,7 +22,7 @@ document.addEventListener('click', (e) => {
     
     const modal = getModal();
     if (!modal) {
-        console.warn('ModalTrigger: Modal not available yet');
+        (window.debugLogger && window.debugLogger.warn) && window.debugLogger.warn('ModalTrigger: Modal not available yet');
         return;
     }
     

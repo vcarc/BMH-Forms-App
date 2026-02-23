@@ -71,7 +71,7 @@ export default class SegmentChart {
         
         // Check if segmentData is empty or invalid
         if (!this.segmentData || Object.keys(this.segmentData).length === 0) {
-            console.warn('No segment data available');
+            (window.debugLogger && window.debugLogger.warn) && window.debugLogger.warn('No segment data available');
             this.segments = [];
             return;
         }
@@ -566,7 +566,7 @@ export default class SegmentChart {
         
         // Guard against invalid total area
         if (totalArea <= 0 || isNaN(totalArea)) {
-            console.warn('Invalid total area in hierarchicalTreemap:', totalArea);
+            (window.debugLogger && window.debugLogger.warn) && window.debugLogger.warn('Invalid total area in hierarchicalTreemap:', totalArea);
             return [];
         }
         
@@ -578,7 +578,7 @@ export default class SegmentChart {
         
         // Guard against invalid scale factor
         if (isNaN(scaleFactor) || scaleFactor <= 0) {
-            console.warn('Invalid scale factor:', scaleFactor);
+            (window.debugLogger && window.debugLogger.warn) && window.debugLogger.warn('Invalid scale factor:', scaleFactor);
             return [];
         }
         
@@ -790,8 +790,8 @@ export default class SegmentChart {
                 rect.x + rect.width > containerWidth || 
                 rect.y + rect.height > containerHeight) {
                 
-                console.warn(`Rectangle ${index} is outside bounds:`, rect);
-                console.warn(`Container bounds: ${containerWidth}x${containerHeight}`);
+                (window.debugLogger && window.debugLogger.warn) && window.debugLogger.warn(`Rectangle ${index} is outside bounds:`, rect);
+                (window.debugLogger && window.debugLogger.warn) && window.debugLogger.warn(`Container bounds: ${containerWidth}x${containerHeight}`);
                 
                 // Fix positioning
                 rect.x = Math.max(0, Math.min(rect.x, containerWidth - rect.width));

@@ -44,8 +44,11 @@ def create_app(test_config=None):
     # Make static file version available to templates
     @app.context_processor
     def inject_static_version():
-        """Inject static file version into all templates for cache busting"""
-        return {'static_version': app.config['STATIC_FILE_VERSION']}
+        """Inject static file version and frontend debug flag into all templates"""
+        return {
+            'static_version': app.config['STATIC_FILE_VERSION'],
+            'frontend_debug': app.config.get('DEBUG', False),
+        }
     
     # Custom template filter for versioned static files
     @app.template_filter('static_versioned')

@@ -10,7 +10,7 @@ export class FlashDisplay {
         // Find the flash messages container in base.html structure
         let container = document.querySelector('.relative[style*="z-index: 30"]');
         if (!container) {
-            console.warn('FlashDisplay: Flash messages container not found');
+            (window.debugLogger && window.debugLogger.warn) && window.debugLogger.warn('FlashDisplay: Flash messages container not found');
             return;
         }
         

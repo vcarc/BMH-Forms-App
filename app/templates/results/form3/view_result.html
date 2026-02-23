@@ -48,7 +48,9 @@
     import GaugeChart from "{{ url_for('static', filename='js/components/GaugeChart.js') }}";
     import SegmentChart from "{{ url_for('static', filename='js/components/forms/form3/SegmentChart.js') }}";
     import { form3GaugeConfig, form3SegmentConfig } from "{{ url_for('static', filename='js/components/forms/form3/config.js') }}";
-    
+
+    const _log = (window.debugLogger && window.debugLogger.log) ? (...a) => window.debugLogger.log(...a) : () => {};
+
     function initializeGaugeChart() {
         const shortId = document.querySelector('.form-result-container')?.dataset?.shortId || '';
         const chartId = shortId ? 'gauge-chart-' + shortId : 'gauge-chart';
@@ -70,11 +72,10 @@
         if (segmentChartContainer && segmentDataScript) {
             try {
                 const rawData = segmentDataScript.textContent.trim();
-                console.log('Raw data string:', rawData);
-                console.log('Raw data length:', rawData.length);
-                console.log('First 100 chars:', rawData.substring(0, 100));
-                
-                // Try to parse the JSON data
+                _log('Raw data string:', rawData);
+                _log('Raw data length:', rawData.length);
+                _log('First 100 chars:', rawData.substring(0, 100));
+
                 let segmentsData;
                 try {
                     segmentsData = JSON.parse(rawData);
@@ -83,18 +84,17 @@
                     console.error('Problematic data:', rawData);
                     throw new Error(`JSON parsing failed: ${parseError.message}`);
                 }
-                
+
                 const isPrintMode = {{ is_print_mode | tojson | safe }};
-                console.log('Parsed segment data:', segmentsData);
-                console.log('Segment config:', form3SegmentConfig);
-                console.log('SegmentChart class:', SegmentChart);
-                
-                // Check if SegmentChart is available
+                _log('Parsed segment data:', segmentsData);
+                _log('Segment config:', form3SegmentConfig);
+                _log('SegmentChart class:', SegmentChart);
+
                 if (typeof SegmentChart === 'undefined') {
                     throw new Error('SegmentChart class not loaded');
                 }
-                
-                console.log('Creating SegmentChart with data:', segmentsData);
+
+                _log('Creating SegmentChart with data:', segmentsData);
                 new SegmentChart(segmentChartId, segmentsData, form3SegmentConfig, isPrintMode);
             } catch (error) {
                 console.error('Error initializing segment chart:', error);
@@ -153,14 +153,13 @@
     }
     
     
-    // Initialize charts when DOM is ready
     document.addEventListener('DOMContentLoaded', function() {
-        console.log('DOM loaded, initializing charts...');
-        console.log('Available elements:', {
+        _log('DOM loaded, initializing charts...');
+        _log('Available elements:', {
             gaugeChart: document.getElementById('gauge-chart'),
             segmentChart: document.getElementById('segment-chart')
         });
-        
+
         // Small delay to ensure all elements are rendered
         setTimeout(() => {
             initializeGaugeChart();
