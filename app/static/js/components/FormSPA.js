@@ -11,6 +11,8 @@ import { FlashDisplay } from '../utils/flashDisplay.js';
 import { ProgressTracker } from '../progressTracker.js';
 import { FormHelpers } from '../utils/formHelpers.js';
 
+const debugLog = window.debugLogger && window.debugLogger.log ? (...a) => window.debugLogger.log(...a) : () => {};
+
 export class FormSPA {
     constructor() {
         this.config = {
@@ -120,7 +122,7 @@ export class FormSPA {
         if (isCompleted) {
             const prof = document.querySelector('meta[name="professional-id"]')?.content;
             
-            console.log('FormSPA: Form already completed, redirecting to completion page');
+            debugLog('FormSPA: Form already completed, redirecting to completion page');
             window.location.href = `/${formName}/completion?token=${token}&prof=${prof}`;
         }
     }
@@ -140,7 +142,7 @@ export class FormSPA {
                 // Form is completed - redirect to completion page immediately
                 const prof = document.querySelector('meta[name="professional-id"]')?.content;
                 
-                console.log('FormSPA: Browser back on completed form, redirecting');
+                debugLog('FormSPA: Browser back on completed form, redirecting');
                 window.location.href = `/${formName}/completion?token=${token}&prof=${prof}`;
             }
             // Otherwise let browser navigate normally
@@ -249,7 +251,7 @@ export class FormSPA {
             const formName = this.state.formName;
             const token = document.querySelector('meta[name="token"]')?.content;
             this.setFormCompleted(formName, token);
-            console.log(`FormSPA: Set completion flag for ${formName} (on completion page)`);
+            debugLog(`FormSPA: Set completion flag for ${formName} (on completion page)`);
         }
     }
 
@@ -368,7 +370,7 @@ export class FormSPA {
                 // Redirect to completion page immediately (no server call)
                 const prof = document.querySelector('meta[name="professional-id"]')?.content;
                 
-                console.log('FormSPA: Form completed, redirecting instead of loading question');
+                debugLog('FormSPA: Form completed, redirecting instead of loading question');
                 window.location.href = `/${formName}/completion?token=${token}&prof=${prof}`;
                 return;
             }
@@ -386,7 +388,7 @@ export class FormSPA {
             
             // Check if server redirected to completion page (form is completed - shouldn't happen with flag check)
             if (response.url.includes('/completion')) {
-                console.log('FormSPA: Server redirected to completion, setting flag and following redirect');
+                debugLog('FormSPA: Server redirected to completion, setting flag and following redirect');
                 this.setFormCompleted(formName, token);
                 window.location.href = response.url;
                 return;
@@ -427,7 +429,7 @@ export class FormSPA {
                 // Redirect to completion page immediately (no server call)
                 const prof = document.querySelector('meta[name="professional-id"]')?.content;
                 
-                console.log('FormSPA: Form completed, redirecting instead of loading intro');
+                debugLog('FormSPA: Form completed, redirecting instead of loading intro');
                 window.location.href = `/${formName}/completion?token=${token}&prof=${prof}`;
                 return;
             }
@@ -454,7 +456,7 @@ export class FormSPA {
             
             // Check if server redirected to completion page (form is completed - shouldn't happen with flag check)
             if (response.url.includes('/completion')) {
-                console.log('FormSPA: Server redirected to completion, setting flag and following redirect');
+                debugLog('FormSPA: Server redirected to completion, setting flag and following redirect');
                 this.setFormCompleted(formName, token);
                 window.location.href = response.url;
                 return;
@@ -692,7 +694,7 @@ export class FormSPA {
                     const formName = this.state.formName;
                     const token = document.querySelector('meta[name="token"]')?.content;
                     this.setFormCompleted(formName, token);
-                    console.log(`FormSPA: Set completion flag for ${formName}`);
+                    debugLog(`FormSPA: Set completion flag for ${formName}`);
                     
                     // Use the redirect URL from the server response
                     const redirectUrl = result.redirect_url || `/${this.state.formName}/completion`;

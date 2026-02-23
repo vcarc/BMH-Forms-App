@@ -149,6 +149,10 @@
     </nav>
 
     <script>
+        window.__DEBUG__ = {{ frontend_debug | tojson }};
+    </script>
+    <script src="{{ url_for('static', filename='js/utils/debugLogger.js') }}"></script>
+    <script>
         // Set user name for the greeting system
         window.timeGreetingUserName = "{{ format_first_name(session.get('full_name', '')) }}";
     </script>

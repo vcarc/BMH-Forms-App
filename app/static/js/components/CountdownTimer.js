@@ -22,7 +22,7 @@ export class CountdownTimer {
      */
     constructor(element, initialMinutes = 0, initialSeconds = 0, options = {}) {
         if (!element) {
-            console.warn('CountdownTimer: No element provided');
+            (window.debugLogger && window.debugLogger.warn) && window.debugLogger.warn('CountdownTimer: No element provided');
             return;
         }
 

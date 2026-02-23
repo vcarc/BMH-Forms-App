@@ -4,34 +4,7 @@
  * Follows established app architecture with single class pattern
  */
 
-// ===========================================
-// DEBUG CONFIGURATION
-// ===========================================
-const DEBUG_MODE = true; // Set to false to disable all debug logging
-
-// Debug utility function
-const debug = {
-    log: (...args) => {
-        if (DEBUG_MODE) {
-            // console.log('[DEBUG]', ...args);
-        }
-    },
-    error: (...args) => {
-        if (DEBUG_MODE) {
-            console.error('[DEBUG ERROR]', ...args);
-        }
-    },
-    warn: (...args) => {
-        if (DEBUG_MODE) {
-            console.warn('[DEBUG WARN]', ...args);
-        }
-    },
-    info: (...args) => {
-        if (DEBUG_MODE) {
-            console.info('[DEBUG INFO]', ...args);
-        }
-    }
-};
+const debug = window.debugLogger || { log: () => {}, warn: () => {}, info: () => {}, error: (...a) => console.error(...a) };
 
 class DatabaseManager {
     constructor() {
@@ -162,7 +135,6 @@ class DatabaseManager {
      */
     initializeEventListeners() {
         debug.log('DatabaseManager: Initializing event listeners');
-        // DEBUG: Add super early click listener to track all clicks
         document.addEventListener('click', (e) => {
             if (e.target.textContent && e.target.textContent.includes('Excluir Usuários')) {
                 debug.log('DatabaseManager: EARLY CAPTURE - Delete-all button clicked!', e.target);

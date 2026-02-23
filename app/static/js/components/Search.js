@@ -4,34 +4,7 @@
  * Configurable via data attributes for maximum reusability
  */
 
-// ===========================================
-// DEBUG CONFIGURATION
-// ===========================================
-const SEARCH_DEBUG_MODE = false; // Set to false to disable all debug logging
-
-// Debug utility function for Search
-const searchDebug = {
-    log: (...args) => {
-        if (SEARCH_DEBUG_MODE) {
-            // console.log('[SEARCH DEBUG]', ...args);
-        }
-    },
-    error: (...args) => {
-        if (SEARCH_DEBUG_MODE) {
-            console.error('[SEARCH DEBUG ERROR]', ...args);
-        }
-    },
-    warn: (...args) => {
-        if (SEARCH_DEBUG_MODE) {
-            console.warn('[SEARCH DEBUG WARN]', ...args);
-        }
-    },
-    info: (...args) => {
-        if (SEARCH_DEBUG_MODE) {
-            console.info('[SEARCH DEBUG INFO]', ...args);
-        }
-    }
-};
+const searchDebug = window.debugLogger || { log: () => {}, warn: () => {}, info: () => {}, error: (...a) => console.error(...a) };
 
 class Search {
     constructor(element) {

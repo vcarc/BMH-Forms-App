@@ -10,6 +10,9 @@ class Config:
     # Flask secret key for session management - NEVER hardcode in production!
     SECRET_KEY = os.environ.get('SECRET_KEY') or os.urandom(32).hex()
 
+    # Frontend debug logging: only True when FLASK_DEBUG=1 or FLASK_ENV=development (no console spam in production)
+    DEBUG = os.getenv('FLASK_DEBUG', '0') == '1' or os.getenv('FLASK_ENV', '') == 'development'
+
     # reCAPTCHA v3 configuration
     # Site key is public and can be hardcoded or in env
     RECAPTCHA_SITE_KEY = os.getenv('RECAPTCHA_SITE_KEY')

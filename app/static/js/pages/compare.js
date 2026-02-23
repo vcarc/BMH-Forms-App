@@ -261,7 +261,7 @@
         if (!root) return;
         const config = getConfig(root);
         if (!config.apiUrl) {
-            console.warn('compare: data-api-url missing');
+            (window.debugLogger && window.debugLogger.warn) && window.debugLogger.warn('compare: data-api-url missing');
             return;
         }
         window.addEventListener('pageshow', onPageshow);

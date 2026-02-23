@@ -246,7 +246,7 @@ class RadarChart {
         // Pure renderer - use backend config for labels only
         if (!this.config || !this.config.subscales || !this.config.subscales[key]) {
             // No fallback - backend should always provide complete config
-            console.warn(`No backend config found for subscale: ${key}`);
+            (window.debugLogger && window.debugLogger.warn) && window.debugLogger.warn(`No backend config found for subscale: ${key}`);
             return key; // Return key as fallback
         }
         

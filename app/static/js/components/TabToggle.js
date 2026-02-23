@@ -1,41 +1,13 @@
 /**
  * TabToggle Component - Universal Tab and Accordion Manager
  * HTML-First, Data-Attribute Driven Component for Tab and Accordion Functionality
- * Provides comprehensive tab switching and accordion collapse/expand functionality
  * 
  * Usage:
  * Tabs: <button data-toggle-type="tabs" data-tab-target="content-id">Tab</button>
  * Accordions: <button data-toggle-type="accordion" data-accordion-target="#content-id">Accordion</button>
  */
 
-// ===========================================
-// DEBUG CONFIGURATION
-// ===========================================
-const TABTOGGLE_DEBUG_MODE = true; // Set to false to disable all debug logging
-
-// Debug utility function for TabToggle
-const tabToggleDebug = {
-    log: (...args) => {
-        if (TABTOGGLE_DEBUG_MODE) {
-            // console.log('[TABTOGGLE DEBUG]', ...args);
-        }
-    },
-    error: (...args) => {
-        if (TABTOGGLE_DEBUG_MODE) {
-            console.error('[TABTOGGLE DEBUG ERROR]', ...args);
-        }
-    },
-    warn: (...args) => {
-        if (TABTOGGLE_DEBUG_MODE) {
-            console.warn('[TABTOGGLE DEBUG WARN]', ...args);
-        }
-    },
-    info: (...args) => {
-        if (TABTOGGLE_DEBUG_MODE) {
-            console.info('[TABTOGGLE DEBUG INFO]', ...args);
-        }
-    }
-};
+const tabToggleDebug = window.debugLogger || { log: () => {}, warn: () => {}, info: () => {}, error: (...a) => console.error(...a) };
 
 // Prevent double-declaration
 if (typeof window.TabToggle === 'undefined') {

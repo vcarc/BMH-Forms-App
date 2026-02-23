@@ -4,34 +4,7 @@
  * server-side account checking, and password validation
  */
 
-// ===========================================
-// DEBUG CONFIGURATION
-// ===========================================
-const CRIAR_CONTA_DEBUG_MODE = false; // Set to false to disable all debug logging
-
-// Debug utility function for CriarConta
-const criarContaDebug = {
-    log: (...args) => {
-        if (CRIAR_CONTA_DEBUG_MODE) {
-            // console.log('[CRIAR CONTA DEBUG]', ...args);
-        }
-    },
-    error: (...args) => {
-        if (CRIAR_CONTA_DEBUG_MODE) {
-            console.error('[CRIAR CONTA DEBUG ERROR]', ...args);
-        }
-    },
-    warn: (...args) => {
-        if (CRIAR_CONTA_DEBUG_MODE) {
-            console.warn('[CRIAR CONTA DEBUG WARN]', ...args);
-        }
-    },
-    info: (...args) => {
-        if (CRIAR_CONTA_DEBUG_MODE) {
-            console.info('[CRIAR CONTA DEBUG INFO]', ...args);
-        }
-    }
-};
+const criarContaDebug = window.debugLogger || { log: () => {}, warn: () => {}, info: () => {}, error: (...a) => console.error(...a) };
 
 class CriarContaWizard {
     constructor() {
