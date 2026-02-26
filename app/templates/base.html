@@ -148,6 +148,39 @@
         </div>
     </nav>
 
+    <!-- Quick Actions (Mobile) - early in DOM so it paints with first layout and avoids bar "jump" on load -->
+    {% if session.get('user_email') %}
+    <div class="quick-actions border-t border-gray-200 shadow-lg p-2 md:hidden">
+      <div class="flex justify-around">
+        <a href="{{ url_for('home.home') }}" class="flex flex-col items-center p-2">
+          <div class="w-6 h-6 flex items-center justify-center">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 {% if request.endpoint == 'home.home' %}text-[#eee651]{% else %}text-gray-400{% endif %}" viewBox="0 0 20 20" fill="currentColor">
+              <path d="M10.707 2.293a1 1 0 00-1.414 0l-7 7a1 1 0 001.414 1.414L4 10.414V17a1 1 0 001 1h2a1 1 0 001-1v-2a1 1 0 011-1h2a1 1 0 011 1v2a1 1 0 001 1h2a1 1 0 001-1v-6.586l.293.293a1 1 0 001.414-1.414l-7-7z" />
+            </svg>
+          </div>
+          <span class="text-xs text-[#333333] mt-1">Home</span>
+        </a>
+        <a href="{{ url_for('dashboard.index') }}" class="flex flex-col items-center p-2">
+          <div class="w-6 h-6 flex items-center justify-center">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 {% if request.endpoint == 'dashboard.index' %}text-[#eee651]{% else %}text-gray-400{% endif %}" viewBox="0 0 20 20" fill="currentColor">
+              <path d="M2 10a8 8 0 018-8v8h8a8 8 0 11-16 0z" />
+              <path d="M12 2.252A8.014 8.014 0 0117.748 8H12V2.252z" />
+            </svg>
+          </div>
+          <span class="text-xs text-[#333333] mt-1">Dashboard</span>
+        </a>
+        <a href="{{ url_for('forms_management.index') }}" class="flex flex-col items-center p-2">
+          <div class="w-6 h-6 flex items-center justify-center">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 {% if request.endpoint == 'forms_management.index' %}text-[#eee651]{% else %}text-gray-400{% endif %}" viewBox="0 0 20 20" fill="currentColor">
+              <path d="M8 9a3 3 0 100-6 3 3 0 000 6zM8 11a6 6 0 016 6H2a6 6 0 016-6zM16 7a1 1 0 10-2 0v1h-1a1 1 0 100 2h1v1a1 1 0 102 0v-1h1a1 1 0 100-2h-1V7z" />
+            </svg>
+          </div>
+          <span class="text-xs text-[#333333] mt-1">Avaliações</span>
+        </a>
+      </div>
+    </div>
+    {% endif %}
+
     <script>
         window.__DEBUG__ = {{ frontend_debug | tojson }};
     </script>
@@ -342,41 +375,6 @@
     {% endif %}
     
     {% block scripts %}{% endblock %}
-
-    <!-- Quick Actions (Mobile Visible) -->
-    {% if session.get('user_email') %}
-    <div class="quick-actions border-t border-gray-200 shadow-lg p-2 md:hidden">
-      <div class="flex justify-around">
-        <a href="{{ url_for('home.home') }}" class="flex flex-col items-center p-2">
-          <div class="w-6 h-6 flex items-center justify-center">
-            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 {% if request.endpoint == 'home.home' %}text-[#eee651]{% else %}text-gray-400{% endif %}" viewBox="0 0 20 20" fill="currentColor">
-              <path d="M10.707 2.293a1 1 0 00-1.414 0l-7 7a1 1 0 001.414 1.414L4 10.414V17a1 1 0 001 1h2a1 1 0 001-1v-2a1 1 0 011-1h2a1 1 0 011 1v2a1 1 0 001 1h2a1 1 0 001-1v-6.586l.293.293a1 1 0 001.414-1.414l-7-7z" />
-            </svg>
-          </div>
-          <span class="text-xs text-[#333333] mt-1">Home</span>
-        </a>
-        
-        <a href="{{ url_for('dashboard.index') }}" class="flex flex-col items-center p-2">
-          <div class="w-6 h-6 flex items-center justify-center">
-            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 {% if request.endpoint == 'dashboard.index' %}text-[#eee651]{% else %}text-gray-400{% endif %}" viewBox="0 0 20 20" fill="currentColor">
-              <path d="M2 10a8 8 0 018-8v8h8a8 8 0 11-16 0z" />
-              <path d="M12 2.252A8.014 8.014 0 0117.748 8H12V2.252z" />
-            </svg>
-          </div>
-          <span class="text-xs text-[#333333] mt-1">Dashboard</span>
-        </a>
-        
-        <a href="{{ url_for('forms_management.index') }}" class="flex flex-col items-center p-2">
-          <div class="w-6 h-6 flex items-center justify-center">
-            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 {% if request.endpoint == 'forms_management.index' %}text-[#eee651]{% else %}text-gray-400{% endif %}" viewBox="0 0 20 20" fill="currentColor">
-              <path d="M8 9a3 3 0 100-6 3 3 0 000 6zM8 11a6 6 0 016 6H2a6 6 0 016-6zM16 7a1 1 0 10-2 0v1h-1a1 1 0 100 2h1v1a1 1 0 102 0v-1h1a1 1 0 100-2h-1V7z" />
-            </svg>
-          </div>
-          <span class="text-xs text-[#333333] mt-1">Avaliações</span>
-        </a>
-      </div>
-    </div>
-    {% endif %}
 
     <!-- Universal Modal Template -->
     <div id="app-modal" class="fixed inset-0 bg-gray-500 bg-opacity-75 flex items-center justify-center z-50 hidden">
