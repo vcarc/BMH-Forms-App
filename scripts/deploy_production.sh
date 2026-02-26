@@ -236,10 +236,19 @@ chmod 777 ./app/static/tmp 2>/dev/null || true
 echo -e "${GREEN}✅ Directories created${NC}"
 echo
 
-# Check SSL certificates
+# Check SSL certificates (flat cert.pem/key.pem or Let's Encrypt layout)
 echo "🔒 Checking SSL certificates..."
 SSL_CERT="./nginx/ssl/cert.pem"
 SSL_KEY="./nginx/ssl/key.pem"
+SSL_LE_CERT="./nginx/ssl/live/${DOMAIN}/fullchain.pem"
+SSL_LE_KEY="./nginx/ssl/live/${DOMAIN}/privkey.pem"
+
+# If only LE layout exists, create symlinks so nginx and start-nginx.sh find certs
+if [ ! -f "$SSL_CERT" ] && [ -f "$SSL_LE_CERT" ] && [ -f "$SSL_LE_KEY" ]; then
+    echo "Using Let's Encrypt layout; creating cert.pem/key.pem symlinks..."
+    ln -sf "live/${DOMAIN}/fullchain.pem" ./nginx/ssl/cert.pem
+    ln -sf "live/${DOMAIN}/privkey.pem" ./nginx/ssl/key.pem
+fi
 
 if [ ! -f "$SSL_CERT" ] || [ ! -f "$SSL_KEY" ]; then
     echo -e "${YELLOW}⚠️  SSL certificates not found${NC}"

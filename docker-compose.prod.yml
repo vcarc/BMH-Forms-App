@@ -10,6 +10,7 @@ services:
       - "443:443"
     volumes:
       - ./nginx/ssl:/etc/letsencrypt:ro  # Mount Let's Encrypt directory structure (read-only)
+      - ./nginx/ssl:/etc/nginx/ssl:ro     # So start-nginx.sh finds cert.pem/key.pem
       - ./nginx/certbot:/var/www/certbot
       - static_files:/app/static
     environment:
