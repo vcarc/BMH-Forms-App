@@ -26,7 +26,7 @@ def create_app(test_config=None):
             new_scheme = environ['HTTP_X_FORWARDED_PROTO']
             environ['wsgi.url_scheme'] = new_scheme
             # Log when middleware modifies the scheme (only in development for debugging)
-            if os.getenv('FLASK_ENV') == 'development':
+            if os.getenv('FLASK_DEBUG', '0') == '1':
                 import logging
                 logging.debug(f"ProxyFix: Changed scheme from {original_scheme} to {new_scheme} (from X-Forwarded-Proto)")
         return original_wsgi_app(environ, start_response)
@@ -59,8 +59,8 @@ def create_app(test_config=None):
         return url_for('static', filename=filename, v=version)
     
     if test_config is None:
-        # Use production config if FLASK_ENV is production, otherwise use development config
-        if os.getenv('FLASK_ENV') == 'production':
+        # Use production config when FLASK_DEBUG is not set (or 0), otherwise use development config
+        if os.getenv('FLASK_DEBUG', '0') != '1':
             from config_prod import ProductionConfig
             app.config.from_object(ProductionConfig)
             ProductionConfig.init_app(app)
