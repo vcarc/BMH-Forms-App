@@ -37,6 +37,14 @@ class AdminService:
         self.time_service = TimeService()
         self.form_status_service = FormStatusService()
     
+    def _invalidate_members_cache(self) -> None:
+        """Invalidate member list/count caches (used by tests and internal callers)."""
+        self.cache_service.invalidate_member_caches()
+    
+    def _invalidate_patients_cache(self) -> None:
+        """Invalidate patient-related caches (used by tests and internal callers)."""
+        self.cache_service.clear_component_caches('patients')
+    
     # ============================================================================
     # MEMBER MANAGEMENT
     # ============================================================================
@@ -118,10 +126,10 @@ class AdminService:
         cvs_members_list = []
         registered_users = []
         
-        # Process users with potential CVS membership
+        # Process users with potential CVS membership (User.is_cvs_member is source of truth when User exists)
         for row in all_data:
             is_registered = row.password_hash is not None
-            
+            is_cvs = row.is_cvs_member
             member_dict = {
                 'id': f"user_{row.user_id}" if not row.cvs_id else str(row.cvs_id),
                 'id_dav': row.id_dav,
@@ -129,14 +137,14 @@ class AdminService:
                 'full_name': row.full_name,
                 'email': row.email,
                 'is_registered': is_registered,
-                'is_cvs': bool(row.id_dav),
+                'is_cvs': is_cvs,
                 'is_admin': row.is_admin
             }
             
             # Generate badges based on member attributes
             member_dict['badges'] = self._generate_member_badges(
                 is_registered=is_registered,
-                is_cvs=member_dict['is_cvs'],
+                is_cvs=is_cvs,
                 is_admin=row.is_admin
             )
             
@@ -146,8 +154,9 @@ class AdminService:
             elif not row.cvs_id:
                 registered_users.append(member_dict)
         
-        # Process CVS-only members (no user account)
+        # Process CVS-only members (no user account); is_cvs only when id_dav is set
         for row in cvs_only_data:
+            is_cvs = bool(row.id_dav)
             member_dict = {
                 'id': row.cvs_id,
                 'id_dav': row.id_dav,
@@ -155,14 +164,14 @@ class AdminService:
                 'full_name': row.cvs_full_name,
                 'email': None,
                 'is_registered': False,
-                'is_cvs': True,
+                'is_cvs': is_cvs,
                 'is_admin': False
             }
             
             # Generate badges for CVS-only members
             member_dict['badges'] = self._generate_member_badges(
                 is_registered=False,
-                is_cvs=True,
+                is_cvs=is_cvs,
                 is_admin=False
             )
             
@@ -302,23 +311,20 @@ class AdminService:
             
             email_to_save = email.strip() if email and email.strip() else None
             
-            # Create CVS member if needed (if user is CVS member OR has ID DAV)
-            if is_cvs_member or (id_dav and id_dav.strip()):
+            # Checkbox is source of truth: create CVSMember only when checked (with or without id_dav)
+            if is_cvs_member:
                 new_member = CVSMember(
                     full_name=full_name,
                     cpf=formatted_cpf,
-                    id_dav=id_dav if id_dav and id_dav.strip() else None
+                    id_dav=id_dav.strip() if id_dav and id_dav.strip() else None
                 )
                 db.session.add(new_member)
             
-            # Create user
-            # User is considered CVS member if they have ID DAV or are explicitly marked as CVS member
-            user_is_cvs_member = is_cvs_member or bool(id_dav and id_dav.strip())
             new_user = User(
                 full_name=full_name,
                 cpf=formatted_cpf,
                 email=email_to_save,
-                is_cvs_member=user_is_cvs_member,
+                is_cvs_member=is_cvs_member,
                 is_admin=is_admin,
                 is_preregistered=True,
                 password_hash=None
@@ -393,33 +399,30 @@ class AdminService:
                     if existing_email and existing_email.id != user_id:
                         return False, 'Um usuário com este email já existe.'
                 
-                # Update user
-                # User is considered CVS member if they have ID DAV or are explicitly marked as CVS member
-                user_is_cvs_member = is_cvs_member or bool(id_dav and id_dav.strip())
+                # Update user; checkbox "member CVS" is source of truth on save (if admin unticks, save as not CVS)
                 user.full_name = full_name
                 user.cpf = formatted_cpf
                 user.email = email
                 user.is_admin = is_admin
-                user.is_cvs_member = user_is_cvs_member
+                user.is_cvs_member = is_cvs_member
                 
-                # Handle CVS member status
+                # Checkbox is source of truth for is_cvs_member only; do not clear id_dav when unchecked
                 cvs_member = CVSMember.query.filter_by(cpf=formatted_cpf).first()
-                
-                # If user has an ID DAV or is marked as CVS member, create/update CVSMember
-                if id_dav and id_dav.strip() or is_cvs_member:
+                if is_cvs_member:
+                    id_dav_value = id_dav.strip() if id_dav and id_dav.strip() else None
                     if not cvs_member:
                         cvs_member = CVSMember(
                             full_name=full_name,
                             cpf=formatted_cpf,
-                            id_dav=id_dav if id_dav and id_dav.strip() else None
+                            id_dav=id_dav_value
                         )
                         db.session.add(cvs_member)
                     else:
                         cvs_member.full_name = full_name
-                        cvs_member.id_dav = id_dav if id_dav and id_dav.strip() else None
-                elif cvs_member and not is_cvs_member and not (id_dav and id_dav.strip()):
-                    # Only delete CVSMember if user is not CVS member AND has no ID DAV
-                    db.session.delete(cvs_member)
+                        cvs_member.id_dav = id_dav_value
+                elif cvs_member:
+                    cvs_member.full_name = full_name
+                    # Keep existing id_dav; only user.is_cvs_member is set False above
                 
                 db.session.commit()
                 
@@ -443,36 +446,30 @@ class AdminService:
                     if existing_user or existing_member:
                         return False, f'Um usuário com o CPF {formatted_cpf} já existe na base de dados.'
                 
-                # Update member
+                # Update member; when unchecked only is_cvs_member is false, keep existing id_dav
                 member.full_name = full_name
                 member.cpf = formatted_cpf
-                member.id_dav = id_dav if id_dav and id_dav.strip() else None
+                if is_cvs_member:
+                    member.id_dav = id_dav.strip() if id_dav and id_dav.strip() else None
+                # else: leave member.id_dav unchanged
                 
                 # Handle associated user
                 user = User.query.filter_by(cpf=formatted_cpf).first()
                 if user:
-                    # User is considered CVS member if they have ID DAV or are explicitly marked as CVS member
-                    user_is_cvs_member = is_cvs_member or bool(id_dav and id_dav.strip())
                     user.is_admin = is_admin
-                    user.is_cvs_member = user_is_cvs_member
+                    user.is_cvs_member = is_cvs_member
                     user.email = email
                 elif email or is_admin:
-                    # User is considered CVS member if they have ID DAV or are explicitly marked as CVS member
-                    user_is_cvs_member = is_cvs_member or bool(id_dav and id_dav.strip())
                     new_user = User(
                         full_name=full_name,
                         cpf=formatted_cpf,
                         email=email,
                         is_admin=is_admin,
-                        is_cvs_member=user_is_cvs_member,
+                        is_cvs_member=is_cvs_member,
                         is_preregistered=True,
                         password_hash=None
                     )
                     db.session.add(new_user)
-                
-                # Only delete CVSMember if user is not CVS member AND has no ID DAV
-                if not is_cvs_member and not (id_dav and id_dav.strip()):
-                    db.session.delete(member)
                 
                 db.session.commit()
                 

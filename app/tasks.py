@@ -6,10 +6,16 @@ from apscheduler.jobstores.sqlalchemy import SQLAlchemyJobStore  # Add this impo
 from apscheduler.events import EVENT_JOB_EXECUTED, EVENT_JOB_ERROR
 # SimpleFormStateManager removed - using FormStatusService instead
 from datetime import timedelta  # for scheduler config; TimeService used for session expiry
+import glob
 import logging
 import os
+import tempfile
+import time
 
 logger = logging.getLogger(__name__)
+
+# Age in seconds after which import temp files are considered orphaned (24 hours)
+IMPORT_TEMP_FILE_MAX_AGE_SECONDS = 24 * 3600
 
 def job_execution_listener(event):
     """Event listener to update last_run_time when jobs complete execution."""
@@ -121,12 +127,23 @@ def init_scheduler(app):
         max_instances=1
     )
     
+    # Clean up orphaned admin import temp files (validate-but-never-confirm leaves files on disk)
+    scheduler.add_job(
+        id='cleanup_orphaned_import_temp_files',
+        func=cleanup_orphaned_import_temp_files_task,
+        trigger='cron',
+        hour=4,  # Run at 4 AM daily
+        replace_existing=True,
+        max_instances=1
+    )
+    
     # Start the scheduler
     try:
         scheduler.start()
         logger.info(
             "Scheduler started successfully with tasks: expire_forms, cleanup_tokens, "
-            "cleanup_security_attempts, delete_old_cancelled_forms, cleanup_expired_sessions"
+            "cleanup_security_attempts, delete_old_cancelled_forms, cleanup_expired_sessions, "
+            "cleanup_orphaned_import_temp_files"
         )
     except Exception as e:
         logger.error(f"Failed to start scheduler: {str(e)}")
@@ -241,3 +258,36 @@ def cleanup_expired_sessions_task():
             db.session.rollback()
         except Exception:
             pass
+
+
+def cleanup_orphaned_import_temp_files_task():
+    """
+    Delete orphaned admin import temp files from the system temp directory.
+    
+    When an admin validates a professionals or results import but never confirms
+    (closes tab, session expires), the temp file is left on disk. This task
+    removes files matching professionals_import_* and results_import_* that
+    are older than IMPORT_TEMP_FILE_MAX_AGE_SECONDS (24 hours).
+    """
+    try:
+        temp_dir = tempfile.gettempdir()
+        now = time.time()
+        cutoff = now - IMPORT_TEMP_FILE_MAX_AGE_SECONDS
+        deleted_count = 0
+        patterns = [
+            os.path.join(temp_dir, 'professionals_import_*'),
+            os.path.join(temp_dir, 'results_import_*'),
+        ]
+        for pattern in patterns:
+            for path in glob.glob(pattern):
+                try:
+                    if os.path.isfile(path) and os.path.getmtime(path) < cutoff:
+                        os.remove(path)
+                        deleted_count += 1
+                        logger.debug("Removed orphaned import temp file: %s", path)
+                except OSError as e:
+                    logger.warning("Could not remove orphaned import temp file %s: %s", path, e)
+        if deleted_count > 0:
+            logger.info("Orphaned import temp files cleanup: removed %d file(s)", deleted_count)
+    except Exception as e:
+        logger.error("Error in cleanup_orphaned_import_temp_files_task: %s", str(e), exc_info=True)

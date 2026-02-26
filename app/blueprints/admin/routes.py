@@ -2,9 +2,20 @@ from flask import render_template, request, redirect, url_for, flash, session, j
 from app import db
 from app.models import User, CVSMember, Patient, FormResult, ResultEmailLog, OTPCode, EmailVerificationToken, PasswordResetToken, UserResponse
 from app.blueprints.admin import bp
+from flask_login import current_user
 from app.blueprints.admin.decorators import admin_required
-from app.blueprints.admin.utils import update_cvs_members, send_test_email
+from app.blueprints.admin.utils import send_test_email
+from app.services.professionals_import_service import (
+    run_import as run_professionals_import,
+    to_validation_session as professionals_to_validation_session,
+    to_import_results_session as professionals_to_import_results_session,
+)
 from app.services.form_status_service import FormStatusService
+from app.services.form_results_import_service import (
+    run_import as run_form_results_import,
+    to_validation_session as results_to_validation_session,
+    to_last_import_session as results_to_last_import_session,
+)
 from app.services.admin_service import AdminService
 import pandas as pd
 import io
@@ -14,12 +25,25 @@ from app.services.time_service import TimeService
 from werkzeug.utils import secure_filename
 import tempfile
 import os
+import uuid
 import csv
 from io import StringIO
 import logging
 from app.email_service import send_email
 
 logger = logging.getLogger(__name__)
+
+# Allowed file extensions for CSV/Excel imports (no other extension is valid)
+ALLOWED_IMPORT_EXTENSIONS = frozenset({'csv', 'xlsx', 'xls'})
+
+
+def _allowed_import_extension(filename):
+    """Return True only if filename has exactly one of the allowed extensions (case-insensitive)."""
+    if not filename or '.' not in filename:
+        return False
+    ext = filename.rsplit('.', 1)[-1].lower()
+    return ext in ALLOWED_IMPORT_EXTENSIONS
+
 
 # AdminService instance for all admin operations
 admin_service = AdminService()
@@ -64,91 +88,114 @@ def cvs_database():
     
     return response
 
-@bp.route('/carregar-csv', methods=['POST'])
-@admin_required
-def upload_csv():
-    # Check if a file was uploaded
+def _professionals_import_file_ok():
+    """Validate request has a valid CSV/Excel file.
+
+    Returns:
+        (ok, err): When ok is True, err is None. When ok is False, err is a 2-tuple
+        (redirect_response, flash_message) so the caller can flash(err[1]) and return err[0].
+    """
     if 'csv_file' not in request.files:
-        flash('Nenhum arquivo foi enviado.', 'error')
-        return redirect(url_for('admin.data_import'))
-        
+        return False, (redirect(url_for('admin.data_import') + '#profissionais'), 'Nenhum arquivo foi enviado.')
     file = request.files['csv_file']
-    
-    # Check if the file is empty
-    if file.filename == '':
-        flash('Nenhum arquivo foi selecionado.', 'error')
-        return redirect(url_for('admin.data_import'))
-        
-    # Check if the file is a supported format
-    if not (file.filename.endswith('.csv') or file.filename.endswith('.xlsx') or file.filename.endswith('.xls')):
-        flash('Por favor, envie um arquivo CSV ou Excel (.xlsx, .xls).', 'error')
-        return redirect(url_for('admin.data_import'))
-    
+    if not file or not file.filename:
+        return False, (redirect(url_for('admin.data_import') + '#profissionais'), 'Nenhum arquivo foi selecionado.')
+    if not _allowed_import_extension(file.filename):
+        return False, (redirect(url_for('admin.data_import') + '#profissionais'), 'Por favor, envie um arquivo CSV ou Excel (.csv, .xlsx, .xls). Nenhuma outra extensão é aceita.')
+    return True, None
+
+
+@bp.route('/importar-profissionais/validar', methods=['POST'])
+@admin_required
+def professionals_import_validar():
+    """Validate CSV/Excel for professionals (dry run). Thin: delegate to service, store session, flash, redirect."""
+    ok, err = _professionals_import_file_ok()  # err is (redirect, message) when not ok
+    if not ok:
+        flash(err[1], 'error')
+        return err[0]
+    file = request.files['csv_file']
     try:
-        # Save the file temporarily
-        temp_dir = tempfile.mkdtemp()
-        temp_path = os.path.join(temp_dir, secure_filename(file.filename))
+        temp_path = os.path.join(tempfile.gettempdir(), f'professionals_import_{uuid.uuid4().hex[:8]}_{secure_filename(file.filename) or "import.csv"}')
         file.save(temp_path)
-        
-        # Process the file
-        result = update_cvs_members(file_path=temp_path)
-        
-        # Clean up the temporary file
-        os.remove(temp_path)
-        os.rmdir(temp_dir)
-        
-        if "error" in result:
-            flash(result["error"], 'error')
-            return redirect(url_for('admin.data_import'))
-            
-        # Store results in session for display
-        session['import_results'] = {
-            'summary': {
-                'added': result.get('added', 0),
-                'skipped': result.get('skipped', 0),
-                'total': result.get('added', 0) + result.get('skipped', 0)
-            },
-            'skipped_records': result.get('skipped_records', []),
-            'timestamp': TimeService.format_datetime(TimeService.get_current_local(), 'datetime-full')
-        }
-        
-        # Show success message
-        if result.get('added', 0) > 0:
-            flash(f'{result["added"]} registros foram importados com sucesso.', 'success')
+        result = run_professionals_import(temp_path, dry_run=True)
+        session['professionals_import_temp_path'] = temp_path
+        session['professionals_import_file_name'] = file.filename
+        session['professionals_import_validation'] = professionals_to_validation_session(result)
+        if result.get('error'):
+            flash('O arquivo foi validado, mas ocorreram erros. Revise o relatório abaixo.', 'warning')
         else:
-            flash('Nenhum registro novo foi importado.', 'warning')
-            
+            flash('Validação concluída. Revise o relatório e clique em "Confirmar importação" para importar.', 'success')
     except Exception as e:
-        flash(f'Erro ao processar o arquivo: {str(e)}', 'error')
-        
-    return redirect(url_for('admin.data_import'))
+        logger.exception("Professionals import validation failed")
+        flash(str(e), 'error')
+    return redirect(url_for('admin.data_import') + '#profissionais')
+
+
+@bp.route('/importar-profissionais/confirmar', methods=['POST'])
+@admin_required
+def professionals_import_confirmar():
+    """Run professionals import from session temp file. Thin: service + session payload + flash + redirect."""
+    temp_path = session.pop('professionals_import_temp_path', None)
+    if not temp_path or not os.path.isfile(temp_path):
+        flash('Sessão expirada ou arquivo não encontrado. Faça o upload e valide novamente.', 'error')
+        return redirect(url_for('admin.data_import') + '#profissionais')
+    try:
+        result = run_professionals_import(temp_path, dry_run=False)
+        try:
+            os.remove(temp_path)
+        except OSError:
+            pass
+        session['import_results'] = professionals_to_import_results_session(
+            result, TimeService.format_datetime(TimeService.get_current_local(), 'datetime-full')
+        )
+        admin_service.cache_service.invalidate_member_caches()
+        if result.get('error'):
+            flash(f'Importação concluída com erros: {result["error"]}', 'warning')
+        elif result.get('rows_processed', 0) > 0:
+            added = result.get('added', 0)
+            skipped = result.get('skipped', 0)
+            parts = []
+            if added:
+                parts.append(f'{added} adicionados')
+            if skipped:
+                parts.append(f'{skipped} atualizados')
+            if parts:
+                flash(f'Importação concluída. {", ".join(parts)}.', 'success')
+            else:
+                flash(f'Importação concluída. {result["rows_processed"]} linha(s) processada(s).', 'success')
+        else:
+            flash('Nenhum registro foi importado. Revise o relatório.', 'warning')
+    except Exception as e:
+        logger.exception("Professionals import failed")
+        flash(str(e), 'error')
+    return redirect(url_for('admin.data_import') + '#profissionais')
+
+
+@bp.route('/importar-profissionais/baixar-modelo', methods=['GET'])
+@admin_required
+def download_professionals_template():
+    """Generate and download CSV template for professionals import (ID DAV, CPF, Nome do Profissional)."""
+    try:
+        csv_data = StringIO()
+        writer = csv.writer(csv_data, delimiter=';')
+        writer.writerow(['ID DAV', 'CPF', 'Nome do Profissional'])
+        writer.writerow(['c391fec2-2415-4810-a8ff-4e2a03de6113', '123.456.789-00', 'Nome Sobrenome'])
+        response = Response(
+            csv_data.getvalue(),
+            mimetype='text/csv',
+            headers={'Content-Disposition': 'attachment; filename=template_profissionais.csv'}
+        )
+        return response
+    except Exception as e:
+        flash(f'Erro ao gerar o template: {str(e)}', 'error')
+        return redirect(url_for('admin.data_import') + '#profissionais')
+
 
 @bp.route('/baixar-modelo', methods=['GET'])
 @admin_required
 def download_template():
-    """Generate and download a CSV template file"""
-    try:
-        # Create a CSV file in memory
-        csv_data = StringIO()
-        writer = csv.writer(csv_data)
-        
-        # Write the header row
-        writer.writerow(['ID DAV', 'CPF', 'Nome do Profissional'])
-        
-        # Write a sample row
-        writer.writerow(['c391fec2-2415-4810-a8ff-4e2a03de6113', '123.456.789-00', 'Nome Sobrenome'])
-        
-        # Prepare the response
-        response = Response(
-            csv_data.getvalue(),
-            mimetype='text/csv',
-            headers={'Content-Disposition': 'attachment; filename=template_cvs_members.csv'}
-        )
-        
-        return response
-    except Exception as e:
-        flash(f'Erro ao gerar o template: {str(e)}', 'error')
-        return redirect(url_for('admin.data_import'))
+    """Legacy: redirect to professionals template. Use download_professionals_template for importar-profissionais tab."""
+    return redirect(url_for('admin.download_professionals_template'))
 
 @bp.route('/excluir-membro/<member_id>', methods=['POST'])
 @admin_required
@@ -224,13 +271,165 @@ def edit_member():
         
     return redirect(url_for('admin.cvs_database'))
 
-@bp.route('/importar-dados')
+@bp.route('/importar-resultados/baixar-modelo', methods=['GET'])
+@admin_required
+def download_results_template():
+    """Generate and download CSV template for form results import (semicolon-separated, 141 columns)."""
+    try:
+        csv_data = StringIO()
+        writer = csv.writer(csv_data, delimiter=';')
+        # Header: meta (4) + form1 (32) + form2 (18) + form3 (66) + form4 (21) = 141
+        header = (
+            ['Data/Hora', 'Chave de acesso (e-mail profissional)', 'Nome completo (paciente)', 'E-mail paciente'] +
+            [f'Form1_{i+1}' for i in range(32)] +
+            [f'Form2_{i+1}' for i in range(18)] +
+            [f'Form3_{i+1}' for i in range(66)] +
+            [f'Form4_{i+1}' for i in range(21)]
+        )
+        writer.writerow(header)
+        # One sample row: Brazil date, email, name, email, then valid value ranges per form
+        sample = (
+            ['01/01/2025 12:00:00', 'profissional@exemplo.com', 'Nome do Paciente', 'paciente@exemplo.com'] +
+            [str((i % 5) + 1) for i in range(32)] +   # form1: 1-5
+            [str((i % 5) + 1) for i in range(18)] +   # form2: 1-5
+            [str(i % 5) for i in range(66)] +         # form3: 0-4
+            [str(i % 4) for i in range(21)]          # form4: 0-3
+        )
+        writer.writerow(sample)
+        response = Response(
+            csv_data.getvalue(),
+            mimetype='text/csv',
+            headers={'Content-Disposition': 'attachment; filename=template_resultados_formularios.csv'}
+        )
+        return response
+    except Exception as e:
+        flash(f'Erro ao gerar o template: {str(e)}', 'error')
+        return redirect(url_for('admin.data_import'))
+
+
+@bp.route('/importar')
 @admin_required
 def data_import():
-    """Show data import page"""
-    # Get import results from session if available, then remove from session
+    """Show data import page (CVS members + form results import)."""
     import_results = session.pop('import_results', None)
-    return render_template('admin/data_import.html', import_results=import_results)
+    professionals_import_validation = session.pop('professionals_import_validation', None)
+    results_import_validation = session.pop('results_import_validation', None)
+    last_results_import = session.pop('last_results_import_run', None)
+    response = make_response(render_template(
+        'admin/data_import.html',
+        import_results=import_results,
+        professionals_import_validation=professionals_import_validation,
+        results_import_validation=results_import_validation,
+        last_results_import=last_results_import,
+    ))
+    # Prevent back-forward cache so returning with back button does a fresh GET and validation is reset
+    response.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+    response.headers['Pragma'] = 'no-cache'
+    response.headers['Expires'] = '0'
+    return response
+
+
+def _results_import_file_to_input(temp_path):
+    """Return a fresh StringIO for run_form_results_import (CSV or Excel). Always in-memory to avoid 'I/O operation on closed file'."""
+    path_lower = temp_path.lower()
+    if path_lower.endswith('.xlsx') or path_lower.endswith('.xls'):
+        df = pd.read_excel(temp_path)
+        required_cols = 141
+        if len(df.columns) > required_cols:
+            df = df.iloc[:, :required_cols]
+        elif len(df.columns) < required_cols:
+            for j in range(len(df.columns), required_cols):
+                df[f'_pad{j}'] = ''
+        csv_content = df.to_csv(sep=';', index=False, header=True)
+        return StringIO(csv_content)
+    # CSV: read file into memory and return fresh StringIO (no file handle passed to service)
+    with open(temp_path, 'r', encoding='utf-8-sig', newline='') as f:
+        content = f.read()
+    return StringIO(content)
+
+
+@bp.route('/importar-resultados/validar', methods=['POST'])
+@admin_required
+def results_import_validar():
+    """Validate CSV or Excel for form results import (dry run). Store file in temp and key in session. Padronizado com Importar dados."""
+    if 'results_csv' not in request.files:
+        flash('Nenhum arquivo foi enviado.', 'error')
+        return redirect(url_for('admin.data_import') + '#resultados')
+    file = request.files['results_csv']
+    if not file or not file.filename:
+        flash('Nenhum arquivo foi selecionado.', 'error')
+        return redirect(url_for('admin.data_import') + '#resultados')
+    if not _allowed_import_extension(file.filename):
+        flash('Por favor, envie um arquivo CSV ou Excel (.csv, .xlsx, .xls). Nenhuma outra extensão é aceita.', 'error')
+        return redirect(url_for('admin.data_import') + '#resultados')
+    try:
+        temp_dir = tempfile.gettempdir()
+        safe_name = secure_filename(file.filename) or 'import.csv'
+        unique = uuid.uuid4().hex[:8]
+        temp_path = os.path.join(temp_dir, f'results_import_{unique}_{safe_name}')
+        file.save(temp_path)
+        input_arg = _results_import_file_to_input(temp_path)
+        result = run_form_results_import(input_arg, dry_run=True)
+        session['results_import_temp_path'] = temp_path
+        session['results_import_file_name'] = file.filename
+        session['results_import_validation'] = results_to_validation_session(result)
+        if result['errors']:
+            flash('O arquivo foi validado, mas ocorreram erros. Revise o relatório abaixo.', 'warning')
+        else:
+            flash('Validação concluída. Revise o relatório e clique em "Confirmar importação" para importar.', 'success')
+    except Exception as e:
+        logger.exception("Results import validation failed")
+        flash(f'Erro ao validar o arquivo: {str(e)}', 'error')
+    return redirect(url_for('admin.data_import') + '#resultados')
+
+
+@bp.route('/importar-resultados/confirmar', methods=['POST'])
+@admin_required
+def results_import_confirmar():
+    """Run form results import using temp file stored in session."""
+    temp_path = session.pop('results_import_temp_path', None)
+    file_name = session.pop('results_import_file_name', None)
+    if not temp_path or not os.path.isfile(temp_path):
+        flash('Sessão expirada ou arquivo não encontrado. Faça o upload e valide novamente.', 'error')
+        return redirect(url_for('admin.data_import') + '#resultados')
+    try:
+        user_id = current_user.id if current_user.is_authenticated else None
+        input_arg = _results_import_file_to_input(temp_path)
+        result = run_form_results_import(
+            input_arg,
+            dry_run=False,
+            run_by_user_id=user_id,
+            file_name=file_name,
+        )
+        try:
+            os.remove(temp_path)
+        except OSError:
+            pass
+        ts_display = TimeService.format_datetime(TimeService.get_current_local(), 'datetime-full')
+        session['last_results_import_run'] = results_to_last_import_session(result, ts_display)
+        if result['errors']:
+            flash(f'Importação concluída com erros: {result["errors"][0]}', 'warning')
+        elif result['forms_imported'] == 0:
+            flash(
+                'Nenhum formulário novo foi importado. Revise o relatório abaixo (duplicados ou dados inválidos).',
+                'warning'
+            )
+        else:
+            flash(
+                f'Importação concluída. {result["forms_imported"]} formulários importados, '
+                f'{result["rows_skipped"]} linhas ignoradas.',
+                'success'
+            )
+    except Exception as e:
+        logger.exception("Results import failed")
+        if temp_path and os.path.isfile(temp_path):
+            try:
+                os.remove(temp_path)
+            except OSError:
+                pass
+        flash(f'Erro ao importar: {str(e)}', 'error')
+    return redirect(url_for('admin.data_import') + '#resultados')
+
 
 @bp.route('/testar-email', methods=['GET', 'POST'])
 @admin_required
@@ -278,6 +477,20 @@ def test_email():
         return redirect(url_for('admin.test_email'))
     
     return render_template('admin/test_email.html', config=current_app.config)
+
+@bp.route('/phpmyadmin-auth')
+def phpmyadmin_auth():
+    """
+    Internal auth check for nginx auth_request: return 200 if current user is admin, 403 otherwise.
+    Used so /admin/phpmyadmin is only accessible to logged-in admins. No redirects - nginx needs status only.
+    """
+    if 'user_email' not in session:
+        return '', 403
+    user = User.query.filter_by(email=session['user_email']).first()
+    if not user or not user.is_admin:
+        return '', 403
+    return '', 200
+
 
 @bp.route('/configuracoes')
 @admin_required
@@ -605,6 +818,43 @@ def run_scheduler_job(job_id):
         flash(f'Erro ao executar tarefa "{job_id}": {str(e)}', 'error')
     
     return redirect(url_for('admin.scheduler_monitor'))
+
+
+@bp.route('/scheduler/run-all-jobs', methods=['POST'])
+@admin_required
+def run_all_scheduler_jobs():
+    """Run all scheduled jobs once and update their last_run_time."""
+    from app.extensions import scheduler, db
+    from sqlalchemy import text
+
+    jobs = scheduler.get_jobs()
+    if not jobs:
+        flash('Nenhuma tarefa agendada encontrada.', 'warning')
+        return redirect(url_for('admin.scheduler_monitor'))
+
+    now_utc = TimeService.get_current_utc()
+    ran = 0
+    failed = []
+
+    for job in jobs:
+        try:
+            job.func()
+            with db.engine.connect() as conn:
+                conn.execute(text(
+                    "UPDATE apscheduler_jobs SET last_run_time = :last_run_time WHERE id = :job_id"
+                ), {'last_run_time': now_utc, 'job_id': job.id})
+                conn.commit()
+            ran += 1
+        except Exception as e:
+            failed.append((job.id, str(e)))
+
+    if failed:
+        flash(f'Executadas {ran} tarefa(s). Falhas: {", ".join(j + ": " + err for j, err in failed)}', 'error')
+    else:
+        flash(f'Todas as {ran} tarefas foram executadas com sucesso.', 'success')
+
+    return redirect(url_for('admin.scheduler_monitor'))
+
 
 @bp.route('/scheduler/expire-forms', methods=['POST'])
 @admin_required

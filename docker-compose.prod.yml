@@ -140,7 +140,7 @@ services:
       MAX_EXECUTION_TIME: 300
       MEMORY_LIMIT: 256M
       # Allow access from nginx proxy
-      PMA_ABSOLUTE_URI: https://${DOMAIN}/phpmyadmin/
+      PMA_ABSOLUTE_URI: https://${DOMAIN}/admin/phpmyadmin/
     expose:
       - "80"
     depends_on:

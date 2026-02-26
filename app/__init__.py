@@ -269,8 +269,19 @@ def create_app(test_config=None):
     register_commands(app)
 
     # Register error handlers
-    from app.error_handlers import register_error_handlers
+    from app.error_handlers import register_error_handlers, get_error_config
     register_error_handlers(app)
+
+    # Error page routes: same template for all errors (used when nginx redirects 403/404/502/503 here)
+    @app.route('/errors/<code>')
+    def error_page(code):
+        allowed = ('400', '403', '404', '429', '500', '502', '503')
+        if code not in allowed:
+            from flask import abort
+            abort(404)
+        config = get_error_config(code)
+        from flask import render_template
+        return render_template('errors/error.html', error_code=code, **config), int(code)
 
     # Add root route handler
     @app.route('/')
