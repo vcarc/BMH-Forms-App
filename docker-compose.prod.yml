@@ -153,6 +153,7 @@ services:
   certbot:
     image: certbot/certbot:latest
     container_name: bmh-certbot
+    entrypoint: ["/bin/sh", "-c"]
     volumes:
       # Mount the Let's Encrypt directory (certbot can see your existing cert)
       - ./nginx/ssl:/etc/letsencrypt
@@ -161,17 +162,15 @@ services:
     environment:
       - DOMAIN=${DOMAIN}
     command: >
-      sh -c "
-        trap exit TERM; 
-        while :; do 
-          sleep 12h & wait $${!}; 
-          certbot renew 
-            --webroot 
-            --webroot-path=/var/www/certbot 
-            --quiet 
-            --deploy-hook 'docker exec $$(docker ps -qf name=nginx) nginx -s reload' || true; 
-        done
-      "
+      trap exit TERM;
+      while :; do
+        sleep 12h & wait $${!};
+        certbot renew
+          --webroot
+          --webroot-path=/var/www/certbot
+          --quiet
+          --deploy-hook 'docker exec $$(docker ps -qf name=nginx) nginx -s reload' || true;
+      done
     restart: unless-stopped
     networks:
       - bmh-network
