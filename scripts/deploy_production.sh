@@ -170,15 +170,8 @@ export DB_PASSWORD="$(get /bmh/prod/db-password)"
 export DB_ROOT_PASSWORD="$(get /bmh/prod/db-root-password)"
 export REDIS_PASSWORD="$(get /bmh/prod/redis-password)"
 
-# Domain configuration (required - must be in Parameter Store)
-# Use error handling to provide clear message if missing
-DOMAIN_PARAM=$(get_plain /bmh/prod/domain 2>/dev/null || echo "")
-if [ -z "$DOMAIN_PARAM" ]; then
-    echo "❌ Error: /bmh/prod/domain not found in Parameter Store" >&2
-    echo "Please add it: aws ssm put-parameter --name /bmh/prod/domain --value 'yourdomain.com' --type String --region sa-east-1" >&2
-    exit 1
-fi
-export DOMAIN="$DOMAIN_PARAM"
+# Domain
+export DOMAIN="$(get_plain /bmh/prod/domain)"
 
 echo "✅ Secrets loaded into environment"
 EOF
