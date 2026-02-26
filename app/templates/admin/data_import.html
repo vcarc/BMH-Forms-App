@@ -168,13 +168,15 @@
                         </div>
                         <div class="ml-11 space-y-4">
                             <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                                <div class="bg-blue-50 rounded-lg p-4 text-center">
-                                    <span class="text-sm text-gray-600">Linhas válidas</span>
-                                    <p class="text-2xl font-bold text-blue-600">{{ professionals_import_validation.rows_processed }}</p>
+                                <div class="bg-gray-50 rounded-lg p-4 text-center">
+                                    <span class="text-sm text-gray-600">Linhas processadas</span>
+                                    <p class="text-2xl font-bold text-gray-700">{{ professionals_import_validation.rows_processed }}</p>
+                                    <p class="text-xs text-gray-500 mt-1">(CPF, nome e ID DAV válidos)</p>
                                 </div>
-                                <div class="bg-amber-50 rounded-lg p-4 text-center">
+                                <div class="bg-gray-50 rounded-lg p-4 text-center">
                                     <span class="text-sm text-gray-600">Linhas ignoradas</span>
-                                    <p class="text-2xl font-bold text-amber-600">{{ professionals_import_validation.rows_skipped }}</p>
+                                    <p class="text-2xl font-bold text-gray-700">{{ professionals_import_validation.rows_skipped }}</p>
+                                    <p class="text-xs text-gray-500 mt-1">(em branco, inválidas ou duplicadas no arquivo)</p>
                                 </div>
                                 <div class="bg-gray-50 rounded-lg p-4 text-center">
                                     <span class="text-sm text-gray-600">Profissionais a importar</span>
@@ -199,12 +201,14 @@
                             {% endif %}
                             {% if (professionals_import_validation.rows_processed | default(0) | int) > 0 %}
                             <div>
-                                <form action="{{ url_for('admin.professionals_import_confirmar') }}" method="POST" class="inline">
+                                <form action="{{ url_for('admin.professionals_import_confirmar') }}" method="POST" class="inline" data-loading-form data-loading-text="Aguarde, importando..." data-no-spinner>
                                     <button type="submit" class="w-full sm:w-auto px-4 py-2 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg shadow-sm transition-all duration-300">
                                         Confirmar importação
                                     </button>
                                 </form>
                             </div>
+                            {% else %}
+                            <p class="text-sm text-gray-600">Nenhuma linha válida no arquivo para importar. Verifique o formato (CPF, nome, ID DAV) e se há dados nas linhas.</p>
                             {% endif %}
             </div>
         </div>
@@ -217,18 +221,18 @@
                 <span class="text-sm text-gray-500">{{ import_results.timestamp }}</span>
             </div>
                         <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
-                <div class="bg-green-50 rounded-lg p-4 text-center">
+                <div class="bg-gray-50 rounded-lg p-4 text-center">
                     <span class="text-sm text-gray-600">Adicionados</span>
-                    <p class="text-2xl font-bold text-green-600">{{ import_results.summary.added }}</p>
+                    <p class="text-2xl font-bold text-gray-700">{{ import_results.summary.added }}</p>
                 </div>
-                <div class="bg-yellow-50 rounded-lg p-4 text-center">
-                                <span class="text-sm text-gray-600">Atualizados</span>
-                    <p class="text-2xl font-bold text-yellow-600">{{ import_results.summary.skipped }}</p>
-                                <p class="text-xs text-gray-500 mt-1">(já existentes)</p>
+                <div class="bg-gray-50 rounded-lg p-4 text-center">
+                    <span class="text-sm text-gray-600">Atualizados</span>
+                    <p class="text-2xl font-bold text-gray-700">{{ import_results.summary.skipped }}</p>
+                    <p class="text-xs text-gray-500 mt-1">(já existentes)</p>
                 </div>
                 <div class="bg-gray-50 rounded-lg p-4 text-center">
                     <span class="text-sm text-gray-600">Total Processado</span>
-                    <p class="text-2xl font-bold text-gray-600">{{ import_results.summary.total }}</p>
+                    <p class="text-2xl font-bold text-gray-700">{{ import_results.summary.total }}</p>
                 </div>
             </div>
                         {% if import_results.log_lines %}
@@ -343,13 +347,15 @@
                         </div>
                         <div class="ml-11 space-y-4">
                             <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                                <div class="bg-blue-50 rounded-lg p-4 text-center">
-                                    <span class="text-sm text-gray-600">Linhas válidas</span>
-                                    <p class="text-2xl font-bold text-blue-600">{{ results_import_validation.rows_processed }}</p>
+                                <div class="bg-gray-50 rounded-lg p-4 text-center">
+                                    <span class="text-sm text-gray-600">Linhas processadas</span>
+                                    <p class="text-2xl font-bold text-gray-700">{{ results_import_validation.rows_processed }}</p>
+                                    <p class="text-xs text-gray-500 mt-1">(profissional, paciente e data válidos)</p>
                                 </div>
-                                <div class="bg-amber-50 rounded-lg p-4 text-center">
+                                <div class="bg-gray-50 rounded-lg p-4 text-center">
                                     <span class="text-sm text-gray-600">Linhas ignoradas</span>
-                                    <p class="text-2xl font-bold text-amber-600">{{ results_import_validation.rows_skipped }}</p>
+                                    <p class="text-2xl font-bold text-gray-700">{{ results_import_validation.rows_skipped }}</p>
+                                    <p class="text-xs text-gray-500 mt-1">(chave/e-mail/data inválidos, em branco ou duplicados)</p>
                                 </div>
                                 <div class="bg-gray-50 rounded-lg p-4 text-center">
                                     <span class="text-sm text-gray-600">Formulários a importar</span>
@@ -374,12 +380,14 @@
                             {% endif %}
                             {% if (results_import_validation.forms_imported | default(0) | int) > 0 %}
                             <div>
-                                <form action="{{ url_for('admin.results_import_confirmar') }}" method="POST" class="inline">
+                                <form action="{{ url_for('admin.results_import_confirmar') }}" method="POST" class="inline" data-loading-form data-loading-text="Aguarde, importando..." data-no-spinner>
                                     <button type="submit" class="w-full sm:w-auto px-4 py-2 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg shadow-sm transition-all duration-300">
                                         Confirmar importação
                                     </button>
                                 </form>
                             </div>
+                            {% else %}
+                            <p class="text-sm text-gray-600">Nenhum formulário para importar. Todos já foram importados para esta data ou não há respostas válidas nas linhas. Veja os detalhes acima.</p>
                             {% endif %}
                         </div>
                     </div>
@@ -392,18 +400,18 @@
                             <span class="text-sm text-gray-500">{{ last_results_import.get('timestamp', '') }}</span>
                         </div>
                         <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
-                            <div class="bg-green-50 rounded-lg p-4 text-center">
+                            <div class="bg-gray-50 rounded-lg p-4 text-center">
                                 <span class="text-sm text-gray-600">Formulários importados</span>
-                                <p class="text-2xl font-bold text-green-600">{{ last_results_import.forms_imported }}</p>
+                                <p class="text-2xl font-bold text-gray-700">{{ last_results_import.forms_imported }}</p>
                             </div>
-                            <div class="bg-yellow-50 rounded-lg p-4 text-center">
+                            <div class="bg-gray-50 rounded-lg p-4 text-center">
                                 <span class="text-sm text-gray-600">Linhas ignoradas</span>
-                                <p class="text-2xl font-bold text-yellow-600">{{ last_results_import.rows_skipped }}</p>
+                                <p class="text-2xl font-bold text-gray-700">{{ last_results_import.rows_skipped }}</p>
                                 <p class="text-xs text-gray-500 mt-1">(já importadas ou inválidas)</p>
                             </div>
                             <div class="bg-gray-50 rounded-lg p-4 text-center">
                                 <span class="text-sm text-gray-600">Total processado</span>
-                                <p class="text-2xl font-bold text-gray-600">{{ last_results_import.rows_processed }}</p>
+                                <p class="text-2xl font-bold text-gray-700">{{ last_results_import.rows_processed }}</p>
                             </div>
                         </div>
                         {% if last_results_import.log_lines %}

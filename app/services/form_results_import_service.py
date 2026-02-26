@@ -292,25 +292,36 @@ def run_import(
                         db.session.add(patient)
                         db.session.flush()
                         log(f"G Linha {line_num}: Paciente {patient_email} não estava registrado — criado como '{name}'.")
-            # Self-evaluation: no patient record; name is professional's (already set). Import as patient_id=NULL.
-            if is_self_evaluation:
-                log(f"G Linha {line_num}: Autoavaliação (e-mail do respondente = profissional).")
-
-            if dry_run:
-                form_labels = sorted({form_name[-1] for form_name, _ in forms_to_import})
-                form_list = ", ".join(form_labels)
-                if is_self_evaluation:
-                    log(f"G Linha {line_num}: importando forms {form_list} de {chave} (autoavaliação) - profissional {chave}")
-                else:
-                    log(f"G Linha {line_num}: importando forms {form_list} de {patient_email} - profissional {chave}")
-                rows_processed += 1
-                forms_imported += len(forms_to_import)
-                line_num += 1
-                continue
-
             # user_identifier and patient_id for FormResult: self-eval uses professional email and patient_id=NULL
             user_identifier = chave if is_self_evaluation else patient_email
-            patient_id_value = None if is_self_evaluation else patient.id
+            patient_id_value = None if is_self_evaluation else (patient.id if patient else None)
+
+            if dry_run:
+                # During validation, show which forms would be skipped as already imported (same person/professional/form/day)
+                would_import = []
+                would_skip = []
+                for form_name, _ in forms_to_import:
+                    if _already_imported_same_day(professional_id, user_identifier, form_name, created_at):
+                        would_skip.append(form_name[-1])
+                    else:
+                        would_import.append(form_name[-1])
+                if would_skip and not would_import:
+                    log(f"R Linha {line_num}: Formulários {', '.join(sorted(would_skip))} já importados para esta data — seriam ignorados na confirmação.")
+                elif would_skip:
+                    form_list_str = ", ".join(sorted(would_import))
+                    label = f"formulário {form_list_str}" if len(would_import) == 1 else f"formulários {form_list_str}"
+                    log(f"R Linha {line_num}: Formulários {', '.join(sorted(would_skip))} já importados para esta data — seriam ignorados. Importando {label}.")
+                if would_import:
+                    form_list = ", ".join(sorted(would_import))
+                    label = f"formulário {form_list}" if len(would_import) == 1 else f"formulários {form_list}"
+                    if is_self_evaluation:
+                        log(f"G Linha {line_num}: importando {label} de {chave} (autoavaliação) - profissional {chave}")
+                    else:
+                        log(f"G Linha {line_num}: importando {label} de {patient_email} - profissional {chave}")
+                rows_processed += 1
+                forms_imported += len(would_import)
+                line_num += 1
+                continue
 
             # Create FormResult + UserResponse for each form (skip if already exists same professional/patient/form/day)
             count_imported_this_row = 0
