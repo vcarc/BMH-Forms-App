@@ -6,6 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>BMH - {% block title %}{% endblock %}</title>
     <link rel="icon" type="image/x-icon" href="{{ url_for('static', filename='favicon.ico') }}">
+    <link rel="preload" href="{{ url_for('static', filename='images/logo_bmh.png') }}" as="image">
     <link href="{{ 'dist/css/output.css'|static_versioned }}" rel="stylesheet">
     <link href="{{ 'css/base.css'|static_versioned }}" rel="stylesheet">
     <link href="{{ 'css/print.css'|static_versioned }}" rel="stylesheet">
@@ -20,7 +21,7 @@
                 <!-- Logo Section -->
                 <div class="logo-container print-header">
                     <a href="{{ url_for('home.home') }}" class="flex items-center space-x-4 hover:opacity-90 transition-opacity">
-                        <img src="{{ url_for('static', filename='images/logo_bmh.png') }}" class="h-16 w-auto">
+                        <img src="{{ url_for('static', filename='images/logo_bmh.png') }}" alt="360BMH" width="64" height="64" class="h-16 w-auto" loading="eager" fetchpriority="high">
                         <div class="flex flex-col">
                             <span class="text-xl font-semibold text-[#333333]">360BMH</span>
                             {% if self.title() and request.endpoint != 'home.home' and (session.get('user_email') or request.endpoint in ['form1.intro', 'form1.question', 'form1.complete', 'form2.intro', 'form2.question', 'form2.complete', 'form3.intro', 'form3.question', 'form3.complete', 'form4.intro', 'form4.question', 'form4.complete']) %}
