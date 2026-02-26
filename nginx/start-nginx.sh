@@ -12,29 +12,21 @@ log() {
 if [ "$SSL_MODE" = "production" ] && [ -n "$DOMAIN" ]; then
     log "Production mode: Setting up SSL for $DOMAIN"
     
-    # Check if certificates exist
-    if [ ! -f "/etc/nginx/ssl/cert.pem" ] || [ ! -f "/etc/nginx/ssl/key.pem" ]; then
-        log "SSL certificates not found. Generating Let's Encrypt certificate..."
-        
-        # Stop nginx temporarily for certificate generation
-        nginx -s quit 2>/dev/null || true
-        
-        # Generate certificate
-        certbot certonly \
-            --standalone \
-            --email admin@$DOMAIN \
-            --agree-tos \
-            --no-eff-email \
-            --domains $DOMAIN \
-            --non-interactive
-        
-        # Copy certificates
-        cp /etc/letsencrypt/live/$DOMAIN/fullchain.pem /etc/nginx/ssl/cert.pem
-        cp /etc/letsencrypt/live/$DOMAIN/privkey.pem /etc/nginx/ssl/key.pem
-        
-        log "SSL certificate generated successfully"
+    # Check for certificates (flat layout from generate-ssl.sh or LE layout)
+    CERT_FLAT="/etc/nginx/ssl/cert.pem"
+    KEY_FLAT="/etc/nginx/ssl/key.pem"
+    CERT_LE="/etc/letsencrypt/live/$DOMAIN/fullchain.pem"
+    KEY_LE="/etc/letsencrypt/live/$DOMAIN/privkey.pem"
+    
+    if [ -f "$CERT_FLAT" ] && [ -f "$KEY_FLAT" ]; then
+        log "SSL certificates found at /etc/nginx/ssl (flat layout)"
+    elif [ -f "$CERT_LE" ] && [ -f "$KEY_LE" ]; then
+        log "SSL certificates found at /etc/letsencrypt/live/$DOMAIN"
     else
-        log "SSL certificates found, using existing certificates"
+        log "SSL certificates not found. /etc/letsencrypt is read-only; certbot cannot run here."
+        log "On the HOST run: ./scripts/generate-ssl.sh $DOMAIN"
+        log "Or place cert.pem and key.pem in nginx/ssl/ then restart nginx."
+        exit 1
     fi
     
     # Use production nginx config
