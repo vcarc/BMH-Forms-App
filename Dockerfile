@@ -7,6 +7,7 @@ RUN npm install
 
 COPY tailwind.config.js postcss.config.js ./
 COPY app/static/src/css ./app/static/src/css
+COPY app/templates ./app/templates
 RUN mkdir -p ./app/static/dist/css
 RUN npm run build:css
 
