@@ -16,6 +16,14 @@ GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 NC='\033[0m' # No Color
 
+# SSH disconnect resilience: suggest screen/tmux if not already inside one
+if [ -z "${STY:-}" ] && [ -z "${TMUX:-}" ]; then
+    echo -e "${YELLOW}💡 Tip: Deployment can take several minutes. To avoid SSH disconnect, run in screen or tmux:${NC}"
+    echo "   screen -S deploy    # then: cd /opt/bmh-forms-app && source load_secrets.sh && ./scripts/deploy_production.sh"
+    echo "   # If disconnected: ssh back in and run:  screen -r deploy"
+    echo
+fi
+
 # Check if we're in the right directory
 if [ ! -f "docker-compose.prod.yml" ]; then
     echo -e "${RED}❌ Error: docker-compose.prod.yml not found${NC}"
@@ -179,15 +187,16 @@ EOF
     echo -e "${GREEN}✅ Secrets loaded${NC}"
 fi
 
-# Verify DOMAIN is set
-if [ -z "$DOMAIN" ]; then
+# Verify DOMAIN is set (use ${DOMAIN:-} to avoid unbound variable when set -u is in effect)
+if [ -z "${DOMAIN:-}" ]; then
     echo -e "${RED}❌ DOMAIN not found in Parameter Store${NC}"
     echo "Please add it to Parameter Store:"
     echo "  aws ssm put-parameter --name /bmh/prod/domain --value 'yourdomain.com' --type String --region sa-east-1"
+    echo "Or ensure load_secrets.sh fetches and exports DOMAIN from /bmh/prod/domain, then: source load_secrets.sh"
     exit 1
 fi
 
-echo -e "${GREEN}✅ Domain configured: $DOMAIN${NC}"
+echo -e "${GREEN}✅ Domain configured: ${DOMAIN}${NC}"
 echo
 
 # Set static file version for cache busting (use git commit or timestamp)
@@ -297,9 +306,16 @@ else
     fi
 fi
 
-# Deploy with Docker Compose
+# Deploy with Docker Compose (keepalive avoids SSH idle disconnect during long build)
 echo "🐳 Deploying with Docker Compose..."
+keepalive_pid=""
+if [ -z "${STY:-}" ] && [ -z "${TMUX:-}" ]; then
+    ( while true; do sleep 25; echo -n "."; done ) &
+    keepalive_pid=$!
+fi
 docker-compose -f docker-compose.prod.yml up -d --build
+[ -n "$keepalive_pid" ] && kill "$keepalive_pid" 2>/dev/null || true
+echo
 
 # Wait for services to be healthy
 echo "⏳ Waiting for services to be healthy..."
