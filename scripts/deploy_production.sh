@@ -208,7 +208,12 @@ echo "📁 Creating necessary directories..."
 mkdir -p ./logs
 mkdir -p ./backups
 mkdir -p ./nginx/ssl
-mkdir -p ./nginx/certbot/.well-known/acme-challenge
+# Certbot dir may be root-owned from a previous run; create with sudo and chown if needed
+if ! mkdir -p ./nginx/certbot/.well-known/acme-challenge 2>/dev/null; then
+    echo "Creating nginx/certbot directories with sudo (permission fix)..."
+    sudo mkdir -p ./nginx/certbot/.well-known/acme-challenge
+    sudo chown -R "$(whoami):$(whoami)" ./nginx/certbot
+fi
 mkdir -p ./app/static/tmp  # For PDF generation and temporary files
 
 # Set permissions for directories
