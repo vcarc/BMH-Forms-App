@@ -75,7 +75,7 @@ EXPOSE 5001
 
 # Set environment variables for Flask
 ENV FLASK_APP=app
-ENV FLASK_ENV=development
+ENV FLASK_DEBUG=1
 
 # Run the Flask app
 CMD ["flask", "run", "--host=0.0.0.0"]

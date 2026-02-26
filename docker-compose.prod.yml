@@ -32,7 +32,7 @@ services:
     # AWS credentials are loaded from Parameter Store on host via load_secrets.sh
     # Container uses these credentials to fetch all other secrets from Parameter Store
     environment:
-      - FLASK_ENV=production
+      - FLASK_DEBUG=0
       - FLASK_APP=app:create_app
       - AWS_REGION=sa-east-1  # Required for Parameter Store access
       - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}  # For Parameter Store access

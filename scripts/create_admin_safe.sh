@@ -60,7 +60,7 @@ echo ""
 # Run in one-off container with no TTY
 docker compose -f docker-compose.prod.yml run --rm \
     -T \
-    -e FLASK_ENV=production \
+    -e FLASK_DEBUG=0 \
     web "${ARGS[@]}"
 
 EXIT_CODE=$?
