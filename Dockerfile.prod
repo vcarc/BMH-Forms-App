@@ -12,6 +12,7 @@ RUN npm ci
 
 COPY tailwind.config.js postcss.config.js ./
 COPY app/static/src/css ./app/static/src/css
+COPY app/templates ./app/templates
 RUN mkdir -p ./app/static/dist/css
 RUN npm run build:css
 # Note: node_modules not copied to final stage, so devDependencies excluded from production image
