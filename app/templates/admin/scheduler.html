@@ -59,23 +59,31 @@
         <!-- Quick Actions -->
         <div class="bg-white rounded-xl border border-gray-200 shadow-lg p-6 mb-6">
             <h3 class="text-lg font-semibold text-[#333333] mb-4">Ações Rápidas</h3>
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <form method="POST" action="{{ url_for('admin.manual_expire_forms') }}" class="inline">
-                    <button type="submit" class="w-full flex items-center justify-center p-4 text-sm font-medium text-[#333333] bg-white border border-gray-300 rounded-md hover:bg-gray-50 transition-colors">
-                        <svg class="w-5 h-5 mr-2 text-gray-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <form method="POST" action="{{ url_for('admin.run_all_scheduler_jobs') }}" class="min-w-0">
+                    <button type="submit" class="w-full flex items-center justify-center gap-2 py-3 px-3 text-sm font-medium text-[#333333] bg-white border border-gray-300 rounded-md hover:bg-gray-50 transition-colors">
+                        <svg class="w-4 h-4 flex-shrink-0 text-gray-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
                         </svg>
-                        <span>Remoção de Formulários Cancelados</span>
+                        <span class="truncate">Executar todas</span>
                     </button>
                 </form>
-                <button onclick="location.reload()" class="w-full flex items-center justify-center p-4 text-sm font-medium text-[#333333] bg-white border border-gray-300 rounded-md hover:bg-gray-50 transition-colors">
-                    <svg class="w-5 h-5 mr-2 text-gray-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <form method="POST" action="{{ url_for('admin.manual_expire_forms') }}" class="min-w-0">
+                    <button type="submit" class="w-full flex items-center justify-center gap-2 py-3 px-3 text-sm font-medium text-[#333333] bg-white border border-gray-300 rounded-md hover:bg-gray-50 transition-colors">
+                        <svg class="w-4 h-4 flex-shrink-0 text-gray-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                        </svg>
+                        <span class="truncate">Expirar formulários</span>
+                    </button>
+                </form>
+                <button type="button" onclick="location.reload()" class="w-full flex items-center justify-center gap-2 py-3 px-3 text-sm font-medium text-[#333333] bg-white border border-gray-300 rounded-md hover:bg-gray-50 transition-colors min-w-0">
+                    <svg class="w-4 h-4 flex-shrink-0 text-gray-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
                     </svg>
-                    <span>Atualizar Status</span>
+                    <span class="truncate">Atualizar status</span>
                 </button>
             </div>
-    </div>
+        </div>
 
         <!-- Task Cards -->
         <div class="space-y-4 mb-6">
@@ -91,13 +99,23 @@
                                 {% elif job.name == 'cleanup_tokens' %}bg-green-100
                                 {% elif job.name == 'cleanup_security_attempts' %}bg-purple-100
                                 {% elif job.name == 'delete_old_cancelled_forms' %}bg-orange-100
-                                {% else %}bg-gray-100{% endif %}">
+                                {% elif job.name == 'cleanup_expired_sessions' %}bg-gray-100
+                                {% elif job.name == 'cleanup_orphaned_import_temp_files' %}bg-gray-100
+                                {% else %}bg-gray-100{% endif %}"
+                                {% if job.name == 'cleanup_expired_sessions' %} style="background-color: #ccfbf1 !important;"
+                                {% elif job.name == 'cleanup_orphaned_import_temp_files' %} style="background-color: #cffafe !important;"
+                                {% endif %}>
                                 <svg class="w-6 h-6 
                                     {% if job.name == 'expire_forms' %}text-blue-600
                                     {% elif job.name == 'cleanup_tokens' %}text-green-600
                                     {% elif job.name == 'cleanup_security_attempts' %}text-purple-600
                                     {% elif job.name == 'delete_old_cancelled_forms' %}text-orange-600
-                                    {% else %}text-gray-600{% endif %}" 
+                                    {% elif job.name == 'cleanup_expired_sessions' %}text-gray-600
+                                    {% elif job.name == 'cleanup_orphaned_import_temp_files' %}text-gray-600
+                                    {% else %}text-gray-600{% endif %}"
+                                    {% if job.name == 'cleanup_expired_sessions' %} style="color: #0d9488;"
+                                    {% elif job.name == 'cleanup_orphaned_import_temp_files' %} style="color: #0891b2;"
+                                    {% endif %}
                                     fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                     {% if job.name == 'expire_forms' %}
                                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
@@ -107,6 +125,10 @@
                                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
                                     {% elif job.name == 'delete_old_cancelled_forms' %}
                                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                                    {% elif job.name == 'cleanup_expired_sessions' %}
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z" />
+                                    {% elif job.name == 'cleanup_orphaned_import_temp_files' %}
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
                                     {% else %}
                                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
                                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
@@ -119,6 +141,8 @@
                                     {% elif job.name == 'cleanup_tokens' %}Limpeza de Tokens
                                     {% elif job.name == 'cleanup_security_attempts' %}Limpeza de Tentativas de Acesso
                                     {% elif job.name == 'delete_old_cancelled_forms' %}Remoção de Formulários Cancelados
+                                    {% elif job.name == 'cleanup_expired_sessions' %}Limpeza de Sessões Expiradas
+                                    {% elif job.name == 'cleanup_orphaned_import_temp_files' %}Limpeza de Arquivos Temporários de Importação
                                     {% else %}{{ job.name }}{% endif %}
                                 </h4>
                                 <p class="text-sm text-gray-600">
@@ -126,6 +150,8 @@
                                     {% elif job.name == 'cleanup_tokens' %}Remove tokens expirados do sistema
                                     {% elif job.name == 'cleanup_security_attempts' %}Remove tentativas de acesso expiradas e desbloqueia usuários automaticamente
                                     {% elif job.name == 'delete_old_cancelled_forms' %}Remove formulários cancelados antigos
+                                    {% elif job.name == 'cleanup_expired_sessions' %}Remove sessões de usuário já expiradas da base de dados
+                                    {% elif job.name == 'cleanup_orphaned_import_temp_files' %}Remove arquivos temporários de importação abandonados (validar sem confirmar)
                                     {% else %}Tarefa automática do sistema{% endif %}
                                 </p>
                                 <!-- Mobile-only status badge aligned with text -->
@@ -175,6 +201,7 @@
                                 {% elif 'cron' in job.trigger|lower %}
                                     {% if "hour='2'" in job.trigger or 'hour=2' in job.trigger %}Diariamente às 2h
                                     {% elif "hour='3'" in job.trigger or 'hour=3' in job.trigger %}Diariamente às 3h
+                                    {% elif "hour='4'" in job.trigger or 'hour=4' in job.trigger %}Diariamente às 4h
                                     {% elif "hour='5'" in job.trigger or 'hour=5' in job.trigger %}Diariamente às 5h
                                     {% else %}Diariamente{% endif %}
                                 {% else %}{{ job.trigger }}{% endif %}
@@ -285,6 +312,14 @@
             <div class="border-l-4 border-orange-500 pl-4">
                     <h4 class="font-semibold text-[#333333]">delete_old_cancelled_forms</h4>
                     <p class="text-sm text-gray-600">Remove formulários cancelados há mais de 48 horas do banco de dados. Isso mantém o banco de dados limpo removendo dados antigos desnecessários. Executa diariamente às 5h.</p>
+                </div>
+            <div class="border-l-4 pl-4" style="border-left-color: #0d9488;">
+                    <h4 class="font-semibold text-[#333333]">cleanup_expired_sessions</h4>
+                    <p class="text-sm text-gray-600">Remove da tabela flask_sessions as sessões de usuário já expiradas (ex.: após 8h em produção ou 24h em desenvolvimento). Evita crescimento desnecessário da base. Executa diariamente às 3h.</p>
+                </div>
+            <div class="border-l-4 pl-4" style="border-left-color: #0891b2;">
+                    <h4 class="font-semibold text-[#333333]">cleanup_orphaned_import_temp_files</h4>
+                    <p class="text-sm text-gray-600">Remove arquivos temporários de importação (profissionais e resultados) que ficaram no servidor quando o admin validou mas não confirmou a importação. Arquivos com mais de 24 horas são removidos. Executa diariamente às 4h.</p>
                 </div>
             </div>
         </div>
