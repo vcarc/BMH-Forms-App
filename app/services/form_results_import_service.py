@@ -63,6 +63,17 @@ def _normalize_name(raw: str) -> str:
     return ' '.join(result)
 
 
+def _find_patient_by_name(professional_id: int, normalized_name: str) -> Optional[Patient]:
+    """Find a patient for this professional with the same normalized name (avoids duplicate when CSV has different email)."""
+    if not normalized_name:
+        return None
+    candidates = Patient.query.filter_by(professional_id=professional_id).all()
+    for p in candidates:
+        if _normalize_name(p.name) == normalized_name:
+            return p
+    return None
+
+
 def _parse_brazil_timestamp(value: str) -> Optional[Any]:
     """Parse DD/MM/YYYY HH:MM:SS or DD/MM/YYYY H:MM:SS as Brazil local, return UTC naive datetime."""
     if not value or not str(value).strip():
@@ -88,21 +99,34 @@ def _parse_brazil_timestamp(value: str) -> Optional[Any]:
         return None
 
 
-def _already_imported_same_day(professional_id: str, user_identifier: str, form_name: str, created_at: datetime) -> bool:
-    """Check if a FormResult already exists for this professional + patient + form on the same day (existing columns only, no migration)."""
+def _already_imported_same_day(
+    professional_id: str,
+    user_identifier: str,
+    form_name: str,
+    created_at: datetime,
+    patient_id: Optional[int] = None,
+) -> bool:
+    """Check if a FormResult already exists for this professional + same person + form on the same day.
+    Matches by user_identifier (respondent email) or by patient_id when provided (so same person with
+    different email in file is still considered duplicate)."""
     if not created_at:
         return False
     start_of_day = datetime(created_at.year, created_at.month, created_at.day)
     end_of_day = start_of_day + timedelta(days=1)
-    existing = FormResult.query.filter_by(
+    base = FormResult.query.filter_by(
         professional_id=professional_id,
-        user_identifier=user_identifier,
         form_name=form_name,
     ).filter(
         FormResult.created_at >= start_of_day,
         FormResult.created_at < end_of_day,
-    ).first()
-    return existing is not None
+    )
+    # Same respondent email → duplicate
+    if base.filter_by(user_identifier=user_identifier).first():
+        return True
+    # Same patient (e.g. matched by name, different email in file) → duplicate
+    if patient_id is not None and base.filter_by(patient_id=patient_id).first():
+        return True
+    return False
 
 
 def _validate_form_answers(row: List[str], form_name: str) -> Tuple[bool, Dict[str, str]]:
@@ -278,6 +302,7 @@ def run_import(
 
             patient = None
             if not is_self_evaluation:
+                # 1) Match by email (same professional + same email) → use existing patient
                 patient = Patient.query.filter_by(email=patient_email, professional_id=professional.id).first()
                 if not patient:
                     raw_name = row[COL_NOME_COMPLETO] if len(row) > COL_NOME_COMPLETO else ''
@@ -287,7 +312,12 @@ def run_import(
                         rows_skipped += 1
                         line_num += 1
                         continue
-                    if not dry_run:
+                    # 2) Match by name (same professional + same normalized name) → use existing, do not create duplicate
+                    patient = _find_patient_by_name(professional.id, name)
+                    if patient:
+                        log(f"G Linha {line_num}: Paciente já cadastrado com outro e-mail — usando registro existente '{patient.name}' (e-mail cadastrado: {patient.email}; e-mail no arquivo: {patient_email}).")
+                    elif not dry_run:
+                        # 3) No match by email or name → create new patient
                         patient = Patient(name=name, email=patient_email, professional_id=professional.id)
                         db.session.add(patient)
                         db.session.flush()
@@ -301,7 +331,7 @@ def run_import(
                 would_import = []
                 would_skip = []
                 for form_name, _ in forms_to_import:
-                    if _already_imported_same_day(professional_id, user_identifier, form_name, created_at):
+                    if _already_imported_same_day(professional_id, user_identifier, form_name, created_at, patient_id_value):
                         would_skip.append(form_name[-1])
                     else:
                         would_import.append(form_name[-1])
@@ -326,7 +356,7 @@ def run_import(
             # Create FormResult + UserResponse for each form (skip if already exists same professional/patient/form/day)
             count_imported_this_row = 0
             for form_name, form_data in forms_to_import:
-                if _already_imported_same_day(professional_id, user_identifier, form_name, created_at):
+                if _already_imported_same_day(professional_id, user_identifier, form_name, created_at, patient_id_value):
                     log(f"R Linha {line_num}: Formulário {form_name[-1]} já importado para esta data — ignorado.")
                     continue
                 try:
