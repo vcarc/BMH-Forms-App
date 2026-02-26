@@ -1,20 +1,35 @@
 {% extends "base.html" %}
 
-{% block title %}Importar Dados{% endblock %}
+{% block title %}Importar{% endblock %}
 
 {% block content %}
+{% macro render_import_log_lines(log_lines) %}
+<ul class="text-sm text-gray-700 space-y-1 list-none pl-0">
+    {% for line in log_lines %}
+    <li class="flex items-start gap-2">
+        {% if line[:2] == 'G ' %}
+        <span class="text-green-600 mt-0.5 flex-shrink-0" aria-hidden="true">●</span><span>{{ line[2:] }}</span>
+        {% elif line[:2] == 'R ' %}
+        <span class="text-red-600 mt-0.5 flex-shrink-0" aria-hidden="true">●</span><span>{{ line[2:] }}</span>
+        {% elif line[:2] == 'N ' %}
+        <span>{{ line[2:] }}</span>
+        {% else %}
+        <span>{{ line }}</span>
+        {% endif %}
+    </li>
+    {% endfor %}
+</ul>
+{% endmacro %}
+
 <div class="py-16 px-4 flex-grow min-h-[500px]">
-    <!-- Welcome Section -->
     <div class="text-center mb-10 w-full max-w-2xl mx-auto">
-        <h2 class="text-2xl font-semibold text-[#333333]">Importar Dados</h2>
+        <h2 class="text-2xl font-semibold text-[#333333]">Importar</h2>
         <p class="text-[#333333] mt-4 text-sm sm:text-base">
-            Importe dados de membros CVS a partir de arquivos CSV ou Excel para manter a base de dados atualizada.
+            Importe profissionais ou resultados de formulários a partir de arquivos CSV
         </p>
     </div>
 
-    <!-- Import Content -->
     <div class="w-full max-w-4xl mx-auto">
-        <!-- Back Navigation -->
         <div class="mb-6">
             <a href="{{ url_for('admin.settings') }}" class="inline-flex items-center text-[#333333] hover:underline">
                 <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mr-1" viewBox="0 0 20 20" fill="currentColor">
@@ -23,9 +38,42 @@
                 Voltar para Configurações
             </a>
         </div>
-        <!-- Import Section -->
+
+        <!-- Tabs: same structure and CSS as Avaliações (form_selection) -->
         <div class="bg-white rounded-xl border border-gray-200 shadow-lg p-6 mb-6">
-            <!-- Step 1: Download Template -->
+            <div class="mb-6 border-b border-gray-200" data-tab-container data-hash-navigation>
+                <ul class="flex flex-wrap -mb-px w-full" role="tablist">
+                    <li class="w-1/2 text-center">
+                        <button type="button"
+                                id="tab-profissionais"
+                                class="inline-block py-2 px-2 font-medium text-[#333333] border-b-2 border-[#eee651] rounded-t-lg active w-full hover:text-[#333333] hover:border-[#eee651]"
+                                data-tab-target="content-profissionais"
+                                data-toggle-type="tabs"
+                                data-active-class="text-[#333333] border-[#eee651]"
+                                data-inactive-class="text-gray-500 border-transparent"
+                                role="tab"
+                                aria-selected="true">
+                            Importar profissionais
+                        </button>
+                    </li>
+                    <li class="w-1/2 text-center">
+                        <button type="button"
+                                id="tab-resultados"
+                                class="inline-block py-2 px-4 font-medium text-gray-500 hover:text-[#333333] border-b-2 border-transparent hover:border-[#eee651] rounded-t-lg w-full"
+                                data-tab-target="content-resultados"
+                                data-toggle-type="tabs"
+                                data-active-class="text-[#333333] border-[#eee651]"
+                                data-inactive-class="text-gray-500 border-transparent"
+                                role="tab"
+                                aria-selected="false">
+                            Importar resultados
+                        </button>
+                    </li>
+                </ul>
+            </div>
+
+            <!-- Tab: Importar profissionais -->
+            <div id="content-profissionais" class="tab-content space-y-6">
             <div class="mb-8">
                 <div class="flex items-center justify-between mb-4">
                     <div class="flex items-center">
@@ -34,7 +82,7 @@
                         </div>
                         <h3 class="text-lg font-semibold text-[#333333]">Baixar Template (Recomendado)</h3>
                     </div>
-                    <a href="{{ url_for('admin.download_template') }}" 
+                    <a href="{{ url_for('admin.download_professionals_template') }}" 
                        class="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-gray-500 transition-colors">
                         <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
@@ -46,11 +94,7 @@
                     Baixe o arquivo modelo com as colunas corretas e um exemplo de preenchimento.
                 </p>
             </div>
-
-            <!-- Divider -->
             <div class="border-t border-gray-200 mb-8"></div>
-
-            <!-- Step 2: Upload File -->
             <div class="mb-6">
                 <div class="flex items-center mb-4">
                     <div class="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center mr-3">
@@ -58,8 +102,7 @@
                     </div>
                     <h3 class="text-lg font-semibold text-[#333333]">Fazer Upload do Arquivo</h3>
                 </div>
-                
-                <form action="{{ url_for('admin.upload_csv') }}" method="POST" enctype="multipart/form-data" class="ml-11">
+                        <form action="{{ url_for('admin.professionals_import_validar') }}" method="POST" enctype="multipart/form-data" class="ml-11">
                     <div class="space-y-4">
                         <div>
                             <label for="csv_file" class="block text-sm font-medium text-[#333333] mb-2">
@@ -71,78 +114,134 @@
                                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
                                     </svg>
                                     Escolher Arquivo
-                                    <input type="file" name="csv_file" id="csv_file" 
-                                           class="sr-only"
-                                           accept=".csv,.xlsx,.xls" required>
+                                            <input type="file" name="csv_file" id="csv_file" class="sr-only" accept=".csv,.xlsx,.xls" required>
                                 </label>
                                 <span id="file-name" class="text-sm text-gray-500 flex-1">Nenhum arquivo selecionado</span>
                             </div>
                         </div>
-                        
-                        <!-- Requirements -->
                         <div class="bg-gray-50 border border-gray-200 rounded-lg p-4">
-                            <h4 class="text-sm font-medium text-[#333333] mb-2">Requisitos do Arquivo:</h4>
+                            <h4 class="text-sm font-medium text-[#333333] mb-2">Formato e regras</h4>
                             <ul class="text-sm text-gray-700 space-y-1">
-                                <li class="flex items-center">
-                                    <svg class="h-4 w-4 mr-2 text-gray-500" fill="currentColor" viewBox="0 0 20 20">
-                                        <path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/>
-                                    </svg>
-                                    Formato: CSV (.csv) ou Excel (.xlsx, .xls)
+                                <li class="flex items-start">
+                                    <svg class="h-4 w-4 mr-2 mt-0.5 flex-shrink-0 text-gray-500" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/></svg>
+                                    <span>Formato: CSV (.csv) ou Excel (.xlsx, .xls). Em CSV, use separador ponto e vírgula (;).</span>
                                 </li>
-                                <li class="flex items-center">
-                                    <svg class="h-4 w-4 mr-2 text-gray-500" fill="currentColor" viewBox="0 0 20 20">
-                                        <path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/>
-                                    </svg>
-                                    Colunas obrigatórias: <strong>ID DAV</strong>, <strong>CPF</strong>, <strong>Nome do Profissional</strong>
+                                <li class="flex items-start">
+                                    <svg class="h-4 w-4 mr-2 mt-0.5 flex-shrink-0 text-gray-500" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/></svg>
+                                    <span>Colunas obrigatórias: <strong>ID DAV</strong>, <strong>CPF</strong>, <strong>Nome do Profissional</strong>. <strong>CPF</strong> e <strong>Nome</strong> devem estar preenchidos; <strong>ID DAV</strong> pode ficar em branco. Colunas extras são ignoradas.</span>
                                 </li>
-                                <li class="flex items-center">
-                                    <svg class="h-4 w-4 mr-2 text-gray-500" fill="currentColor" viewBox="0 0 20 20">
-                                        <path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/>
-                                    </svg>
-                                    Colunas extras serão ignoradas automaticamente
+                                <li class="flex items-start">
+                                    <svg class="h-4 w-4 mr-2 mt-0.5 flex-shrink-0 text-gray-500" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/></svg>
+                                    <span>Com <strong>ID DAV</strong> preenchido: o profissional é registrado como membro CVS (cria ou atualiza registro). Se já existir usuário com esse CPF, o status de membro CVS é definido como sim.</span>
+                                </li>
+                                <li class="flex items-start">
+                                    <svg class="h-4 w-4 mr-2 mt-0.5 flex-shrink-0 text-gray-500" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/></svg>
+                                    <span>Sem <strong>ID DAV</strong>: a linha é processada mas não gera registro como membro CVS. Se já existir usuário com esse CPF, o status de membro CVS é definido como não.</span>
+                                </li>
+                                <li class="flex items-start">
+                                    <svg class="h-4 w-4 mr-2 mt-0.5 flex-shrink-0 text-gray-500" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/></svg>
+                                    <span>CPF duplicado no mesmo arquivo: apenas a primeira ocorrência é processada; as demais linhas com o mesmo CPF são ignoradas.</span>
+                                </li>
+                                <li class="flex items-start">
+                                    <svg class="h-4 w-4 mr-2 mt-0.5 flex-shrink-0 text-gray-500" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/></svg>
+                                    <span>Linhas com CPF ou Nome em branco são ignoradas.</span>
                                 </li>
                             </ul>
                         </div>
-                        
                         <div>
-                            <button type="submit" 
-                                    class="w-full sm:w-auto px-4 py-2 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg shadow-sm transition-all duration-300 disabled:opacity-50 disabled:cursor-not-allowed"
-                                    id="import-btn" disabled>
-                                Importar
+                                    <button type="submit" class="w-full sm:w-auto px-4 py-2 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg shadow-sm transition-all duration-300 disabled:opacity-50 disabled:cursor-not-allowed" id="import-btn" disabled>
+                                        Validar
                             </button>
                         </div>
                     </div>
                 </form>
+                    </div>
+
+                    {% if professionals_import_validation %}
+                    <div class="border-t border-gray-200 mb-8"></div>
+                    <div class="mb-6">
+                        <div class="flex items-center mb-4">
+                            <div class="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center mr-3">
+                                <span class="text-sm font-semibold text-[#333333]">3</span>
+                            </div>
+                            <h3 class="text-lg font-semibold text-[#333333]">Confirmar importação</h3>
+                        </div>
+                        <div class="ml-11 space-y-4">
+                            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                                <div class="bg-blue-50 rounded-lg p-4 text-center">
+                                    <span class="text-sm text-gray-600">Linhas válidas</span>
+                                    <p class="text-2xl font-bold text-blue-600">{{ professionals_import_validation.rows_processed }}</p>
+                                </div>
+                                <div class="bg-amber-50 rounded-lg p-4 text-center">
+                                    <span class="text-sm text-gray-600">Linhas ignoradas</span>
+                                    <p class="text-2xl font-bold text-amber-600">{{ professionals_import_validation.rows_skipped }}</p>
+                                </div>
+                                <div class="bg-gray-50 rounded-lg p-4 text-center">
+                                    <span class="text-sm text-gray-600">Profissionais a importar</span>
+                                    <p class="text-2xl font-bold text-gray-700">{{ professionals_import_validation.professionals_ready }}</p>
+                                </div>
+                            </div>
+                            {% if professionals_import_validation.errors %}
+                            <div class="bg-red-50 border border-red-200 rounded-lg p-4 mb-4">
+                                <h4 class="text-sm font-medium text-red-800 mb-2">Erros</h4>
+                                <ul class="text-sm text-red-700 space-y-1">
+                                    {% for err in professionals_import_validation.errors %}
+                                    <li>{{ err }}</li>
+                                    {% endfor %}
+                                </ul>
+                            </div>
+                            {% endif %}
+                            {% if professionals_import_validation.log_lines %}
+                            <div class="bg-gray-50 rounded-lg p-4 max-h-48 overflow-y-auto">
+                                <h4 class="text-sm font-medium text-[#333333] mb-2">Detalhes da validação</h4>
+                                {{ render_import_log_lines(professionals_import_validation.log_lines) }}
+                            </div>
+                            {% endif %}
+                            {% if (professionals_import_validation.rows_processed | default(0) | int) > 0 %}
+                            <div>
+                                <form action="{{ url_for('admin.professionals_import_confirmar') }}" method="POST" class="inline">
+                                    <button type="submit" class="w-full sm:w-auto px-4 py-2 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg shadow-sm transition-all duration-300">
+                                        Confirmar importação
+                                    </button>
+                                </form>
+                            </div>
+                            {% endif %}
             </div>
         </div>
+                    {% endif %}
 
-        <!-- Import Results Section -->
         {% if import_results %}
-        <div class="bg-white rounded-xl border border-gray-200 shadow-lg p-6 mb-6">
+                    <div class="border-t border-gray-200 pt-6 mt-6">
             <div class="flex justify-between items-center mb-4">
-                <h2 class="text-xl font-semibold text-[#333333]">Resultados da Importação</h2>
+                            <h3 class="text-lg font-semibold text-[#333333]">Resultados da Importação</h3>
                 <span class="text-sm text-gray-500">{{ import_results.timestamp }}</span>
             </div>
-            
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
+                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
                 <div class="bg-green-50 rounded-lg p-4 text-center">
                     <span class="text-sm text-gray-600">Adicionados</span>
                     <p class="text-2xl font-bold text-green-600">{{ import_results.summary.added }}</p>
                 </div>
                 <div class="bg-yellow-50 rounded-lg p-4 text-center">
-                    <span class="text-sm text-gray-600">Ignorados</span>
+                                <span class="text-sm text-gray-600">Atualizados</span>
                     <p class="text-2xl font-bold text-yellow-600">{{ import_results.summary.skipped }}</p>
-                    <p class="text-xs text-gray-500 mt-1">(CPFs existentes não são atualizados)</p>
+                                <p class="text-xs text-gray-500 mt-1">(já existentes)</p>
                 </div>
                 <div class="bg-gray-50 rounded-lg p-4 text-center">
                     <span class="text-sm text-gray-600">Total Processado</span>
                     <p class="text-2xl font-bold text-gray-600">{{ import_results.summary.total }}</p>
                 </div>
             </div>
-
+                        {% if import_results.log_lines %}
+                        <div class="mb-4">
+                            <h4 class="text-sm font-medium text-[#333333] mb-2">Detalhes</h4>
+                            <div class="bg-gray-50 rounded-lg p-4 max-h-48 overflow-y-auto">
+                                {{ render_import_log_lines(import_results.log_lines) }}
+                            </div>
+                        </div>
+                        {% endif %}
             {% if import_results.skipped_records %}
             <div>
-                <h3 class="text-md font-medium text-[#333333] mb-2">Registros Ignorados</h3>
+                            <h4 class="text-sm font-medium text-[#333333] mb-2">Registros Ignorados</h4>
                 <div class="bg-yellow-50 rounded-lg p-4 max-h-48 overflow-y-auto">
                     <ul class="list-disc pl-5 text-sm text-gray-700 space-y-1">
                         {% for record in import_results.skipped_records %}
@@ -154,26 +253,190 @@
             {% endif %}
         </div>
         {% endif %}
-        
-        <!-- Return to Home -->
+                </div>
+
+                <!-- Tab: Importar resultados (same step layout as Importar profissionais) -->
+                <div id="content-resultados" class="tab-content hidden">
+                    <div class="mb-8">
+                        <div class="flex items-center justify-between mb-4">
+                            <div class="flex items-center">
+                                <div class="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center mr-3">
+                                    <span class="text-sm font-semibold text-[#333333]">1</span>
+                                </div>
+                                <h3 class="text-lg font-semibold text-[#333333]">Baixar Template (Recomendado)</h3>
+                            </div>
+                            <a href="{{ url_for('admin.download_results_template') }}"
+                               class="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-gray-500 transition-colors">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                                </svg>
+                                Baixar Template
+                            </a>
+                        </div>
+                        <p class="text-gray-600 text-sm ml-11">
+                            Baixe o arquivo modelo com as colunas corretas (data/hora, chave de acesso, nome e e-mail do paciente, respostas dos 4 formulários). Separador: ponto e vírgula (;).
+                        </p>
+                    </div>
+                    <div class="border-t border-gray-200 mb-8"></div>
+                    <div class="mb-6">
+                        <div class="flex items-center mb-4">
+                            <div class="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center mr-3">
+                                <span class="text-sm font-semibold text-[#333333]">2</span>
+                            </div>
+                            <h3 class="text-lg font-semibold text-[#333333]">Fazer Upload e Validar</h3>
+                        </div>
+                        <form action="{{ url_for('admin.results_import_validar') }}" method="POST" enctype="multipart/form-data" class="ml-11">
+                            <div class="space-y-4">
+                                <div>
+                                    <label for="results_csv" class="block text-sm font-medium text-[#333333] mb-2">
+                                        Selecione seu arquivo CSV
+                                    </label>
+                                    <div class="flex items-center space-x-4">
+                                        <label for="results_csv" class="inline-flex items-center px-3 py-2 text-sm font-medium text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-md focus-within:outline-none focus-within:ring-2 focus-within:ring-offset-2 focus-within:ring-gray-500 cursor-pointer">
+                                            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+                                            </svg>
+                                            Escolher Arquivo
+                                            <input type="file" name="results_csv" id="results_csv" class="sr-only" accept=".csv,.xlsx,.xls" required>
+                                        </label>
+                                        <span id="results-file-name" class="text-sm text-gray-500 flex-1">Nenhum arquivo selecionado</span>
+                                    </div>
+                                </div>
+                                <div class="bg-gray-50 border border-gray-200 rounded-lg p-4">
+                                    <h4 class="text-sm font-medium text-[#333333] mb-2">Formato e regras</h4>
+                                    <ul class="text-sm text-gray-700 space-y-1">
+                                        <li class="flex items-start">
+                                            <svg class="h-4 w-4 mr-2 mt-0.5 flex-shrink-0 text-gray-500" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/></svg>
+                                            <span>Formato: CSV (.csv) ou Excel (.xlsx, .xls). Se CSV, use separador ponto e vírgula (;).</span>
+                                        </li>
+                                        <li class="flex items-start">
+                                            <svg class="h-4 w-4 mr-2 mt-0.5 flex-shrink-0 text-gray-500" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/></svg>
+                                            <span>Colunas obrigatórias: <strong>Data/Hora</strong>, <strong>Chave de acesso</strong> (e-mail do profissional), <strong>Nome completo</strong>, <strong>E-mail paciente</strong>; em seguida as colunas de respostas dos formulários (Form1 a Form4).</span>
+                                        </li>
+                                        <li class="flex items-start">
+                                            <svg class="h-4 w-4 mr-2 mt-0.5 flex-shrink-0 text-gray-500" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/></svg>
+                                            <span>Para importar só um formulário (ex.: só Form1), preencha apenas as colunas desse formulário e deixe as células dos outros vazias.</span>
+                                        </li>
+                                        <li class="flex items-start">
+                                            <svg class="h-4 w-4 mr-2 mt-0.5 flex-shrink-0 text-gray-500" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/></svg>
+                                            <span>O profissional deve já existir no sistema. Linhas já importadas são ignoradas.</span>
+                                        </li>
+                                    </ul>
+                                </div>
+                                <div>
+                                    <button type="submit" class="w-full sm:w-auto px-4 py-2 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg shadow-sm transition-all duration-300 disabled:opacity-50 disabled:cursor-not-allowed" id="results-import-validar-btn" disabled>
+                                        Validar
+                                    </button>
+                                </div>
+                            </div>
+                        </form>
+                    </div>
+
+                    {% if results_import_validation %}
+                    <div class="border-t border-gray-200 mb-8"></div>
+                    <div class="mb-6">
+                        <div class="flex items-center mb-4">
+                            <div class="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center mr-3">
+                                <span class="text-sm font-semibold text-[#333333]">3</span>
+                            </div>
+                            <h3 class="text-lg font-semibold text-[#333333]">Confirmar importação</h3>
+                        </div>
+                        <div class="ml-11 space-y-4">
+                            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                                <div class="bg-blue-50 rounded-lg p-4 text-center">
+                                    <span class="text-sm text-gray-600">Linhas válidas</span>
+                                    <p class="text-2xl font-bold text-blue-600">{{ results_import_validation.rows_processed }}</p>
+                                </div>
+                                <div class="bg-amber-50 rounded-lg p-4 text-center">
+                                    <span class="text-sm text-gray-600">Linhas ignoradas</span>
+                                    <p class="text-2xl font-bold text-amber-600">{{ results_import_validation.rows_skipped }}</p>
+                                </div>
+                                <div class="bg-gray-50 rounded-lg p-4 text-center">
+                                    <span class="text-sm text-gray-600">Formulários a importar</span>
+                                    <p class="text-2xl font-bold text-gray-700">{{ results_import_validation.forms_imported }}</p>
+                                </div>
+                            </div>
+                            {% if results_import_validation.errors %}
+                            <div class="bg-red-50 border border-red-200 rounded-lg p-4 mb-4">
+                                <h4 class="text-sm font-medium text-red-800 mb-2">Erros</h4>
+                                <ul class="text-sm text-red-700 space-y-1">
+                                    {% for err in results_import_validation.errors %}
+                                    <li>{{ err }}</li>
+                                    {% endfor %}
+                                </ul>
+                            </div>
+                            {% endif %}
+                            {% if results_import_validation.log_lines %}
+                            <div class="bg-gray-50 rounded-lg p-4 max-h-48 overflow-y-auto">
+                                <h4 class="text-sm font-medium text-[#333333] mb-2">Detalhes da validação</h4>
+                                {{ render_import_log_lines(results_import_validation.log_lines) }}
+                            </div>
+                            {% endif %}
+                            {% if (results_import_validation.forms_imported | default(0) | int) > 0 %}
+                            <div>
+                                <form action="{{ url_for('admin.results_import_confirmar') }}" method="POST" class="inline">
+                                    <button type="submit" class="w-full sm:w-auto px-4 py-2 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg shadow-sm transition-all duration-300">
+                                        Confirmar importação
+                                    </button>
+                                </form>
+                            </div>
+                            {% endif %}
+                        </div>
+                    </div>
+                    {% endif %}
+
+                    {% if last_results_import %}
+                    <div class="border-t border-gray-200 pt-6 mt-6">
+                        <div class="flex justify-between items-center mb-4">
+                            <h3 class="text-lg font-semibold text-[#333333]">Resultados da Importação</h3>
+                            <span class="text-sm text-gray-500">{{ last_results_import.get('timestamp', '') }}</span>
+                        </div>
+                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
+                            <div class="bg-green-50 rounded-lg p-4 text-center">
+                                <span class="text-sm text-gray-600">Formulários importados</span>
+                                <p class="text-2xl font-bold text-green-600">{{ last_results_import.forms_imported }}</p>
+                            </div>
+                            <div class="bg-yellow-50 rounded-lg p-4 text-center">
+                                <span class="text-sm text-gray-600">Linhas ignoradas</span>
+                                <p class="text-2xl font-bold text-yellow-600">{{ last_results_import.rows_skipped }}</p>
+                                <p class="text-xs text-gray-500 mt-1">(já importadas ou inválidas)</p>
+                            </div>
+                            <div class="bg-gray-50 rounded-lg p-4 text-center">
+                                <span class="text-sm text-gray-600">Total processado</span>
+                                <p class="text-2xl font-bold text-gray-600">{{ last_results_import.rows_processed }}</p>
+                            </div>
+                        </div>
+                        {% if last_results_import.log_lines %}
+                        <div>
+                            <h4 class="text-sm font-medium text-[#333333] mb-2">Detalhes</h4>
+                            <div class="bg-gray-50 rounded-lg p-4 max-h-48 overflow-y-auto">
+                                {{ render_import_log_lines(last_results_import.log_lines) }}
+                            </div>
+                        </div>
+                        {% endif %}
+                    </div>
+                    {% endif %}
+                </div>
+        </div>
+
         <div class="mt-6 text-center">
-            <a href="{{ url_for('home.home') }}" class="text-gray-900 hover:text-gray-700">
-                ← Voltar para o Início
-            </a>
+            <a href="{{ url_for('home.home') }}" class="text-gray-900 hover:text-gray-700">← Voltar para o Início</a>
         </div>
     </div>
 </div>
 
 <script>
 document.addEventListener('DOMContentLoaded', function() {
-    const fileInput = document.getElementById('csv_file');
-    const fileNameDisplay = document.getElementById('file-name');
-    const importBtn = document.getElementById('import-btn');
-
+    if (typeof TabToggle !== 'undefined') {
+        TabToggle.initializeAll();
+    }
+    var fileInput = document.getElementById('csv_file');
+    var fileNameDisplay = document.getElementById('file-name');
+    var importBtn = document.getElementById('import-btn');
+    if (fileInput && fileNameDisplay && importBtn) {
     fileInput.addEventListener('change', function() {
         if (this.files.length > 0) {
-            const fileName = this.files[0].name;
-            fileNameDisplay.textContent = fileName;
+                fileNameDisplay.textContent = this.files[0].name;
             fileNameDisplay.classList.remove('text-gray-500');
             fileNameDisplay.classList.add('text-[#333333]', 'font-medium');
             importBtn.disabled = false;
@@ -184,6 +447,25 @@ document.addEventListener('DOMContentLoaded', function() {
             importBtn.disabled = true;
         }
     });
+    }
+    var resultsFileInput = document.getElementById('results_csv');
+    var resultsFileNameDisplay = document.getElementById('results-file-name');
+    var resultsValidarBtn = document.getElementById('results-import-validar-btn');
+    if (resultsFileInput && resultsFileNameDisplay && resultsValidarBtn) {
+        resultsFileInput.addEventListener('change', function() {
+            if (this.files.length > 0) {
+                resultsFileNameDisplay.textContent = this.files[0].name;
+                resultsFileNameDisplay.classList.remove('text-gray-500');
+                resultsFileNameDisplay.classList.add('text-[#333333]', 'font-medium');
+                resultsValidarBtn.disabled = false;
+            } else {
+                resultsFileNameDisplay.textContent = 'Nenhum arquivo selecionado';
+                resultsFileNameDisplay.classList.remove('text-[#333333]', 'font-medium');
+                resultsFileNameDisplay.classList.add('text-gray-500');
+                resultsValidarBtn.disabled = true;
+            }
+        });
+    }
 });
 </script>
 {% endblock %} 

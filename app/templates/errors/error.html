@@ -32,6 +32,9 @@
                 {% elif error_code == '500' %}
                     <p class="font-bold mb-2">Erro interno do servidor</p>
                     <p>Ocorreu uma falha no sistema. Tente novamente em alguns instantes.</p>
+                {% elif error_code == '502' %}
+                    <p class="font-bold mb-2">Serviço temporariamente indisponível</p>
+                    <p>O servidor não conseguiu responder. Tente novamente em instantes ou volte ao início.</p>
                 {% elif error_code == '503' %}
                     <p class="font-bold mb-2">Serviço temporariamente indisponível</p>
                     <p>O sistema está em manutenção.</p>

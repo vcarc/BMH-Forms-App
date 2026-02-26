@@ -24,6 +24,10 @@ def get_error_config(error_code):
             'error_title': 'Erro interno',
             'error_message': 'Algo não funcionou como esperado. Nossa equipe foi notificada e está trabalhando na solução.'
         },
+        '502': {
+            'error_title': 'Serviço temporariamente indisponível',
+            'error_message': 'O servidor não conseguiu responder. Tente novamente em instantes ou volte ao início.'
+        },
         '503': {
             'error_title': 'Serviço temporariamente indisponível',
             'error_message': 'Estamos fazendo uma manutenção rápida. Tente novamente em alguns minutos.'
