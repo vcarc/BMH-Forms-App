@@ -59,8 +59,11 @@ def create_app(test_config=None):
         return url_for('static', filename=filename, v=version)
     
     if test_config is None:
-        # Use production config when FLASK_DEBUG is not set (or 0), otherwise use development config
-        if os.getenv('FLASK_DEBUG', '0') != '1':
+        # Development: FLASK_DEBUG=1 or unset → Config (env/.env, no Parameter Store).
+        # Production: FLASK_DEBUG=0 explicitly → ProductionConfig (AWS Parameter Store).
+        # Default to development so local/flask run without env does not require AWS.
+        is_production = os.getenv('FLASK_DEBUG') == '0'
+        if is_production:
             from config_prod import ProductionConfig
             app.config.from_object(ProductionConfig)
             ProductionConfig.init_app(app)
