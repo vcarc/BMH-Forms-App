@@ -291,8 +291,9 @@ class CacheManagementService:
                 logger.info("Dashboard uses no caching - no clearing needed")
                 
             elif url_path == '/admin/database-manager':
-                # Clear member-related caches
+                # Clear member-related caches and Base de Dados de Pacientes (patient counts)
                 self.invalidate_member_caches()
+                cache.delete("get_cached_patients_data")
                 
             elif url_path.startswith('/form'):
                 # Clear form-related caches (questions and metadata are static, so no need to clear)
@@ -331,8 +332,9 @@ class CacheManagementService:
                 self.invalidate_member_caches()
                 
             elif component == 'patients':
-                # Patients are not cached (dashboard uses no caching)
-                logger.info("Patients are not cached - no clearing needed")
+                # Admin "Base de Dados de Pacientes" uses get_cached_patients_data
+                cache.delete("get_cached_patients_data")
+                logger.info("Cleared patients data cache (get_cached_patients_data)")
                 
             elif component == 'form_questions':
                 # Form questions are static - no clearing needed
