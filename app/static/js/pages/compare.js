@@ -243,15 +243,11 @@
     }
 
     function onPageshow(ev) {
+        // Only force reload when restored from bfcache (Back button), so dropdown/state is fresh.
+        // Do NOT replace when we landed via normal navigation (e.g. Voltar from compare view) — that causes a visible double load.
         const path = window.location.pathname || '';
         const isSelectionPage = path === '/comparativo' || path === '/comparativo/' || path.endsWith('/comparativo');
-        let referrerPath = '';
-        try {
-            const ref = document.referrer || '';
-            referrerPath = ref ? new URL(ref).pathname : '';
-        } catch (e) {}
-        const cameFromCompareView = referrerPath.indexOf('/comparativo/') === 0 && referrerPath.length > '/comparativo/'.length;
-        if (isSelectionPage && (ev.persisted || cameFromCompareView)) {
+        if (isSelectionPage && ev.persisted) {
             window.location.replace((path.replace(/\/?$/, '') || '/comparativo'));
         }
     }
