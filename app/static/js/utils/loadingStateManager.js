@@ -93,8 +93,13 @@ class LoadingStateManager {
             return;
         }
 
-        form.addEventListener('submit', (e) => {
-            this.setButtonLoading(buttonSelector, true, options);
+        form.addEventListener('submit', () => {
+            const button = typeof buttonSelector === 'string'
+                ? form.querySelector(buttonSelector)
+                : buttonSelector;
+            if (button) {
+                this.setButtonLoading(button, true, options);
+            }
         });
     }
 
