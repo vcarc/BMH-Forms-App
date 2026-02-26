@@ -133,9 +133,7 @@ services:
     environment:
       PMA_HOST: db
       PMA_PORT: 3306
-      PMA_USER: root
-      PMA_PASSWORD: ${DB_ROOT_PASSWORD}
-      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+      # No PMA_USER/PMA_PASSWORD: show login form (access still gated by nginx auth)
       # Security settings
       UPLOAD_LIMIT: 50M
       MAX_EXECUTION_TIME: 300
