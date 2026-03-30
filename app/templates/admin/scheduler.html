@@ -36,21 +36,17 @@
             </div>
             <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div class="text-center">
-                    <div class="text-2xl font-bold text-[#333333]">{{ jobs|length if jobs else 0 }}</div>
+                    <div class="text-2xl font-bold text-[#333333]">{{ summary.active_count if summary else (jobs|length if jobs else 0) }}</div>
                     <div class="text-sm text-gray-600">Tarefas Ativas</div>
                 </div>
                 <div class="text-center">
                     <div class="text-2xl font-bold text-green-600">
-                        {% if jobs and jobs[0].last_run %}
-                            {{ ((now - jobs[0].last_run).total_seconds() / 3600)|round(1) }}h
-        {% else %}
-                            --
-        {% endif %}
-    </div>
+                        {{ summary.last_execution_text if summary else '--' }}
+                    </div>
                     <div class="text-sm text-gray-600">Última Execução</div>
             </div>
                 <div class="text-center">
-                    <div class="text-2xl font-bold text-blue-600">0</div>
+                    <div class="text-2xl font-bold text-blue-600">{{ summary.recent_failures if summary else 0 }}</div>
                     <div class="text-sm text-gray-600">Falhas Recentes</div>
             </div>
             </div>
@@ -176,98 +172,24 @@
                         <div>
                             <div class="text-sm text-gray-600">Agendamento</div>
                             <div class="font-medium text-[#333333]">
-                                {% if 'interval' in job.trigger|lower %}
-                                    {% set interval_str = job.trigger.split('[')[1].split(']')[0] %}
-                                    {% if ':' in interval_str %}
-                                        {% set parts = interval_str.split(':') %}
-                                        {% if parts|length == 3 %}
-                                            {% set hours = parts[0]|int %}
-                                            {% set minutes = parts[1]|int %}
-                                            {% if hours > 0 and minutes == 0 %}
-                                                A cada {{ hours }} hora{{ 's' if hours != 1 else '' }}
-                                            {% elif hours == 0 and minutes > 0 %}
-                                                A cada {{ minutes }} minuto{{ 's' if minutes != 1 else '' }}
-                                            {% elif hours > 0 and minutes > 0 %}
-                                                A cada {{ hours }}h {{ minutes }}min
-                                            {% else %}
-                                                A cada período
-                                            {% endif %}
-                                        {% else %}
-                                            A cada período
-                                        {% endif %}
-                                    {% else %}
-                                        A cada período
-                                    {% endif %}
-                                {% elif 'cron' in job.trigger|lower %}
-                                    {% if "hour='2'" in job.trigger or 'hour=2' in job.trigger %}Diariamente às 2h
-                                    {% elif "hour='3'" in job.trigger or 'hour=3' in job.trigger %}Diariamente às 3h
-                                    {% elif "hour='4'" in job.trigger or 'hour=4' in job.trigger %}Diariamente às 4h
-                                    {% elif "hour='5'" in job.trigger or 'hour=5' in job.trigger %}Diariamente às 5h
-                                    {% else %}Diariamente{% endif %}
-                                {% else %}{{ job.trigger }}{% endif %}
+                                {{ job.display_schedule }}
                             </div>
                         </div>
                         <div>
                             <div class="text-sm text-gray-600">Última Execução</div>
                             <div class="font-medium text-[#333333]">
-                                {% if job.last_run %}
-                                    {% set time_diff = now - job.last_run %}
-                                    {% set total_seconds = time_diff.total_seconds() %}
-                                    {% if total_seconds < 60 %}
-                                        Há {{ total_seconds|round(0)|int }} segundos
-                                    {% elif total_seconds < 3600 %}
-                                        {% set minutes = (total_seconds / 60)|round(0)|int %}
-                                        Há {{ minutes }} minuto{{ 's' if minutes != 1 else '' }}
-                                    {% elif total_seconds < 86400 %}
-                                        {% set hours = (total_seconds / 3600)|round(0)|int %}
-                                        {% set minutes = ((total_seconds % 3600) / 60)|round(0)|int %}
-                                        {% if hours == 1 and minutes == 0 %}
-                                            Há 1 hora
-                                        {% elif hours > 1 and minutes == 0 %}
-                                            Há {{ hours }} horas
-                                        {% elif hours == 1 and minutes > 0 %}
-                                            Há 1h {{ minutes }}min
-                                        {% else %}
-                                            Há {{ hours }}h {{ minutes }}min
-                                        {% endif %}
-                                    {% else %}
-                                        <span class="timestamp-local" data-utc="{{ job.last_run.isoformat() }}" data-format="datetime">{{ job.last_run.isoformat() }}</span>
-                                    {% endif %}
-                                {% else %}
-                                    Nunca executado
-                                {% endif %}
+                                {{ job.display_last_run }}
                             </div>
                         </div>
                         <div>
                             <div class="text-sm text-gray-600">Próxima Execução</div>
                             <div class="font-medium text-[#333333]">
-                                {% if job.next_run %}
-                                    {% set time_diff = job.next_run - now %}
-                                    {% set total_seconds = time_diff.total_seconds() %}
-                                    {% if total_seconds < 0 %}
-                                        <span class="text-red-600">Atrasado</span>
-                                    {% elif total_seconds < 60 %}
-                                        Em {{ total_seconds|round(0)|int }} segundos
-                                    {% elif total_seconds < 3600 %}
-                                        {% set minutes = (total_seconds / 60)|round(0)|int %}
-                                        Em {{ minutes }} minuto{{ 's' if minutes != 1 else '' }}
-                                    {% elif total_seconds < 86400 %}
-                                        {% set hours = (total_seconds / 3600)|round(0)|int %}
-                                        {% set minutes = ((total_seconds % 3600) / 60)|round(0)|int %}
-                                        {% if hours == 1 and minutes == 0 %}
-                                            Em 1 hora
-                                        {% elif hours > 1 and minutes == 0 %}
-                                            Em {{ hours }} horas
-                                        {% elif hours == 1 and minutes > 0 %}
-                                            Em 1h {{ minutes }}min
-                                        {% else %}
-                                            Em {{ hours }}h {{ minutes }}min
-                                        {% endif %}
-                                    {% else %}
-                                        <span class="timestamp-local" data-utc="{{ job.next_run.isoformat() }}" data-format="datetime">{{ job.next_run.isoformat() }}</span>
-                                    {% endif %}
+                                {% if job.next_run_overdue %}
+                                    <span class="text-red-600">{{ job.display_next_run }}</span>
+                                {% elif job.next_run %}
+                                    {{ job.display_next_run }}
                                 {% else %}
-                                    <span class="text-gray-400">Não agendado</span>
+                                    <span class="text-gray-400">{{ job.display_next_run }}</span>
                                 {% endif %}
                             </div>
                         </div>
@@ -292,6 +214,27 @@
             </div>
         {% endif %}
     </div>
+
+        <!-- Scheduler Logs -->
+        <div id="scheduler-logs-panel" class="bg-white rounded-xl border border-gray-200 shadow-lg p-6 mb-6">
+            <div class="flex items-center justify-between mb-4">
+                <h3 class="text-lg font-semibold text-[#333333]">Logs de Execução</h3>
+                <div class="flex items-center gap-2">
+                    <span class="text-xs text-gray-500">5 mais recentes</span>
+                    <button
+                        id="scheduler-logs-refresh"
+                        type="button"
+                        class="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-[#333333] bg-white border border-gray-300 rounded-md hover:bg-gray-50 transition-colors"
+                    >
+                        Atualizar
+                    </button>
+                </div>
+            </div>
+            <div id="scheduler-logs-loading" class="hidden text-sm text-gray-500 mb-3">Carregando logs...</div>
+            <div id="scheduler-logs-error" class="hidden text-sm text-red-600 mb-3"></div>
+            <div id="scheduler-logs-list" class="space-y-2"></div>
+            <div id="scheduler-logs-empty" class="hidden text-sm text-gray-500">Sem execuções recentes registradas.</div>
+        </div>
 
         <!-- Task Descriptions -->
         <div class="bg-white rounded-xl border border-gray-200 shadow-lg p-6">
@@ -332,5 +275,102 @@
         </a>
     </div>
 </div>
+
+<script>
+    (function () {
+        const panel = document.getElementById('scheduler-logs-panel');
+        const refreshBtn = document.getElementById('scheduler-logs-refresh');
+        const loadingEl = document.getElementById('scheduler-logs-loading');
+        const errorEl = document.getElementById('scheduler-logs-error');
+        const listEl = document.getElementById('scheduler-logs-list');
+        const emptyEl = document.getElementById('scheduler-logs-empty');
+
+        if (!panel || !refreshBtn) return;
+
+        function setLoading(isLoading) {
+            loadingEl.classList.toggle('hidden', !isLoading);
+        }
+
+        function clearMessages() {
+            errorEl.classList.add('hidden');
+            errorEl.textContent = '';
+            emptyEl.classList.add('hidden');
+            listEl.innerHTML = '';
+        }
+
+        function statusDotClass(status) {
+            return status === 'success' ? 'bg-green-500' : 'bg-red-500';
+        }
+
+        function statusText(status) {
+            if (status === 'success') return 'Executado com sucesso';
+            if (status === 'missed') return 'Execução perdida';
+            if (status === 'overdue') return 'Execução atrasada';
+            return 'Falhou';
+        }
+
+        function formatTimestamp(isoString) {
+            if (!isoString) return '-';
+            const dt = new Date(isoString);
+            if (Number.isNaN(dt.getTime())) return isoString;
+            return dt.toLocaleString('pt-BR', {
+                year: 'numeric',
+                month: '2-digit',
+                day: '2-digit',
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+            });
+        }
+
+        function renderEvents(events) {
+            if (!Array.isArray(events) || events.length === 0) {
+                emptyEl.classList.remove('hidden');
+                return;
+            }
+            events.forEach((event) => {
+                const row = document.createElement('div');
+                row.className = 'flex items-start gap-3 border border-gray-100 rounded-md p-3';
+                const source = event.source === 'manual' ? 'manual' : 'agendador';
+                const timeText = formatTimestamp(event.ran_at);
+                const exceptionText = event.exception ? `<div class="text-xs text-red-600 mt-1">${event.exception}</div>` : '';
+
+                row.innerHTML = `
+                    <span class="mt-1 inline-block w-3 h-3 rounded-full ${statusDotClass(event.status)}"></span>
+                    <div class="min-w-0">
+                        <div class="text-sm font-medium text-[#333333]">${event.job_id || '-'}</div>
+                        <div class="text-xs text-gray-600">${statusText(event.status)} • ${source} • ${timeText}</div>
+                        ${exceptionText}
+                    </div>
+                `;
+                listEl.appendChild(row);
+            });
+        }
+
+        async function loadLogs() {
+            clearMessages();
+            setLoading(true);
+            try {
+                const response = await fetch('{{ url_for("admin.scheduler_health") }}', { method: 'GET' });
+                const data = await response.json();
+                if (!response.ok || !data.success) {
+                    throw new Error((data && data.message) || 'Falha ao carregar logs');
+                }
+                renderEvents(data.recent_job_events || []);
+            } catch (error) {
+                errorEl.textContent = error.message || 'Erro ao carregar logs.';
+                errorEl.classList.remove('hidden');
+            } finally {
+                setLoading(false);
+            }
+        }
+
+        refreshBtn.addEventListener('click', async function () {
+            await loadLogs();
+        });
+
+        loadLogs();
+    })();
+</script>
 {% endblock %} 
  

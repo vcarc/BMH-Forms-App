@@ -733,49 +733,10 @@ def delete_all_patients_for_professional(professional_id):
 @admin_required
 def scheduler_monitor():
     """Monitor and manage scheduled tasks."""
-    from app.extensions import scheduler, db
-    from datetime import datetime, timezone
-    from sqlalchemy import text
-    
     try:
-        # Get all scheduled jobs
-        jobs = scheduler.get_jobs()
-        
-        # Get last_run_time from database for each job
-        job_last_runs = {}
-        with db.engine.connect() as conn:
-            result = conn.execute(text("SELECT id, last_run_time FROM apscheduler_jobs"))
-            for row in result:
-                # Convert timezone-naive datetime to timezone-aware if it exists
-                if row[1]:
-                    # Assume UTC if no timezone info
-                    last_run = row[1].replace(tzinfo=timezone.utc) if row[1].tzinfo is None else row[1]
-                else:
-                    last_run = None
-                job_last_runs[row[0]] = last_run
-        
-        # Get job details
-        job_details = []
-        for job in jobs:
-            # Ensure next_run is timezone-aware (UTC) to match 'now' variable
-            next_run = job.next_run_time
-            if next_run and next_run.tzinfo is None:
-                next_run = next_run.replace(tzinfo=timezone.utc)
-            
-            job_details.append({
-                'id': job.id,
-                'name': job.id,  # Use job.id instead of func.__name__ to match template expectations
-                'trigger': str(job.trigger),
-                'next_run': next_run,
-                'last_run': job_last_runs.get(job.id),  # Get from database
-                'status': 'active' if job.next_run_time else 'paused'
-            })
-        
-        # Get current time for template calculations (timezone-aware)
-        from app.services.time_service import TimeService
-        now = TimeService.get_current_utc()
-        
-        return render_template('admin/scheduler.html', jobs=job_details, now=now)
+        from app.services.scheduler_service import get_scheduler_monitor_data
+        jobs, now, summary = get_scheduler_monitor_data()
+        return render_template('admin/scheduler.html', jobs=jobs, now=now, summary=summary)
     except Exception as e:
         flash(f'Erro ao acessar o agendador: {str(e)}', 'error')
         return redirect(url_for('admin.settings'))
@@ -786,74 +747,47 @@ def scheduler_monitor():
 @admin_required
 def run_scheduler_job(job_id):
     """Manually run a specific scheduled job."""
-    from app.extensions import scheduler
-    from datetime import datetime, timezone
-    
     try:
-        job = scheduler.get_job(job_id)
-        if not job:
-            flash(f'Tarefa "{job_id}" não encontrada.', 'error')
-            return redirect(url_for('admin.scheduler_monitor'))
-        
-        # Run the job
-        job.func()
-        
-        # Manually update the last run time since SQLAlchemy job store doesn't track it automatically
-        from app.extensions import db
-        
-        # Update the job's last run time in the database directly
-        with db.engine.connect() as conn:
-            from sqlalchemy import text
-            conn.execute(text(
-                "UPDATE apscheduler_jobs SET last_run_time = :last_run_time WHERE id = :job_id"
-            ), {
-                'last_run_time': TimeService.get_current_utc(),
-                'job_id': job_id
-            })
-            conn.commit()
-        
-        flash(f'Tarefa "{job_id}" executada com sucesso.', 'success')
-        
+        from app.services.scheduler_service import run_scheduler_job_and_record
+        success, msg = run_scheduler_job_and_record(job_id)
+        if success:
+            flash(f'Tarefa "{job_id}" executada com sucesso.', 'success')
+        else:
+            flash(f'Erro ao executar tarefa "{job_id}": {msg}', 'error')
     except Exception as e:
         flash(f'Erro ao executar tarefa "{job_id}": {str(e)}', 'error')
-    
     return redirect(url_for('admin.scheduler_monitor'))
 
 
 @bp.route('/scheduler/run-all-jobs', methods=['POST'])
 @admin_required
 def run_all_scheduler_jobs():
-    """Run all scheduled jobs once and update their last_run_time."""
-    from app.extensions import scheduler, db
-    from sqlalchemy import text
-
-    jobs = scheduler.get_jobs()
-    if not jobs:
+    """Run all scheduled jobs once."""
+    from app.services.scheduler_service import run_all_scheduler_jobs_and_record
+    result = run_all_scheduler_jobs_and_record()
+    if result["ran"] == 0:
         flash('Nenhuma tarefa agendada encontrada.', 'warning')
         return redirect(url_for('admin.scheduler_monitor'))
-
-    now_utc = TimeService.get_current_utc()
-    ran = 0
-    failed = []
-
-    for job in jobs:
-        try:
-            job.func()
-            with db.engine.connect() as conn:
-                conn.execute(text(
-                    "UPDATE apscheduler_jobs SET last_run_time = :last_run_time WHERE id = :job_id"
-                ), {'last_run_time': now_utc, 'job_id': job.id})
-                conn.commit()
-            ran += 1
-        except Exception as e:
-            failed.append((job.id, str(e)))
-
-    if failed:
-        flash(f'Executadas {ran} tarefa(s). Falhas: {", ".join(j + ": " + err for j, err in failed)}', 'error')
+    if result["failed"]:
+        failed_text = ", ".join(job_id + ": " + err for job_id, err in result["failed"])
+        flash(f'Executadas {result["ran"]} tarefa(s). Falhas: {failed_text}', 'error')
     else:
-        flash(f'Todas as {ran} tarefas foram executadas com sucesso.', 'success')
+        flash(f'Todas as {result["ran"]} tarefas foram executadas com sucesso.', 'success')
 
     return redirect(url_for('admin.scheduler_monitor'))
+
+
+@bp.route('/scheduler/health', methods=['GET'])
+@admin_required
+def scheduler_health():
+    """Scheduler health payload for operational diagnostics."""
+    from app.services.scheduler_service import get_scheduler_health_data
+    try:
+        payload = get_scheduler_health_data()
+        return jsonify(payload)
+    except Exception as e:
+        logger.error("Error building scheduler health payload: %s", str(e))
+        return jsonify({"success": False, "message": f"Erro ao obter status do agendador: {str(e)}"}), 500
 
 
 @bp.route('/scheduler/expire-forms', methods=['POST'])
