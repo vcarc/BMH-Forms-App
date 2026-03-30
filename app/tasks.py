@@ -3,7 +3,7 @@
 from app.extensions import scheduler, db
 from app.models import FormResult, EmailVerificationToken, PasswordResetToken, SecurityAttempt
 from apscheduler.jobstores.sqlalchemy import SQLAlchemyJobStore  # Add this import
-from apscheduler.events import EVENT_JOB_EXECUTED, EVENT_JOB_ERROR
+from apscheduler.events import EVENT_JOB_EXECUTED, EVENT_JOB_ERROR, EVENT_JOB_MISSED
 # SimpleFormStateManager removed - using FormStatusService instead
 from datetime import timedelta  # for scheduler config; TimeService used for session expiry
 import glob
@@ -11,33 +11,97 @@ import logging
 import os
 import tempfile
 import time
+import fcntl
 
 logger = logging.getLogger(__name__)
 
 # Age in seconds after which import temp files are considered orphaned (24 hours)
 IMPORT_TEMP_FILE_MAX_AGE_SECONDS = 24 * 3600
+SCHEDULER_PROCESS_LOCK_PATH = "/tmp/bmh_scheduler.lock"
+_scheduler_lock_fd = None
+
+
+def _is_werkzeug_reloader_parent():
+    """
+    Return True when running in Flask debug reloader parent process.
+
+    In debug mode, Werkzeug spawns a parent (watcher) and a child (serving app).
+    Starting scheduler in the parent causes duplicate/misleading runs.
+    """
+    if os.getenv("FLASK_DEBUG", "0") != "1":
+        return False
+    return os.getenv("WERKZEUG_RUN_MAIN") != "true"
+
+
+def _acquire_scheduler_process_lock():
+    """
+    Acquire a per-container process lock so only one process starts scheduler.
+
+    This prevents multiple Gunicorn workers in the same container from each
+    starting APScheduler and executing duplicate jobs.
+    """
+    global _scheduler_lock_fd
+    if _scheduler_lock_fd is not None:
+        return True
+    try:
+        fd = os.open(SCHEDULER_PROCESS_LOCK_PATH, os.O_CREAT | os.O_RDWR, 0o644)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        _scheduler_lock_fd = fd
+        return True
+    except OSError:
+        return False
+
+
+def _clear_apscheduler_jobs(app=None):
+    """
+    Clear only stale persisted APScheduler jobs that no longer resolve.
+    """
+    try:
+        from sqlalchemy import text
+        with db.engine.connect() as conn:
+            conn.execute(
+                text("DELETE FROM apscheduler_jobs WHERE id = :job_id"),
+                {"job_id": "_scheduler_heartbeat"},
+            )
+            conn.commit()
+    except Exception as e:
+        logger.warning("Could not clear apscheduler_jobs: %s", str(e))
 
 def job_execution_listener(event):
     """Event listener to update last_run_time when jobs complete execution."""
     try:
         if event.code == EVENT_JOB_EXECUTED:
-            # Update the last_run_time in the database
-            from app.services.time_service import TimeService
-            from sqlalchemy import text
-            
-            with db.engine.connect() as conn:
-                conn.execute(text(
-                    "UPDATE apscheduler_jobs SET last_run_time = :last_run_time WHERE id = :job_id"
-                ), {
-                    'last_run_time': TimeService.get_current_utc(),
-                    'job_id': event.job_id
-                })
-                conn.commit()
-            
+            from app.services.scheduler_service import record_scheduler_job_success
+            app = getattr(scheduler, "app", None)
+            if app is not None:
+                with app.app_context():
+                    from app.services.time_service import TimeService
+                    from sqlalchemy import text
+                    with db.engine.connect() as conn:
+                        conn.execute(
+                            text("UPDATE apscheduler_jobs SET last_run_time = :last_run_time WHERE id = :job_id"),
+                            {
+                                "last_run_time": TimeService.to_naive_utc(TimeService.get_current_utc()),
+                                "job_id": event.job_id,
+                            },
+                        )
+                        conn.commit()
+            else:
+                # Fallback path used in tests or non-standard contexts.
+                from app.services.scheduler_service import record_scheduler_job_run
+                record_scheduler_job_run(event.job_id)
+            record_scheduler_job_success(event.job_id, source="scheduler")
             logger.debug(f"Updated last_run_time for job: {event.job_id}")
             
         elif event.code == EVENT_JOB_ERROR:
+            from app.services.scheduler_service import record_scheduler_job_failure
+            record_scheduler_job_failure(event.job_id, exception=event.exception)
             logger.error(f"Job {event.job_id} failed with exception: {event.exception}")
+
+        elif event.code == EVENT_JOB_MISSED:
+            from app.services.scheduler_service import record_scheduler_job_missed
+            record_scheduler_job_missed(event.job_id)
+            logger.warning(f"Job {event.job_id} missed its scheduled run time")
             
     except Exception as e:
         logger.error(f"Error in job execution listener: {str(e)}")
@@ -48,6 +112,22 @@ def init_scheduler(app):
     # Skip scheduler initialization in test environment
     if app.config.get('TESTING', False):
         logger.info("Skipping scheduler initialization in test environment")
+        return
+
+    # Skip in Flask debug reloader parent process (start only in child).
+    if _is_werkzeug_reloader_parent():
+        logger.info("Skipping scheduler initialization in Werkzeug reloader parent process")
+        return
+
+    # Allow explicit opt-out if needed.
+    scheduler_enabled = os.getenv("SCHEDULER_ENABLED", "true").lower() == "true"
+    if not scheduler_enabled:
+        logger.info("Scheduler disabled by SCHEDULER_ENABLED=false")
+        return
+
+    # Ensure only one process in this container starts scheduler (e.g., Gunicorn workers).
+    if not _acquire_scheduler_process_lock():
+        logger.info("Another process already owns scheduler lock; skipping initialization")
         return
     
     # Check if scheduler is already running
@@ -72,11 +152,18 @@ def init_scheduler(app):
             return
     
     # Add event listener to track job execution
-    scheduler.add_listener(job_execution_listener, EVENT_JOB_EXECUTED | EVENT_JOB_ERROR)
+    scheduler.add_listener(job_execution_listener, EVENT_JOB_EXECUTED | EVENT_JOB_ERROR | EVENT_JOB_MISSED)
     
     # Configure scheduler settings for Docker environment
     app.config['SCHEDULER_API_ENABLED'] = os.getenv('SCHEDULER_API_ENABLED', 'true').lower() == 'true'
     app.config['SCHEDULER_TIMEZONE'] = os.getenv('SCHEDULER_TIMEZONE', 'UTC')
+
+    # Remove stale persisted jobs that reference removed callables.
+    try:
+        with app.app_context():
+            _clear_apscheduler_jobs(app)
+    except Exception as e:
+        logger.warning("Could not clear stale scheduler jobs during init: %s", str(e))
     
     # Add jobs
     scheduler.add_job(
@@ -85,7 +172,8 @@ def init_scheduler(app):
         trigger='interval',
         hours=1,  # Run every hour
         replace_existing=True,
-        max_instances=1  # Prevent multiple instances running simultaneously
+        max_instances=1,  # Prevent multiple instances running simultaneously
+        misfire_grace_time=None
     )
     
     scheduler.add_job(
@@ -94,7 +182,8 @@ def init_scheduler(app):
         trigger='cron',
         hour=2,  # Run at 2 AM daily
         replace_existing=True,
-        max_instances=1
+        max_instances=1,
+        misfire_grace_time=None
     )
     
     scheduler.add_job(
@@ -103,7 +192,8 @@ def init_scheduler(app):
         trigger='interval',
         minutes=15,  # Run every 15 minutes to clean up expired attempts (1 hour old)
         replace_existing=True,
-        max_instances=1
+        max_instances=1,
+        misfire_grace_time=None
     )
     
     # Removed cleanup_expired_forms job: now we cancel directly at 24h
@@ -114,7 +204,8 @@ def init_scheduler(app):
         trigger='cron',
         hour=5,  # Run at 5 AM daily
         replace_existing=True,
-        max_instances=1
+        max_instances=1,
+        misfire_grace_time=None
     )
     
     # Clean up expired Flask-Session rows (only deletes sessions already past their expiry)
@@ -124,7 +215,8 @@ def init_scheduler(app):
         trigger='cron',
         hour=3,  # Run at 3 AM daily
         replace_existing=True,
-        max_instances=1
+        max_instances=1,
+        misfire_grace_time=None
     )
     
     # Clean up orphaned admin import temp files (validate-but-never-confirm leaves files on disk)
@@ -134,7 +226,8 @@ def init_scheduler(app):
         trigger='cron',
         hour=4,  # Run at 4 AM daily
         replace_existing=True,
-        max_instances=1
+        max_instances=1,
+        misfire_grace_time=None
     )
     
     # Start the scheduler

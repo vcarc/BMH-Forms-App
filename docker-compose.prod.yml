@@ -1,5 +1,11 @@
 version: '3.8'
 
+x-default-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   nginx:
     build:
@@ -22,6 +28,7 @@ services:
     restart: unless-stopped
     networks:
       - bmh-network
+    logging: *default-logging
 
   web:
     build:
@@ -37,6 +44,7 @@ services:
       - AWS_REGION=sa-east-1  # Required for Parameter Store access
       - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}  # For Parameter Store access
       - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}  # For Parameter Store access
+      - SCHEDULER_ENABLED=false  # Scheduler runs in dedicated scheduler service
       - SCHEDULER_API_ENABLED=false  # Disable scheduler API in production
       - SCHEDULER_TIMEZONE=America/Sao_Paulo  # Set to Brazil timezone
       - LOG_LEVEL=INFO
@@ -60,10 +68,40 @@ services:
       retries: 3
       start_period: 40s
     volumes:
-      - ./logs:/app/logs  # Mount logs directory for persistence
+      - app_logs:/app/logs  # Named volume avoids host permission issues
       - ./backups:/app/backups  # Mount backups directory
     networks:
       - bmh-network
+    logging: *default-logging
+
+  scheduler:
+    build:
+      context: .
+      dockerfile: Dockerfile.prod
+    # Same env as web so app can connect to DB/Redis and load config; scheduler runs here only
+    environment:
+      - FLASK_DEBUG=0
+      - AWS_REGION=sa-east-1
+      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
+      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
+      - SCHEDULER_ENABLED=true
+      - SCHEDULER_API_ENABLED=false
+      - SCHEDULER_TIMEZONE=America/Sao_Paulo
+      - LOG_LEVEL=INFO
+      - USE_HTTPS=true
+      - STATIC_FILE_VERSION=${STATIC_FILE_VERSION:-1.0.0}
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    command: ["python", "run_scheduler.py"]
+    volumes:
+      - app_logs:/app/logs
+    networks:
+      - bmh-network
+    logging: *default-logging
 
   db:
     image: mysql:8.0
@@ -96,6 +134,35 @@ services:
       --slow-query-log=1
       --slow-query-log-file=/var/lib/mysql/slow.log
       --long-query-time=2
+    logging: *default-logging
+
+  mysql-slowlog-rotator:
+    image: alpine:3.20
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    command: >
+      /bin/sh -c '
+      INTERVAL_SECONDS=$${SLOW_LOG_ROTATE_INTERVAL_SECONDS:-21600};
+      KEEP_FILES=$${SLOW_LOG_ROTATE_KEEP_FILES:-14};
+      while true; do
+        sleep "$${INTERVAL_SECONDS}";
+        if [ -f /var/lib/mysql/slow.log ]; then
+          TS=$$(date +%Y%m%d-%H%M%S);
+          cp /var/lib/mysql/slow.log /var/lib/mysql/slow.log.$${TS} || true;
+          : > /var/lib/mysql/slow.log || true;
+          ls -1t /var/lib/mysql/slow.log.* 2>/dev/null | sed -n "$$((KEEP_FILES + 1)),\$$p" | xargs -r rm -f;
+        fi;
+      done'
+    environment:
+      - SLOW_LOG_ROTATE_INTERVAL_SECONDS=${SLOW_LOG_ROTATE_INTERVAL_SECONDS:-21600}  # 6h
+      - SLOW_LOG_ROTATE_KEEP_FILES=${SLOW_LOG_ROTATE_KEEP_FILES:-14}
+    volumes:
+      - db_data:/var/lib/mysql
+    networks:
+      - bmh-network
+    logging: *default-logging
 
   redis:
     image: redis:7-alpine
@@ -127,6 +194,7 @@ services:
       start_period: 10s
     networks:
       - bmh-network
+    logging: *default-logging
 
   phpmyadmin:
     image: phpmyadmin/phpmyadmin:latest
@@ -148,6 +216,7 @@ services:
     restart: unless-stopped
     networks:
       - bmh-network
+    logging: *default-logging
 
   certbot:
     image: certbot/certbot:latest
@@ -173,6 +242,7 @@ services:
     restart: unless-stopped
     networks:
       - bmh-network
+    logging: *default-logging
 
   # Note: Simple setup for single AWS Lightsail instance
   # SSL can be handled by Lightsail's built-in SSL or Let's Encrypt
@@ -181,6 +251,8 @@ volumes:
   db_data:
     driver: local
   redis_data:
+    driver: local
+  app_logs:
     driver: local
   static_files:
     driver: local

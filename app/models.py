@@ -573,7 +573,8 @@ class APSchedulerJob(db.Model):
     __tablename__ = 'apscheduler_jobs'
     
     id = db.Column(db.String(191), primary_key=True)
-    next_run_time = db.Column(db.Float, nullable=True)
+    # Use double-precision float for Unix timestamps (single-precision float causes scheduler drift).
+    next_run_time = db.Column(db.Float(precision=25), nullable=True)
     job_state = db.Column(db.LargeBinary, nullable=False)
     last_run_time = db.Column(db.DateTime, nullable=True)  # Our custom column for tracking execution history
     

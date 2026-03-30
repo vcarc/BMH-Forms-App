@@ -1,5 +1,11 @@
 version: '3.8'
 
+x-default-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   nginx:
     build:
@@ -19,6 +25,7 @@ services:
       web:
         condition: service_healthy
     restart: unless-stopped
+    logging: *default-logging
 
   web:
     build: .
@@ -48,6 +55,7 @@ services:
       timeout: 5s
       retries: 5
       start_period: 30s
+    logging: *default-logging
 
   css:
     image: node:18
@@ -56,6 +64,7 @@ services:
       - /app/node_modules
     working_dir: /app
     command: npm run watch:css
+    logging: *default-logging
     
   db:
     image: mysql:8.0  # Use the official MySQL image
@@ -74,6 +83,7 @@ services:
       interval: 5s
       timeout: 2s
       retries: 10
+    logging: *default-logging
       
   phpmyadmin:
     image: phpmyadmin/phpmyadmin
@@ -85,6 +95,7 @@ services:
       - "8080:80"
     depends_on:
       - db
+    logging: *default-logging
 
   redis:
     image: redis:7-alpine
@@ -99,6 +110,7 @@ services:
       interval: 5s
       timeout: 2s
       retries: 10
+    logging: *default-logging
 
 volumes:
   db_data:  # Define a named volume for database persistence

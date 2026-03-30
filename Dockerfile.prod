@@ -90,6 +90,7 @@ COPY --from=css-builder /build/app/static/dist/css ./app/static/dist/css
 # Copy only production-necessary files
 COPY app/ ./app/
 COPY config.py config_prod.py ./
+COPY run_scheduler.py ./
 COPY scripts/ ./scripts/
 COPY migrations/ ./migrations/
 COPY .dockerignore ./

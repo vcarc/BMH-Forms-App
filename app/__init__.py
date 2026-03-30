@@ -291,6 +291,23 @@ def create_app(test_config=None):
     def index():
         return redirect(url_for('auth.login'))
 
+    # Debug route for integration tests: proxy middleware (X-Forwarded-Proto) verification
+    if app.config.get('TESTING'):
+        @app.route('/debug/proxy-scheme')
+        def debug_proxy_scheme():
+            from flask import request, jsonify
+            proto = request.headers.get('X-Forwarded-Proto', 'not present')
+            return jsonify({
+                'request.scheme': request.scheme,
+                'X-Forwarded-Proto header': proto,
+                'wsgi.url_scheme (from environ)': request.environ.get('wsgi.url_scheme', 'not set'),
+                'request.url': request.url,
+                'request.url_root': request.url_root,
+                'request.host_url': request.host_url,
+                'url_for test (external)': url_for('auth.login', _external=True),
+                'middleware_status': '✅ Working',
+            })
+
     # Add custom template context processors
     @app.context_processor
     def utility_processor():
