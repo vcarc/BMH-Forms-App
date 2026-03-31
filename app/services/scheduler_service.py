@@ -4,7 +4,7 @@ import logging
 import threading
 from datetime import datetime, timezone
 from collections import deque
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from sqlalchemy import text
 
@@ -12,6 +12,77 @@ from app.extensions import db, scheduler
 from app.services.time_service import TimeService
 
 logger = logging.getLogger(__name__)
+
+# ---------------------------------------------------------------------------
+# Static job registry
+# ---------------------------------------------------------------------------
+# This is the single source of truth for which jobs exist and their schedule
+# descriptions. It allows the web container (SCHEDULER_ENABLED=false, so
+# scheduler.get_jobs() → []) to display and manually execute all jobs without
+# a running APScheduler instance.
+_JOB_REGISTRY: List[Dict[str, Any]] = [
+    {
+        "id": "expire_forms",
+        "display_schedule": "A cada 1 hora",
+        "func": "app.tasks:expire_forms_task",
+    },
+    {
+        "id": "cleanup_tokens",
+        "display_schedule": "Diariamente às 2 h",
+        "func": "app.tasks:cleanup_tokens_task",
+    },
+    {
+        "id": "cleanup_security_attempts",
+        "display_schedule": "A cada 15 minutos",
+        "func": "app.tasks:cleanup_security_attempts_task",
+    },
+    {
+        "id": "delete_old_cancelled_forms",
+        "display_schedule": "Diariamente às 5 h",
+        "func": "app.tasks:delete_old_cancelled_forms_task",
+    },
+    {
+        "id": "cleanup_expired_sessions",
+        "display_schedule": "Diariamente às 3 h",
+        "func": "app.tasks:cleanup_expired_sessions_task",
+    },
+    {
+        "id": "cleanup_orphaned_import_temp_files",
+        "display_schedule": "Diariamente às 4 h",
+        "func": "app.tasks:cleanup_orphaned_import_temp_files_task",
+    },
+]
+
+_JOB_REGISTRY_BY_ID: Dict[str, Dict[str, Any]] = {j["id"]: j for j in _JOB_REGISTRY}
+
+
+def _resolve_job_func(dotted: str) -> Optional[Callable]:
+    """Resolve a 'module:attr' string to a callable."""
+    try:
+        module_path, attr = dotted.split(":", 1)
+        import importlib
+        mod = importlib.import_module(module_path)
+        return getattr(mod, attr)
+    except Exception as e:
+        logger.warning("_resolve_job_func: could not resolve %r: %s", dotted, e)
+        return None
+
+
+def _get_job_func(job_id: str) -> Optional[Callable]:
+    """Return the callable for a known job id, regardless of APScheduler state."""
+    entry = _JOB_REGISTRY_BY_ID.get(job_id)
+    if entry is None:
+        return None
+    # Try live APScheduler first (scheduler process has the job loaded)
+    try:
+        job = scheduler.get_job(job_id)
+        if job is not None:
+            return job.func
+    except Exception:
+        pass
+    return _resolve_job_func(entry["func"])
+
+
 RECENT_FAILURE_WINDOW_SECONDS = 24 * 3600
 RECENT_FAILURE_BUFFER_SIZE = 200
 OVERDUE_FAILURE_GRACE_SECONDS = 120
@@ -202,78 +273,123 @@ def record_scheduler_job_run(job_id: str, when: Optional[Any] = None) -> None:
 
 
 def get_scheduler_monitor_data() -> Tuple[List[dict], Any, Dict[str, Any]]:
-    """Build scheduler monitor payload: jobs, now and summary."""
-    now = TimeService.get_current_utc()
-    try:
-        jobs = scheduler.get_jobs()
-    except Exception as e:
-        logger.exception("get_scheduler_monitor_data: scheduler.get_jobs failed: %s", e)
-        return [], now, _build_summary([], now)
+    """Build scheduler monitor payload: jobs, now and summary.
 
-    job_last_runs = {}
-    job_next_run_from_db = {}
+    Works in both the scheduler process (APScheduler loaded) and the web
+    process (SCHEDULER_ENABLED=false, scheduler.get_jobs() → []).  When the
+    live scheduler has no jobs, we synthesise job stubs from _JOB_REGISTRY and
+    enrich them with last_run / next_run from the shared DB written by the
+    scheduler container.
+    """
+    now = TimeService.get_current_utc()
+
+    # --- try live APScheduler ---
+    live_jobs: List[Any] = []
+    try:
+        live_jobs = [j for j in scheduler.get_jobs() if getattr(j, "id", None) != "_scheduler_heartbeat"]
+    except Exception as e:
+        logger.warning("get_scheduler_monitor_data: scheduler.get_jobs failed: %s", e)
+
+    # --- always read DB for timing data (scheduler container writes this) ---
+    job_last_runs: Dict[str, Optional[datetime]] = {}
+    job_next_run_from_db: Dict[str, datetime] = {}
     try:
         with db.engine.connect() as conn:
             result = conn.execute(text("SELECT id, last_run_time, next_run_time FROM apscheduler_jobs"))
             for row in result:
+                row_id = row[0]
+                if row_id == "_scheduler_heartbeat":
+                    continue
                 if row[1]:
                     last_run = row[1].replace(tzinfo=timezone.utc) if getattr(row[1], "tzinfo", None) is None else row[1]
                 else:
                     last_run = None
-                job_last_runs[row[0]] = last_run
+                job_last_runs[row_id] = last_run
                 row_next_run = row[2] if len(row) > 2 else None
                 if row_next_run is not None:
                     try:
-                        job_next_run_from_db[row[0]] = datetime.fromtimestamp(float(row_next_run), tz=timezone.utc)
+                        job_next_run_from_db[row_id] = datetime.fromtimestamp(float(row_next_run), tz=timezone.utc)
                     except (ValueError, OSError):
                         pass
     except Exception as e:
         logger.exception("get_scheduler_monitor_data: DB read failed: %s", e)
-        return [], now, _build_summary([], now)
 
+    # If the live scheduler has jobs, use them (scheduler container path)
+    if live_jobs:
+        job_details = []
+        for job in live_jobs:
+            try:
+                job_id = getattr(job, "id", None) or (job.get("id") if isinstance(job, dict) else None)
+                if job_id is None:
+                    continue
+                next_run = _job_next_run_as_utc_datetime(job)
+                if next_run is None and job_id in job_next_run_from_db:
+                    next_run = job_next_run_from_db[job_id]
+                raw_next = getattr(job, "next_run_time", None)
+                if raw_next is None and job_id in job_next_run_from_db:
+                    raw_next = job_next_run_from_db[job_id]
+                trigger = getattr(job, "trigger", None)
+                display_schedule = _format_schedule_display(trigger)
+                last_run = job_last_runs.get(job_id)
+                display_last_run = _format_last_run_display_verbose(now, last_run)
+                display_next_run, next_run_overdue = _format_next_run_display(now, next_run)
+                _track_overdue_job_state(job_id=job_id, now=now, next_run=next_run, last_run=last_run)
+                job_details.append({
+                    "id": job_id,
+                    "name": job_id,
+                    "trigger": str(trigger) if trigger is not None else "",
+                    "next_run": next_run,
+                    "last_run": last_run,
+                    "status": "active" if (next_run is not None or raw_next is not None) else "paused",
+                    "display_schedule": display_schedule,
+                    "display_last_run": display_last_run,
+                    "display_next_run": display_next_run,
+                    "next_run_overdue": next_run_overdue,
+                })
+            except Exception as e:
+                logger.warning("Skipping malformed job in monitor data: %s", e, exc_info=True)
+        return job_details, now, _build_summary(job_details, now)
+
+    # --- Fallback: web container has no live APScheduler jobs ---
+    # Build display from the static registry + DB timing written by scheduler container.
+    logger.debug("get_scheduler_monitor_data: no live jobs; building from registry + DB")
     job_details = []
-    for job in jobs:
-        try:
-            job_id = getattr(job, "id", None) or (job.get("id") if isinstance(job, dict) else None)
-            if job_id is None or job_id == "_scheduler_heartbeat":
-                continue
-            next_run = _job_next_run_as_utc_datetime(job)
-            if next_run is None and job_id in job_next_run_from_db:
-                next_run = job_next_run_from_db[job_id]
-            raw_next = getattr(job, "next_run_time", None)
-            if raw_next is None and job_id in job_next_run_from_db:
-                raw_next = job_next_run_from_db[job_id]
-            trigger = getattr(job, "trigger", None)
-            display_schedule = _format_schedule_display(trigger)
-            display_last_run = _format_last_run_display_verbose(now, job_last_runs.get(job_id))
-            display_next_run, next_run_overdue = _format_next_run_display(now, next_run)
-            last_run = job_last_runs.get(job_id)
-            _track_overdue_job_state(job_id=job_id, now=now, next_run=next_run, last_run=last_run)
-            job_details.append({
-                "id": job_id,
-                "name": job_id,
-                "trigger": str(trigger) if trigger is not None else "",
-                "next_run": next_run,
-                "last_run": job_last_runs.get(job_id),
-                "status": "active" if (next_run is not None or raw_next is not None) else "paused",
-                "display_schedule": display_schedule,
-                "display_last_run": display_last_run,
-                "display_next_run": display_next_run,
-                "next_run_overdue": next_run_overdue,
-            })
-        except Exception as e:
-            logger.warning("Skipping malformed job in monitor data: %s", e, exc_info=True)
-
+    for entry in _JOB_REGISTRY:
+        job_id = entry["id"]
+        next_run = job_next_run_from_db.get(job_id)
+        last_run = job_last_runs.get(job_id)
+        display_schedule = entry["display_schedule"]
+        display_last_run = _format_last_run_display_verbose(now, last_run)
+        display_next_run, next_run_overdue = _format_next_run_display(now, next_run)
+        # A job is "active" when the scheduler container has persisted a next_run_time for it
+        status = "active" if next_run is not None else "paused"
+        job_details.append({
+            "id": job_id,
+            "name": job_id,
+            "trigger": "",
+            "next_run": next_run,
+            "last_run": last_run,
+            "status": status,
+            "display_schedule": display_schedule,
+            "display_last_run": display_last_run,
+            "display_next_run": display_next_run,
+            "next_run_overdue": next_run_overdue,
+        })
     return job_details, now, _build_summary(job_details, now)
 
 
 def run_scheduler_job_and_record(job_id: str) -> Tuple[bool, Optional[str]]:
-    """Run one scheduler job immediately and persist run timestamp."""
-    job = scheduler.get_job(job_id)
-    if not job:
+    """Run one scheduler job immediately and persist run timestamp.
+
+    Works in both the scheduler process (APScheduler loaded) and the web
+    process (SCHEDULER_ENABLED=false) by resolving the callable via the
+    static registry when the live scheduler has no job loaded.
+    """
+    func = _get_job_func(job_id)
+    if func is None:
         return False, f'Tarefa "{job_id}" não encontrada.'
     try:
-        job.func()
+        func()
         record_scheduler_job_run(job_id)
         record_scheduler_job_success(job_id=job_id, source="manual")
         return True, None
@@ -448,23 +564,40 @@ def get_recent_job_events(limit: int = 10) -> List[Dict[str, Any]]:
 
 
 def run_all_scheduler_jobs_and_record() -> Dict[str, Any]:
-    """Run all jobs once and persist run timestamps."""
-    jobs = [j for j in scheduler.get_jobs() if getattr(j, "id", None) != "_scheduler_heartbeat"]
-    if not jobs:
-        return {"success": True, "ran": 0, "failed": []}
+    """Run all jobs once and persist run timestamps.
+
+    Works in both the scheduler process (APScheduler loaded) and the web
+    process (SCHEDULER_ENABLED=false) by resolving callables via the static
+    registry when the live scheduler returns an empty job list.
+    """
+    # Collect job ids: prefer live APScheduler list, fall back to registry.
+    live_job_ids: List[str] = []
+    try:
+        live_job_ids = [
+            j.id for j in scheduler.get_jobs()
+            if getattr(j, "id", None) and j.id != "_scheduler_heartbeat"
+        ]
+    except Exception:
+        pass
+
+    job_ids = live_job_ids if live_job_ids else [entry["id"] for entry in _JOB_REGISTRY]
 
     now_utc = TimeService.get_current_utc()
     ran = 0
     failed = []
-    for job in jobs:
+    for job_id in job_ids:
+        func = _get_job_func(job_id)
+        if func is None:
+            failed.append((job_id, "Callable não encontrado"))
+            continue
         try:
-            job.func()
-            record_scheduler_job_run(job.id, when=now_utc)
-            record_scheduler_job_success(job_id=job.id, when=now_utc, source="manual")
+            func()
+            record_scheduler_job_run(job_id, when=now_utc)
+            record_scheduler_job_success(job_id=job_id, when=now_utc, source="manual")
             ran += 1
         except Exception as e:
-            record_scheduler_job_failure(job_id=job.id, exception=e, when=now_utc, source="manual")
-            failed.append((job.id, str(e)))
+            record_scheduler_job_failure(job_id=job_id, exception=e, when=now_utc, source="manual")
+            failed.append((job_id, str(e)))
     return {"success": len(failed) == 0, "ran": ran, "failed": failed}
 
 
