@@ -17,6 +17,26 @@ logger = logging.getLogger(__name__)
 
 # Age in seconds after which import temp files are considered orphaned (24 hours)
 IMPORT_TEMP_FILE_MAX_AGE_SECONDS = 24 * 3600
+
+
+def _get_task_app():
+    """Return a Flask app instance usable for task execution.
+
+    In the scheduler container APScheduler sets scheduler.app during init_app;
+    use that when available. In the web container (SCHEDULER_ENABLED=false),
+    scheduler.app is None but tasks can still be invoked manually inside a
+    request context, so fall back to flask.current_app.
+    """
+    app = getattr(scheduler, "app", None)
+    if app is not None:
+        return app
+    try:
+        from flask import current_app
+        return current_app._get_current_object()
+    except RuntimeError:
+        return None
+
+
 SCHEDULER_PROCESS_LOCK_PATH = "/tmp/bmh_scheduler.lock"
 _scheduler_lock_fd = None
 
@@ -245,12 +265,12 @@ def init_scheduler(app):
 def expire_forms_task():
     """Expire forms older than configured expiration time (default: 7 days)."""
     try:
-        with scheduler.app.app_context():
-            # Use FormStatusService to expire old forms (uses FORM_LINK_EXPIRATION_HOURS from config)
+        app = _get_task_app()
+        with app.app_context():
             from app.services.form_status_service import FormStatusService
             service = FormStatusService()
             success, expired_count, error = service.expire_old_forms()
-            
+
             if success and expired_count > 0:
                 logger.info(f"Form expiration task: Expired {expired_count} forms")
             elif success:
@@ -263,13 +283,11 @@ def expire_forms_task():
 def cleanup_tokens_task():
     """Clean up expired email verification and password reset tokens."""
     try:
-        with scheduler.app.app_context():
-            # Clean up email verification tokens
+        app = _get_task_app()
+        with app.app_context():
             email_tokens_cleaned = EmailVerificationToken.cleanup_expired_tokens()
-            
-            # Clean up password reset tokens
             password_tokens_cleaned = PasswordResetToken.cleanup_expired_tokens()
-            
+
             if email_tokens_cleaned > 0 or password_tokens_cleaned > 0:
                 logger.info(f"Token cleanup task: Cleaned {email_tokens_cleaned} email tokens, {password_tokens_cleaned} password tokens")
             else:
@@ -280,9 +298,8 @@ def cleanup_tokens_task():
 def cleanup_security_attempts_task():
     """Clean up expired security attempt records (older than 1 hour)."""
     try:
-        with scheduler.app.app_context():
-            # Delete attempts older than 1 hour (automatic unblocking)
-            # This ensures users disappear from blocked users panel when attempts expire
+        app = _get_task_app()
+        with app.app_context():
             cleaned_count = SecurityAttempt.cleanup_old_attempts(hours_to_keep=1)
             if cleaned_count > 0:
                 logger.info(f"Security attempts cleanup task: Cleaned {cleaned_count} expired records (older than 1 hour)")
@@ -296,7 +313,8 @@ def cleanup_security_attempts_task():
 def delete_old_cancelled_forms_task():
     """Delete cancelled forms older than 48 hours."""
     try:
-        with scheduler.app.app_context():
+        app = _get_task_app()
+        with app.app_context():
             from app.services.form_status_service import FormStatusService
             service = FormStatusService()
             success, deleted_count, error = service.delete_old_cancelled_forms(hours=48)
@@ -323,7 +341,8 @@ def cleanup_expired_sessions_task():
     Safe to run in both development and production.
     """
     try:
-        with scheduler.app.app_context():
+        app = _get_task_app()
+        with app.app_context():
             from flask import current_app
             from app.services.time_service import TimeService
             si = current_app.session_interface
