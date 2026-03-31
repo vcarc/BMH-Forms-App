@@ -50,12 +50,17 @@
     import { form3GaugeConfig, form3SegmentConfig } from "{{ url_for('static', filename='js/components/forms/form3/config.js') }}";
 
     const _log = (window.debugLogger && window.debugLogger.log) ? (...a) => window.debugLogger.log(...a) : () => {};
+    const __segmentChartInstances = new Map(); // key: chartId -> { instance, viewportWidth }
 
     function initializeGaugeChart() {
         const shortId = document.querySelector('.form-result-container')?.dataset?.shortId || '';
         const chartId = shortId ? 'gauge-chart-' + shortId : 'gauge-chart';
         const gaugeChartContainer = document.getElementById(chartId);
         if (gaugeChartContainer) {
+            // Mobile browsers can fire multiple resize events (e.g. address bar collapse),
+            // which would recreate and restart the animation. Only initialize once.
+            if (gaugeChartContainer.dataset.gaugeInitialized === '1') return;
+            gaugeChartContainer.dataset.gaugeInitialized = '1';
             const score = parseInt(gaugeChartContainer.dataset.score) || 0;
             const isPrintMode = {{ is_print_mode | tojson | safe }};
             new GaugeChart(chartId, score, form3GaugeConfig, isPrintMode);
@@ -70,6 +75,14 @@
         const segmentDataScript = document.getElementById(segmentDataId);
         
         if (segmentChartContainer && segmentDataScript) {
+            // On mobile, scrolling can trigger resize events due to browser UI changes (address bar),
+            // but that should NOT recreate the chart. Only rebuild when viewport WIDTH changes.
+            const currentViewportWidth = window.innerWidth || 0;
+            const existing = __segmentChartInstances.get(segmentChartId);
+            if (existing && existing.viewportWidth === currentViewportWidth) {
+                return;
+            }
+
             try {
                 const rawData = segmentDataScript.textContent.trim();
                 _log('Raw data string:', rawData);
@@ -95,7 +108,11 @@
                 }
 
                 _log('Creating SegmentChart with data:', segmentsData);
-                new SegmentChart(segmentChartId, segmentsData, form3SegmentConfig, isPrintMode);
+                if (existing && existing.instance && typeof existing.instance.destroy === 'function') {
+                    existing.instance.destroy();
+                }
+                const instance = new SegmentChart(segmentChartId, segmentsData, form3SegmentConfig, isPrintMode);
+                __segmentChartInstances.set(segmentChartId, { instance, viewportWidth: currentViewportWidth });
             } catch (error) {
                 console.error('Error initializing segment chart:', error);
                 
@@ -170,7 +187,6 @@
     // Re-initialize on window resize for responsive behavior
     window.addEventListener('resize', function() {
         setTimeout(() => {
-            initializeGaugeChart();
             initializeSegmentChart();
         }, 100);
     });
