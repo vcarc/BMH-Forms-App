@@ -89,7 +89,11 @@ elif [ "$MODE" = "production" ]; then
     fi
 
     log "Requesting/renewing certificate for $DOMAIN..."
-    compose -f docker-compose.prod.yml run --rm certbot certbot certonly \
+    # Override the /bin/sh -c entrypoint set in docker-compose.prod.yml so that
+    # certbot certonly arguments are passed directly to the certbot binary.
+    compose -f docker-compose.prod.yml run --rm \
+        --entrypoint certbot certbot \
+        certonly \
         --webroot \
         --webroot-path=/var/www/certbot \
         --domains "$DOMAIN" \
