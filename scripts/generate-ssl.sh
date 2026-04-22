@@ -30,6 +30,15 @@ error() {
     exit 1
 }
 
+# Determine compose command (docker compose vs docker-compose)
+compose() {
+    if command -v docker-compose >/dev/null 2>&1; then
+        docker-compose "$@"
+    else
+        docker compose "$@"
+    fi
+}
+
 # Check if running in development or production
 if [ "$1" = "dev" ]; then
     MODE="development"
@@ -65,92 +74,46 @@ if [ "$MODE" = "development" ]; then
     warning "Browser will show security warning - this is normal for development"
     
 elif [ "$MODE" = "production" ]; then
-    # Generate Let's Encrypt certificate for production
-    log "Setting up Let's Encrypt certificate for $DOMAIN..."
-    
-    # Create certbot directory
-    mkdir -p ./nginx/certbot
-    
-    # Check if certbot is available
-    if ! command -v certbot &> /dev/null; then
-        warning "Certbot not found. Installing..."
-        
-        # Install certbot (Ubuntu/Debian)
-        if command -v apt-get &> /dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y certbot
-        # Install certbot (CentOS/RHEL)
-        elif command -v yum &> /dev/null; then
-            sudo yum install -y certbot
-        else
-            error "Cannot install certbot automatically. Please install certbot manually."
-        fi
+    # Production uses the dockerized certbot service + webroot challenge.
+    # This ensures the full /etc/letsencrypt state (renewal configs, accounts, etc.)
+    # lives under ./nginx/ssl so the certbot container can auto-renew.
+    log "Setting up Let's Encrypt certificate via dockerized certbot (webroot)..."
+
+    # Ensure required dirs exist
+    mkdir -p ./nginx/certbot/.well-known/acme-challenge
+
+    # Ensure nginx is running so HTTP-01 challenges can be served
+    if ! compose -f docker-compose.prod.yml ps nginx 2>/dev/null | grep -q "Up"; then
+        log "Starting nginx (required for webroot challenge)..."
+        compose -f docker-compose.prod.yml up -d nginx
     fi
-    
-    # Stop nginx if running
-    if docker-compose ps nginx | grep -q "Up"; then
-        log "Stopping nginx for certificate generation..."
-        docker-compose stop nginx
-    fi
-    
-    # Generate certificate
-    log "Generating Let's Encrypt certificate..."
-    sudo certbot certonly \
-        --standalone \
-        --email admin@$DOMAIN \
+
+    log "Requesting/renewing certificate for $DOMAIN..."
+    compose -f docker-compose.prod.yml run --rm certbot certbot certonly \
+        --webroot \
+        --webroot-path=/var/www/certbot \
+        --domains "$DOMAIN" \
+        --email "admin@$DOMAIN" \
         --agree-tos \
         --no-eff-email \
-        --domains $DOMAIN \
-        --cert-path $SSL_DIR/cert.pem \
-        --key-path $SSL_DIR/key.pem \
-        --fullchain-path $SSL_DIR/fullchain.pem
-    
-    # Copy certificates to nginx directory
-    sudo cp /etc/letsencrypt/live/$DOMAIN/fullchain.pem $SSL_DIR/cert.pem
-    sudo cp /etc/letsencrypt/live/$DOMAIN/privkey.pem $SSL_DIR/key.pem
-    sudo chown $(whoami):$(whoami) $SSL_DIR/*.pem
-    
-    success "Let's Encrypt certificate generated for $DOMAIN"
-    
-    # Create renewal script
-    cat > ./scripts/renew-ssl.sh << EOF
-#!/bin/bash
-# SSL Certificate Renewal Script
+        --keep-until-expiring
 
-set -e
+    # Nginx is configured to use flat /etc/nginx/ssl/cert.pem + key.pem.
+    # In production we keep those as symlinks to the LE live cert so renewal updates are picked up.
+    if [ -f "./nginx/ssl/live/$DOMAIN/fullchain.pem" ] && [ -f "./nginx/ssl/live/$DOMAIN/privkey.pem" ]; then
+        ln -sf "live/$DOMAIN/fullchain.pem" "./nginx/ssl/cert.pem"
+        ln -sf "live/$DOMAIN/privkey.pem" "./nginx/ssl/key.pem"
+    fi
 
-log() {
-    echo -e "\033[0;34m[INFO]\033[0m \$1"
-}
+    # Permissions: nginx needs to read; keep private key restricted.
+    chmod 755 ./nginx/ssl 2>/dev/null || true
+    chmod 644 ./nginx/ssl/cert.pem 2>/dev/null || true
+    chmod 600 ./nginx/ssl/key.pem 2>/dev/null || true
 
-success() {
-    echo -e "\033[0;32m✅ \$1\033[0m"
-}
+    success "Let's Encrypt certificate ready for $DOMAIN"
 
-log "Renewing SSL certificate for $DOMAIN..."
-
-# Stop nginx
-docker-compose stop nginx
-
-# Renew certificate
-sudo certbot renew --standalone
-
-# Copy renewed certificates
-sudo cp /etc/letsencrypt/live/$DOMAIN/fullchain.pem $SSL_DIR/cert.pem
-sudo cp /etc/letsencrypt/live/$DOMAIN/privkey.pem $SSL_DIR/key.pem
-sudo chown \$(whoami):\$(whoami) $SSL_DIR/*.pem
-
-# Restart nginx
-docker-compose start nginx
-
-success "SSL certificate renewed successfully"
-EOF
-    
-    chmod +x ./scripts/renew-ssl.sh
-    
-    log "Created renewal script: ./scripts/renew-ssl.sh"
-    warning "Set up cron job to run renewal script monthly:"
-    echo "0 3 1 * * /path/to/BMH-Forms-App/scripts/renew-ssl.sh"
+    log "Reloading nginx..."
+    compose -f docker-compose.prod.yml restart nginx
 fi
 
 # Set proper permissions
@@ -159,8 +122,8 @@ chmod 600 $SSL_DIR/*.pem 2>/dev/null || true
 success "SSL setup completed for $MODE mode"
 log "Certificate location: $SSL_DIR/"
 log "Next steps:"
-echo "1. Start nginx: docker-compose up -d nginx"
+echo "1. Start nginx: docker-compose -f docker-compose.prod.yml up -d nginx"
 echo "2. Test SSL: curl -k https://$DOMAIN/health"
 if [ "$MODE" = "production" ]; then
-    echo "3. Set up certificate renewal cron job"
+    echo "3. Auto-renew is handled by the certbot container in docker-compose.prod.yml"
 fi

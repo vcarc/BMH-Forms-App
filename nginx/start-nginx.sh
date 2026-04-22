@@ -62,6 +62,34 @@ fi
 log "Testing nginx configuration..."
 nginx -t
 
+cert_watch_loop() {
+    CERT_PATH="/etc/nginx/ssl/cert.pem"
+    KEY_PATH="/etc/nginx/ssl/key.pem"
+
+    last_enddate=""
+    while true; do
+        if [ -f "$CERT_PATH" ] && [ -f "$KEY_PATH" ]; then
+            # Compare certificate end date rather than file metadata.
+            # This works reliably even when cert.pem/key.pem are symlinks to live/*.
+            enddate="$(openssl x509 -in "$CERT_PATH" -noout -enddate 2>/dev/null || true)"
+            if [ -n "$last_enddate" ] && [ -n "$enddate" ] && [ "$enddate" != "$last_enddate" ]; then
+                log "Certificate changed ($enddate); reloading nginx..."
+                nginx -s reload || true
+            fi
+            if [ -n "$enddate" ]; then
+                last_enddate="$enddate"
+            fi
+        fi
+        sleep 60
+    done
+}
+
+# In production, certbot may renew certificates in the mounted volume.
+# Watch for changes and reload nginx without requiring Docker socket access.
+if [ "$SSL_MODE" = "production" ] && [ -n "$DOMAIN" ]; then
+    cert_watch_loop &
+fi
+
 # Start nginx
 log "Starting nginx..."
 exec nginx -g "daemon off;"
