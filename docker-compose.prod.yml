@@ -223,7 +223,8 @@ services:
   certbot:
     image: certbot/certbot:latest
     container_name: bmh-certbot
-    entrypoint: ["/bin/sh", "-c"]
+    # Use exec-form command to avoid YAML/Compose token-splitting of multi-line shell loops.
+    entrypoint: []
     volumes:
       # Mount the Let's Encrypt directory (certbot can see your existing cert)
       - ./nginx/ssl:/etc/letsencrypt
@@ -231,14 +232,15 @@ services:
       - ./nginx/certbot:/var/www/certbot
     environment:
       - DOMAIN=${DOMAIN}
-    # IMPORTANT: keep this as a single shell "-c" string; otherwise Compose may split
-    # it into argv tokens (causing the loop to be lost and the container to exit).
-    command: |
-      trap exit TERM;
-      while :; do
-        sleep 12h & wait $${!};
-        certbot renew --webroot --webroot-path=/var/www/certbot --quiet || true;
-      done
+    command:
+      - /bin/sh
+      - -c
+      - >
+        trap exit TERM;
+        while :; do
+          sleep 12h & wait $${!};
+          certbot renew --webroot --webroot-path=/var/www/certbot --quiet || true;
+        done
     restart: unless-stopped
     networks:
       - bmh-network
