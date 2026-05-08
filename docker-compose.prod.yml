@@ -1,5 +1,3 @@
-version: '3.8'
-
 x-default-logging: &default-logging
   driver: json-file
   options:
@@ -9,8 +7,8 @@ x-default-logging: &default-logging
 services:
   nginx:
     build:
-      context: ./nginx
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: nginx/Dockerfile
     ports:
       - "80:80"
       - "443:443"
@@ -18,7 +16,6 @@ services:
       - ./nginx/ssl:/etc/letsencrypt:ro  # Mount Let's Encrypt directory structure (read-only)
       - ./nginx/ssl:/etc/nginx/ssl:ro     # So start-nginx.sh finds cert.pem/key.pem
       - ./nginx/certbot:/var/www/certbot
-      - static_files:/app/static
     environment:
       - DOMAIN=${DOMAIN}
       - SSL_MODE=production
@@ -67,9 +64,7 @@ services:
       timeout: 10s
       retries: 3
       start_period: 40s
-    volumes:
-      - app_logs:/app/logs  # Named volume avoids host permission issues
-      - ./backups:/app/backups  # Mount backups directory
+    # Logs are written to stdout/stderr in containers (see LOG_TO_FILES in app)
     networks:
       - bmh-network
     logging: *default-logging
@@ -97,8 +92,15 @@ services:
         condition: service_healthy
     restart: unless-stopped
     command: ["python", "run_scheduler.py"]
-    volumes:
-      - app_logs:/app/logs
+    healthcheck:
+      # Scheduler is a worker process (no HTTP server). Consider it healthy if PID 1
+      # is still running the scheduler entrypoint.
+      test: ["CMD-SHELL", "grep -aq 'run_scheduler.py' /proc/1/cmdline"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    # Logs are written to stdout/stderr in containers (see LOG_TO_FILES in app)
     networks:
       - bmh-network
     logging: *default-logging
@@ -229,15 +231,13 @@ services:
       - ./nginx/certbot:/var/www/certbot
     environment:
       - DOMAIN=${DOMAIN}
-    command: >
+    # IMPORTANT: keep this as a single shell "-c" string; otherwise Compose may split
+    # it into argv tokens (causing the loop to be lost and the container to exit).
+    command: |
       trap exit TERM;
       while :; do
         sleep 12h & wait $${!};
-        certbot renew
-          --webroot
-          --webroot-path=/var/www/certbot
-          --quiet
-          --deploy-hook 'docker exec $$(docker ps -qf name=nginx) nginx -s reload' || true;
+        certbot renew --webroot --webroot-path=/var/www/certbot --quiet || true;
       done
     restart: unless-stopped
     networks:
@@ -251,10 +251,6 @@ volumes:
   db_data:
     driver: local
   redis_data:
-    driver: local
-  app_logs:
-    driver: local
-  static_files:
     driver: local
 
 networks:
