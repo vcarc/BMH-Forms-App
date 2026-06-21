@@ -181,22 +181,7 @@ class ReadinessChart {
                 // Update score display with proper formatting
                 scoreDisplay.textContent = Math.round(currentScore);
                 
-                // Update colors based on visual bar position, not animated score
-                // Calculate current visual position of the bar
-                const currentVisualPosition = (currentScore / 14) * 100; // Use 14 as max for visual alignment
-                
-                // Determine color based on visual position reaching segment boundaries
-                let currentColor;
-                if (currentVisualPosition >= (14 / 14) * 100) { // 100% - Green (Ação)
-                    currentColor = 'rgb(34, 197, 94)';
-                } else if (currentVisualPosition >= (11.01 / 14) * 100) { // 78.6% - Blue (Preparação)
-                    currentColor = 'rgb(59, 130, 246)';
-                } else if (currentVisualPosition >= (8.01 / 14) * 100) { // 57.2% - Orange (Contemplação)
-                    currentColor = 'rgb(249, 115, 22)';
-                } else { // Red (Pré-Contemplação)
-                    currentColor = 'rgb(239, 68, 68)';
-                }
-                
+                const currentColor = this.getColorForScore(currentScore);
                 progressBar.style.backgroundColor = currentColor;
                 scoreDisplay.style.color = currentColor;
             }, 25);

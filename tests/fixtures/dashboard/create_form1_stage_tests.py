@@ -193,10 +193,10 @@ def calculate_stage_result(stage_name, form_data):
         subscale_means["precontemplation"]
     )
     
-    # Determine stage based on readiness score (following official URICA guidelines)
-    if readiness_score <= 8:
+    # Determine stage based on readiness score
+    if readiness_score < 8:
         actual_stage = "Pré-Contemplação"
-    elif readiness_score <= 11:
+    elif readiness_score < 11:
         actual_stage = "Contemplação"
     elif readiness_score < 14:
         actual_stage = "Preparação / Manutenção"
@@ -215,7 +215,7 @@ def calculate_stage_result(stage_name, form_data):
             "readiness_score": readiness_score,
             "stage": {
                 "name": actual_stage,
-                "range": [14, float('inf')] if actual_stage == "Ação" else [11, 13.99] if actual_stage == "Preparação / Manutenção" else [8, 11] if actual_stage == "Contemplação" else [float('-inf'), 8],
+                "range": [14, float('inf')] if actual_stage == "Ação" else [11, 13.99] if actual_stage == "Preparação / Manutenção" else [8, 10.99] if actual_stage == "Contemplação" else [float('-inf'), 7.99],
                 "color": "rgb(34, 197, 94)" if actual_stage == "Ação" else "rgb(59, 130, 246)" if actual_stage == "Preparação / Manutenção" else "rgb(249, 115, 22)" if actual_stage == "Contemplação" else "rgb(239, 68, 68)",
                 "badge_class": "stage-action" if actual_stage == "Ação" else "stage-preparation" if actual_stage == "Preparação / Manutenção" else "stage-contemplation" if actual_stage == "Contemplação" else "stage-precontemplation",
                 "text_color": "text-green-500" if actual_stage == "Ação" else "text-blue-500" if actual_stage == "Preparação / Manutenção" else "text-orange-500" if actual_stage == "Contemplação" else "text-red-500"
@@ -223,14 +223,14 @@ def calculate_stage_result(stage_name, form_data):
             "all_stages": [
                 {
                     "name": "Pré-Contemplação",
-                    "range": [float('-inf'), 8],
+                    "range": [float('-inf'), 7.99],
                     "color": "rgb(239, 68, 68)",
                     "badge_class": "stage-precontemplation",
                     "text_color": "text-red-500"
                 },
                 {
                     "name": "Contemplação",
-                    "range": [8, 11],
+                    "range": [8, 10.99],
                     "color": "rgb(249, 115, 22)",
                     "badge_class": "stage-contemplation",
                     "text_color": "text-orange-500"

@@ -87,21 +87,21 @@ def calculate_scores(form_data: Dict[str, Any]) -> Dict[str, Any]:
     all_stages = [
         {
             "name": "Pré-Contemplação",
-            "range": (float('-inf'), 8),
+            "range": (float('-inf'), 7.99),
             "color": "rgb(239, 68, 68)",  # Red - tabela de pontos color
             "badge_class": "stage-precontemplation",
             "text_color": "text-red-500"
         },
         {
             "name": "Contemplação", 
-            "range": (8.01, 11),
+            "range": (8, 10.99),
             "color": "rgb(249, 115, 22)",  # Orange - tabela de pontos color
             "badge_class": "stage-contemplation",
             "text_color": "text-orange-500"
         },
         {
             "name": "Preparação",
-            "range": (11.01, 13.99),
+            "range": (11, 13.99),
             "color": "rgb(59, 130, 246)",  # Blue - tabela de pontos color
             "badge_class": "stage-preparation", 
             "text_color": "text-blue-500"
