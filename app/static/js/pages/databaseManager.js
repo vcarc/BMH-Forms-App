@@ -574,10 +574,10 @@ class DatabaseManager {
         modal.show({
             title: '<h3 class="text-lg font-medium text-gray-900">Carregando...</h3>',
             body: `
-                <div class="p-4 sm:p-6 overflow-y-auto max-h-[calc(95vh-140px)] sm:max-h-[calc(90vh-140px)]">
+                <div id="patients-scroll-area" class="overflow-y-auto p-4 sm:p-6" style="max-height: calc(100vh - 180px);">
                     <div id="patients-list-container">${loadingHTML}</div>
                 </div>
-                <div class="flex flex-col space-y-2 sm:flex-row sm:justify-end sm:space-y-0 sm:space-x-3 p-4 sm:p-6 border-t border-gray-200">
+                <div class="flex-shrink-0 flex flex-col space-y-2 sm:flex-row sm:justify-end sm:space-y-0 sm:space-x-3 p-4 sm:p-6 border-t border-gray-200">
                     <button type="button" id="patient-modal-close-btn" class="w-full sm:w-auto px-4 py-2 bg-gray-200 text-gray-800 rounded-lg hover:bg-gray-300">
                         Fechar
                     </button>
@@ -592,9 +592,39 @@ class DatabaseManager {
                 if (self.patientModalButtonHandler && modal.body) {
                     modal.body.removeEventListener('click', self.patientModalButtonHandler);
                 }
-                // Reset modal container size
-                if (modalContainer) {
-                    modalContainer.className = modalContainer.className.replace('max-w-2xl', 'max-w-md');
+                // Reset modal overlay positioning
+                const overlay = document.querySelector('#app-modal');
+                if (overlay) {
+                    overlay.classList.remove('py-4');
+                }
+                // Reset modal container size and flex layout
+                const container = document.querySelector('#app-modal > div');
+                if (container) {
+                    container.className = container.className.replace('max-w-2xl', 'max-w-md');
+                    container.classList.remove('max-h-[100vh]', 'h-[95vh]', 'flex', 'flex-col', 'overflow-hidden');
+                    
+                    // Reset header row classes
+                    const headerRow = container.querySelector('[data-modal-title]')?.parentElement;
+                    if (headerRow) {
+                        headerRow.classList.remove('flex-shrink-0');
+                    }
+                    
+                    // Reset body wrapper classes
+                    const modalBody = container.querySelector('[data-modal-body]');
+                    if (modalBody) {
+                        modalBody.classList.remove('flex-1', 'min-h-0', 'flex', 'flex-col', 'overflow-hidden');
+                        modalBody.classList.add('mb-4');
+                    }
+                    const dynamicContent = container.querySelector('[data-modal-dynamic-content]');
+                    if (dynamicContent) {
+                        dynamicContent.classList.remove('flex-1', 'min-h-0', 'flex', 'flex-col', 'overflow-hidden');
+                    }
+                    
+                    // Show the default buttons row again
+                    const defaultButtonsRow = container.querySelector('[data-modal-cancel]')?.parentElement;
+                    if (defaultButtonsRow) {
+                        defaultButtonsRow.classList.remove('hidden');
+                    }
                 }
             }
         });
@@ -607,10 +637,41 @@ class DatabaseManager {
             debug.error('DatabaseManager: Could not attach event handler - modal.body:', modal.body, 'handler:', this.patientModalButtonHandler);
         }
         
-        // Update modal container to be larger (after show() to ensure it's not reset)
+        // Update modal container to be larger and enable scroll (after show() to ensure it's not reset)
+        const modalOverlay = document.querySelector('#app-modal');
         const modalContainer = document.querySelector('#app-modal > div');
         if (modalContainer) {
+            // Make modal wider and enable flex layout for scroll
             modalContainer.className = modalContainer.className.replace(/max-w-\w+/g, 'max-w-2xl');
+            modalContainer.classList.add('max-h-[100vh]', 'h-[95vh]', 'flex', 'flex-col', 'overflow-hidden');
+            
+            // Keep modal centered but allow full height
+            if (modalOverlay) {
+                modalOverlay.classList.add('py-4');
+            }
+            
+            // Make header row (title + close button) not shrink
+            const headerRow = modalContainer.querySelector('[data-modal-title]')?.parentElement;
+            if (headerRow) {
+                headerRow.classList.add('flex-shrink-0');
+            }
+            
+            // Make body wrapper participate in flex layout for proper scrolling
+            const modalBody = modalContainer.querySelector('[data-modal-body]');
+            if (modalBody) {
+                modalBody.classList.add('flex-1', 'min-h-0', 'flex', 'flex-col', 'overflow-hidden');
+                modalBody.classList.remove('mb-4');
+            }
+            const dynamicContent = modalContainer.querySelector('[data-modal-dynamic-content]');
+            if (dynamicContent) {
+                dynamicContent.classList.add('flex-1', 'min-h-0', 'flex', 'flex-col', 'overflow-hidden');
+            }
+            
+            // Hide the default buttons row (we use our own footer)
+            const defaultButtonsRow = modalContainer.querySelector('[data-modal-cancel]')?.parentElement;
+            if (defaultButtonsRow) {
+                defaultButtonsRow.classList.add('hidden');
+            }
         }
         
         // Store modal reference for updates
@@ -681,7 +742,7 @@ class DatabaseManager {
         ` : '<div></div>';
         
         const footerHTML = `
-            <div class="flex flex-col space-y-2 sm:flex-row sm:justify-between sm:items-center sm:space-y-0 p-4 sm:p-6 border-t border-gray-200">
+            <div class="flex-shrink-0 flex flex-col space-y-2 sm:flex-row sm:justify-between sm:items-center sm:space-y-0 p-4 sm:p-6 border-t border-gray-200">
                 ${deleteAllBtnHTML}
                 <button type="button" id="patient-modal-close-btn" class="w-full sm:w-auto px-4 py-2 bg-gray-200 text-gray-800 rounded-lg hover:bg-gray-300">
                     Fechar
@@ -696,11 +757,17 @@ class DatabaseManager {
         
         if (this.patientDetailsModal && this.patientDetailsModal.dynamicContent) {
             this.patientDetailsModal.dynamicContent.innerHTML = `
-                <div class="p-4 sm:p-6 overflow-y-auto max-h-[calc(95vh-140px)] sm:max-h-[calc(90vh-140px)]">
+                <div id="patients-scroll-area" class="overflow-y-auto p-4 sm:p-6">
                     <div id="patients-list-container">${patientsHTML}</div>
                 </div>
                 ${footerHTML}
             `;
+            
+            // Set explicit max-height on scroll area for reliable scrolling
+            const scrollArea = document.getElementById('patients-scroll-area');
+            if (scrollArea) {
+                scrollArea.style.maxHeight = 'calc(100vh - 180px)';
+            }
             
             // Event delegation is already set up in showPatientDetailsModal, 
             // so buttons should work automatically
