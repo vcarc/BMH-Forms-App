@@ -4,19 +4,19 @@ export const form1ReadinessConfig = {
     
     stages: [
         {
-            range: [-Infinity, 8],
+            range: [-Infinity, 7.99],
             color: 'rgb(239, 68, 68)', // Red
             label: 'Pré-Contemplação',
             description: 'Estágio inicial - ainda não reconhece a necessidade de mudança'
         },
         {
-            range: [8.01, 11],
+            range: [8, 10.99],
             color: 'rgb(249, 115, 22)', // Orange
             label: 'Contemplação',
             description: 'Reconhece o problema e considera mudanças'
         },
         {
-            range: [11.01, 13.99],
+            range: [11, 13.99],
             color: 'rgb(59, 130, 246)', // Blue
             label: 'Preparação',
             description: 'Preparando-se para a ação ou mantendo mudanças'
