@@ -72,12 +72,16 @@ def calculate_scores(form_data: Dict[str, Any]) -> Dict[str, Any]:
     
     # Calculate readiness score: (C + A + M) - PC
     # Apply floor value of 0 (minimum possible score is 0, not negative)
-    readiness_score = max(0, (
+    # Round to 2 decimals: each mean is computed as an independent float division,
+    # so a true value of e.g. 11.0 can surface as 11.000000000000002. Without
+    # rounding, such a value falls into the 0.01-wide gaps between stage ranges
+    # (e.g. between 11 and 11.01) and silently defaults to the first stage.
+    readiness_score = round(max(0.0, (
         subscale_means["contemplation"] + 
         subscale_means["action"] + 
         subscale_means["maintenance"] - 
         subscale_means["precontemplation"]
-    ))
+    )), 2)
     
     # Define all stages with their styling information
     all_stages = [
@@ -119,8 +123,14 @@ def calculate_scores(form_data: Dict[str, Any]) -> Dict[str, Any]:
             current_stage = stage
             break
     
-    # Fallback to first stage if no match
+    # Fallback to first stage if no match. This should be unreachable now that the
+    # score is rounded to 2 decimals (no value can land inside the range gaps), so
+    # reaching here signals a range misconfiguration worth surfacing.
     if current_stage is None:
+        logger.warning(
+            f"Readiness score {readiness_score} matched no stage range; "
+            f"defaulting to '{all_stages[0]['name']}'"
+        )
         current_stage = all_stages[0]
     
     return {
