@@ -207,7 +207,7 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="{{ url_for('static', filename='js/components/Dropdown.js') }}"></script>
+<script src="{{ 'js/components/Dropdown.js'|static_versioned }}"></script>
 <script type="module">
 import { FlashDisplay } from '/static/js/utils/flashDisplay.js';
 

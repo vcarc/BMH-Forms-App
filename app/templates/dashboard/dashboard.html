@@ -635,10 +635,10 @@
 
 {% block scripts %}
 <!-- Load required components for dropdowns and search -->
-<script src="{{ url_for('static', filename='js/components/Dropdown.js') }}"></script>
-<script src="{{ url_for('static', filename='js/components/Search.js') }}"></script>
+<script src="{{ 'js/components/Dropdown.js'|static_versioned }}"></script>
+<script src="{{ 'js/components/Search.js'|static_versioned }}"></script>
 <!-- Modal components are now loaded globally in base.html -->
 <!-- Load Dashboard page-specific JavaScript -->
-<script src="{{ url_for('static', filename='js/pages/dashboard.js') }}"></script>
+<script src="{{ 'js/pages/dashboard.js'|static_versioned }}"></script>
 {% endblock %}
 

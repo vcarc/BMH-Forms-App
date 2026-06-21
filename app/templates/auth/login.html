@@ -99,7 +99,7 @@
 
 {% block scripts %}
 <!-- Include the password toggle JS -->
-<script src="{{ url_for('static', filename='js/components/PasswordToggle.js') }}"></script>
+<script src="{{ 'js/components/PasswordToggle.js'|static_versioned }}"></script>
 
 <!-- Form submission handling with rate limiting, reCAPTCHA, and loading states -->
 <script type="module">

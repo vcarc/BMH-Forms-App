@@ -45,9 +45,9 @@
 {% if score_data %}
 <!-- Custom Gauge Chart and Category Bar Chart -->
 <script type="module">
-    import GaugeChart from "{{ url_for('static', filename='js/components/GaugeChart.js') }}";
-    import CategoryBarChart from "{{ url_for('static', filename='js/components/forms/form2/CategoryBarChart.js') }}";
-    import { form2GaugeConfig, form2CategoryConfig } from "{{ url_for('static', filename='js/components/forms/form2/config.js') }}";
+    import GaugeChart from "{{ 'js/components/GaugeChart.js'|static_versioned }}";
+    import CategoryBarChart from "{{ 'js/components/forms/form2/CategoryBarChart.js'|static_versioned }}";
+    import { form2GaugeConfig, form2CategoryConfig } from "{{ 'js/components/forms/form2/config.js'|static_versioned }}";
     
     function initializeGaugeChart() {
         const shortId = document.querySelector('.form-result-container')?.dataset?.shortId || '';

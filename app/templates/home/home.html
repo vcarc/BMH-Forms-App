@@ -7,7 +7,7 @@
     <div class="bg-white rounded-2xl border border-gray-200 shadow-lg p-6 mb-6 mt-0 md:mt-8">
         <div class="flex items-center">
             <div id="timeIcon" class="h-14 mr-4 flex items-center justify-center">
-                <img src="{{ url_for('static', filename='images/greetings/sun-icon.png') }}" alt="Sun Icon" class="h-10 w-auto visible">
+                <img src="{{ 'images/greetings/sun-icon.png'|static_versioned }}" alt="Sun Icon" class="h-10 w-auto visible">
             </div>
             <div>
                 <h1 id="home-time-greeting" class="text-xl text-[#333333] font-medium">{{ get_greeting() }}</h1>

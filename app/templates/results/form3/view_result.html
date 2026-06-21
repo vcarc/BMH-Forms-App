@@ -45,9 +45,9 @@
 {% if score_data %}
 <!-- Custom Gauge Chart and Segment Chart -->
 <script type="module">
-    import GaugeChart from "{{ url_for('static', filename='js/components/GaugeChart.js') }}";
-    import SegmentChart from "{{ url_for('static', filename='js/components/forms/form3/SegmentChart.js') }}";
-    import { form3GaugeConfig, form3SegmentConfig } from "{{ url_for('static', filename='js/components/forms/form3/config.js') }}";
+    import GaugeChart from "{{ 'js/components/GaugeChart.js'|static_versioned }}";
+    import SegmentChart from "{{ 'js/components/forms/form3/SegmentChart.js'|static_versioned }}";
+    import { form3GaugeConfig, form3SegmentConfig } from "{{ 'js/components/forms/form3/config.js'|static_versioned }}";
 
     const _log = (window.debugLogger && window.debugLogger.log) ? (...a) => window.debugLogger.log(...a) : () => {};
     const __segmentChartInstances = new Map(); // key: chartId -> { instance, viewportWidth }
