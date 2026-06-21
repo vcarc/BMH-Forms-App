@@ -37,8 +37,8 @@
 {% if score_data and score_data.subscales %}
 <!-- Form4 DASS-21 Gauge Charts -->
 <script type="module">
-    import GaugeChart from "{{ url_for('static', filename='js/components/GaugeChart.js') }}";
-    import { form4GaugeConfig, form4AnxietyGaugeConfig, form4StressGaugeConfig } from "{{ url_for('static', filename='js/components/forms/form4/config.js') }}";
+    import GaugeChart from "{{ 'js/components/GaugeChart.js'|static_versioned }}";
+    import { form4GaugeConfig, form4AnxietyGaugeConfig, form4StressGaugeConfig } from "{{ 'js/components/forms/form4/config.js'|static_versioned }}";
     
     function getChartId(name) {
         const shortId = document.querySelector('.form-result-container')?.dataset?.shortId || '';

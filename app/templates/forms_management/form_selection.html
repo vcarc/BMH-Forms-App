@@ -425,6 +425,6 @@
 
 {% block scripts %}
 <!-- Load required components -->
-<script src="{{ url_for('static', filename='js/components/Dropdown.js') }}"></script>
+<script src="{{ 'js/components/Dropdown.js'|static_versioned }}"></script>
 <!-- Search.js is now loaded globally and auto-initializes -->
 {% endblock %}

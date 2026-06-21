@@ -160,19 +160,19 @@
 
 {% block scripts %}
 <!-- Load comparison JavaScript -->
-<script type="module" src="{{ url_for('static', filename='js/components/CompareView.js') }}"></script>
+<script type="module" src="{{ 'js/components/CompareView.js'|static_versioned }}"></script>
 
 <!-- Comparison line charts: single init via compareChartConfig (reads data-form-name, builds config) -->
 {% if comparison_chart %}
-<script type="module" src="{{ url_for('static', filename='js/components/compareChartConfig.js') }}"></script>
+<script type="module" src="{{ 'js/components/compareChartConfig.js'|static_versioned }}"></script>
 {% endif %}
 
 <!-- Load form-specific chart components if needed -->
 {% if form_name == 'form1' %}
 <script type="module">
-    import ReadinessChart from "{{ url_for('static', filename='js/components/forms/form1/ReadinessChart.js') }}";
-    import RadarChart from "{{ url_for('static', filename='js/components/forms/form1/RadarChart.js') }}";
-    import { form1ReadinessConfig, form1RadarConfig } from "{{ url_for('static', filename='js/components/forms/form1/config.js') }}";
+    import ReadinessChart from "{{ 'js/components/forms/form1/ReadinessChart.js'|static_versioned }}";
+    import RadarChart from "{{ 'js/components/forms/form1/RadarChart.js'|static_versioned }}";
+    import { form1ReadinessConfig, form1RadarConfig } from "{{ 'js/components/forms/form1/config.js'|static_versioned }}";
     
     // Initialize charts for each form in comparison (pass container as root)
     document.addEventListener('DOMContentLoaded', function() {
@@ -198,9 +198,9 @@
 </script>
 {% elif form_name == 'form2' %}
 <script type="module">
-    import GaugeChart from "{{ url_for('static', filename='js/components/GaugeChart.js') }}";
-    import CategoryBarChart from "{{ url_for('static', filename='js/components/forms/form2/CategoryBarChart.js') }}";
-    import { form2GaugeConfig, form2CategoryConfig } from "{{ url_for('static', filename='js/components/forms/form2/config.js') }}";
+    import GaugeChart from "{{ 'js/components/GaugeChart.js'|static_versioned }}";
+    import CategoryBarChart from "{{ 'js/components/forms/form2/CategoryBarChart.js'|static_versioned }}";
+    import { form2GaugeConfig, form2CategoryConfig } from "{{ 'js/components/forms/form2/config.js'|static_versioned }}";
     
     document.addEventListener('DOMContentLoaded', function() {
         const formContainers = document.querySelectorAll('.compare-form-container');
@@ -225,9 +225,9 @@
 </script>
 {% elif form_name == 'form3' %}
 <script type="module">
-    import GaugeChart from "{{ url_for('static', filename='js/components/GaugeChart.js') }}";
-    import SegmentChart from "{{ url_for('static', filename='js/components/forms/form3/SegmentChart.js') }}";
-    import { form3GaugeConfig, form3SegmentConfig } from "{{ url_for('static', filename='js/components/forms/form3/config.js') }}";
+    import GaugeChart from "{{ 'js/components/GaugeChart.js'|static_versioned }}";
+    import SegmentChart from "{{ 'js/components/forms/form3/SegmentChart.js'|static_versioned }}";
+    import { form3GaugeConfig, form3SegmentConfig } from "{{ 'js/components/forms/form3/config.js'|static_versioned }}";
     
     document.addEventListener('DOMContentLoaded', function() {
         const formContainers = document.querySelectorAll('.compare-form-container');
@@ -257,8 +257,8 @@
 </script>
 {% elif form_name == 'form4' %}
 <script type="module">
-    import GaugeChart from "{{ url_for('static', filename='js/components/GaugeChart.js') }}";
-    import { form4GaugeConfig, form4AnxietyGaugeConfig, form4StressGaugeConfig } from "{{ url_for('static', filename='js/components/forms/form4/config.js') }}";
+    import GaugeChart from "{{ 'js/components/GaugeChart.js'|static_versioned }}";
+    import { form4GaugeConfig, form4AnxietyGaugeConfig, form4StressGaugeConfig } from "{{ 'js/components/forms/form4/config.js'|static_versioned }}";
     
     document.addEventListener('DOMContentLoaded', function() {
         const formContainers = document.querySelectorAll('.compare-form-container');

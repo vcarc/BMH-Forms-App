@@ -293,7 +293,7 @@
 <script src="https://www.google.com/recaptcha/api.js?render={{ captcha_site_key }}"></script>
 {% endif %}
 
-<script src="{{ url_for('static', filename='js/pages/criarConta.js') }}"></script>
+<script src="{{ 'js/pages/criarConta.js'|static_versioned }}"></script>
 
 <script type="module">
     import { FormSubmissionHandler } from '/static/js/utils/formSubmissionHandler.js';
@@ -305,7 +305,7 @@
 
 {% block scripts %}
 <!-- Include the password toggle JS -->
-<script src="{{ url_for('static', filename='js/components/PasswordToggle.js') }}"></script>
+<script src="{{ 'js/components/PasswordToggle.js'|static_versioned }}"></script>
 <!-- Include the password validation JS -->
-<script src="{{ url_for('static', filename='js/utils/passwordValidation.js') }}"></script>
+<script src="{{ 'js/utils/passwordValidation.js'|static_versioned }}"></script>
 {% endblock %}

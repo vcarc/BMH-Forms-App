@@ -457,9 +457,9 @@
 
 {% block scripts %}
 <!-- Modal components are now loaded globally in base.html -->
-<script src="{{ url_for('static', filename='js/components/LabelManager.js') }}"></script>
-<script src="{{ url_for('static', filename='js/components/Search.js') }}"></script>
-<script src="{{ url_for('static', filename='js/components/PatientCard.js') }}"></script>
+<script src="{{ 'js/components/LabelManager.js'|static_versioned }}"></script>
+<script src="{{ 'js/components/Search.js'|static_versioned }}"></script>
+<script src="{{ 'js/components/PatientCard.js'|static_versioned }}"></script>
 <!-- Load Database Manager page-specific JavaScript -->
-<script src="{{ url_for('static', filename='js/pages/databaseManager.js') }}"></script>
+<script src="{{ 'js/pages/databaseManager.js'|static_versioned }}"></script>
 {% endblock %}

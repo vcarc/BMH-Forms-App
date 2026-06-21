@@ -263,7 +263,7 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="{{ url_for('static', filename='js/components/Search.js') }}"></script>
-<script src="{{ url_for('static', filename='js/components/Dropdown.js') }}"></script>
-<script src="{{ url_for('static', filename='js/pages/compare.js') }}"></script>
+<script src="{{ 'js/components/Search.js'|static_versioned }}"></script>
+<script src="{{ 'js/components/Dropdown.js'|static_versioned }}"></script>
+<script src="{{ 'js/pages/compare.js'|static_versioned }}"></script>
 {% endblock %}
