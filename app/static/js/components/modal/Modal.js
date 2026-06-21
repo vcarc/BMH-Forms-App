@@ -39,6 +39,13 @@ class Modal {
             }
         };
         document.addEventListener('keydown', this.keyHandler);
+        
+        // Backdrop click handler - close modal when clicking outside the content
+        this.modal.addEventListener('click', (e) => {
+            if (e.target === this.modal) {
+                this.hide();
+            }
+        });
     }
 
     show(options = {}) {
