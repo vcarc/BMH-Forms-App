@@ -1,0 +1,9 @@
+{
+  "source_ref": "origin/main",
+  "source_commit": "ba0a3dde3c1a97c36bb312f474fce7bb0dffe706",
+  "tailwind_version": "3.4.17",
+  "package_lock_sha256": "34c0dc28296244442b4ed633e366817d65f993338cd5481cf6db0cd8dcb353c3",
+  "built_css_sha256": "11bdea9b9bd101a350830da366874c8f78d95565747a1807eceddda240352a90",
+  "screenshots": 159,
+  "reference": "Original Git templates/assets, CSS rebuilt from its pinned lockfile, synthetic data, finite animations finished."
+}
