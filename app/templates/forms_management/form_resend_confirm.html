@@ -121,21 +121,23 @@
             
             <div class="flex justify-between">
                 {% if is_self_evaluation %}
-                    <a href="{{ url_for('self_evaluation.self_evaluation') }}" class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-gray-100 hover:bg-gray-200 rounded-lg focus:outline-none">
+                    <a href="{{ url_for('self_evaluation.self_evaluation') }}" class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-gray-100 hover:bg-gray-200 rounded-lg focus:outline-hidden">
                         Cancelar
                     </a>
                     
                     <form id="confirmForm" method="POST" action="{{ url_for('self_evaluation.confirm') }}" data-loading-form data-loading-text="Iniciando..." data-no-spinner>
-                        <button type="submit" class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg focus:outline-none focus:ring-1 focus:ring-[#f9f7c9] shadow-sm transition-colors">
+                <input type="hidden" hidden name="csrf_token" value="{{ csrf_token() }}">
+                        <button type="submit" class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg focus:outline-hidden focus:ring-1 focus:ring-[#f9f7c9] shadow-sm transition-colors">
                             Fazer Novamente
                         </button>
                     </form>
                 {% else %}
-                    <a href="{{ url_for('dashboard.index' if session.get('from_dashboard') else 'forms_management.index') }}" class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-gray-100 hover:bg-gray-200 rounded-lg focus:outline-none">
+                    <a href="{{ url_for('dashboard.index' if session.get('from_dashboard') else 'forms_management.index') }}" class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-gray-100 hover:bg-gray-200 rounded-lg focus:outline-hidden">
                         Cancelar
                     </a>
                     
                     <form id="sendEmailForm" method="POST" action="{{ url_for('forms_management.resend_form', result_id=0) }}" data-loading-form data-loading-text="Enviando..." data-no-spinner>
+                <input type="hidden" hidden name="csrf_token" value="{{ csrf_token() }}">
                         {% if session.pending_forms %}
                             {% if session.pending_forms.form_ids %}
                                 {% for form_id in session.pending_forms.form_ids %}
@@ -153,7 +155,7 @@
                         <input type="hidden" name="recipient_email" value="{{ recipient_email }}">
                         <input type="hidden" name="force_resend" value="true">
                         <input type="hidden" name="submission_token" value="{{ session.submission_token }}">
-                        <button type="submit" class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg focus:outline-none focus:ring-1 focus:ring-[#f9f7c9] shadow-sm transition-colors">
+                        <button type="submit" class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg focus:outline-hidden focus:ring-1 focus:ring-[#f9f7c9] shadow-sm transition-colors">
                             Reenviar
                         </button>
                     </form>

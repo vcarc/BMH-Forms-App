@@ -68,7 +68,7 @@ class PatientCard {
                     <p class="text-sm text-gray-600 truncate">${patient.email}</p>
                     ${lastFormSentText ? `<p class="text-xs text-gray-500 mt-1">${lastFormSentText}</p>` : ''}
                 </div>
-                <div class="flex items-center space-x-4 flex-shrink-0">
+                <div class="flex items-center sibling-space-x-4 flex-shrink-0">
                     <div class="text-right">
                         <div class="text-sm font-medium text-gray-900">${patient.progress.completed}/${patient.progress.total} formulários</div>
                         <div class="text-xs text-gray-500">${statusBadge}</div>

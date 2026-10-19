@@ -6,6 +6,7 @@ Tests database management, CSV import, member management, and settings
 import pytest
 import io
 from datetime import datetime, timedelta
+from unittest.mock import patch
 from app.models import User, CVSMember, Patient, FormResult
 from app.extensions import db
 
@@ -20,9 +21,10 @@ class TestAdminAccess:
         assert '/login' in response.location
     
     def test_admin_requires_admin_role(self, authenticated_client):
-        """Test that admin requires admin role"""
         response = authenticated_client.get('/admin/database-manager')
-        assert response.status_code == 403  # Should be forbidden for non-admin users
+        assert response.status_code == 302
+        assert response.location == '/home/'
+
     
     def test_admin_access_with_admin_role(self, admin_client):
         """Test admin access for admin user"""
@@ -87,49 +89,7 @@ class TestAdminDatabaseManager:
         assert 'Search Test Member' in content
 
 
-class TestAdminCSVImport:
-    """Test CSV import functionality"""
-    
-    def test_csv_upload_template_download(self, admin_client):
-        """Test downloading CSV template"""
-        response = admin_client.get('/admin/baixar-modelo')
-        assert response.status_code == 200
-        assert response.headers['Content-Type'] == 'text/csv'
-    
-    def test_csv_upload_with_valid_data(self, admin_client, app_context):
-        """Test uploading valid CSV data"""
-        # Create CSV content
-        csv_content = "id_dav,cpf,full_name\n12345,12345678901,Test CSV Member"
-        
-        # Upload CSV
-        response = admin_client.post('/admin/carregar-csv', data={
-            'csv_file': (io.BytesIO(csv_content.encode()), 'test.csv')
-        })
-        
-        assert response.status_code == 302  # Should redirect after upload
-        
-        # Check that CVS member was created
-        cvs_member = CVSMember.query.filter_by(cpf="12345678901").first()
-        assert cvs_member is not None
-        assert cvs_member.full_name == "Test CSV Member"
-    
-    def test_csv_upload_with_invalid_data(self, admin_client, app_context):
-        """Test uploading invalid CSV data"""
-        # Create invalid CSV content
-        csv_content = "invalid,columns,here\n12345,12345678901,Test CSV Member"
-        
-        # Upload CSV
-        response = admin_client.post('/admin/carregar-csv', data={
-            'csv_file': (io.BytesIO(csv_content.encode()), 'test.csv')
-        })
-        
-        # Should handle invalid data gracefully
-        assert response.status_code == 302
-    
-    def test_csv_upload_without_file(self, admin_client):
-        """Test uploading without file"""
-        response = admin_client.post('/admin/carregar-csv')
-        assert response.status_code == 302  # Should redirect with error
+
 
 
 class TestAdminMemberManagement:
@@ -140,13 +100,14 @@ class TestAdminMemberManagement:
         response = admin_client.post('/admin/adicionar-membro', data={
             'id_dav': '12345',
             'cpf': '12345678901',
-            'full_name': 'New Test Member'
+            'full_name': 'New Test Member',
+            'is_cvs_member': 'on'
         })
         
         assert response.status_code == 302  # Should redirect after adding
         
         # Check that member was created
-        member = CVSMember.query.filter_by(cpf="12345678901").first()
+        member = CVSMember.query.filter_by(full_name="New Test Member").first()
         assert member is not None
         assert member.full_name == "New Test Member"
     
@@ -172,7 +133,7 @@ class TestAdminMemberManagement:
         assert response.status_code == 302  # Should redirect after editing
         
         # Check that member was updated
-        updated_member = CVSMember.query.get(member.id)
+        updated_member = db.session.get(CVSMember, member.id)
         assert updated_member.full_name == "Updated Name"
     
     def test_delete_member(self, admin_client, app_context):
@@ -192,7 +153,7 @@ class TestAdminMemberManagement:
         assert response.status_code == 302  # Should redirect after deleting
         
         # Check that member was deleted
-        deleted_member = CVSMember.query.get(member.id)
+        deleted_member = db.session.get(CVSMember, member.id)
         assert deleted_member is None
     
     def test_delete_all_members(self, admin_client, app_context):
@@ -210,14 +171,15 @@ class TestAdminMemberManagement:
         
         db.session.commit()
         
+        member_ids = [member.id for member in members]
         # Delete all members
         response = admin_client.post('/admin/excluir-todos-membros')
         
         assert response.status_code == 302  # Should redirect after deleting
         
         # Check that all members were deleted
-        for member in members:
-            deleted_member = CVSMember.query.get(member.id)
+        for member_id in member_ids:
+            deleted_member = db.session.get(CVSMember, member_id)
             assert deleted_member is None
 
 
@@ -257,11 +219,13 @@ class TestAdminPatientManagement:
         # Delete the patient
         response = admin_client.post(f'/admin/delete-patient/{patient.id}')
         
-        assert response.status_code == 302  # Should redirect after deleting
+        assert response.status_code == 200
+        assert response.json['success'] is True
         
         # Check that patient was deleted
-        deleted_patient = Patient.query.get(patient.id)
+        deleted_patient = db.session.get(Patient, patient.id)
         assert deleted_patient is None
+
     
     def test_delete_all_patients_for_professional(self, admin_client, app_context, confirmed_user):
         """Test deleting all patients for a professional"""
@@ -281,12 +245,14 @@ class TestAdminPatientManagement:
         # Delete all patients for the professional
         response = admin_client.post(f'/admin/delete-all-patients/{confirmed_user.id}')
         
-        assert response.status_code == 302  # Should redirect after deleting
+        assert response.status_code == 200
+        assert response.json['success'] is True
         
         # Check that all patients were deleted
         for patient in patients:
-            deleted_patient = Patient.query.get(patient.id)
+            deleted_patient = db.session.get(Patient, patient.id)
             assert deleted_patient is None
+
 
 
 class TestAdminSettings:
@@ -310,16 +276,19 @@ class TestAdminSettings:
         # Should show email test form
         assert 'email' in content.lower() or 'testar' in content.lower()
     
-    def test_send_test_email(self, admin_client):
-        """Test sending test email"""
-        response = admin_client.post('/admin/testar-email', data={
-            'recipient_email': 'test@example.com',
-            'subject': 'Test Email',
-            'message': 'This is a test email'
-        })
-        
-        # Should handle email sending (may redirect or show success message)
-        assert response.status_code in [200, 302]
+    @pytest.mark.parametrize("sent", [True, False])
+    def test_send_test_email(self, admin_client, sent):
+        with patch('app.blueprints.admin.routes.send_test_email', return_value=sent) as send:
+            response = admin_client.post('/admin/testar-email', data={
+                'email': 'recipient@example.test', 'teste_assunto': 'Synthetic test',
+            })
+        assert response.status_code == 302
+        assert response.location == '/admin/testar-email'
+        send.assert_called_once_with(recipient_email='recipient@example.test',
+                                     custom_subject='Synthetic test', custom_settings=None)
+        with admin_client.session_transaction() as session:
+            category, message = session['_flashes'][-1]
+        assert category == ('success' if sent else 'error')
 
 
 class TestAdminDataImport:
@@ -327,7 +296,7 @@ class TestAdminDataImport:
     
     def test_data_import_page_access(self, admin_client):
         """Test accessing data import page"""
-        response = admin_client.get('/admin/importar-dados')
+        response = admin_client.get('/admin/importar')
         assert response.status_code == 200
         content = response.get_data(as_text=True)
         
@@ -338,25 +307,14 @@ class TestAdminDataImport:
 class TestAdminErrorHandling:
     """Test admin error handling"""
     
-    def test_admin_with_database_error(self, admin_client, monkeypatch):
-        """Test admin handles database errors gracefully"""
-        # This would require mocking the database operations to raise exceptions
-        # For now, just test that the page loads normally
-        response = admin_client.get('/admin/database-manager')
-        assert response.status_code == 200
     
-    def test_admin_with_csv_upload_error(self, admin_client, monkeypatch):
-        """Test admin handles CSV upload errors gracefully"""
-        # Create invalid CSV content
-        csv_content = "invalid,data,format"
-        
-        # Upload CSV
-        response = admin_client.post('/admin/carregar-csv', data={
-            'csv_file': (io.BytesIO(csv_content.encode()), 'test.csv')
-        })
-        
-        # Should handle the error gracefully
+    def test_admin_rejects_unsupported_import_file(self, admin_client):
+        response = admin_client.post('/admin/importar-profissionais/validar',
+            data={'csv_file': (io.BytesIO(b'not a spreadsheet'), 'invalid.exe')})
         assert response.status_code == 302
+        assert response.location.endswith('/admin/importar#profissionais')
+        assert CVSMember.query.count() == 0
+
     
     def test_admin_with_member_management_error(self, admin_client, app_context):
         """Test admin handles member management errors gracefully"""
@@ -364,4 +322,23 @@ class TestAdminErrorHandling:
         response = admin_client.post('/admin/excluir-membro/99999')
         
         # Should handle the error gracefully
-        assert response.status_code == 302 
+        assert response.status_code == 302
+
+@pytest.mark.parametrize('action', ['add_member', 'edit_member', 'delete_member', 'delete_all_members', 'delete_patient', 'delete_all_patients'])
+def test_non_admin_cannot_mutate_admin_records(authenticated_client, app_context, sample_cvs_member, sample_patient, action):
+    routes = {
+        'add_member': '/admin/adicionar-membro', 'edit_member': '/admin/editar-membro',
+        'delete_member': f'/admin/excluir-membro/{sample_cvs_member.id}',
+        'delete_all_members': '/admin/excluir-todos-membros',
+        'delete_patient': f'/admin/delete-patient/{sample_patient.id}',
+        'delete_all_patients': f'/admin/delete-all-patients/{sample_patient.professional_id}',
+    }
+    response = authenticated_client.post(routes[action], data={
+        'member_id': sample_cvs_member.id, 'full_name': 'Unauthorized edit',
+        'id_dav': 'UNAUTHORIZED', 'cpf': '11111111111', 'is_cvs_member': 'on',
+    })
+    assert response.status_code == 302 and response.location == '/home/'
+    db.session.expire_all()
+    assert CVSMember.query.count() == 1
+    assert db.session.get(CVSMember, sample_cvs_member.id).full_name == 'João Silva Santos'
+    assert db.session.get(Patient, sample_patient.id).name == 'Maria Santos'

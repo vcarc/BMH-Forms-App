@@ -12,7 +12,7 @@ INTRODUCTION_TEXT = """
 
 <p class="mb-2">Por favor, responda todas as questões com sinceridade, utilizando a escala de 1 a 5 descrita abaixo.</p>
 
-<div class="mt-4 mb-4 p-4 bg-white/60 backdrop-blur-sm rounded-xl border border-gray-200 shadow-sm">
+<div class="mt-4 mb-4 p-4 bg-[rgba(255,255,255,0.60)] backdrop-blur-sm rounded-xl border border-gray-200 shadow-sm">
     <p class="text-base font-medium text-[#333333] mb-3">Pontuação:</p>
     <div class="text-sm text-[#333333]">
         <p>1 - Discordo Totalmente<br>2 - Discordo<br>3 - Neutro<br>4 - Concordo<br>5 - Concordo Totalmente</p>

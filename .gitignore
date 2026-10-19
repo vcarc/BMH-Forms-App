@@ -1,107 +1,77 @@
-# Ignore virtual environments
-venv/
-
-# Ignore Python cache files
-__pycache__/
-*.pyc
-*.pyo
-
-# Ignore macOS system files
-.DS_Store
-
-# Ignore environment files
-.env
-.env.local
-.env.*.local
-.env.prod
-logs/
-
-# Ignore Flask session files (temporary user data)
-flask_session/
-
-# Ignore Node.js dependencies
-node_modules/
-
-# Ignore temporary files
-app/static/tmp/
-*.tmp
-*.temp
-
-# Ignore backup files
-backups/
-*.backup
-Dockerfile.backup
-
-# Ignore sensitive files
-cookies.txt
-
-# Ignore SSL certificates and keys
-*.pem
-*.key
-*.crt
-*.cert
-nginx/ssl/
-nginx/certbot/
-ssl/
-certificates/
-
-# Ignore environment files and secrets
+# Local configuration and host credentials
 .env
 .env.*
-.env.local
-.env.prod
-.env.production
-.env.staging
-.env.development
-.env.test
-load_secrets.sh
-
-# Ignore session and cookie files
-cookies.txt
-flask_session/
-*.session
-
-# Ignore AWS credentials and config
+!.env.example
+/load_secrets.sh
 .aws/
 aws-credentials.json
 credentials.json
 
-# Ignore backup files with sensitive data
-*.backup
-*.bak
-backups/
+# Certificates and ACME state
+*.pem
+*.key
+*.crt
+*.cert
+/nginx/ssl/
+/nginx/certbot/
+/ssl/
+/certificates/
+
+# Local Python environments and interpreter caches
+/venv/
+/.venv/
+/env/
+__pycache__/
+*.py[cod]
+
+# Installed frontend dependencies
+node_modules/
+
+# Generated Tailwind CSS (Docker builds and the development watcher recreate it)
+/app/static/dist/css/output.css
+
+# Application data, database dumps and host deployment state
+/backups/
 *.sql
 *.dump
+*.bak
+*.backup
+*.db
+*.sqlite
+*.sqlite3
+/flask_session/
+*.session
+cookies.txt
+/.deploy/
 
-# Ignore logs that might contain sensitive information
-logs/
+# Runtime logs and temporary files
+/logs/
 *.log
 *.log.*
-
-# Ignore temporary files that might contain secrets
+/app/static/tmp/
 *.tmp
 *.temp
-tmp/
-temp/
+/tmp/
+/temp/
 
-# Ignore IDE files
+# Test artifacts, coverage and local tool caches
+/test-artifacts/
+.coverage
+.coverage.*
+/htmlcov/
+/coverage.xml
+/junit*.xml
+/nosetests.xml
+.pytest_cache/
+.mypy_cache/
+
+# Editor and operating-system files
 .vscode/
 .idea/
 *.swp
 *.swo
+.DS_Store
+._*
+Thumbs.db
 
-# Ignore test coverage
-.coverage
-htmlcov/
-.pytest_cache/
-
-# Ignore database files
-*.db
-*.sqlite
-*.sqlite3
-
-# Ignore compiled CSS (if using build process)
-app/static/dist/css/output.css
-
-# Ignore package-lock.json (optional - some teams prefer to track it)
-# package-lock.json
+# Keep dependency inputs/locks, .env.example, source CSS and visual baselines tracked.

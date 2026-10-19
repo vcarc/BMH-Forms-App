@@ -9,9 +9,9 @@ INTRODUCTION_TEXT = """
 
 <p class="mb-2 text-justify">Por favor, leia cuidadosamente cada uma das afirmações abaixo e selecione a opção que indique o quanto ela se aplicou a você durante a última semana, conforme a indicação a seguir:</p>
 
-<div class="mt-4 mb-4 p-4 bg-white/60 backdrop-blur-sm rounded-xl border border-gray-200 shadow-sm">
+<div class="mt-4 mb-4 p-4 bg-[rgba(255,255,255,0.60)] backdrop-blur-sm rounded-xl border border-gray-200 shadow-sm">
     <p class="text-base font-medium text-[#333333] mb-3">Pontuação:</p>
-    <div class="text-sm text-[#333333] space-y-2">
+    <div class="text-sm text-[#333333] sibling-space-y-2">
         <p>0 - Não se aplicou de maneira alguma</p>
         <p>1 - Aplicou-se em algum grau, ou por pouco de tempo</p>
         <p>2 - Aplicou-se em um grau considerável, ou por uma boa parte do tempo</p>

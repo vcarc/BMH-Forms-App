@@ -34,7 +34,7 @@ class DataValidationService:
             # Check for orphaned form results (patient_id exists but patient doesn't)
             orphaned_form_results = db.session.query(FormResult).outerjoin(
                 Patient, FormResult.patient_id == Patient.id
-            ).filter(Patient.id.is_(None)).all()
+            ).filter(Patient.id.is_(None), FormResult.patient_id.isnot(None)).all()
             
             if orphaned_form_results:
                 issues.append(f"Found {len(orphaned_form_results)} orphaned form results with invalid patient_id")
@@ -58,7 +58,9 @@ class DataValidationService:
             # Check for orphaned user responses (user_identifier doesn't match any patient)
             orphaned_user_responses = db.session.query(UserResponse).outerjoin(
                 Patient, UserResponse.user_identifier == Patient.email
-            ).filter(Patient.email.is_(None)).all()
+            ).outerjoin(
+                User, UserResponse.user_identifier == User.email
+            ).filter(Patient.id.is_(None), User.id.is_(None)).all()
             
             if orphaned_user_responses:
                 issues.append(f"Found {len(orphaned_user_responses)} orphaned user responses with invalid user_identifier")
@@ -105,7 +107,7 @@ class DataValidationService:
             # Repair orphaned form results
             orphaned_form_results = db.session.query(FormResult).outerjoin(
                 Patient, FormResult.patient_id == Patient.id
-            ).filter(Patient.id.is_(None)).all()
+            ).filter(Patient.id.is_(None), FormResult.patient_id.isnot(None)).all()
             
             for result in orphaned_form_results:
                 # Delete associated OTP codes and email logs first
@@ -129,7 +131,9 @@ class DataValidationService:
             # Repair orphaned user responses
             orphaned_user_responses = db.session.query(UserResponse).outerjoin(
                 Patient, UserResponse.user_identifier == Patient.email
-            ).filter(Patient.email.is_(None)).all()
+            ).outerjoin(
+                User, UserResponse.user_identifier == User.email
+            ).filter(Patient.id.is_(None), User.id.is_(None)).all()
             
             for response in orphaned_user_responses:
                 db.session.delete(response)

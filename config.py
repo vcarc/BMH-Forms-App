@@ -1,95 +1,212 @@
-# config.py
-from dotenv import load_dotenv
+"""Flask configuration selected explicitly at application startup.
+
+Environment values are read when a configuration instance is created.
+Production secrets are loaded separately before extensions initialize.
+"""
+
 import os
+from copy import deepcopy
 from datetime import timedelta
+from urllib.parse import quote
 
-# Load environment variables from .env file
-load_dotenv()
+from sqlalchemy.engine import URL
 
-class Config:
-    # Flask secret key for session management - NEVER hardcode in production!
-    SECRET_KEY = os.environ.get('SECRET_KEY') or os.urandom(32).hex()
 
-    # Frontend debug logging: only True when FLASK_DEBUG=1 (no console spam in production)
-    DEBUG = os.getenv('FLASK_DEBUG', '0') == '1'
+class BaseConfig:
+    """Settings shared without changing environment-specific behavior."""
 
-    # reCAPTCHA v3 configuration
-    # Site key is public and can be hardcoded or in env
-    RECAPTCHA_SITE_KEY = os.getenv('RECAPTCHA_SITE_KEY')
-    # Secret key MUST be in environment variables (never commit to code)
-    RECAPTCHA_SECRET_KEY = os.getenv('RECAPTCHA_SECRET_KEY')
-    RECAPTCHA_VERIFY_URL = 'https://www.google.com/recaptcha/api/siteverify'
-    RECAPTCHA_MINIMUM_SCORE = float(os.getenv('RECAPTCHA_MINIMUM_SCORE', '0.5'))
-
-    # AWS configuration (if needed)
-    AWS_ACCESS_KEY = os.getenv('AWS_ACCESS_KEY')
-    AWS_SECRET_KEY = os.getenv('AWS_SECRET_KEY')
-    AWS_REGION = os.getenv('AWS_REGION', 'sa-east-1')  # Updated to South America (São Paulo)
-
-    # Email configuration for AWS SES
-    MAIL_SERVER = os.getenv('MAIL_SERVER')  # AWS SES SMTP endpoint
-    MAIL_PORT = int(os.getenv('MAIL_PORT', 587))
-    MAIL_USE_TLS = os.getenv('MAIL_USE_TLS', 'True').lower() in ('true', 'yes', '1')
-    MAIL_USE_SSL = False  # Add this back, but keep it False since we use TLS with AWS SES
-    MAIL_USERNAME = os.getenv('MAIL_USERNAME')  # AWS SES SMTP username
-    MAIL_PASSWORD = os.getenv('MAIL_PASSWORD')  # AWS SES SMTP password
-    MAIL_DEFAULT_SENDER = os.getenv('MAIL_DEFAULT_SENDER')
-
-    # Remove unnecessary settings
-    # MAIL_USE_SSL = os.getenv('MAIL_USE_SSL', 'False').lower() in ('true', 'yes', '1')  # Not needed for AWS SES
-
-    # Database configuration
-    DB_ROOT_PASSWORD = os.environ.get('DB_ROOT_PASSWORD')
-    DB_USER = os.environ.get('DB_USER')
-    DB_PASSWORD = os.environ.get('DB_PASSWORD')
-    SQLALCHEMY_DATABASE_URI = os.environ.get('SQLALCHEMY_DATABASE_URI')
+    RATELIMIT_ENABLED = True
+    RATELIMIT_DEFAULT = "1000 per day"
+    RECAPTCHA_VERIFY_URL = "https://www.google.com/recaptcha/api/siteverify"
+    RECAPTCHA_BYPASS = False
+    MAIL_USE_SSL = False
     SQLALCHEMY_TRACK_MODIFICATIONS = False
-
-    # Flask-Session configuration - Use database for persistence and scalability
-    SESSION_TYPE = 'sqlalchemy'
-    SESSION_SQLALCHEMY = None  # Will be set to the app's db instance in create_app
+    SESSION_TYPE = "sqlalchemy"
+    SESSION_SQLALCHEMY = None
     SESSION_PERMANENT = True
     SESSION_USE_SIGNER = True
+    SESSION_SQLALCHEMY_TABLE = "flask_sessions"
+    CACHE_TYPE = "RedisCache"
+    FORM_LINK_EXPIRATION_HOURS = 168
+
+
+class DevelopmentConfig(BaseConfig):
+    RATELIMIT_STORAGE_URI = "memory://"
     PERMANENT_SESSION_LIFETIME = timedelta(hours=24)
-    SESSION_SQLALCHEMY_TABLE = 'flask_sessions'  # Custom table name
-    
-    # Flask-Caching configuration
-    # Use Redis in development for production parity
-    CACHE_TYPE = 'RedisCache'
-    CACHE_REDIS_URL = os.getenv('REDIS_URL', 'redis://redis:6379/0')  # Use 'redis' hostname in Docker
-    CACHE_DEFAULT_TIMEOUT = 300  # 5 minutes default
-    CACHE_KEY_PREFIX = 'bmh_dev_cache:'
-    
-    # Cache timeouts for different data types
-    CACHE_TIMEOUT_DATABASE_MANAGER = 180  # 3 minutes for user/member data
-    CACHE_TIMEOUT_PATIENTS = 60  # 1 minute for patient data
-    CACHE_TIMEOUT_FORM_RESULTS = 30  # 30 seconds for form results
-    
-    # Form link expiration - how long patient links remain valid
-    FORM_LINK_EXPIRATION_HOURS = 168  # 7 days (changed from 24 hours)
-    
-    # Rate Limiting Defaults (can be overridden in database via SecuritySettings)
+    CACHE_DEFAULT_TIMEOUT = 300
+    CACHE_KEY_PREFIX = "bmh_dev_cache:"
+    CACHE_TIMEOUT_DATABASE_MANAGER = 180
+    CACHE_TIMEOUT_PATIENTS = 60
+    CACHE_TIMEOUT_FORM_RESULTS = 30
     DEFAULT_RATE_LIMIT_CONFIGS = {
-        'login': {
-            'free_attempts': 4,  # First 4 attempts have no delays
-            'delay_schedule': {5: 1, 6: 3, 7: 10},  # Delays start at attempt 5: 1min, 3min, 10min
-            'captcha_threshold': 5,  # CAPTCHA starting at attempt 5
-            'session_key': 'login_attempts'
+        "login": {
+            "free_attempts": 4,
+            "delay_schedule": {5: 1, 6: 3, 7: 10},
+            "captcha_threshold": 5,
+            "session_key": "login_attempts",
         },
-        'forgot_password': {
-            'free_attempts': 0,  # No free attempts
-            'delay_schedule': {1: 1, 2: 3, 3: 10},  # Delays start immediately: 1min, 3min, 10min  
-            'captcha_threshold': 2,  # CAPTCHA starting at attempt 2
-            'session_key': 'reset_attempts'
-        }
+        "forgot_password": {
+            "free_attempts": 0,
+            "delay_schedule": {1: 1, 2: 3, 3: 10},
+            "captcha_threshold": 2,
+            "session_key": "reset_attempts",
+        },
     }
-    
-    # Password Policy Defaults (can be overridden in database via SecuritySettings)
+
     DEFAULT_PASSWORD_POLICY = {
-        'min_length': 8,
-        'max_length': 128,
-        'requires_uppercase': True,
-        'requires_lowercase': True,
-        'requires_number': True,
-        'requires_special': True
+        "min_length": 8,
+        "max_length": 128,
+        "requires_uppercase": True,
+        "requires_lowercase": True,
+        "requires_number": True,
+        "requires_special": True,
     }
+
+    def __init__(self):
+        self.SECRET_KEY = os.environ.get("SECRET_KEY") or os.urandom(32).hex()
+        self.DEBUG = os.getenv("FLASK_DEBUG", "0") == "1"
+        self.RECAPTCHA_SITE_KEY = os.getenv("RECAPTCHA_SITE_KEY")
+        self.RECAPTCHA_SECRET_KEY = os.getenv("RECAPTCHA_SECRET_KEY")
+        self.RECAPTCHA_BYPASS = os.getenv("RECAPTCHA_BYPASS", "true").lower() in (
+            "true", "yes", "1",
+        )
+        self.RECAPTCHA_MINIMUM_SCORE = float(
+            os.getenv("RECAPTCHA_MINIMUM_SCORE", "0.5")
+        )
+        self.AWS_ACCESS_KEY = os.getenv("AWS_ACCESS_KEY")
+        self.AWS_SECRET_KEY = os.getenv("AWS_SECRET_KEY")
+        self.AWS_REGION = os.getenv("AWS_REGION", "sa-east-1")
+        self.MAIL_SERVER = os.getenv("MAIL_SERVER")
+        self.MAIL_PORT = int(os.getenv("MAIL_PORT", 587))
+        self.MAIL_USE_TLS = os.getenv("MAIL_USE_TLS", "True").lower() in (
+            "true",
+            "yes",
+            "1",
+        )
+        self.MAIL_USERNAME = os.getenv("MAIL_USERNAME")
+        self.MAIL_PASSWORD = os.getenv("MAIL_PASSWORD")
+        self.MAIL_DEFAULT_SENDER = os.getenv("MAIL_DEFAULT_SENDER")
+        self.DB_USER = os.environ.get("DB_USER")
+        self.DB_PASSWORD = os.environ.get("DB_PASSWORD")
+        self.SQLALCHEMY_DATABASE_URI = os.environ.get("SQLALCHEMY_DATABASE_URI")
+        self.CACHE_REDIS_URL = os.getenv("REDIS_URL", "redis://redis:6379/0")
+
+
+class TestingConfig(BaseConfig):
+    """Isolated defaults; real-service tests can supply connection overrides."""
+
+    TESTING = True
+    DEBUG = False
+    SECRET_KEY = "synthetic-test-key"
+    SESSION_COOKIE_SECURE = False
+    CACHE_TYPE = "NullCache"
+    RATELIMIT_STORAGE_URI = "memory://"
+    WTF_CSRF_ENABLED = False
+
+
+class ProductionConfig(BaseConfig):
+    """Production defaults and the existing Parameter Store initialization."""
+
+    WTF_CSRF_ENABLED = True
+    WTF_CSRF_TIME_LIMIT = 3600
+    SESSION_COOKIE_HTTPONLY = True
+    SESSION_COOKIE_SAMESITE = "Lax"
+    PERMANENT_SESSION_LIFETIME = timedelta(hours=8)
+    RECAPTCHA_MINIMUM_SCORE = 0.6
+    MAIL_PORT = 587
+    MAIL_USE_TLS = True
+    SQLALCHEMY_ENGINE_OPTIONS = {
+        "pool_pre_ping": True,
+        "pool_recycle": 300,
+        "pool_size": 20,
+        "max_overflow": 30,
+        "pool_timeout": 20,
+        "connect_args": {"charset": "utf8mb4", "connect_timeout": 3, "read_timeout": 5, "write_timeout": 5},
+    }
+
+    CACHE_DEFAULT_TIMEOUT = 600
+    CACHE_KEY_PREFIX = "bmh_prod_cache:"
+    CACHE_TIMEOUT_DATABASE_MANAGER = 300
+    CACHE_TIMEOUT_PATIENTS = 120
+    CACHE_TIMEOUT_FORM_RESULTS = 60
+    RATELIMIT_HEADERS_ENABLED = True
+    RATELIMIT_IN_MEMORY_FALLBACK_ENABLED = True
+    RATELIMIT_SWALLOW_ERRORS = True
+    RATELIMIT_STORAGE_OPTIONS = {"socket_connect_timeout": 1, "socket_timeout": 1}
+    DEBUG = False
+    TESTING = False
+
+    @staticmethod
+    def init_app(app):
+        """Apply validated production secrets before initializing extensions."""
+        from app.parameter_store import load_secrets
+
+        values = load_secrets()
+        database_url = URL.create(
+            "mysql+pymysql",
+            username=values["DB_USER"],
+            password=values["DB_PASSWORD"],
+            host="db",
+            port=3306,
+            database="bmh_db",
+        )
+        encoded_redis_password = quote(values["REDIS_PASSWORD"], safe="")
+        app.config.update(values)
+        app.config.update(
+            SQLALCHEMY_DATABASE_URI=database_url,
+            # Flask-Caching 2.1 constructs its Redis client directly from this URL;
+            # CACHE_OPTIONS does not reach that client's socket settings.
+            CACHE_REDIS_URL=(f"redis://:{encoded_redis_password}@redis:6379/0"
+                             "?socket_connect_timeout=1&socket_timeout=1"),
+            RATELIMIT_STORAGE_URI=f"redis://:{encoded_redis_password}@redis:6379/1",
+        )
+
+    def __init__(self):
+        self.USE_HTTPS = os.getenv("USE_HTTPS", "true").lower() == "true"
+        self.SESSION_COOKIE_SECURE = self.USE_HTTPS
+        self.AWS_REGION = os.getenv("AWS_REGION", "sa-east-1")
+        self.LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
+        self.LOG_MAX_BYTES = int(os.getenv("LOG_MAX_BYTES", "10485760"))
+        self.LOG_BACKUP_COUNT = int(os.getenv("LOG_BACKUP_COUNT", "10"))
+        self.SCHEDULER_API_ENABLED = (
+            os.getenv("SCHEDULER_API_ENABLED", "false").lower() == "true"
+        )
+        self.SCHEDULER_TIMEZONE = os.getenv("SCHEDULER_TIMEZONE", "America/Sao_Paulo")
+
+
+ENVIRONMENTS = {
+    "development": DevelopmentConfig,
+    "testing": TestingConfig,
+    "production": ProductionConfig,
+}
+
+
+def configure_app(app, env=None, overrides=None):
+    """Load configuration before extensions, preserving explicit test overrides.
+
+    An explicit test mapping selects testing when no environment argument is
+    supplied, even if the surrounding process is configured for production.
+    """
+    if env is None:
+        env = "testing" if overrides is not None else os.getenv("APP_ENV")
+    if env not in ENVIRONMENTS:
+        raise RuntimeError("APP_ENV must be development, testing, or production")
+
+    if env == "development":
+        from dotenv import load_dotenv
+
+        load_dotenv()
+
+    config = ENVIRONMENTS[env]()
+    app.config.from_mapping(
+        {
+            name: deepcopy(getattr(config, name))
+            for name in dir(config)
+            if name.isupper()
+        }
+    )
+    app.config["APP_ENV"] = env
+    if env == "production":
+        config.init_app(app)
+    if overrides is not None:
+        app.config.update(overrides)

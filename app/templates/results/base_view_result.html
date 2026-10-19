@@ -42,6 +42,7 @@
                 </a>
                 {% if not is_shared_view and share_url and not is_self_evaluation %}
                 <form id="send-patient-form" method="POST" action="{{ url_for('results.prepare_send_result', short_id=result.short_id) }}" style="display: none;">
+                <input type="hidden" hidden name="csrf_token" value="{{ csrf_token() }}">
                     <input type="hidden" name="email" value="{{ patient_email|default('') }}">
                     <input type="hidden" name="attach_pdf" value="false">
                 </form>

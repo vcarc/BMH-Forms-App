@@ -1,5 +1,6 @@
 # Development files
 tests/
+test-artifacts/
 .git/
 .gitignore
 README.md
@@ -9,6 +10,7 @@ docs/
 # Development dependencies
 node_modules/
 venv/
+.venv/
 __pycache__/
 *.pyc
 *.pyo
@@ -67,6 +69,7 @@ logs/
 *.log
 
 # Temporary files
+app/static/tmp/
 tmp/
 temp/
 *.tmp
@@ -92,3 +95,23 @@ nginx/**/*.crt
 *.crt
 
 setup-env.sh
+# Local data and host credentials are never image inputs.
+*.sql
+*.dump
+flask_session/
+.aws/
+/load_secrets.sh
+marketing/
+
+# Host-local manual release state and extracted public assets
+.deploy/
+
+# Match Git's exclusions for host credentials and local databases.
+/aws-credentials.json
+/credentials.json
+*.db
+*.sqlite
+*.sqlite3
+*.session
+cookies.txt
+*.cert

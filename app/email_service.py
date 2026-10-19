@@ -1,11 +1,13 @@
 import smtplib
+import ssl
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from email.utils import formataddr
 import logging
 from flask import current_app
-from datetime import datetime
 from app.models import Patient
+
+SMTP_TIMEOUT_SECONDS = 15
 
 def is_email_configured(settings=None):
     """Check if email configuration is properly set up"""
@@ -20,7 +22,8 @@ def is_email_configured(settings=None):
                current_app.config['MAIL_PASSWORD'])
 
 def send_email(subject, recipients, html_body, custom_settings=None, attachments=None, reply_to=None):
-    """Send an email using either default or custom settings with optional attachments and reply-to"""
+    """Send email with bounded socket operations and verified STARTTLS."""
+    server = None
     try:
         # Use either custom settings or app config
         settings = custom_settings or current_app.config
@@ -60,18 +63,25 @@ def send_email(subject, recipients, html_body, custom_settings=None, attachments
                     logging.info("PDF attachment added to email")
         
         # Connect to the SMTP server
-        server = smtplib.SMTP(settings['MAIL_SERVER'], settings['MAIL_PORT'])
+        server = smtplib.SMTP(
+            settings['MAIL_SERVER'], settings['MAIL_PORT'], timeout=SMTP_TIMEOUT_SECONDS
+        )
         
         # Enable TLS if configured
         if settings.get('MAIL_USE_TLS', True):
-            server.starttls()
+            server.starttls(context=ssl.create_default_context())
         
         # Login with credentials
         server.login(settings['MAIL_USERNAME'], settings['MAIL_PASSWORD'])
         
         # Send the email
         server.send_message(msg)
-        server.quit()
+        try:
+            server.quit()
+        except (OSError, smtplib.SMTPException):
+            # The server already accepted the message. A failed QUIT must not
+            # report a failed send and encourage a duplicate submission.
+            logging.warning("SMTP connection ended before QUIT completed after message acceptance")
         
         logging.info(f"Email sent successfully to {recipients}")
         return True
@@ -79,6 +89,12 @@ def send_email(subject, recipients, html_body, custom_settings=None, attachments
     except Exception as e:
         logging.error(f"Error sending email: {str(e)}")
         return False
+    finally:
+        if server is not None:
+            try:
+                server.close()
+            except (OSError, smtplib.SMTPException):
+                logging.warning("Could not close the SMTP connection cleanly")
 
 
 def get_patient_first_name(email_or_identifier):

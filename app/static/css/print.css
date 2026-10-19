@@ -216,7 +216,7 @@
     
     /* Preserve question background colors in PDF output - only for question containers */
     #responsesContent .bg-gray-50,
-    .space-y-4 .bg-gray-50 {
+    .sibling-space-y-4 .bg-gray-50 {
         background: #f9fafb !important;
     }
     

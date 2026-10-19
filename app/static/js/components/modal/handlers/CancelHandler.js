@@ -59,7 +59,7 @@ export function handleCancel(action, data, modal) {
                         </div>
                     </div>
                 </div>
-                <form id="cancel-form-modal-form" method="POST" action="${cancelUrl}" class="flex justify-center space-x-3 mt-4">
+                <form id="cancel-form-modal-form" method="POST" action="${cancelUrl}" class="flex justify-center sibling-space-x-3 mt-4">
                     ${formInputsHTML}
                     <button type="button" data-action="cancel" class="px-4 py-2 bg-gray-200 hover:bg-gray-300 text-gray-800 rounded-lg text-sm">
                         Voltar

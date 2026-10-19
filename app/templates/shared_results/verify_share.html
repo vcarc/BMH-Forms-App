@@ -17,11 +17,11 @@
         <!-- Verification Box with white background -->
         <div class="bg-white rounded-xl border border-gray-200 p-8 shadow-lg">
             <!-- Email Verification Form -->
-            <form id="emailForm" class="space-y-6" style="display: block;">
+            <form id="emailForm" class="sibling-space-y-6" style="display: block;">
                 <div class="mt-4">
                     <label for="email" class="block text-[#333333] text-sm font-medium">Email</label>
                     <input type="email" id="email" name="email" required
-                           class="mt-2 block w-full px-4 py-3 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651]"
+                           class="mt-2 block w-full px-4 py-3 text-sm rounded-lg border border-gray-300 focus:outline-hidden focus:ring-2 focus:ring-[#eee651]"
                            placeholder="Digite seu email">
                 </div>
 
@@ -40,13 +40,13 @@
             </form>
 
             <!-- OTP Verification Form (initially hidden) -->
-            <form id="otpForm" class="space-y-6" style="display: none;">
+            <form id="otpForm" class="sibling-space-y-6" style="display: none;">
                 <div class="mt-4">
                     <label for="otp" class="block text-[#333333] text-sm font-medium">
                         Código de Verificação
                     </label>
                     <input type="text" id="otp" name="otp" required maxlength="6"
-                           class="mt-2 block w-full px-4 py-3 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651]"
+                           class="mt-2 block w-full px-4 py-3 text-sm rounded-lg border border-gray-300 focus:outline-hidden focus:ring-2 focus:ring-[#eee651]"
                            placeholder="Digite o código de 6 dígitos">
                     <p class="mt-2 text-sm text-gray-500">
                         Digite o código que enviamos para seu email.
@@ -82,7 +82,7 @@
 
 {% block scripts %}
 <script type="module">
-import { FlashDisplay } from '/static/js/utils/flashDisplay.js';
+import { FlashDisplay } from '{{ 'js/utils/flashDisplay.js'|static_versioned }}';
 
 document.addEventListener('DOMContentLoaded', function() {
     const emailForm = document.getElementById('emailForm');
@@ -101,7 +101,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
     async function startCountdown() {
         // Import CountdownTimer component
-        const { CountdownTimer } = await import('/static/js/components/CountdownTimer.js');
+        const { CountdownTimer } = await import('{{ 'js/components/CountdownTimer.js'|static_versioned }}');
         
         // Clean up existing timer if any
         if (countdownTimer) {

@@ -9,6 +9,8 @@ export class NavigationComponent {
         this.form = null;
         this.backButton = null;
         this.nextButton = null;
+        this.submitListener = (event) => this.handleFormSubmit(event);
+        this.backListener = (event) => this.handleBackNavigation(event);
         
         this.initializeElements();
         this.setupEventListeners();
@@ -22,11 +24,13 @@ export class NavigationComponent {
 
     setupEventListeners() {
         if (this.form) {
-            this.form.addEventListener('submit', (e) => this.handleFormSubmit(e));
+            this.form.removeEventListener('submit', this.submitListener);
+            this.form.addEventListener('submit', this.submitListener);
         }
 
         if (this.backButton) {
-            this.backButton.addEventListener('click', (e) => this.handleBackNavigation(e));
+            this.backButton.removeEventListener('click', this.backListener);
+            this.backButton.addEventListener('click', this.backListener);
         }
     }
 

@@ -1,1 +1,0 @@
-# Frontend integration tests package 

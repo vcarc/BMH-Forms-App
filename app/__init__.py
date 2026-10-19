@@ -6,32 +6,23 @@ from datetime import datetime, timedelta
 from flask_sqlalchemy import SQLAlchemy
 from flask_session import Session
 from flask_migrate import Migrate
-from config import Config
+from config import configure_app
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 # Create extensions outside create_app but don't initialize them
 migrate = Migrate()
 
 # Import extensions
-from app.extensions import db, limiter, cache
+from app.extensions import db, limiter, cache, csrf
 
 def create_app(test_config=None):
     app = Flask(__name__, static_folder='static')
     
-    # Simple middleware to trust X-Forwarded-Proto from nginx (for HTTPS URLs)
-    # This is all we need - Flask will use this to set request.scheme correctly
-    original_wsgi_app = app.wsgi_app
-    def trust_proxy_scheme(environ, start_response):
-        if 'HTTP_X_FORWARDED_PROTO' in environ:
-            original_scheme = environ.get('wsgi.url_scheme', 'not set')
-            new_scheme = environ['HTTP_X_FORWARDED_PROTO']
-            environ['wsgi.url_scheme'] = new_scheme
-            # Log when middleware modifies the scheme (only in development for debugging)
-            if os.getenv('FLASK_DEBUG', '0') == '1':
-                import logging
-                logging.debug(f"ProxyFix: Changed scheme from {original_scheme} to {new_scheme} (from X-Forwarded-Proto)")
-        return original_wsgi_app(environ, start_response)
-    app.wsgi_app = trust_proxy_scheme
-    
+    # Exactly one public nginx proxy; nginx overwrites forwarding headers.
+    # Keep the application port private: these headers are trusted only at that boundary.
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1,
+                             x_host=0, x_port=0, x_prefix=0)
+
     # Add response_class for pytest-flask compatibility
     from flask import Response
     app.response_class = Response
@@ -56,22 +47,12 @@ def create_app(test_config=None):
         """Add version query parameter to static file URLs for cache busting"""
         from flask import url_for
         version = app.config.get('STATIC_FILE_VERSION', '1.0.0')
+        if os.getenv('BMH_VERSIONED_ASSETS') == 'true':
+            return url_for('static', filename=f'releases/{version}/{filename}')
         return url_for('static', filename=filename, v=version)
     
-    if test_config is None:
-        # Development: FLASK_DEBUG=1 or unset → Config (env/.env, no Parameter Store).
-        # Production: FLASK_DEBUG=0 explicitly → ProductionConfig (AWS Parameter Store).
-        # Default to development so local/flask run without env does not require AWS.
-        is_production = os.getenv('FLASK_DEBUG') == '0'
-        if is_production:
-            from config_prod import ProductionConfig
-            app.config.from_object(ProductionConfig)
-            ProductionConfig.init_app(app)
-        else:
-            app.config.from_object(Config)
-    else:
-        app.config.update(test_config)
-    
+    configure_app(app, overrides=test_config)
+
     # Setup comprehensive logging first
     from app.logging_config import setup_logging
     loggers = setup_logging(app)
@@ -94,6 +75,7 @@ def create_app(test_config=None):
     
     Session(app)
     limiter.init_app(app)
+    csrf.init_app(app)
     
     # Initialize scheduler (after all extensions are initialized)
     from app.tasks import init_scheduler

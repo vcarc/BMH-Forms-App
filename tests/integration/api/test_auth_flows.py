@@ -270,16 +270,6 @@ class TestPasswordRecoveryFlow:
         # Should show same generic success message for security
         assert b'link de redefini' in response.data or b'enviado' in response.data
     
-    def test_forgot_password_rate_limiting(self, client):
-        """Test rate limiting on forgot password"""
-        # Make multiple requests
-        for i in range(3):
-            response = client.post('/esqueci-senha', data={
-                'email': 'test@example.com'
-            })
-        
-        # Should eventually be rate limited
-        assert response.status_code in [200, 302]  # Either way is fine for rate limiting
 
 
 class TestPasswordResetFlow:
@@ -352,9 +342,8 @@ class TestPasswordResetFlow:
         # Try to access reset page with expired token
         response = client.get('/reset-password/expired-token-123')
         # Should redirect to login or show error
-        assert response.status_code in [200, 302]
-        if response.status_code == 200:
-            assert b'inv' in response.data or b'expired' in response.data or b'error' in response.data
+        assert response.status_code == 302
+        assert response.location == '/login'
         
         # Try to submit new password with expired token
         response = client.post('/reset-password/expired-token-123', data={
@@ -370,9 +359,8 @@ class TestPasswordResetFlow:
         # Try to access reset page with invalid token
         response = client.get('/reset-password/invalid-token-123')
         # Should redirect to login or show error
-        assert response.status_code in [200, 302]
-        if response.status_code == 200:
-            assert b'inv' in response.data or b'error' in response.data or b'Token' in response.data
+        assert response.status_code == 302
+        assert response.location == '/login'
         
         # Try to submit new password with invalid token
         response = client.post('/reset-password/invalid-token-123', data={

@@ -116,9 +116,10 @@ class GreetingService:
         if not full_name:
             return "Usuário"
         
-        first_name = full_name.split()[0]
-        if not first_name:
+        name_parts = full_name.split()
+        if not name_parts:
             return "Usuário"
+        first_name = name_parts[0]
             
         return first_name[0].upper() + first_name[1:].lower()
     
@@ -204,8 +205,8 @@ class GreetingService:
         """
         try:
             # Clear cached greeting and icon
-            cache.delete_memoized(GreetingService.get_cached_greeting)
-            cache.delete_memoized(GreetingService.get_cached_icon)
+            cache.delete_memoized(GreetingService._get_cached_greeting_impl)
+            cache.delete_memoized(GreetingService._get_cached_icon_impl)
             logger.info("Greeting cache invalidated successfully")
         except Exception as e:
             logger.error(f"Error invalidating greeting cache: {e}")

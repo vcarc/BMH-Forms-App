@@ -10,9 +10,9 @@ INTRODUCTION_TEXT = """
 
 <p class="mb-2 text-justify">Para cada pergunta, observe a categoria do sintoma indicada acima da questão e selecione a opção que melhor descreve a frequência e intensidade do sintoma.</p>
 
-<div class="mt-4 mb-4 p-4 bg-white/60 backdrop-blur-sm rounded-xl border border-gray-200 shadow-sm">
+<div class="mt-4 mb-4 p-4 bg-[rgba(255,255,255,0.60)] backdrop-blur-sm rounded-xl border border-gray-200 shadow-sm">
     <p class="text-base font-medium text-[#333333] mb-3">Escala de Pontos:</p>
-    <div class="text-sm text-[#333333] space-y-2">
+    <div class="text-sm text-[#333333] sibling-space-y-2">
         <p>0 - Nunca ou quase nunca teve o sintoma;</p>
         <p>1 - Ocasionalmente teve, efeito não foi severo;</p>
         <p>2 - Ocasionalmente teve, efeito foi severo;</p>

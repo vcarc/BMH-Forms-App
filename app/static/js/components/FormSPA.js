@@ -485,8 +485,32 @@ export class FormSPA {
         const currentContent = document.querySelector('.py-16.px-4.flex-grow');
         
         if (newContent && currentContent) {
-            // Replace the entire content area
-            currentContent.innerHTML = newContent.innerHTML;
+            const currentForm = currentContent.querySelector('#question-form');
+            const newForm = newContent.querySelector('#question-form');
+            if (currentForm && newForm) {
+                // Keep the live navigation controls: replacing them restarts the
+                // hovered background transition and produces a color flash.
+                currentForm.querySelector('.question-container').innerHTML =
+                    newForm.querySelector('.question-container').innerHTML;
+                for (const selector of ['#total-questions', '#current-question',
+                                        '#is-last-question', '[name="csrf_token"]']) {
+                    const currentField = currentForm.querySelector(selector);
+                    const newField = newForm.querySelector(selector);
+                    if (currentField && newField) currentField.value = newField.value;
+                }
+                const currentBack = currentForm.querySelector('#back-button');
+                const newBack = newForm.querySelector('#back-button');
+                if (currentBack && newBack) {
+                    currentBack.dataset.isIntro = newBack.dataset.isIntro;
+                } else {
+                    currentForm.querySelector('#back-button-container').innerHTML =
+                        newForm.querySelector('#back-button-container').innerHTML;
+                }
+                currentContent.querySelector('#error-message-container').replaceChildren();
+            } else {
+                // Entering questions from the introduction needs the full view.
+                currentContent.innerHTML = newContent.innerHTML;
+            }
         }
         
         // Re-initialize question-specific components
@@ -593,6 +617,7 @@ export class FormSPA {
                 });
                 document.dispatchEvent(event);
             });
+            newStartButton.disabled = false;
             
         } else {
             console.error('FormSPA: Start button not found!');

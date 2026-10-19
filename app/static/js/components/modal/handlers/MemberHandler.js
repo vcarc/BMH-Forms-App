@@ -35,7 +35,7 @@ export function handleMember(action, data, modal) {
     
     // Build form HTML
     const formHTML = `
-        <form id="member-modal-form" class="space-y-4" method="POST" action="${currentConfig.action}">
+        <form id="member-modal-form" class="sibling-space-y-4" method="POST" action="${currentConfig.action}">
             ${mode === 'edit' ? `<input type="hidden" id="${currentConfig.checkboxPrefix}member_id" name="member_id" value="${memberData.id || ''}">` : ''}
             
             <!-- Nome Completo -->
@@ -43,7 +43,7 @@ export function handleMember(action, data, modal) {
                 <label for="${currentConfig.checkboxPrefix}full_name" class="block text-sm font-medium text-gray-700 mb-1">Nome Completo *</label>
                 <input type="text" id="${currentConfig.checkboxPrefix}full_name" name="full_name" 
                        value="${memberData.name || ''}" required
-                       class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-[#eee651] focus:border-[#eee651]">
+                       class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-hidden focus:ring-2 focus:ring-[#eee651] focus:border-[#eee651]">
             </div>
             
             <!-- CPF -->
@@ -53,7 +53,7 @@ export function handleMember(action, data, modal) {
                        value="${memberData.cpf || ''}" required
                        placeholder="000.000.000-00"
                        inputmode="numeric"
-                       class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-[#eee651] focus:border-[#eee651]">
+                       class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-hidden focus:ring-2 focus:ring-[#eee651] focus:border-[#eee651]">
             </div>
             
             <!-- Email -->
@@ -61,7 +61,7 @@ export function handleMember(action, data, modal) {
                 <label for="${currentConfig.checkboxPrefix}email" class="block text-sm font-medium text-gray-700 mb-1">Email (opcional)</label>
                 <input type="email" id="${currentConfig.checkboxPrefix}email" name="email" 
                        value="${memberData.email || ''}"
-                       class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-[#eee651] focus:border-[#eee651]">
+                       class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-hidden focus:ring-2 focus:ring-[#eee651] focus:border-[#eee651]">
             </div>
             
             <!-- ID DAV -->
@@ -72,11 +72,11 @@ export function handleMember(action, data, modal) {
                 <input type="text" id="${currentConfig.checkboxPrefix}id_dav" name="id_dav" 
                        value="${memberData.idDav || ''}"
                        ${memberData.isCvsMember ? 'required' : ''}
-                       class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-[#eee651] focus:border-[#eee651]">
+                       class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-hidden focus:ring-2 focus:ring-[#eee651] focus:border-[#eee651]">
             </div>
             
             <!-- CVS Member Checkbox with LabelManager Structure -->
-            <div class="space-y-2">
+            <div class="sibling-space-y-2">
                 <div class="flex items-center">
                     <input type="checkbox" id="${currentConfig.checkboxPrefix}is_cvs_member" name="is_cvs_member" 
                            ${memberData.isCvsMember ? 'checked' : ''}
@@ -105,7 +105,7 @@ export function handleMember(action, data, modal) {
             </div>
             
             <!-- Admin Checkbox with LabelManager Structure -->
-            <div class="space-y-2">
+            <div class="sibling-space-y-2">
                 <div class="flex items-center">
                     <input type="checkbox" id="${currentConfig.checkboxPrefix}is_admin" name="is_admin" 
                            ${memberData.isAdmin ? 'checked' : ''}

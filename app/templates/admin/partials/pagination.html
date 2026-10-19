@@ -33,7 +33,7 @@
                 </p>
             </div>
             <div>
-                <nav class="relative z-0 inline-flex -space-x-px rounded-md shadow-sm" aria-label="Pagination">
+                <nav class="relative z-0 inline-flex -sibling-space-x-px rounded-md shadow-sm" aria-label="Pagination">
                     <!-- Previous page link -->
                     {% if pagination.has_prev %}
                     <a href="{{ url_for(endpoint, page=pagination.prev_num, search=search, type=type) }}" 

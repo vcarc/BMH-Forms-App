@@ -1,7 +1,6 @@
 from flask import render_template, redirect, url_for, request, flash, session, current_app, jsonify
 from flask_login import login_user, logout_user, current_user, login_required
 from werkzeug.security import generate_password_hash, check_password_hash
-from werkzeug.urls import url_parse
 from datetime import datetime, timedelta
 import logging
 

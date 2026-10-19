@@ -1,7 +1,30 @@
-import asyncio
-import threading
+from io import BytesIO
+import secrets
+
+from pypdf import PdfReader, PdfWriter
+from pypdf.constants import UserAccessPermissions
 from flask import make_response
 from email.mime.application import MIMEApplication
+
+
+def restrict_pdf_editing(pdf_data):
+    """Allow password-free reading, text extraction and printing, but no edits.
+
+    These are standard reader-enforced permissions, not tamper protection.
+    A random owner password prevents unlocking with a shared/default password.
+    """
+    writer = PdfWriter(clone_from=PdfReader(BytesIO(pdf_data)))
+    writer.encrypt(
+        user_password='', owner_password=secrets.token_urlsafe(32),
+        algorithm='AES-256',
+        permissions_flag=UserAccessPermissions.from_dict({
+            'print': True, 'extract': True,
+            'extract_text_and_graphics': True, 'print_to_representation': True,
+        }),
+    )
+    output = BytesIO()
+    writer.write(output)
+    return output.getvalue()
 
 
 def run_playwright_in_process(url):
@@ -65,6 +88,16 @@ async def generate_pdf():
             print("[PLAYWRIGHT] Page loaded, waiting for JS/charts to render...")
             await asyncio.sleep(2)
             
+            # Chromium now renders CSS margin-box footers as well. Keep the
+            # original PDF footer below; suppress only the CSS duplicate here.
+            # Browser printing still uses the footers from print.css.
+            await page.add_style_tag(content="""
+                @media print {{ @page {{
+                    @bottom-left {{ content: none !important; }}
+                    @bottom-right {{ content: none !important; }}
+                }} }}
+            """)
+
             # Generate PDF with margins to allow footer space
             # Bottom margin of 20mm provides space for footer text
             pdf_options = {{
@@ -158,7 +191,7 @@ if __name__ == "__main__":
                 with open(temp_pdf_path, 'rb') as pdf_file:
                     pdf_data = pdf_file.read()
                 print(f"[PLAYWRIGHT] PDF read successfully ({len(pdf_data)} bytes)")
-                return pdf_data
+                return restrict_pdf_editing(pdf_data)
             else:
                 raise Exception("PDF file was not created")
                 

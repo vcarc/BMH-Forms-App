@@ -24,7 +24,7 @@ export function handleForm(action, data, modal) {
                 <div class="mb-4">
                     <label for="${name}" class="block text-sm font-medium text-gray-700 mb-2">${label}</label>
                     <select id="${name}" name="${name}" ${required ? 'required' : ''}
-                            class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-[#eee651] focus:border-[#eee651]">
+                            class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-hidden focus:ring-2 focus:ring-[#eee651] focus:border-[#eee651]">
                         ${optionsHTML}
                     </select>
                 </div>
@@ -44,7 +44,7 @@ export function handleForm(action, data, modal) {
                 <div class="mb-4">
                     <label for="${name}" class="block text-sm font-medium text-gray-700 mb-2">${label}</label>
                     <input type="${type}" id="${name}" name="${name}" value="${value}" ${required ? 'required' : ''}
-                           class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-[#eee651] focus:border-[#eee651]"
+                           class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-hidden focus:ring-2 focus:ring-[#eee651] focus:border-[#eee651]"
                            placeholder="${label}">
                 </div>
             `;
@@ -53,7 +53,7 @@ export function handleForm(action, data, modal) {
     
     // Build body HTML with form
     const bodyHTML = `
-        <form id="form-modal-form" class="space-y-4">
+        <form id="form-modal-form" class="sibling-space-y-4">
             ${fieldsHTML}
         </form>
     `;

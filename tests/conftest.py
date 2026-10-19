@@ -7,18 +7,41 @@ import pytest
 import tempfile
 import os
 from app import create_app
-from app.extensions import db
+from app.extensions import db, limiter
 from app.models import User, CVSMember, Patient, FormResult
 from werkzeug.security import generate_password_hash
 from datetime import datetime
 import json
+import socket
+
+
+@pytest.fixture(autouse=True)
+def isolated_network(monkeypatch):
+    """Tests cannot silently contact AWS, SMTP or arbitrary external services."""
+    connect = socket.socket.connect
+    lookup = socket.getaddrinfo
+    allow_services = bool(os.getenv('BMH_TEST_MYSQL_PORT') or os.getenv('BMH_TEST_REDIS_PORT'))
+
+    def guarded_connect(sock, address):
+        if isinstance(address, tuple):
+            if not allow_services or address[0] not in ('127.0.0.1', '::1'):
+                raise AssertionError('Network disabled: use an explicit disposable service test')
+        return connect(sock, address)
+
+    def guarded_lookup(host, *args, **kwargs):
+        if not allow_services or host not in ('127.0.0.1', '::1'):
+            raise AssertionError('External DNS disabled in application tests')
+        return lookup(host, *args, **kwargs)
+
+    monkeypatch.setattr(socket.socket, 'connect', guarded_connect)
+    monkeypatch.setattr(socket, 'getaddrinfo', guarded_lookup)
 
 @pytest.fixture(scope='session')
 def app():
     """Create application for the tests."""
     # Create a temporary file for the test database
     db_fd, db_path = tempfile.mkstemp()
-    
+
     # Test configuration
     test_config = {
         'TESTING': True,
@@ -40,17 +63,17 @@ def app():
         'SESSION_USE_SIGNER': True,
         'SESSION_SQLALCHEMY_TABLE': 'test_flask_sessions',
     }
-    
+
     app = create_app(test_config)
-    
+
     # Set the session SQLAlchemy instance to match production
     app.config['SESSION_SQLALCHEMY'] = db
-    
+
+    yield app
+
     with app.app_context():
-        db.create_all()
-        yield app
-        
-    # Cleanup
+        db.session.remove()
+        db.engine.dispose()
     os.close(db_fd)
     os.unlink(db_path)
 
@@ -77,13 +100,33 @@ def request_context(app):
         yield
 
 @pytest.fixture(autouse=True)
-def setup_database(app):
-    """Setup fresh database for each test."""
+def setup_database(request):
+    """Provision a database only when a test actually requests the real app."""
+    if 'unit' in request.node.path.parts or 'app' not in request.fixturenames:
+        yield
+        return
+    app = request.getfixturevalue('app')
     with app.app_context():
         db.create_all()
+        # Each test owns its counters; requests within a test still share limits.
+        assert app.config["RATELIMIT_STORAGE_URI"] == "memory://"
+        limiter.reset()
         yield
         db.session.rollback()
+        db.session.remove()
         db.drop_all()
+
+
+def pytest_collection_modifyitems(items):
+    """Keep marker selection consistent with the test directories."""
+    for item in items:
+        parts = item.path.parts
+        for category in ('unit', 'integration', 'frontend'):
+            if category in parts:
+                item.add_marker(getattr(pytest.mark, category))
+                break
+        if 'workflows' in parts:
+            item.add_marker(pytest.mark.workflow)
 
 @pytest.fixture
 def sample_cvs_member(app_context):
@@ -180,13 +223,13 @@ def sample_form_result(app_context, confirmed_user):
         "responses": [1, 2, 3, 4, 5],
         "form_name": "form1"
     }
-    
+
     result_data = {
         "score": 15,
         "category": "Normal",
         "recommendations": ["Continue monitoring"]
     }
-    
+
     form_result = FormResult(
         user_identifier="test-user-123",
         form_name="form1",
@@ -220,4 +263,4 @@ def admin_client(client, admin_user):
         session['is_cvs_member'] = admin_user.is_cvs_member
         session['is_admin'] = admin_user.is_admin
         session['full_name'] = admin_user.full_name
-    return client 
+    return client

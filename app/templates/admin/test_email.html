@@ -73,17 +73,17 @@
                     <div>
                         <label for="mail_server" class="block text-sm font-medium text-[#333333] mb-1">Servidor SMTP</label>
                         <input type="text" id="mail_server" name="mail_server" value="{{ config.MAIL_SERVER }}"
-                               class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-[#eee651] focus:border-transparent">
+                               class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-hidden focus:ring-2 focus:ring-[#eee651] focus:border-transparent">
                     </div>
                     <div>
                         <label for="mail_port" class="block text-sm font-medium text-[#333333] mb-1">Porta</label>
                         <input type="number" id="mail_port" name="mail_port" value="{{ config.MAIL_PORT }}"
-                               class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-[#eee651] focus:border-transparent">
+                               class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-hidden focus:ring-2 focus:ring-[#eee651] focus:border-transparent">
                     </div>
                     <div>
                         <label for="mail_use_tls" class="block text-sm font-medium text-[#333333] mb-1">TLS Ativado</label>
                         <select id="mail_use_tls" name="mail_use_tls" 
-                                class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-[#eee651] focus:border-transparent">
+                                class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-hidden focus:ring-2 focus:ring-[#eee651] focus:border-transparent">
                             <option value="True" {% if config.MAIL_USE_TLS %}selected{% endif %}>Sim</option>
                             <option value="False" {% if not config.MAIL_USE_TLS %}selected{% endif %}>Não</option>
                         </select>
@@ -91,17 +91,17 @@
                     <div>
                         <label for="mail_username" class="block text-sm font-medium text-[#333333] mb-1">Usuário</label>
                         <input type="text" id="mail_username" name="mail_username" value="{{ config.MAIL_USERNAME }}"
-                               class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-[#eee651] focus:border-transparent">
+                               class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-hidden focus:ring-2 focus:ring-[#eee651] focus:border-transparent">
                     </div>
                     <div>
                         <label for="mail_password" class="block text-sm font-medium text-[#333333] mb-1">Senha</label>
                         <input type="password" id="mail_password" name="mail_password" value="••••••••"
-                               class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-[#eee651] focus:border-transparent">
+                               class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-hidden focus:ring-2 focus:ring-[#eee651] focus:border-transparent">
                     </div>
                     <div>
                         <label for="mail_sender" class="block text-sm font-medium text-[#333333] mb-1">Remetente</label>
                         <input type="email" id="mail_sender" name="mail_sender" value="{{ config.MAIL_DEFAULT_SENDER }}"
-                               class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-[#eee651] focus:border-transparent">
+                               class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-hidden focus:ring-2 focus:ring-[#eee651] focus:border-transparent">
                     </div>
                 </div>
                 
@@ -123,6 +123,7 @@
         <div class="bg-white rounded-xl border border-gray-200 shadow-lg p-6">
             <h2 class="text-xl font-semibold text-[#333333] mb-4">Enviar Email de Teste</h2>
             <form id="test-email-form" method="POST" action="{{ url_for('admin.test_email') }}">
+                <input type="hidden" hidden name="csrf_token" value="{{ csrf_token() }}">
                 <!-- Hidden fields for custom settings -->
                 <input type="hidden" id="use_custom" name="use_custom" value="false">
                 <input type="hidden" id="custom_mail_server" name="custom_mail_server" value="">
@@ -135,13 +136,13 @@
                 <div class="mb-4">
                     <label for="email" class="block text-sm font-medium text-[#333333] mb-1">Email de Destino</label>
                     <input type="email" id="email" name="email" required 
-                           class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-[#eee651] focus:border-transparent">
+                           class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-hidden focus:ring-2 focus:ring-[#eee651] focus:border-transparent">
                 </div>
                 
                 <div class="mb-4">
                     <label for="teste_assunto" class="block text-sm font-medium text-[#333333] mb-1">Assunto (opcional)</label>
                     <input type="text" id="teste_assunto" name="teste_assunto" placeholder="BMH - Teste de Email"
-                           class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-[#eee651] focus:border-transparent">
+                           class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-hidden focus:ring-2 focus:ring-[#eee651] focus:border-transparent">
                 </div>
                 
                 <div id="settings-badge" class="hidden mb-4 p-3 bg-blue-50 border border-blue-200 rounded-md">

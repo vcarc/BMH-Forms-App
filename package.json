@@ -5,14 +5,23 @@
   "main": "index.js",
   "scripts": {
     "build:css": "tailwindcss -i ./app/static/src/css/input.css -o ./app/static/dist/css/output.css",
-    "watch:css": "tailwindcss -i ./app/static/src/css/input.css -o ./app/static/dist/css/output.css --watch"
+    "watch:css": "tailwindcss -i ./app/static/src/css/input.css -o ./app/static/dist/css/output.css --watch=always",
+    "test:css": "node --test tests/frontend/css-build.test.mjs",
+    "test:js": "node --test tests/frontend/javascript.test.mjs"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "devDependencies": {
-    "autoprefixer": "^10.4.18",
-    "postcss": "^8.4.35",
-    "tailwindcss": "^3.4.1"
+    "@tailwindcss/cli": "4.3.3",
+    "tailwindcss": "4.3.3"
+  },
+  "overrides": {
+    "@tailwindcss/cli": {
+      "@parcel/watcher": "2.6.0"
+    }
+  },
+  "engines": {
+    "node": "24.x"
   }
 }

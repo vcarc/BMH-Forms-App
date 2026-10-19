@@ -41,7 +41,7 @@
                      data-accordion-trigger
                      data-accordion-target="#paciente-zero-tests">
                     <div class="flex items-center justify-between">
-                        <div class="flex items-center space-x-4">
+                        <div class="flex items-center sibling-space-x-4">
                             <div class="flex-shrink-0">
                                 <div class="w-10 h-10 rounded-full bg-[#eee651] flex items-center justify-center">
                                     <span class="text-lg font-medium text-[#333333]">
@@ -61,7 +61,7 @@
                                 </div>
                             </div>
                         </div>
-                        <div class="flex items-center space-x-3">
+                        <div class="flex items-center sibling-space-x-3">
                             <div class="hidden md:flex">
                                 <span class="px-2.5 py-0.5 rounded-full text-sm font-medium bg-gray-100 text-gray-800">
                                     {{ personal_results_grouped.tests|length }} {% if personal_results_grouped.tests|length == 1 %}Avaliação{% else %}Avaliações{% endif %}
@@ -102,7 +102,7 @@
                                 
                                 <!-- Date-level action buttons for pending and cancelled forms -->
                                 {% if pending_forms|length > 0 or cancelled_forms|length > 0 %}
-                                <div class="flex space-x-2">
+                                <div class="flex sibling-space-x-2">
                                     {% if pending_forms|length > 0 and first_pending_form|length > 0 %}
                                     <!-- Batch-level Continuar button - links to first pending form in batch -->
                                     {% set first_form = first_pending_form[0] %}
@@ -138,11 +138,11 @@
                                 {% endif %}
                             </div>
                         </div>
-                        <div class="divide-y divide-gray-200">
+                        <div class="sibling-divide-y divide-gray-200">
                             {% for test in personal_results_grouped.tests_by_date[date] %}
                                 <div class="p-4 hover:bg-gray-50 transition-colors duration-200">
                                     <div class="dashboard-test-row flex flex-col items-start gap-2 md:flex-row md:items-center md:justify-between md:gap-0">
-                                        <div class="flex items-center space-x-3">
+                                        <div class="flex items-center sibling-space-x-3">
                                             <!-- Status Indicator -->
                                             <div class="flex-shrink-0">
                                                 <span class="inline-flex items-center justify-center w-6 h-6 rounded-full 
@@ -174,7 +174,7 @@
                                                 </p>
                                             </div>
                                         </div>
-                                        <div class="dashboard-test-row-actions flex flex-wrap items-center gap-2 justify-start md:justify-end md:flex-nowrap md:space-x-2 md:gap-0">
+                                        <div class="dashboard-test-row-actions flex flex-wrap items-center gap-2 justify-start md:justify-end md:flex-nowrap md:sibling-space-x-2 md:gap-0">
                                             {% if test.status == 'completed' %}
                                             <!-- Completed form - show view details and delete -->
                                             <!-- Note: Self-evaluations don't show compare button (only 1 of each form type) -->
@@ -234,7 +234,7 @@
         <div class="bg-white rounded-xl border border-gray-200 shadow-lg mb-6">
             <!-- Filter Toggle Button -->
             <div class="flex items-center justify-between p-3 cursor-pointer" data-accordion-trigger data-accordion-target="#filter-form-container">
-                <div class="flex items-center space-x-2">
+                <div class="flex items-center sibling-space-x-2">
                     <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-gray-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2.586a1 1 0 01-.293.707l-6.414 6.414a1 1 0 00-.293.707V17l-4 4v-6.586a1 1 0 00-.293-.707L3.293 7.293A1 1 0 013 6.586V4z" />
                     </svg>
@@ -248,7 +248,7 @@
                         {% if active_filters > 0 %}({{ active_filters }} ativo{% if active_filters > 1 %}s{% endif %}){% endif %}
                     </span>
                 </div>
-                <div class="flex items-center space-x-2">
+                <div class="flex items-center sibling-space-x-2">
                     <button type="button" id="clear-filters" 
                             class="inline-flex items-center justify-center px-2 py-1 border border-gray-300 text-xs font-medium text-[#333333] bg-white hover:bg-gray-50 rounded-md transition-all duration-200 
                             {% if not (selected_patient_id or selected_form_name or (date_range and date_range != 'all') or status) %}hidden{% endif %}"
@@ -276,7 +276,7 @@
                         <div class="relative">
                             <div class="relative">
                                 <input type="text" id="dashboard-patient-search" 
-                                       class="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651]"
+                                       class="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-hidden focus:ring-2 focus:ring-[#eee651]"
                                        placeholder="Digite para pesquisar pacientes..." 
                                        autocomplete="off"
                                        data-search-mode="dropdown"
@@ -322,7 +322,7 @@
                     <div>
                         <label for="form_name" class="block text-xs font-medium text-[#333333] mb-1">Formulário</label>
                         <div data-dropdown="single" data-placeholder="Todos os Formulários">
-                            <div class="dropdown-container w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651] cursor-pointer">
+                            <div class="dropdown-container w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-hidden focus:ring-2 focus:ring-[#eee651] cursor-pointer">
                                 <div class="flex items-center justify-between">
                                     <span class="text-content text-gray-400 flex-1 overflow-hidden text-ellipsis whitespace-nowrap pr-2">
                                         {% if selected_form_name %}
@@ -359,7 +359,7 @@
                     <div>
                         <label for="date_range" class="block text-xs font-medium text-[#333333] mb-1">Período</label>
                         <div data-dropdown="single" data-placeholder="Todo o período">
-                            <div class="dropdown-container w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651] cursor-pointer">
+                            <div class="dropdown-container w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-hidden focus:ring-2 focus:ring-[#eee651] cursor-pointer">
                                 <div class="flex items-center justify-between">
                                     <span class="text-content text-gray-400 flex-1 overflow-hidden text-ellipsis whitespace-nowrap pr-2">
                                         {% if date_range == 'all' or not date_range %}
@@ -396,7 +396,7 @@
                     <div>
                         <label for="status" class="block text-xs font-medium text-[#333333] mb-1">Status</label>
                         <div data-dropdown="single" data-placeholder="Todos os Status">
-                            <div class="dropdown-container w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651] cursor-pointer">
+                            <div class="dropdown-container w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-hidden focus:ring-2 focus:ring-[#eee651] cursor-pointer">
                                 <div class="flex items-center justify-between">
                                     <span class="text-content text-gray-400 flex-1 overflow-hidden text-ellipsis whitespace-nowrap pr-2">
                                         {% if not status %}
@@ -433,7 +433,7 @@
         </div>
 
         <!-- Results Section -->
-        <div class="space-y-4">
+        <div class="sibling-space-y-4">
             {% if not grouped_patients %}
                 <div class="text-center py-8 bg-white rounded-xl border border-gray-200 shadow-lg">
                     <svg xmlns="http://www.w3.org/2000/svg" class="h-12 w-12 mx-auto text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -456,7 +456,7 @@
                              data-accordion-target="#client-tests-patient-{{ loop.index }}"
                              data-patient-index="{{ loop.index }}">
                             <div class="flex items-center justify-between">
-                                <div class="flex items-center space-x-4">
+                                <div class="flex items-center sibling-space-x-4">
                                     <div class="flex-shrink-0">
                                         <div class="w-10 h-10 rounded-full bg-[#eee651] flex items-center justify-center">
                                             <span class="text-lg font-medium text-[#333333]">
@@ -476,7 +476,7 @@
                                         </div>
                                     </div>
                                 </div>
-                                <div class="flex items-center space-x-3">
+                                <div class="flex items-center sibling-space-x-3">
                                     <div class="hidden md:flex">
                                         <span class="px-2.5 py-0.5 rounded-full text-sm font-medium bg-gray-100 text-gray-800">
                                             {{ patient_data.tests|length }} {% if patient_data.tests|length == 1 %}Avaliação{% else %}Avaliações{% endif %}
@@ -513,9 +513,10 @@
                                         
                                         <!-- Combine both conditions so we can use a flex container for both types of buttons -->
                                         {% if pending_forms|length > 0 or cancelled_forms|length > 0 %}
-                                        <div class="flex space-x-2">
+                                        <div class="flex sibling-space-x-2">
                                             {% if cancelled_forms|length > 0 %}
                                             <form method="POST" action="{{ url_for('forms_management.reenviar', result_id=cancelled_forms[0]) }}" class="inline-block" id="resendForm">
+                <input type="hidden" hidden name="csrf_token" value="{{ csrf_token() }}">
                                                 <input type="hidden" name="form_ids" value="{{ cancelled_forms|join(',') }}">
                                                 <button type="submit" class="inline-flex items-center px-3 py-1 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors duration-200 h-[26px]">
                                                     Reenviar
@@ -544,11 +545,11 @@
                                         {% endif %}
                                     </div>
                                 </div>
-                                <div class="divide-y divide-gray-200">
+                                <div class="sibling-divide-y divide-gray-200">
                                     {% for test in patient_data.tests_by_date[date] %}
                                         <div class="p-4 hover:bg-gray-50 transition-colors duration-200">
                                             <div class="dashboard-test-row flex flex-col items-start gap-2 md:flex-row md:items-center md:justify-between md:gap-0">
-                                                <div class="flex items-center space-x-3">
+                                                <div class="flex items-center sibling-space-x-3">
                                                     <!-- Status Indicator -->
                                                     <div class="flex-shrink-0">
                                                         <span class="inline-flex items-center justify-center w-6 h-6 rounded-full 
@@ -580,7 +581,7 @@
                                                         </p>
                                                     </div>
                                                 </div>
-                                                <div class="dashboard-test-row-actions flex flex-wrap items-center gap-2 justify-start md:justify-end md:flex-nowrap md:space-x-2 md:gap-0">
+                                                <div class="dashboard-test-row-actions flex flex-wrap items-center gap-2 justify-start md:justify-end md:flex-nowrap md:sibling-space-x-2 md:gap-0">
                                                     {% if test.status == 'completed' %}
                                                     <!-- Completed form - show view details and delete -->
                                                     <a href="{{ url_for('results.view_result', short_id=test.short_id) }}" 

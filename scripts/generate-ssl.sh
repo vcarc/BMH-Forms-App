@@ -30,17 +30,14 @@ error() {
     exit 1
 }
 
-# Determine compose command (docker compose vs docker-compose)
-compose() {
-    if command -v docker-compose >/dev/null 2>&1; then
-        docker-compose "$@"
-    else
-        docker compose "$@"
-    fi
-}
+# Resolve host paths consistently, including when invoked outside the repository.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+cd "$PROJECT_ROOT"
+source "$SCRIPT_DIR/lib/compose.sh"
 
 # Check if running in development or production
-if [ "$1" = "dev" ]; then
+if [ "${1:-}" = "dev" ]; then
     MODE="development"
     DOMAIN="localhost"
     SSL_DIR="./nginx/ssl"
@@ -48,6 +45,7 @@ if [ "$1" = "dev" ]; then
 else
     MODE="production"
     DOMAIN=${1:-""}
+    export DOMAIN
     SSL_DIR="./nginx/ssl"
     
     if [ -z "$DOMAIN" ]; then
@@ -58,15 +56,21 @@ else
 fi
 
 # Create SSL directory
-mkdir -p $SSL_DIR
+mkdir -p "$SSL_DIR"
 
 if [ "$MODE" = "development" ]; then
+    # Dev and production use the same relative directory in separate checkouts.
+    # Never follow production symlinks and overwrite a managed certificate/key.
+    if [ -L "$SSL_DIR/cert.pem" ] || [ -L "$SSL_DIR/key.pem" ] || \
+        [ -d "$SSL_DIR/live" ] || [ -d "$SSL_DIR/renewal" ]; then
+        error "Production certificate state found; use a separate development checkout"
+    fi
     # Generate self-signed certificate for development
     log "Creating self-signed certificate for localhost..."
     
     openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
-        -keyout $SSL_DIR/key.pem \
-        -out $SSL_DIR/cert.pem \
+        -keyout "$SSL_DIR/key.pem" \
+        -out "$SSL_DIR/cert.pem" \
         -subj "/C=BR/ST=SP/L=SaoPaulo/O=BMH/OU=IT/CN=localhost" \
         -addext "subjectAltName=DNS:localhost,DNS:127.0.0.1,IP:127.0.0.1"
     
@@ -82,10 +86,29 @@ elif [ "$MODE" = "production" ]; then
     # Ensure required dirs exist
     mkdir -p ./nginx/certbot/.well-known/acme-challenge
 
+    # Existing LE certificates remain the source of truth across renewals.
+    if [ -f "$SSL_DIR/live/$DOMAIN/fullchain.pem" ] && [ -f "$SSL_DIR/live/$DOMAIN/privkey.pem" ]; then
+        ln -sf "live/$DOMAIN/fullchain.pem" "$SSL_DIR/cert.pem"
+        ln -sf "live/$DOMAIN/privkey.pem" "$SSL_DIR/key.pem"
+    elif [ ! -f "$SSL_DIR/cert.pem" ] || [ ! -f "$SSL_DIR/key.pem" ]; then
+        # TLS-configured nginx needs a certificate before it can serve HTTP-01.
+        # This short-lived bootstrap pair is replaced only after certbot succeeds.
+        warning "Creating a temporary certificate to serve the initial ACME challenge"
+        openssl req -x509 -nodes -days 1 -newkey rsa:2048 \
+            -keyout "$SSL_DIR/key.pem" -out "$SSL_DIR/cert.pem" \
+            -subj "/CN=$DOMAIN" -addext "subjectAltName=DNS:$DOMAIN"
+    fi
+
     # Ensure nginx is running so HTTP-01 challenges can be served
     if ! compose -f docker-compose.prod.yml ps nginx 2>/dev/null | grep -q "Up"; then
         log "Starting nginx (required for webroot challenge)..."
-        compose -f docker-compose.prod.yml up -d nginx
+        if [ -f "$PROJECT_ROOT/.deploy/active" ]; then
+            # The active release is a named container, not the legacy web service.
+            # Starting dependencies here could start an extra application copy.
+            compose -f docker-compose.prod.yml up -d --no-deps phpmyadmin nginx
+        else
+            compose -f docker-compose.prod.yml up -d phpmyadmin nginx
+        fi
     fi
 
     log "Requesting/renewing certificate for $DOMAIN..."
@@ -102,6 +125,10 @@ elif [ "$MODE" = "production" ]; then
         --no-eff-email \
         --keep-until-expiring
 
+    if [ ! -f "$SSL_DIR/live/$DOMAIN/fullchain.pem" ] || [ ! -f "$SSL_DIR/live/$DOMAIN/privkey.pem" ]; then
+        error "Certbot returned without the expected certificate files; refusing to report success"
+    fi
+
     # Nginx is configured to use flat /etc/nginx/ssl/cert.pem + key.pem.
     # In production we keep those as symlinks to the LE live cert so renewal updates are picked up.
     if [ -f "./nginx/ssl/live/$DOMAIN/fullchain.pem" ] && [ -f "./nginx/ssl/live/$DOMAIN/privkey.pem" ]; then
@@ -117,17 +144,20 @@ elif [ "$MODE" = "production" ]; then
     success "Let's Encrypt certificate ready for $DOMAIN"
 
     log "Reloading nginx..."
-    compose -f docker-compose.prod.yml restart nginx
+    compose -f docker-compose.prod.yml exec -T nginx nginx -t
+    compose -f docker-compose.prod.yml exec -T nginx nginx -s reload
 fi
 
 # Set proper permissions
-chmod 600 $SSL_DIR/*.pem 2>/dev/null || true
+chmod 600 "$SSL_DIR"/*.pem 2>/dev/null || true
 
 success "SSL setup completed for $MODE mode"
 log "Certificate location: $SSL_DIR/"
 log "Next steps:"
-echo "1. Start nginx: docker-compose -f docker-compose.prod.yml up -d nginx"
-echo "2. Test SSL: curl -k https://$DOMAIN/health"
 if [ "$MODE" = "production" ]; then
-    echo "3. Auto-renew is handled by the certbot container in docker-compose.prod.yml"
+    echo "Test HTTPS: curl --fail https://$DOMAIN/login"
+    echo "Auto-renew is handled by the certbot container in docker-compose.prod.yml"
+else
+    echo "Start local services using docs/DEV_SETUP.md"
+    echo "Test local HTTPS: curl --insecure --fail https://localhost/login"
 fi

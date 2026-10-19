@@ -24,9 +24,9 @@
         <!-- Members Table Section -->
         <div class="bg-white rounded-xl border border-gray-200 shadow-lg p-4 sm:p-6 mb-8">
             <!-- Header with Search and Actions -->
-            <div class="flex flex-col space-y-4 sm:space-y-0 sm:flex-row sm:justify-between sm:items-center mb-6">
+            <div class="flex flex-col sibling-space-y-4 sm:sibling-space-y-0 sm:flex-row sm:justify-between sm:items-center mb-6">
                 <!-- Title and Action Buttons -->
-                <div class="flex flex-col space-y-4 sm:space-y-0 sm:flex-row sm:items-center">
+                <div class="flex flex-col sibling-space-y-4 sm:sibling-space-y-0 sm:flex-row sm:items-center">
                     <h2 class="text-lg sm:text-xl font-semibold text-gray-900">Usuários ({{ total_count }})</h2>
                     
                     <div class="flex flex-wrap gap-2 sm:ml-4">
@@ -41,8 +41,9 @@
                         
                         {% if total_count > 0 %}
                         <form action="{{ url_for('admin.delete_all_members') }}" method="POST" id="delete-all-form" class="inline">
+                <input type="hidden" hidden name="csrf_token" value="{{ csrf_token() }}">
                             <button type="button" 
-                                    class="px-3 py-1.5 text-sm bg-red-600 text-white rounded-md hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
+                                    class="px-3 py-1.5 text-sm bg-red-600 text-white rounded-md hover:bg-red-700 focus:outline-hidden focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
                                     data-action="delete-all">
                                 Excluir Usuários
                             </button>
@@ -56,7 +57,7 @@
                     <div class="relative">
                         <input type="text" id="memberSearch" 
                                placeholder="Buscar por nome ou CPF" 
-                               class="w-full sm:w-64 px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-[#eee651] focus:border-[#eee651]"
+                               class="w-full sm:w-64 px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-hidden focus:ring-[#eee651] focus:border-[#eee651]"
                                data-search-mode="filter"
                                data-search-target="members-tables-container"
                                data-search-debounce="300"
@@ -120,7 +121,7 @@
                 <div class="inline-block min-w-full align-middle">
                     <!-- All Members Table -->
                     <div id="all-members-table" class="member-table-container {% if member_type == 'all' %}{% else %}hidden{% endif %}">
-                        <table class="min-w-full divide-y divide-gray-200 table-fixed">
+                        <table class="min-w-full sibling-divide-y divide-gray-200 table-fixed">
                             <thead class="bg-gray-50">
                                 <tr>
                                     <th scope="col" class="w-20 px-2 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">ID DAV</th>
@@ -131,7 +132,7 @@
                                     <th scope="col" class="w-24 px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Ações</th>
                                 </tr>
                             </thead>
-                            <tbody class="bg-white divide-y divide-gray-200" id="allMembersTableBody">
+                            <tbody class="bg-white sibling-divide-y divide-gray-200" id="allMembersTableBody">
                                 {% if all_members %}
                                     {% for member in all_members %}
                                     <tr class="member-row all-member" data-cvs="{{ 'true' if member.is_cvs else 'false' }}">
@@ -140,7 +141,7 @@
                                         <td class="w-32 px-2 py-3 text-sm text-gray-500">{{ member.cpf }}</td>
                                                                                 <td class="w-56 px-4 py-3 text-sm text-gray-500 truncate" title="{{ member.email or '-' }}">{{ member.email or '-' }}</td>
                                         <td class="w-32 px-2 py-3 text-sm text-gray-500">
-                                            <div class="space-y-1">
+                                            <div class="sibling-space-y-1">
                                             {% for badge in member.badges %}
                                                 <div class="block">
                                                     <span class="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-full {{ badge.class }}">{{ badge.text }}</span>
@@ -149,7 +150,7 @@
                                             </div>
                                         </td>
                                         <td class="w-24 px-4 py-3 text-sm text-gray-500">
-                                            <div class="space-y-2 w-full">
+                                            <div class="sibling-space-y-2 w-full">
                                                 <div class="block">
                                                     <button type="button" class="w-full text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] px-3 py-1 rounded-md font-medium"
                                                     data-action="edit-member"
@@ -188,7 +189,7 @@
                     
                     <!-- CVS Members Table -->
                     <div id="cvs-members-table" class="member-table-container {% if member_type == 'cvs' %}{% else %}hidden{% endif %}">
-                        <table class="min-w-full divide-y divide-gray-200 table-fixed">
+                        <table class="min-w-full sibling-divide-y divide-gray-200 table-fixed">
                             <thead class="bg-gray-50">
                                 <tr>
                                     <th scope="col" class="w-24 px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">ID DAV</th>
@@ -198,7 +199,7 @@
                                     <th scope="col" class="w-24 px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Ações</th>
                                 </tr>
                             </thead>
-                            <tbody class="bg-white divide-y divide-gray-200" id="cvsMembersTableBody">
+                            <tbody class="bg-white sibling-divide-y divide-gray-200" id="cvsMembersTableBody">
                                 {% if cvs_members %}
                                     {% for member in cvs_members %}
                                         <tr class="member-row cvs-member" data-cvs="true">
@@ -206,7 +207,7 @@
                                             <td class="w-60 px-4 py-3 text-sm font-medium text-gray-900">{{ member.full_name }}</td>
                                             <td class="w-36 px-3 py-3 text-sm text-gray-500">{{ member.cpf }}</td>
                                             <td class="w-32 px-2 py-3 text-sm text-gray-500">
-                                                <div class="space-y-1">
+                                                <div class="sibling-space-y-1">
                                                 {% for badge in member.badges %}
                                                     <div class="block">
                                                         <span class="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-full {{ badge.class }}">{{ badge.text }}</span>
@@ -215,7 +216,7 @@
                                                 </div>
                                             </td>
                                                                                         <td class="w-24 px-4 py-3 text-sm text-gray-500">
-                                                <div class="space-y-2 w-full">
+                                                <div class="sibling-space-y-2 w-full">
                                                     <div class="block">
                                                         <button type="button" class="w-full text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] px-3 py-1 rounded-md font-medium"
                                                         data-action="edit-member"
@@ -254,7 +255,7 @@
                     
                     <!-- Registered BMH Members Table -->
                     <div id="non-cvs-members-table" class="member-table-container {% if member_type == 'registered' %}{% else %}hidden{% endif %}">
-                        <table class="min-w-full divide-y divide-gray-200 table-fixed">
+                        <table class="min-w-full sibling-divide-y divide-gray-200 table-fixed">
                             <thead class="bg-gray-50">
                                 <tr>
                                     <th scope="col" class="w-48 px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Nome</th>
@@ -264,7 +265,7 @@
                                     <th scope="col" class="w-24 px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Ações</th>
                                 </tr>
                             </thead>
-                            <tbody class="bg-white divide-y divide-gray-200" id="nonCvsMembersTableBody">
+                            <tbody class="bg-white sibling-divide-y divide-gray-200" id="nonCvsMembersTableBody">
                                 {% if registered_users %}
                                     {% for member in registered_users %}
                                         <tr class="member-row non-cvs-member" data-cvs="false">
@@ -272,7 +273,7 @@
                                             <td class="w-32 px-3 py-3 text-sm text-gray-500">{{ member.cpf }}</td>
                                             <td class="w-56 px-4 py-3 text-sm text-gray-500 truncate" title="{{ member.email or '-' }}">{{ member.email or '-' }}</td>
                                             <td class="w-32 px-2 py-3 text-sm text-gray-500">
-                                                <div class="space-y-1">
+                                                <div class="sibling-space-y-1">
                                                 {% for badge in member.badges %}
                                                     <div class="block">
                                                         <span class="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-full {{ badge.class }}">{{ badge.text }}</span>
@@ -281,7 +282,7 @@
                                                 </div>
                                             </td>
                                             <td class="w-24 px-4 py-3 text-sm text-gray-500">
-                                                <div class="space-y-2 w-full">
+                                                <div class="sibling-space-y-2 w-full">
                                                     <div class="block">
                                                         <button type="button" class="w-full text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] px-3 py-1 rounded-md font-medium"
                                                         data-action="edit-member"
@@ -323,7 +324,7 @@
         
         <!-- Patients Database Section -->
         <div class="bg-white rounded-xl border border-gray-200 shadow-lg p-4 sm:p-6 mb-8">
-            <div class="flex flex-col space-y-4 sm:space-y-0 sm:flex-row sm:justify-between sm:items-center mb-6">
+            <div class="flex flex-col sibling-space-y-4 sm:sibling-space-y-0 sm:flex-row sm:justify-between sm:items-center mb-6">
                 <div>
                     <h2 class="text-lg sm:text-xl font-semibold text-gray-900">
                         Base de Dados de Pacientes ({{ total_patients_count }})
@@ -336,7 +337,7 @@
                     <div class="relative">
                         <input type="text" id="patientSearch" 
                                placeholder="Buscar paciente ou profissional..." 
-                               class="w-full sm:w-64 px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-[#eee651] focus:border-[#eee651]"
+                               class="w-full sm:w-64 px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-hidden focus:ring-[#eee651] focus:border-[#eee651]"
                                data-search-mode="filter"
                                data-search-target="patients-container"
                                data-search-debounce="0"
@@ -353,7 +354,7 @@
             
             {% if patients_by_professional %}
             <!-- Patients grouped by professional -->
-            <div class="space-y-4" id="patients-container">
+            <div class="sibling-space-y-4" id="patients-container">
                 {% for prof_id, prof_data in patients_by_professional.items() %}
                 <div class="border border-gray-200 rounded-lg overflow-hidden">
                     <!-- Professional Header (Clickable) -->
@@ -371,7 +372,7 @@
                                     <p class="text-sm text-gray-600 truncate">{{ prof_data.professional_email }}</p>
                                     <span class="text-sm text-gray-500 mt-1 block">{{ prof_data.patient_count }} paciente{{ 's' if prof_data.patient_count != 1 else '' }}</span>
                                 </div>
-                                <div class="flex items-center space-x-2 flex-shrink-0">
+                                <div class="flex items-center sibling-space-x-2 flex-shrink-0">
                                     <button type="button" 
                                             class="text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] px-3 py-1.5 rounded-md text-sm font-medium transition-colors whitespace-nowrap"
                                             data-action="view-details"
@@ -391,7 +392,7 @@
                                 <h3 class="font-medium text-gray-900 truncate">{{ prof_data.professional_name }}</h3>
                                 <p class="text-sm text-gray-600 truncate">{{ prof_data.professional_email }}</p>
                             </div>
-                            <div class="flex items-center space-x-4 flex-shrink-0">
+                            <div class="flex items-center sibling-space-x-4 flex-shrink-0">
                                 <span class="text-sm text-gray-500 whitespace-nowrap">{{ prof_data.patient_count }} paciente{{ 's' if prof_data.patient_count != 1 else '' }}</span>
                                 <button type="button" 
                                         class="text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] px-3 py-1.5 rounded-md text-sm font-medium transition-colors whitespace-nowrap"

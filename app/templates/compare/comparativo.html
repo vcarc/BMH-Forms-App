@@ -54,7 +54,8 @@
             </div>
             
             <!-- Self-Evaluation Form -->
-            <form id="self-evaluation-form" method="POST" action="{{ url_for('compare.create_compare') }}" class="{% if not is_self_evaluation %}hidden{% endif %} space-y-6">
+            <form id="self-evaluation-form" method="POST" action="{{ url_for('compare.create_compare') }}" class="{% if not is_self_evaluation %}hidden{% endif %} sibling-space-y-6">
+                <input type="hidden" hidden name="csrf_token" value="{{ csrf_token() }}">
                 <input type="hidden" name="form_ids" id="self-eval-form-ids-input" value="" required>
                 <input type="hidden" name="selected_form_type" id="self-eval-selected-form-type" value="{{ form_name or '' }}">
                 <input type="hidden" name="patient_id" value="">
@@ -66,7 +67,7 @@
                         Selecione o tipo de formulário
                     </label>
                     <div data-dropdown="single" data-placeholder="Selecione o tipo de formulário">
-                        <div class="dropdown-container w-full h-[38px] px-3 py-2 text-sm rounded-lg border border-gray-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#eee651] cursor-pointer">
+                        <div class="dropdown-container w-full h-[38px] px-3 py-2 text-sm rounded-lg border border-gray-300 bg-white focus:outline-hidden focus:ring-2 focus:ring-[#eee651] cursor-pointer">
                             <div class="flex items-center justify-between">
                                 <span class="text-content {% if form_name and is_self_evaluation %}text-gray-900{% else %}text-gray-400{% endif %} flex-1 overflow-hidden text-ellipsis whitespace-nowrap pr-2">
                                     {% if form_name and is_self_evaluation %}{{ form_display_name or form_name }}{% else %}Selecione o tipo de formulário{% endif %}
@@ -96,7 +97,7 @@
                         Selecione as datas para comparar (mínimo 2, máximo {{ max_forms }})
                     </label>
                     <div data-dropdown="multi" data-placeholder="Selecione as datas" data-max-selections="{{ max_forms }}" id="self-eval-dates-dropdown">
-                        <div class="dropdown-container w-full h-[38px] md:overflow-hidden md:whitespace-nowrap px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651] flex items-center cursor-pointer">
+                        <div class="dropdown-container w-full h-[38px] md:overflow-hidden md:whitespace-nowrap px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-hidden focus:ring-2 focus:ring-[#eee651] flex items-center cursor-pointer">
                             <div class="flex flex-wrap md:flex-nowrap items-center gap-2 flex-1 overflow-hidden">
                                 <span class="text-content text-gray-400">Selecione as datas</span>
                             </div>
@@ -137,7 +138,8 @@
             </form>
             
             <!-- Patients Form -->
-            <form id="patients-form" method="POST" action="{{ url_for('compare.create_compare') }}" class="{% if is_self_evaluation %}hidden{% endif %} space-y-6">
+            <form id="patients-form" method="POST" action="{{ url_for('compare.create_compare') }}" class="{% if is_self_evaluation %}hidden{% endif %} sibling-space-y-6">
+                <input type="hidden" hidden name="csrf_token" value="{{ csrf_token() }}">
                 <input type="hidden" name="form_ids" id="patients-form-ids-input" value="" required>
                 <input type="hidden" name="selected_form_type" id="patients-selected-form-type" value="{{ form_name or '' }}">
                 <input type="hidden" name="patient_id" id="patients-patient-id-input" value="{{ patient_id or '' }}">
@@ -150,7 +152,7 @@
                     </label>
                     <div class="relative">
                         <input type="text" id="patients-patient-search" 
-                               class="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651]"
+                               class="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-hidden focus:ring-2 focus:ring-[#eee651]"
                                placeholder="Digite para pesquisar pacientes..." 
                                autocomplete="off"
                                data-search-mode="dropdown"
@@ -188,7 +190,7 @@
                         Selecione o tipo de formulário
                     </label>
                     <div data-dropdown="single" data-placeholder="Selecione o tipo de formulário">
-                        <div class="dropdown-container w-full h-[38px] px-3 py-2 text-sm rounded-lg border border-gray-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#eee651] cursor-pointer">
+                        <div class="dropdown-container w-full h-[38px] px-3 py-2 text-sm rounded-lg border border-gray-300 bg-white focus:outline-hidden focus:ring-2 focus:ring-[#eee651] cursor-pointer">
                             <div class="flex items-center justify-between">
                                 <span class="text-content {% if form_name and not is_self_evaluation %}text-gray-900{% else %}text-gray-400{% endif %} flex-1 overflow-hidden text-ellipsis whitespace-nowrap pr-2">
                                     {% if form_name and not is_self_evaluation %}{{ form_display_name or form_name }}{% else %}Selecione o tipo de formulário{% endif %}
@@ -218,7 +220,7 @@
                         Selecione as datas para comparar (mínimo 2, máximo {{ max_forms }})
                     </label>
                     <div data-dropdown="multi" data-placeholder="Selecione as datas" data-max-selections="{{ max_forms }}" id="patients-dates-dropdown">
-                        <div class="dropdown-container w-full h-[38px] md:overflow-hidden md:whitespace-nowrap px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651] flex items-center cursor-pointer">
+                        <div class="dropdown-container w-full h-[38px] md:overflow-hidden md:whitespace-nowrap px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-hidden focus:ring-2 focus:ring-[#eee651] flex items-center cursor-pointer">
                             <div class="flex flex-wrap md:flex-nowrap items-center gap-2 flex-1 overflow-hidden">
                                 <span class="text-content text-gray-400">Selecione as datas</span>
                             </div>
