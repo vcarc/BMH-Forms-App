@@ -3,7 +3,7 @@
 {% if result.form_name == 'form2' %}
 
 {% if score_data %}
-<div class="max-w-4xl mx-auto space-y-6">
+<div class="max-w-4xl mx-auto sibling-space-y-6">
     <!-- Total Score Gauge -->
     <div class="bg-white rounded-xl border border-gray-200 p-6 shadow-lg">
         <h3 class="font-semibold text-[#333333] mb-4">Pontuação Total</h3>
@@ -48,7 +48,7 @@
         </button>
         
         <div id="responsesContent-{{ result.short_id }}" class="mt-4 overflow-hidden transition-all duration-300 max-h-0 opacity-0 invisible">
-            <div class="space-y-4">
+            <div class="sibling-space-y-4">
                 {% for i in range(1, questions|length + 1) %}
                 <div class="bg-gray-50 rounded-lg p-3 shadow-sm border-l-4
                     {% if i >= 1 and i <= 3 %}
@@ -129,7 +129,7 @@
                         <h4 class="text-base font-semibold text-gray-800 mb-3">
                             Componentes Fundamentais:
                         </h4>
-                        <div class="space-y-2 mb-4">
+                        <div class="sibling-space-y-2 mb-4">
                             <p class="text-sm text-gray-700">
                                 • <strong>Consciência Plena:</strong> Consciência plena é estar totalmente presente e atento ao momento atual, o que é essencial para a saúde integral de uma pessoa.
                             </p>
@@ -153,7 +153,7 @@
                         </h4>
                         
                         <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
-                            <div class="space-y-2">
+                            <div class="sibling-space-y-2">
                                 <p class="text-sm text-gray-700">
                                     • <strong>Ambiente Físico:</strong> Manter a casa e o lugar onde você vive limpos, seguros e organizados faz bem para a saúde e para a mente. Coisas como barulho, bagunça e falta de segurança podem pesar muito no bem-estar.
                                 </p>
@@ -167,7 +167,7 @@
                                 </p>
                             </div>
                             
-                            <div class="space-y-2">
+                            <div class="sibling-space-y-2">
                                 <p class="text-sm text-gray-700">
                                     • <strong>Realização e Propósito:</strong> Ter algo que dá sentido à sua rotina traz mais motivação. Refletir sobre seus valores, pontos fortes e como você se conecta com outras pessoas ajuda a entender melhor seu papel no mundo.
                                 </p>

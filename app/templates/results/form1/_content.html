@@ -1,6 +1,6 @@
 {# Reusable content partial for form1 results - can be used in single result view or compare view #}
 {% if score_data %}
-<div class="max-w-4xl mx-auto space-y-6">
+<div class="max-w-4xl mx-auto sibling-space-y-6">
     <!-- Readiness Score -->
     <div class="bg-white rounded-xl border border-gray-200 p-6 shadow-lg">
         <h3 class="font-semibold text-[#333333] mb-4">Pontuação de Prontidão</h3>
@@ -72,7 +72,7 @@
         </button>
         
         <div id="responsesContent-{{ result.short_id }}" class="mt-4 overflow-hidden transition-all duration-300 max-h-0 opacity-0 invisible">
-            <div class="space-y-4">
+            <div class="sibling-space-y-4">
                 {% for i in range(1, 33) %}
                 <div class="bg-gray-50 rounded-lg p-3 shadow-sm
                     {% if i|string in form_data %}
@@ -188,7 +188,7 @@
                             Estágios de Mudança:
                         </h4>
                         <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
-                            <div class="space-y-2">
+                            <div class="sibling-space-y-2">
                                 <p class="text-sm text-gray-700">
                                     • <strong>Pré-Contemplação:</strong> Neste estágio, a pessoa não reconhece que tem um problema ou não está considerando mudanças. Pode estar resistente ou defensiva em relação ao problema.
                                 </p>
@@ -196,7 +196,7 @@
                                     • <strong>Contemplação:</strong> A pessoa reconhece que tem um problema e está considerando fazer mudanças, mas ainda não está pronta para agir. Pode estar ambivalente sobre a mudança.
                                 </p>
                             </div>
-                            <div class="space-y-2">
+                            <div class="sibling-space-y-2">
                                 <p class="text-sm text-gray-700">
                                     • <strong>Ação:</strong> A pessoa está ativamente fazendo mudanças em seu comportamento. Este é um período de alta motivação e esforço consciente para modificar hábitos.
                                 </p>

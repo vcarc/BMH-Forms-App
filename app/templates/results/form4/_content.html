@@ -3,7 +3,7 @@
 {% if result.form_name == 'form4' %}
 
 {% if score_data and score_data.subscales %}
-<div class="max-w-4xl mx-auto space-y-6">
+<div class="max-w-4xl mx-auto sibling-space-y-6">
     <!-- DASS-21 Subscales Gauges -->
     <div class="bg-white rounded-xl border border-gray-200 p-6 shadow-lg">
         <h3 class="font-semibold text-[#333333] mb-4">Pontuação</h3>
@@ -58,7 +58,7 @@
                     <div class="mb-4">
                         <h5 class="font-medium text-[#333333] mb-2">Depressão</h5>
                     </div>
-                    <div class="space-y-2">
+                    <div class="sibling-space-y-2">
                         <div class="bg-white rounded-lg p-3 border border-gray-100">
                             <p class="text-sm text-gray-700">Autocrítica</p>
                         </div>
@@ -88,7 +88,7 @@
                     <div class="mb-4">
                         <h5 class="font-medium text-[#333333] mb-2">Ansiedade</h5>
                     </div>
-                    <div class="space-y-2">
+                    <div class="sibling-space-y-2">
                         <div class="bg-white rounded-lg p-3 border border-gray-100">
                             <p class="text-sm text-gray-700">Apreensivo, em pânico</p>
                         </div>
@@ -115,7 +115,7 @@
                     <div class="mb-4">
                         <h5 class="font-medium text-[#333333] mb-2">Estresse</h5>
                     </div>
-                    <div class="space-y-2">
+                    <div class="sibling-space-y-2">
                         <div class="bg-white rounded-lg p-3 border border-gray-100">
                             <p class="text-sm text-gray-700">Excesso de excitação, tenso</p>
                         </div>
@@ -160,7 +160,7 @@
         </button>
         
         <div id="responsesContent-{{ result.short_id }}" class="mt-4 overflow-hidden transition-all duration-300 max-h-0 opacity-0 invisible">
-            <div class="space-y-4">
+            <div class="sibling-space-y-4">
                 {% for i in range(1, questions|length + 1) %}
                 <div class="bg-gray-50 rounded-lg p-3 shadow-sm border-l-4 border-blue-400">
                     <h4 class="text-sm font-normal text-gray-800 w-3/4 md:w-85">{{ i }}. {{ questions[i-1] | safe }}</h4>
@@ -205,7 +205,7 @@
                             A escala DASS-21 consiste em 21 afirmações organizadas em três subescalas: Depressão (7 itens), Ansiedade (7 itens) e Estresse (7 itens). Cada item é avaliado em uma escala de 0 a 3 pontos, baseada na frequência com que o sintoma foi experimentado na última semana:
                         </p>
                         
-                        <div class="space-y-2 mb-4">
+                        <div class="sibling-space-y-2 mb-4">
                             <p class="text-sm text-gray-700">
                                 • <strong>0 pontos:</strong> Não se aplicou a mim de forma alguma
                             </p>
@@ -224,17 +224,17 @@
                             Subescalas do DASS-21:
                         </h4>
                         <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
-                            <div class="space-y-2">
+                            <div class="sibling-space-y-2">
                                 <p class="text-sm text-gray-700">
                                     • <strong>Depressão:</strong> Avalia sintomas como desânimo, tristeza, pessimismo, perda de interesse e prazer, autocrítica e sentimentos de inutilidade.
                                 </p>
                             </div>
-                            <div class="space-y-2">
+                            <div class="sibling-space-y-2">
                                 <p class="text-sm text-gray-700">
                                     • <strong>Ansiedade:</strong> Mede sintomas como apreensão, tensão, pânico, tremores, palpitações, sudorese e preocupação com desempenho.
                                 </p>
                             </div>
-                            <div class="space-y-2">
+                            <div class="sibling-space-y-2">
                                 <p class="text-sm text-gray-700">
                                     • <strong>Estresse:</strong> Avalia sintomas como irritabilidade, nervosismo, dificuldade de relaxamento, agitação e reatividade emocional excessiva.
                                 </p>
@@ -251,7 +251,7 @@
                         <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
                             <div class="bg-white rounded-lg p-4 border border-gray-200">
                                 <h5 class="font-medium text-[#333333] mb-3">Depressão</h5>
-                                <div class="space-y-1 text-sm">
+                                <div class="sibling-space-y-1 text-sm">
                                     <p class="text-gray-700"><strong>Normal:</strong> 0–9</p>
                                     <p class="text-gray-700"><strong>Leve:</strong> 10–13</p>
                                     <p class="text-gray-700"><strong>Moderada:</strong> 14–20</p>
@@ -262,7 +262,7 @@
                             
                             <div class="bg-white rounded-lg p-4 border border-gray-200">
                                 <h5 class="font-medium text-[#333333] mb-3">Ansiedade</h5>
-                                <div class="space-y-1 text-sm">
+                                <div class="sibling-space-y-1 text-sm">
                                     <p class="text-gray-700"><strong>Normal:</strong> 0–7</p>
                                     <p class="text-gray-700"><strong>Leve:</strong> 8–9</p>
                                     <p class="text-gray-700"><strong>Moderada:</strong> 10–14</p>
@@ -273,7 +273,7 @@
                             
                             <div class="bg-white rounded-lg p-4 border border-gray-200">
                                 <h5 class="font-medium text-[#333333] mb-3">Estresse</h5>
-                                <div class="space-y-1 text-sm">
+                                <div class="sibling-space-y-1 text-sm">
                                     <p class="text-gray-700"><strong>Normal:</strong> 0–14</p>
                                     <p class="text-gray-700"><strong>Leve:</strong> 15–18</p>
                                     <p class="text-gray-700"><strong>Moderada:</strong> 19–25</p>
@@ -319,7 +319,7 @@
         </button>
         
         <div id="responsesContent-{{ result.short_id }}" class="mt-4 overflow-hidden transition-all duration-300 max-h-0 opacity-0 invisible">
-            <div class="space-y-4">
+            <div class="sibling-space-y-4">
                 {% for i in range(1, questions|length + 1) %}
                 <div class="bg-gray-50 rounded-lg p-3 shadow-sm border-l-4 border-blue-400">
                     <h4 class="text-sm font-normal text-gray-800 w-3/4 md:w-85">{{ i }}. {{ questions[i-1] | safe }}</h4>
@@ -364,7 +364,7 @@
                             A escala DASS-21 consiste em 21 afirmações organizadas em três subescalas: Depressão (7 itens), Ansiedade (7 itens) e Estresse (7 itens). Cada item é avaliado em uma escala de 0 a 3 pontos, baseada na frequência com que o sintoma foi experimentado na última semana:
                         </p>
                         
-                        <div class="space-y-2 mb-4">
+                        <div class="sibling-space-y-2 mb-4">
                             <p class="text-sm text-gray-700">
                                 • <strong>0 pontos:</strong> Não se aplicou a mim de forma alguma
                             </p>
@@ -383,17 +383,17 @@
                             Subescalas do DASS-21:
                         </h4>
                         <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
-                            <div class="space-y-2">
+                            <div class="sibling-space-y-2">
                                 <p class="text-sm text-gray-700">
                                     • <strong>Depressão:</strong> Avalia sintomas como desânimo, tristeza, pessimismo, perda de interesse e prazer, autocrítica e sentimentos de inutilidade.
                                 </p>
                             </div>
-                            <div class="space-y-2">
+                            <div class="sibling-space-y-2">
                                 <p class="text-sm text-gray-700">
                                     • <strong>Ansiedade:</strong> Mede sintomas como apreensão, tensão, pânico, tremores, palpitações, sudorese e preocupação com desempenho.
                                 </p>
                             </div>
-                            <div class="space-y-2">
+                            <div class="sibling-space-y-2">
                                 <p class="text-sm text-gray-700">
                                     • <strong>Estresse:</strong> Avalia sintomas como irritabilidade, nervosismo, dificuldade de relaxamento, agitação e reatividade emocional excessiva.
                                 </p>
@@ -410,7 +410,7 @@
                         <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
                             <div class="bg-white rounded-lg p-4 border border-gray-200">
                                 <h5 class="font-medium text-[#333333] mb-3">Depressão</h5>
-                                <div class="space-y-1 text-sm">
+                                <div class="sibling-space-y-1 text-sm">
                                     <p class="text-gray-700"><strong>Normal:</strong> 0–9</p>
                                     <p class="text-gray-700"><strong>Leve:</strong> 10–13</p>
                                     <p class="text-gray-700"><strong>Moderada:</strong> 14–20</p>
@@ -421,7 +421,7 @@
                             
                             <div class="bg-white rounded-lg p-4 border border-gray-200">
                                 <h5 class="font-medium text-[#333333] mb-3">Ansiedade</h5>
-                                <div class="space-y-1 text-sm">
+                                <div class="sibling-space-y-1 text-sm">
                                     <p class="text-gray-700"><strong>Normal:</strong> 0–7</p>
                                     <p class="text-gray-700"><strong>Leve:</strong> 8–9</p>
                                     <p class="text-gray-700"><strong>Moderada:</strong> 10–14</p>
@@ -432,7 +432,7 @@
                             
                             <div class="bg-white rounded-lg p-4 border border-gray-200">
                                 <h5 class="font-medium text-[#333333] mb-3">Estresse</h5>
-                                <div class="space-y-1 text-sm">
+                                <div class="sibling-space-y-1 text-sm">
                                     <p class="text-gray-700"><strong>Normal:</strong> 0–14</p>
                                     <p class="text-gray-700"><strong>Leve:</strong> 15–18</p>
                                     <p class="text-gray-700"><strong>Moderada:</strong> 19–25</p>

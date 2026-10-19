@@ -256,7 +256,11 @@ def cancel_forms():
     # Get form IDs from request
     form_ids_raw = request.form.get('formIds')
     if form_ids_raw:
-        form_ids = [int(id.strip()) for id in form_ids_raw.split(',') if id.strip()]
+        try:
+            form_ids = [int(id.strip()) for id in form_ids_raw.split(',') if id.strip()]
+        except ValueError:
+            flash('Identificadores de formulários inválidos.', 'error')
+            return redirect(url_for('dashboard.index'))
     else:
         flash('Nenhum formulário especificado para cancelar.', 'warning')
         return redirect(url_for('dashboard.index'))
@@ -322,7 +326,11 @@ def delete_forms():
             return redirect(url_for('dashboard.index'))
     elif form_ids_raw:
         # Parse comma-separated form IDs
-        form_ids = [int(id.strip()) for id in form_ids_raw.split(',') if id.strip()]
+        try:
+            form_ids = [int(id.strip()) for id in form_ids_raw.split(',') if id.strip()]
+        except ValueError:
+            flash('Identificadores de formulários inválidos.', 'error')
+            return redirect(url_for('dashboard.index'))
         
         # Verify all forms are self-evaluations and belong to the user
         from app.models import FormResult

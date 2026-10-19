@@ -49,12 +49,12 @@
         <div class="pt-6">
             {% if session.get('user_email') %}
                 <a href="{{ url_for('home.home') }}" 
-                   class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg focus:outline-none focus:ring-1 focus:ring-[#f9f7c9] shadow-sm transition-colors">
+                   class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg focus:outline-hidden focus:ring-1 focus:ring-[#f9f7c9] shadow-sm transition-colors">
                     Ir para o Início
                 </a>
             {% else %}
                 <a href="{{ url_for('auth.login') }}" 
-                   class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg focus:outline-none focus:ring-1 focus:ring-[#f9f7c9] shadow-sm transition-colors">
+                   class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-lg focus:outline-hidden focus:ring-1 focus:ring-[#f9f7c9] shadow-sm transition-colors">
                     Ir para o Login
                 </a>
             {% endif %}

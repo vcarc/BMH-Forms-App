@@ -1,35 +1,37 @@
 #!/usr/bin/env python3
-"""
-Dedicated process entrypoint for the APScheduler in production.
-Loads the Flask app (which starts the scheduler when SCHEDULER_ENABLED=true)
-and blocks the main thread so the process stays alive.
-Run this in a separate container from Gunicorn so the scheduler is not
-competing with request handling.
-"""
+"""Dedicated, signal-aware APScheduler process for production Compose."""
+from pathlib import Path
 import signal
 import sys
+from threading import Event
+
+READY_FILE = Path('/tmp/bmh-scheduler-ready')
 
 
 def main() -> None:
+    stop = Event()
+    # PID 1 needs explicit signal handlers. Finish running jobs before exiting.
+    signal.signal(signal.SIGTERM, lambda *_: stop.set())
+    signal.signal(signal.SIGINT, lambda *_: stop.set())
+    READY_FILE.unlink(missing_ok=True)
+
     from app import create_app
+    from app.extensions import scheduler
 
     app = create_app()
     with app.app_context():
-        from app.extensions import scheduler
         if not scheduler.running:
-            print("Scheduler did not start (check SCHEDULER_ENABLED and logs).", file=sys.stderr)
+            print('Scheduler did not start (check SCHEDULER_ENABLED and logs).', file=sys.stderr)
             sys.exit(1)
-        print("Scheduler process running (scheduler started successfully).")
 
-    # Keep process alive; scheduler runs in background threads.
     try:
-        signal.pause()
-    except AttributeError:
-        # Windows has no signal.pause()
-        import time
-        while True:
-            time.sleep(3600)
+        READY_FILE.touch(mode=0o600)
+        print('Scheduler process running (scheduler started successfully).', flush=True)
+        stop.wait()
+    finally:
+        READY_FILE.unlink(missing_ok=True)
+        scheduler.shutdown(wait=True)
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     main()

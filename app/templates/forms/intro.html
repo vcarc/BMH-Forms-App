@@ -12,13 +12,13 @@
 {% block content %}
 <div class="py-16 px-4 flex-grow">
     <div class="w-full max-w-xl mx-auto">
-        <div class="bg-white/80 backdrop-blur-lg rounded-xl border border-gray-200 shadow-lg">
+        <div class="bg-[rgba(255,255,255,0.80)] backdrop-blur-lg rounded-xl border border-gray-200 shadow-lg">
             <div class="p-10 sm:p-14">
 
-                <div id="intro-screen" class="space-y-6">
+                <div id="intro-screen" class="sibling-space-y-6">
                     <!-- Title and accent line -->
                     <div class="text-center">
-                        <h1 class="text-xl sm:text-xl font-normal text-[#333333] mb-3 space-x-10">
+                        <h1 class="text-xl sm:text-xl font-normal text-[#333333] mb-3 sibling-space-x-10">
                             {{ title }}
                         </h1>
                         <div class="w-20 h-0.5 bg-[{{ primary_color|default('#eee651') }}] mx-auto rounded-full"></div>
@@ -41,8 +41,8 @@
                     <!-- Start Button (handled by SPA) -->
                     <div class="flex justify-center items-center">
                         <button type="button"
-                               id="start-button"
-                               class="px-6 py-2.5 text-sm font-medium text-[#333333] bg-[{{ primary_color|default('#eee651') }}] hover:bg-[{{ hover_color|default('#e8da2d') }}] rounded-lg focus:outline-none focus:ring-1 focus:ring-[{{ focus_color|default('#f9f7c9') }}] shadow-sm transition-colors">
+                               id="start-button" disabled
+                               class="px-6 py-2.5 text-sm font-medium text-[#333333] bg-[{{ primary_color|default('#eee651') }}] hover:bg-[{{ hover_color|default('#e8da2d') }}] rounded-lg focus:outline-hidden focus:ring-1 focus:ring-[{{ focus_color|default('#f9f7c9') }}] shadow-sm transition-colors">
                             Iniciar Questionário <span class="ml-1 group-hover:translate-x-1">→</span>
                         </button>
                     </div>
@@ -55,11 +55,11 @@
 </div>
 
 <!-- Load FlashMessages first -->
-<script type="module" src="/static/js/components/FlashMessages.js"></script>
+<script type="module" src="{{ 'js/components/FlashMessages.js'|static_versioned }}"></script>
 
 <!-- FormSPA Orchestrator -->
 <script type="module">
-import { FormSPA } from '/static/js/components/FormSPA.js';
+import { FormSPA } from '{{ 'js/components/FormSPA.js'|static_versioned }}';
 
 document.addEventListener('DOMContentLoaded', () => {
     // Set custom CSS properties

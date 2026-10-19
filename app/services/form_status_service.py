@@ -314,7 +314,8 @@ class FormStatusService:
                 UserResponse.query.filter_by(
                     user_identifier=existing_form.user_identifier,
                     form_name=existing_form.form_name,
-                    professional_id=existing_form.professional_id
+                    professional_id=existing_form.professional_id,
+                    form_token=existing_form.form_token
                 ).delete()
                 
                 # Delete related OTP codes
@@ -595,7 +596,8 @@ class FormStatusService:
                     'id': form_result.id,
                     'form_name': form_result.form_name,
                     'user_identifier': form_result.user_identifier,
-                    'share_id': form_result.share_id
+                    'share_id': form_result.share_id,
+                    'form_token': form_result.form_token
                 })
             
             if not forms_to_delete:
@@ -616,7 +618,8 @@ class FormStatusService:
                 deleted_responses = UserResponse.query.filter_by(
                     user_identifier=user_identifier,
                     form_name=form_name,
-                    professional_id=str(professional_id)
+                    professional_id=str(professional_id),
+                    form_token=form_info['form_token']
                 ).delete()
                 logger.info(f"RESEND: Deleted {deleted_responses} UserResponse records")
                 
@@ -874,7 +877,8 @@ class FormStatusService:
                     UserResponse.query.filter_by(
                         user_identifier=form_result.user_identifier,
                         form_name=form_result.form_name,
-                        professional_id=form_result.professional_id
+                        professional_id=form_result.professional_id,
+                        form_token=form_result.form_token
                     ).delete()
                     
                     # --------------------------------------------------------------------
@@ -1210,7 +1214,8 @@ class FormStatusService:
                 UserResponse.query.filter_by(
                     user_identifier=form_result.user_identifier,
                     form_name=form_result.form_name,
-                    professional_id=form_result.professional_id
+                    professional_id=form_result.professional_id,
+                    form_token=form_result.form_token
                 ).delete()
 
                 # Delete related OTP codes

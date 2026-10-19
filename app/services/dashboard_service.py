@@ -24,8 +24,9 @@ Key Design Decisions:
 # ============================================================================
 
 # Standard library imports
+import json
 from typing import List, Dict, Optional, Tuple
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import logging
 
 # Local application imports
@@ -413,6 +414,10 @@ class DashboardService:
         try:
             # Get UTC timestamp from result
             created_date_utc = result['created_at']
+            # MySQL DATETIME values have no timezone but are stored in UTC.
+            # Normalize locally so date comparisons do not fail open.
+            if created_date_utc.tzinfo is None:
+                created_date_utc = created_date_utc.replace(tzinfo=timezone.utc)
             now_utc = self.time_service.get_current_utc()
             
             if date_range == 'today':
@@ -648,7 +653,8 @@ class DashboardService:
             from app.blueprints.forms.form1.scoring import process_responses
             
             # Process responses using latest scoring algorithm
-            latest_result_data = process_responses(form_data)
+            answers = json.loads(form_data) if isinstance(form_data, str) else form_data
+            latest_result_data = process_responses(answers)
             return latest_result_data['scores']
             
         except Exception as e:
@@ -782,6 +788,7 @@ class DashboardService:
                     key=lambda x: x['created_at'], 
                     reverse=True
                 )
+                patient_data['tests'] = sorted_tests
                 
                 # Group tests by date (newest dates first)
                 tests_by_date = {}

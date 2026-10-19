@@ -128,87 +128,70 @@ class TestDashboardFormResults:
         assert sample_patient.name in content
     
     def test_dashboard_form1_score_recalculation(self, authenticated_client, app_context, confirmed_user):
-        """Test that form1 scores are recalculated with latest algorithm"""
-        # Create form1 result with form data
-        form_result = FormResult(
-            user_identifier="recalc@example.com",
-            form_name="form1",
-            professional_id=str(confirmed_user.id),
-            submission_status='completed'
+        """Persisted answers must reach the rendered dashboard with real scores."""
+        import json
+        from flask import template_rendered
+
+        patient = Patient(name="Scored patient", email="recalc@example.test", professional_id=confirmed_user.id)
+        db.session.add(patient)
+        db.session.flush()
+        result = FormResult(
+            patient_id=patient.id, user_identifier=patient.email, form_name="form1",
+            professional_id=str(confirmed_user.id), submission_status="completed",
+            form_data=json.dumps({str(q): "3" for q in range(1, 33)}),
         )
-        # Add sample form1 data
-        form_result.form_data_dict = {
-            "1": "5", "2": "4", "3": "3", "4": "2", "5": "1",
-            "6": "5", "7": "4", "8": "3", "9": "2", "10": "1",
-            "11": "5", "12": "4", "13": "3", "14": "2", "15": "1",
-            "16": "5", "17": "4", "18": "3", "19": "2", "20": "1",
-            "21": "5", "22": "4", "23": "3", "24": "2", "25": "1",
-            "26": "5", "27": "4", "28": "3", "29": "2", "30": "1",
-            "31": "5", "32": "4"
-        }
-        db.session.add(form_result)
+        db.session.add(result)
         db.session.commit()
-        
-        response = authenticated_client.get('/dashboard/')
+        captured = []
+
+        def rendered(sender, template, context, **extra):
+            if "grouped_patients" in context:
+                captured.append(context)
+
+        with template_rendered.connected_to(rendered, app_context):
+            response = authenticated_client.get("/dashboard/")
         assert response.status_code == 200
-        # Should not crash when recalculating scores
-        assert response.status_code == 200
+        assert patient.name in response.get_data(as_text=True)
+        assert len(captured) == 1
+        rows = [row for group in captured[0]["grouped_patients"] for row in group["tests"]]
+        assert [row["id"] for row in rows] == [result.id]
+        assert rows[0]["score_data"]["readiness_score"] == 6
+        assert rows[0]["score_data"]["stage"]["name"] == "Pré-Contemplação"
 
 
 class TestDashboardPermissions:
     """Test dashboard permissions and data isolation"""
     
     def test_dashboard_shows_only_user_results(self, app_context):
-        """Test that users only see their own form results"""
-        # Create two users with required CPF field
-        user1 = User(
-            email="user1@example.com",
-            full_name="User One",
-            password_hash="hash1",
-            is_confirmed=True,
-            cpf="12345678901"  # Required field
-        )
-        user2 = User(
-            email="user2@example.com", 
-            full_name="User Two",
-            password_hash="hash2",
-            is_confirmed=True,
-            cpf="10987654321"  # Required field
-        )
-        db.session.add_all([user1, user2])
+        """Real joined patient/results must not cross professional boundaries."""
+        users = [
+            User(email="owner@example.test", full_name="Owner", password_hash="unused", is_confirmed=True, cpf="12345678901"),
+            User(email="other@example.test", full_name="Other", password_hash="unused", is_confirmed=True, cpf="10987654321"),
+        ]
+        db.session.add_all(users)
         db.session.flush()
-        
-        # Create form results for each user
-        result1 = FormResult(
-            user_identifier="patient1@example.com",
-            form_name="form1",
-            professional_id=str(user1.id),
-            submission_status='completed'
-        )
-        result2 = FormResult(
-            user_identifier="patient2@example.com",
-            form_name="form1", 
-            professional_id=str(user2.id),
-            submission_status='completed'
-        )
-        db.session.add_all([result1, result2])
+        patients = [
+            Patient(name="Visible owned patient", email="visible@example.test", professional_id=users[0].id),
+            Patient(name="Private foreign patient", email="private@example.test", professional_id=users[1].id),
+        ]
+        db.session.add_all(patients)
+        db.session.flush()
+        for user, patient in zip(users, patients):
+            db.session.add(FormResult(patient_id=patient.id, user_identifier=patient.email,
+                                      form_name="form2", professional_id=str(user.id),
+                                      submission_status="completed"))
         db.session.commit()
-        
-        # Test that each user sees only their results
         with app_context.test_client() as client:
-            # Login as user1
-            with client.session_transaction() as sess:
-                sess['user_id'] = user1.id
-                sess['user_email'] = user1.email
-                sess['full_name'] = user1.full_name
-            
+            with client.session_transaction() as session:
+                session['user_id'] = users[0].id
+                session['user_email'] = users[0].email
+                session['full_name'] = users[0].full_name
             response = client.get('/dashboard/')
-            assert response.status_code == 200
-            content = response.get_data(as_text=True)
-            
-            # Should see user1's results but not user2's
-            # Note: The dashboard may not show exact emails, so we just verify it loads
-            assert response.status_code == 200
+        assert response.status_code == 200
+        content = response.get_data(as_text=True)
+        assert patients[0].name in content
+        assert patients[1].name not in content
+        assert patients[1].email not in content
 
 
 class TestDashboardBusinessLogic:
@@ -263,7 +246,7 @@ class TestDashboardAutomaticCleanup:
         # Create a patient
         patient = Patient(
             name='Test Patient Auto Cancel',
-            email='patient.autocancel@test.com',
+            email='patient.autocancel@test-com.example.test',
             professional_id=confirmed_user.id
         )
         db.session.add(patient)
@@ -271,7 +254,7 @@ class TestDashboardAutomaticCleanup:
         
         # Create an old pending form result (should be cancelled)
         old_result = FormResult(
-            user_identifier="patient.autocancel@test.com",
+            user_identifier="patient.autocancel@test-com.example.test",
             form_name="form1",
             professional_id=str(confirmed_user.id),
             created_at=datetime.now() - timedelta(days=2),
@@ -286,7 +269,7 @@ class TestDashboardAutomaticCleanup:
         assert response.status_code == 200
         
         # Check that cleanup was performed by querying the result again
-        updated_result = FormResult.query.get(old_result_id)
+        updated_result = db.session.get(FormResult, old_result_id)
         # The result might be cancelled or deleted
         # Just verify the dashboard didn't crash during cleanup
         assert response.status_code == 200
@@ -296,7 +279,7 @@ class TestDashboardAutomaticCleanup:
         # Create a patient
         patient = Patient(
             name='Test Patient Auto Delete',
-            email='patient.autodelete@test.com',
+            email='patient.autodelete@test-com.example.test',
             professional_id=confirmed_user.id
         )
         db.session.add(patient)
@@ -371,16 +354,9 @@ class TestDashboardAutomaticCleanup:
             assert remaining_forms['form2'].submission_status == 'cancelled'
         
         # form3 (old completed) should still exist and remain completed
-        if 'form3' in remaining_forms:
-            assert remaining_forms['form3'].submission_status == 'completed'
+        assert 'form3' in remaining_forms
+        assert remaining_forms['form3'].submission_status == 'completed'
 
 
 class TestDashboardErrorHandling:
     """Test dashboard error handling"""
-    
-    def test_dashboard_with_database_error_simulation(self, authenticated_client, monkeypatch):
-        """Test dashboard handles database errors gracefully"""
-        # This would require mocking the database query to raise an exception
-        # For now, just test that the dashboard loads normally
-        response = authenticated_client.get('/dashboard/')
-        assert response.status_code == 200 

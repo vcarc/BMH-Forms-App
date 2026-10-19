@@ -1,69 +1,92 @@
-version: '3.8'
-
 x-default-logging: &default-logging
   driver: json-file
   options:
     max-size: "10m"
     max-file: "5"
 
+x-development-app: &development-app
+  build: .
+  volumes:
+    - .:/app  # Mount the current directory into the container
+    - /app/node_modules  # Don't override node_modules
+  env_file:
+    - .env  # Copy .env.example unchanged for local defaults
+  environment:
+    - FLASK_APP=app:create_app  # Specify the Flask entry point
+    - APP_ENV=development
+    - FLASK_SKIP_DOTENV=1  # Development config loads .env after environment selection
+    - FLASK_DEBUG=1  # Development: enable debug
+    - SCHEDULER_TIMEZONE=UTC  # Set timezone for scheduler
+    - REDIS_URL=redis://redis:6379/0  # Override with password-less Redis for development
+    - AWS_EC2_METADATA_DISABLED=true
+    - PLAYWRIGHT_BROWSERS_PATH=/ms-playwright  # Path for Playwright browsers
+
 services:
   nginx:
     build:
       context: ./nginx
-      dockerfile: Dockerfile.dev
+      dockerfile: dev/Dockerfile
     ports:
-      - "80:80"      # HTTP
-      - "443:443"    # HTTPS
+      - "127.0.0.1:80:80"
+      - "127.0.0.1:443:443"
     volumes:
       - ./nginx/ssl:/etc/nginx/ssl
       - ./nginx/certbot:/var/www/certbot
-      - ./app/static:/app/static:ro  # Read-only static files
+      - ./app/static:/app/static:ro
     environment:
-      - SSL_MODE=development  # Use development mode (self-signed certs)
-      - DOMAIN=localhost
+      SSL_MODE: development
+      DOMAIN: localhost
     depends_on:
-      web:
-        condition: service_healthy
+      web: {condition: service_healthy}
+      phpmyadmin: {condition: service_started}
     restart: unless-stopped
     logging: *default-logging
 
-  web:
-    build: .
-    # Remove port mapping - nginx will proxy to this
-    expose:
-      - "5000"
-    volumes:
-      - .:/app  # Mount the current directory into the container
-      - /app/node_modules  # Don't override node_modules
-    env_file:
-      - .env  # Load environment variables from .env file
-    environment:
-      - FLASK_APP=app:create_app  # Specify the Flask entry point
-      - FLASK_DEBUG=1  # Development: enable debug
-      - SCHEDULER_API_ENABLED=true  # Enable scheduler API for monitoring
-      - SCHEDULER_TIMEZONE=UTC  # Set timezone for scheduler
-      - REDIS_URL=redis://redis:6379/0  # Override with password-less Redis for development
-      - PLAYWRIGHT_BROWSERS_PATH=/ms-playwright  # Path for Playwright browsers
+  init:
+    <<: *development-app
+    command: [sh, -ec, 'python scripts/init_database.py && flask seed-dev']
     depends_on:
-      db:
-        condition: service_healthy  # Wait for the db service to be healthy
-      redis:
-        condition: service_healthy  # Wait for the redis service to be healthy
+      db: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    restart: "no"
+
+  web:
+    <<: *development-app
+    expose: ["5000"]
+    depends_on:
+      init: {condition: service_completed_successfully}
+      mailpit: {condition: service_healthy}
+      css: {condition: service_healthy}
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:5000/health"]  # Health check endpoint
-      interval: 10s
+      test: [CMD, curl, -f, 'http://localhost:5000/health']
+      interval: 5s
       timeout: 5s
-      retries: 5
-      start_period: 30s
+      retries: 20
+      start_period: 15s
+    logging: *default-logging
+
+  mailpit:
+    image: axllent/mailpit:v1.20
+    environment:
+      MP_SMTP_AUTH_ACCEPT_ANY: 'true'
+      MP_SMTP_AUTH_ALLOW_INSECURE: 'true'
+    ports:
+      - "127.0.0.1:8025:8025"
     logging: *default-logging
 
   css:
-    image: node:18
+    image: node:24-alpine
     volumes:
       - .:/app
       - /app/node_modules
     working_dir: /app
-    command: npm run watch:css
+    command: sh -c "npm ci && npm run watch:css"
+    healthcheck:
+      test: [CMD-SHELL, 'test -s /app/app/static/dist/css/output.css']
+      interval: 2s
+      timeout: 2s
+      retries: 60
+      start_period: 10s
     logging: *default-logging
     
   db:
@@ -79,10 +102,10 @@ services:
     volumes:
       - db_data:/var/lib/mysql  # Persistent storage for the database
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]  # Check if MySQL is responsive
+      test: [CMD-SHELL, 'MYSQL_PWD="$$MYSQL_PASSWORD" mysql --protocol=TCP -h127.0.0.1 -u"$$MYSQL_USER" "$$MYSQL_DATABASE" -e "SELECT 1"']  # Check if MySQL is responsive
       interval: 5s
       timeout: 2s
-      retries: 10
+      retries: 30
     logging: *default-logging
       
   phpmyadmin:
@@ -92,7 +115,7 @@ services:
       PMA_PORT: 3306
       MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
     ports:
-      - "8080:80"
+      - "127.0.0.1:8080:80"
     depends_on:
       - db
     logging: *default-logging

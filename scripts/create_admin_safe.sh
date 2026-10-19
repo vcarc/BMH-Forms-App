@@ -1,13 +1,14 @@
 #!/bin/bash
-# Safe admin user creation - avoids SSH disconnection issues
-# Uses one-off container to prevent SSH hangs
+# Create an administrator using a one-off container from the active release.
 
-set -e
+set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 cd "$PROJECT_ROOT"
+source "$SCRIPT_DIR/lib/production.sh"
+select_active_release
 
 # Check if required arguments provided
 if [ $# -lt 3 ]; then
@@ -22,11 +23,12 @@ if [ $# -lt 3 ]; then
     echo "  password - Admin user password (if not provided, user will be pre-registered)"
     echo ""
     echo "Flags:"
+    echo "  --password-stdin     - Read the password from standard input (recommended)"
     echo "  --cvs-member         - Mark user as CVS member"
     echo "  --skip-confirmation  - Skip email confirmation (user can login immediately)"
     echo ""
     echo "Examples:"
-    echo "  $0 admin@example.com 'Admin Name' '123.456.789-00' 'SecurePass123!' --skip-confirmation"
+    echo "  printf '%s\n' \"\$admin_password\" | $0 admin@example.com 'Admin Name' '123.456.789-00' --password-stdin --skip-confirmation"
     echo "  $0 admin@example.com 'Admin Name' '123.456.789-00' --cvs-member --skip-confirmation"
     exit 1
 fi
@@ -58,17 +60,15 @@ echo "CPF: $CPF"
 echo ""
 
 # Run in one-off container with no TTY
-docker compose -f docker-compose.prod.yml run --rm \
+if compose -f docker-compose.prod.yml run --rm --no-deps \
     -T \
+    -e APP_ENV=production \
     -e FLASK_DEBUG=0 \
-    web "${ARGS[@]}"
-
-EXIT_CODE=$?
-
-if [ $EXIT_CODE -eq 0 ]; then
+    web "${ARGS[@]}"; then
     echo ""
     echo "Admin user created successfully!"
 else
+    EXIT_CODE=$?
     echo ""
     echo "Failed to create admin user (exit code: $EXIT_CODE)"
     exit $EXIT_CODE

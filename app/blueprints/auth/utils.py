@@ -184,12 +184,22 @@ def get_rate_limit_config(attempt_type='login'):
         # Last resort: use hardcoded defaults
         return RATE_LIMIT_CONFIGS.get(attempt_type, {})
 
+def development_recaptcha_bypass():
+    """Local substitute; neither debug mode nor a production flag enables it."""
+    return (
+        current_app.config.get('APP_ENV') == 'development'
+        and current_app.config.get('RECAPTCHA_BYPASS') is True
+    )
+
+
 def is_recaptcha_configured():
     """
     Check if reCAPTCHA is properly configured and enabled.
     Priority: Database override → Config keys check
     If disabled in database, returns False even if keys exist in environment.
     """
+    if development_recaptcha_bypass():
+        return False
     try:
         from app.models import SecuritySettings
         from flask import current_app
@@ -863,6 +873,9 @@ def verify_recaptcha(recaptcha_token, action='forgot_password'):
     Returns (is_valid, score, error_message)
     Checks database setting first - if disabled, allows request even if keys exist
     """
+    if development_recaptcha_bypass():
+        current_app.logger.info("Development-only reCAPTCHA bypass enabled")
+        return True, 1.0, None
     # Check database setting first - if disabled, allow request
     try:
         from app.models import SecuritySettings

@@ -37,7 +37,7 @@
             <!-- Cache Stats -->
             <div class="bg-white rounded-lg p-4 relative border border-gray-200">
                 <!-- Loading Spinner -->
-                <div id="cache-loading" class="hidden absolute inset-0 flex items-center justify-center bg-white bg-opacity-75 rounded-lg">
+                <div id="cache-loading" class="hidden absolute inset-0 flex items-center justify-center bg-[rgba(255,255,255,0.75)] rounded-lg">
                     <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-[#eee651]"></div>
                 </div>
 
@@ -55,10 +55,10 @@
         <div class="bg-white rounded-xl border border-gray-200 shadow-lg p-4 sm:p-6 mb-8">
             <h2 class="text-lg sm:text-xl font-semibold text-[#333333] mb-4">Ações de Cache</h2>
             
-            <div class="space-y-4">
+            <div class="sibling-space-y-4">
                 <!-- URL-based Cache Clearing -->
                 <div class="bg-white rounded-lg p-4 border border-gray-200">
-                    <div class="space-y-4">
+                    <div class="sibling-space-y-4">
                         <h3 class="text-sm font-medium text-[#333333]">Limpar Cache por Página (URL)</h3>
                         <p class="text-xs text-gray-600">Limpa todos os caches relacionados a uma página específica</p>
                         
@@ -66,7 +66,7 @@
                             <!-- URL Dropdown -->
                             <div class="flex-1">
                                 <div data-dropdown="single" data-placeholder="Selecione uma página...">
-                                    <div class="dropdown-container w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651] cursor-pointer">
+                                    <div class="dropdown-container w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-hidden focus:ring-2 focus:ring-[#eee651] cursor-pointer">
                                         <div class="flex items-center justify-between">
                                             <span class="text-content text-gray-400 flex-1 overflow-hidden text-ellipsis whitespace-nowrap pr-2">
                                                 Selecione uma página...
@@ -112,7 +112,7 @@
 
                 <!-- Component-based Cache Clearing -->
                 <div class="bg-white rounded-lg p-4 border border-gray-200">
-                    <div class="space-y-4">
+                    <div class="sibling-space-y-4">
                         <h3 class="text-sm font-medium text-[#333333]">Limpar Cache por Componente (Dados)</h3>
                         <p class="text-xs text-gray-600">Limpa caches de dados específicos que utilizam cache (membros, perguntas de formulários, resultados, PDFs)</p>
                         
@@ -120,7 +120,7 @@
                             <!-- Component Dropdown -->
                             <div class="flex-1">
                                 <div data-dropdown="single" data-placeholder="Selecione um componente...">
-                                    <div class="dropdown-container w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#eee651] cursor-pointer">
+                                    <div class="dropdown-container w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-hidden focus:ring-2 focus:ring-[#eee651] cursor-pointer">
                                         <div class="flex items-center justify-between">
                                             <span class="text-content text-gray-400 flex-1 overflow-hidden text-ellipsis whitespace-nowrap pr-2">
                                                 Selecione um componente...
@@ -183,13 +183,13 @@
                     <h3 class="text-sm font-medium text-[#333333]">Sobre o Cache Otimizado</h3>
                     <div class="mt-2 text-sm text-gray-600">
                         <p class="mb-2 font-medium text-gray-700">✅ <strong>Cache de Aplicação (Redis):</strong></p>
-                        <ul class="list-disc pl-5 space-y-1 mb-3">
+                        <ul class="list-disc pl-5 sibling-space-y-1 mb-3">
                             <li><strong>Membros:</strong> Listas e contadores (3 min TTL) - invalidado em mudanças</li>
                             <li><strong>Formulários:</strong> Perguntas e metadados (1 dia TTL - estáticos, nunca mudam)</li>
                             <li><strong>Resultados:</strong> Dados completos e PDFs (1 dia TTL - imutáveis após completados)</li>
                         </ul>
                         <p class="mb-2 font-medium text-gray-700">🌐 <strong>Cache HTTP (Nginx - Arquivos Estáticos):</strong></p>
-                        <ul class="list-disc pl-5 space-y-1 mb-3">
+                        <ul class="list-disc pl-5 sibling-space-y-1 mb-3">
                             <li><strong>CSS, JavaScript, Imagens:</strong> Cache de 1 ano no navegador (HTTP cache via Nginx)</li>
                             <li><strong>Cache Busting:</strong> Arquivos estáticos devem usar versão (query parameter) que muda a cada deploy</li>
                             <li><strong>Como funciona:</strong> Quando arquivos mudam, a versão muda (ex: output.css?v=1.0.1), forçando navegadores a buscar a nova versão. Sem versão, usuários podem ver arquivos antigos por até 1 ano.</li>
@@ -209,12 +209,12 @@
 {% block scripts %}
 <script src="{{ 'js/components/Dropdown.js'|static_versioned }}"></script>
 <script type="module">
-import { FlashDisplay } from '/static/js/utils/flashDisplay.js';
+import { FlashDisplay } from '{{ 'js/utils/flashDisplay.js'|static_versioned }}';
 
 // Make FlashDisplay available globally for the cache manager
 window.FlashDisplay = FlashDisplay;
 
 // Load the cache manager script
-import('/static/js/pages/cacheManager.js?v={{ range(1000000, 9999999) | random }}');
+import('{{ 'js/pages/cacheManager.js'|static_versioned }}');
 </script>
 {% endblock %}

@@ -7,7 +7,7 @@
 const formSubmissionDebug = window.debugLogger || { log: () => {}, warn: () => {}, info: () => {}, error: (...a) => console.error(...a) };
 
 // Import CountdownTimer component (using absolute path for browser ES6 modules)
-import { CountdownTimer } from '/static/js/components/CountdownTimer.js';
+import { CountdownTimer } from '../components/CountdownTimer.js';
 
 /**
  * Rate Limiter Component

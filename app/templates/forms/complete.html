@@ -12,7 +12,7 @@
 {% block content %}
 <div class="py-16 px-4 flex-grow">
     <div class="w-full max-w-xl mx-auto">
-        <div class="bg-white/80 backdrop-blur-lg rounded-xl border border-gray-200 shadow-lg">
+        <div class="bg-[rgba(255,255,255,0.80)] backdrop-blur-lg rounded-xl border border-gray-200 shadow-lg">
             <div class="p-6 sm:p-14">
                 <div class="text-center">
                     <!-- Animated progress indicator -->
@@ -57,7 +57,7 @@
                         {% if next_form and next_form_url %}
                         <a href="{{ next_form_url }}"
                            id="next-form-button"
-                           class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-[{{ primary_color|default('#eee651') }}] hover:bg-[{{ hover_color|default('#e8da2d') }}] rounded-lg focus:outline-none focus:ring-1 focus:ring-[{{ focus_color|default('#f9f7c9') }}] shadow-sm transition-colors">
+                           class="px-4 py-2.5 text-sm font-medium text-[#333333] bg-[{{ primary_color|default('#eee651') }}] hover:bg-[{{ hover_color|default('#e8da2d') }}] rounded-lg focus:outline-hidden focus:ring-1 focus:ring-[{{ focus_color|default('#f9f7c9') }}] shadow-sm transition-colors">
                             {% if next_form == 'form1' %}
                             Continuar para Escala de Estágios de Mudança
                             {% elif next_form == 'form2' %}
@@ -78,7 +78,7 @@
                         {% elif is_self_evaluation and not next_form %}
                         <!-- Dashboard button for self-evaluations when all forms are completed -->
                         <a href="{{ url_for('dashboard.index') }}"
-                           class="inline-flex items-center px-4 py-2.5 text-sm font-medium text-[#333333] bg-[{{ primary_color|default('#eee651') }}] hover:bg-[{{ hover_color|default('#e8da2d') }}] rounded-lg focus:outline-none focus:ring-1 focus:ring-[{{ focus_color|default('#f9f7c9') }}] shadow-sm transition-colors">
+                           class="inline-flex items-center px-4 py-2.5 text-sm font-medium text-[#333333] bg-[{{ primary_color|default('#eee651') }}] hover:bg-[{{ hover_color|default('#e8da2d') }}] rounded-lg focus:outline-hidden focus:ring-1 focus:ring-[{{ focus_color|default('#f9f7c9') }}] shadow-sm transition-colors">
                             Ver Resultados
                             <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 ml-1" viewBox="0 0 20 20" fill="currentColor">
                                 <path fill-rule="evenodd" d="M10.293 5.293a1 1 0 011.414 0l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414-1.414L12.586 11H5a1 1 0 110-2h7.586l-2.293-2.293a1 1 0 010-1.414z" clip-rule="evenodd" />

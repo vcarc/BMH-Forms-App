@@ -9,30 +9,35 @@ log() {
 }
 
 # Check if we're in development or production mode
-if [ "$SSL_MODE" = "production" ] && [ -n "$DOMAIN" ]; then
+if [ "$SSL_MODE" = "production" ]; then
+    if [ -z "${DOMAIN:-}" ]; then
+        log "ERROR: DOMAIN is required when SSL_MODE=production. Load secrets before starting Docker Compose."
+        exit 1
+    fi
     log "Production mode: Setting up SSL for $DOMAIN"
     
-    # Check for certificates (flat layout from generate-ssl.sh or LE layout)
+    # Validate the exact paths used by prod/nginx.conf and the reload watcher.
+    # Deployment creates these as symlinks to live/$DOMAIN for Let's Encrypt;
+    # keep those symlinks intact so renewals are picked up automatically.
     CERT_FLAT="/etc/nginx/ssl/cert.pem"
     KEY_FLAT="/etc/nginx/ssl/key.pem"
-    CERT_LE="/etc/letsencrypt/live/$DOMAIN/fullchain.pem"
-    KEY_LE="/etc/letsencrypt/live/$DOMAIN/privkey.pem"
     
     if [ -f "$CERT_FLAT" ] && [ -f "$KEY_FLAT" ]; then
         log "SSL certificates found at /etc/nginx/ssl (flat layout)"
-    elif [ -f "$CERT_LE" ] && [ -f "$KEY_LE" ]; then
-        log "SSL certificates found at /etc/letsencrypt/live/$DOMAIN"
     else
-        log "SSL certificates not found. /etc/letsencrypt is read-only; certbot cannot run here."
+        log "SSL certificate paths missing or broken: $CERT_FLAT and $KEY_FLAT"
+        log "For existing Let's Encrypt certificates, run the deployment script on the host to create cert.pem/key.pem symlinks."
         log "On the HOST run: ./scripts/generate-ssl.sh $DOMAIN"
         log "Or place cert.pem and key.pem in nginx/ssl/ then restart nginx."
         exit 1
     fi
-    
-    # Use production nginx config
-    cp /etc/nginx/nginx-prod.conf /etc/nginx/nginx.conf 2>/dev/null || {
-        log "Production config not found, using development config"
-    }
+
+    # Config is baked in by prod/Dockerfile as /etc/nginx/nginx.conf — do not swap at runtime.
+    if [ ! -f /etc/nginx/nginx.conf ]; then
+        log "ERROR: /etc/nginx/nginx.conf missing (image build misconfigured)"
+        exit 1
+    fi
+    log "Using image nginx config (/etc/nginx/nginx.conf)"
     
 else
     log "Development mode: Using self-signed certificates or HTTP only"
@@ -54,7 +59,12 @@ fi
 # Substitute environment variables in nginx config (if DOMAIN is set)
 if [ -n "$DOMAIN" ]; then
     log "Substituting DOMAIN variable ($DOMAIN) in nginx config..."
-    envsubst '${DOMAIN}' < /etc/nginx/nginx.conf > /tmp/nginx.conf
+    BMH_ROUTING_FILE=/etc/nginx/default-routing.conf
+    if [ -f /etc/nginx/routing/active.conf ]; then
+        BMH_ROUTING_FILE=/etc/nginx/routing/active.conf
+    fi
+    export BMH_ROUTING_FILE
+    envsubst '${DOMAIN} ${BMH_ROUTING_FILE}' < /etc/nginx/nginx.conf > /tmp/nginx.conf
     mv /tmp/nginx.conf /etc/nginx/nginx.conf
 fi
 

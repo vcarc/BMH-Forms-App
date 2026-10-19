@@ -577,7 +577,7 @@ class DatabaseManager {
                 <div id="patients-scroll-area" class="overflow-y-auto p-4 sm:p-6" style="max-height: calc(100vh - 180px);">
                     <div id="patients-list-container">${loadingHTML}</div>
                 </div>
-                <div class="flex-shrink-0 flex flex-col space-y-2 sm:flex-row sm:justify-end sm:space-y-0 sm:space-x-3 p-4 sm:p-6 border-t border-gray-200">
+                <div class="flex-shrink-0 flex flex-col sibling-space-y-2 sm:flex-row sm:justify-end sm:sibling-space-y-0 sm:sibling-space-x-3 p-4 sm:p-6 border-t border-gray-200">
                     <button type="button" id="patient-modal-close-btn" class="w-full sm:w-auto px-4 py-2 bg-gray-200 text-gray-800 rounded-lg hover:bg-gray-300">
                         Fechar
                     </button>
@@ -742,7 +742,7 @@ class DatabaseManager {
         ` : '<div></div>';
         
         const footerHTML = `
-            <div class="flex-shrink-0 flex flex-col space-y-2 sm:flex-row sm:justify-between sm:items-center sm:space-y-0 p-4 sm:p-6 border-t border-gray-200">
+            <div class="flex-shrink-0 flex flex-col sibling-space-y-2 sm:flex-row sm:justify-between sm:items-center sm:sibling-space-y-0 p-4 sm:p-6 border-t border-gray-200">
                 ${deleteAllBtnHTML}
                 <button type="button" id="patient-modal-close-btn" class="w-full sm:w-auto px-4 py-2 bg-gray-200 text-gray-800 rounded-lg hover:bg-gray-300">
                     Fechar
@@ -798,7 +798,7 @@ class DatabaseManager {
             return window.PatientCard.render(patientData);
         }).join('');
         
-        return `<div class="space-y-4">${patientCards}</div>`;
+        return `<div class="sibling-space-y-4">${patientCards}</div>`;
     }
 
     /**
@@ -812,7 +812,7 @@ class DatabaseManager {
         
         let html = `
             <h4 class="text-sm font-medium text-gray-900 mb-3">Histórico de Formulários</h4>
-            <div class="space-y-2">
+            <div class="sibling-space-y-2">
         `;
         
         formResults.forEach(result => {
@@ -1040,7 +1040,7 @@ class DatabaseManager {
 
         let tableHTML = `
             <div class="overflow-x-auto">
-                <table class="min-w-full divide-y divide-gray-200">
+                <table class="min-w-full sibling-divide-y divide-gray-200">
                     <thead class="bg-gray-50">
                         <tr>
                             <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Paciente</th>
@@ -1050,7 +1050,7 @@ class DatabaseManager {
                             <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Atividade</th>
                         </tr>
                     </thead>
-                    <tbody class="bg-white divide-y divide-gray-200">
+                    <tbody class="bg-white sibling-divide-y divide-gray-200">
         `;
 
         patients.forEach(patient => {
@@ -1113,7 +1113,7 @@ class DatabaseManager {
                         até ${Math.min(pagination.current_page * pagination.per_page, pagination.total_patients)} 
                         de ${pagination.total_patients} pacientes
                     </div>
-                    <div class="flex space-x-2">
+                    <div class="flex sibling-space-x-2">
                         ${pagination.has_prev 
                             ? `<button onclick="window.databaseManager.loadPatientDataTable(${professional.id}, document.getElementById('patients-${professional.id}'), ${pagination.prev_num})" 
                                  class="px-3 py-1 text-sm bg-gray-200 hover:bg-gray-300 rounded">Anterior</button>`

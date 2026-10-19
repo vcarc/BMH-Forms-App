@@ -57,6 +57,7 @@
             <h3 class="text-lg font-semibold text-[#333333] mb-4">Ações Rápidas</h3>
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <form method="POST" action="{{ url_for('admin.run_all_scheduler_jobs') }}" class="min-w-0">
+                <input type="hidden" hidden name="csrf_token" value="{{ csrf_token() }}">
                     <button type="submit" class="w-full flex items-center justify-center gap-2 py-3 px-3 text-sm font-medium text-[#333333] bg-white border border-gray-300 rounded-md hover:bg-gray-50 transition-colors">
                         <svg class="w-4 h-4 flex-shrink-0 text-gray-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
@@ -65,6 +66,7 @@
                     </button>
                 </form>
                 <form method="POST" action="{{ url_for('admin.manual_expire_forms') }}" class="min-w-0">
+                <input type="hidden" hidden name="csrf_token" value="{{ csrf_token() }}">
                     <button type="submit" class="w-full flex items-center justify-center gap-2 py-3 px-3 text-sm font-medium text-[#333333] bg-white border border-gray-300 rounded-md hover:bg-gray-50 transition-colors">
                         <svg class="w-4 h-4 flex-shrink-0 text-gray-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
@@ -82,7 +84,7 @@
         </div>
 
         <!-- Task Cards -->
-        <div class="space-y-4 mb-6">
+        <div class="sibling-space-y-4 mb-6">
             <h3 class="text-lg font-semibold text-[#333333] mb-4">Tarefas do Sistema</h3>
         
         {% if jobs %}
@@ -197,6 +199,7 @@
                     
                     <div class="flex justify-start sm:justify-end">
                                 <form method="POST" action="{{ url_for('admin.run_scheduler_job', job_id=job.id) }}" class="inline">
+                <input type="hidden" hidden name="csrf_token" value="{{ csrf_token() }}">
                             <button type="submit" class="px-4 py-2 text-sm font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-md transition-colors duration-200">
                                 Executar Agora
                                     </button>
@@ -232,14 +235,14 @@
             </div>
             <div id="scheduler-logs-loading" class="hidden text-sm text-gray-500 mb-3">Carregando logs...</div>
             <div id="scheduler-logs-error" class="hidden text-sm text-red-600 mb-3"></div>
-            <div id="scheduler-logs-list" class="space-y-2"></div>
+            <div id="scheduler-logs-list" class="sibling-space-y-2"></div>
             <div id="scheduler-logs-empty" class="hidden text-sm text-gray-500">Sem execuções recentes registradas.</div>
         </div>
 
         <!-- Task Descriptions -->
         <div class="bg-white rounded-xl border border-gray-200 shadow-lg p-6">
             <h3 class="text-lg font-semibold text-[#333333] mb-4">O que cada tarefa faz</h3>
-        <div class="space-y-4">
+        <div class="sibling-space-y-4">
             <div class="border-l-4 border-blue-500 pl-4">
                     <h4 class="font-semibold text-[#333333]">expire_forms</h4>
                     <p class="text-sm text-gray-600">Cancela automaticamente formulários que estão pendentes há mais de 24 horas e remove formulários cancelados há mais de 48 horas. Isso evita que formulários fiquem "pendurados" no sistema. Executa a cada hora.</p>

@@ -4,6 +4,7 @@ Tests form sending, resending, canceling, and patient management
 """
 
 import pytest
+from unittest.mock import patch
 from datetime import datetime, timedelta
 from app.models import User, Patient, FormResult
 from app.extensions import db
@@ -225,7 +226,7 @@ class TestFormsManagementResending:
         assert response.status_code == 302  # Should redirect after resending
         
         # Check that the form was resent (timestamp updated)
-        updated_result = FormResult.query.get(form_result.id)
+        updated_result = db.session.get(FormResult, form_result.id)
         assert updated_result is not None
     
     def test_resend_form_with_force_resend(self, authenticated_client, app_context, confirmed_user):
@@ -292,7 +293,7 @@ class TestFormsManagementCanceling:
         assert response.status_code == 302  # Should redirect after canceling
         
         # Check that the form status was updated
-        updated_result = FormResult.query.get(form_result.id)
+        updated_result = db.session.get(FormResult, form_result.id)
         assert updated_result is not None
         assert updated_result.submission_status == 'cancelled'
     
@@ -324,7 +325,7 @@ class TestFormsManagementCanceling:
         assert response.status_code == 302
         
         # Check that the form status remains completed
-        updated_result = FormResult.query.get(form_result.id)
+        updated_result = db.session.get(FormResult, form_result.id)
         assert updated_result is not None
         assert updated_result.submission_status == 'completed'
 
@@ -332,35 +333,19 @@ class TestFormsManagementCanceling:
 class TestFormsManagementErrorHandling:
     """Test forms management error handling"""
     
-    def test_forms_management_with_database_error(self, authenticated_client, monkeypatch):
-        """Test forms management handles database errors gracefully"""
-        # This would require mocking the database operations to raise exceptions
-        # For now, just test that the page loads normally
-        response = authenticated_client.get('/avaliacoes/')
-        assert response.status_code == 200
     
-    def test_forms_management_with_email_error(self, authenticated_client, app_context, confirmed_user, monkeypatch):
-        """Test forms management handles email sending errors gracefully"""
-        # Create a patient
-        patient = Patient(
-            name="Email Error Patient",
-            email="email.error@example.com",
-            professional_id=confirmed_user.id
-        )
-        db.session.add(patient)
-        db.session.commit()
-        
-        # Mock email sending to raise an exception
-        def mock_send_email(*args, **kwargs):
-            raise Exception("Email service unavailable")
-        
-        # This would require patching the email sending function
-        # For now, just test the basic flow
-        response = authenticated_client.post('/avaliacoes/', data={
-            'form_type': 'existing_patient',
-            'recipient_email': 'email.error@example.com',
-            'forms': ['form1']
-        })
-        
-        # Should handle the error gracefully
-        assert response.status_code == 302 
+    def test_forms_management_with_email_error(self, authenticated_client, sample_patient):
+        with patch('app.blueprints.forms_management.routes.is_email_configured', return_value=True), \
+             patch('app.blueprints.forms_management.routes.send_forms_email', return_value=False) as send:
+            response = authenticated_client.post('/avaliacoes/', data={
+                'form_type': 'existing_patient', 'recipient_email': sample_patient.email,
+                'forms': ['form1'],
+            })
+        assert response.status_code == 302
+        assert response.location == '/avaliacoes/'
+        send.assert_called_once()
+        assert send.call_args.args[0] == sample_patient.email
+        with authenticated_client.session_transaction() as session:
+            category, message = session['_flashes'][-1]
+        assert category == 'error'
+        assert 'Erro ao enviar e-mail' in message

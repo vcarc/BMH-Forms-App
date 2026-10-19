@@ -10,9 +10,9 @@ Este questionário ajuda a avaliar diferentes aspectos da sua saúde e bem-estar
 
 Por favor, responda todas as questões com sinceridade, escolhendo em uma escala de 1 a 5, onde 1 significa "Discordo Totalmente" e 5 significa "Concordo Totalmente".
 
-<div class="mt-4 mb-4 p-4 bg-white/60 backdrop-blur-sm rounded-xl border border-gray-200 shadow-sm">
+<div class="mt-4 mb-4 p-4 bg-[rgba(255,255,255,0.60)] backdrop-blur-sm rounded-xl border border-gray-200 shadow-sm">
     <p class="text-base font-medium text-[#333333] mb-3">Pontuação:</p>
-    <div class="text-sm text-[#333333] space-y-2">
+    <div class="text-sm text-[#333333] sibling-space-y-2">
         <p>1 - Discordo Totalmente</p>
         <p>2 - Discordo</p>
         <p>3 - Neutro</p>

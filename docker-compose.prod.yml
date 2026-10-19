@@ -6,9 +6,10 @@ x-default-logging: &default-logging
 
 services:
   nginx:
+    image: ${BMH_NGINX_IMAGE:-bmh-production-nginx:local}
     build:
       context: .
-      dockerfile: nginx/Dockerfile
+      dockerfile: nginx/prod/Dockerfile
     ports:
       - "80:80"
       - "443:443"
@@ -16,8 +17,10 @@ services:
       - ./nginx/ssl:/etc/letsencrypt:ro  # Mount Let's Encrypt directory structure (read-only)
       - ./nginx/ssl:/etc/nginx/ssl:ro     # So start-nginx.sh finds cert.pem/key.pem
       - ./nginx/certbot:/var/www/certbot
+      - ./.deploy/routing:/etc/nginx/routing:ro
+      - ./.deploy/assets:/srv/bmh-releases:ro
     environment:
-      - DOMAIN=${DOMAIN}
+      - DOMAIN=${DOMAIN:?Load DOMAIN from Parameter Store before starting production}
       - SSL_MODE=production
     depends_on:
       web:
@@ -28,6 +31,8 @@ services:
     logging: *default-logging
 
   web:
+    image: ${BMH_APP_IMAGE:-bmh-production-app:local}
+    stop_grace_period: 150s
     build:
       context: .
       dockerfile: Dockerfile.prod
@@ -36,9 +41,11 @@ services:
     # AWS credentials are loaded from Parameter Store on host via load_secrets.sh
     # Container uses these credentials to fetch all other secrets from Parameter Store
     environment:
+      - APP_ENV=production
+      - FLASK_SKIP_DOTENV=1
       - FLASK_DEBUG=0
       - FLASK_APP=app:create_app
-      - AWS_REGION=sa-east-1  # Required for Parameter Store access
+      - AWS_REGION=${AWS_REGION:-${AWS_DEFAULT_REGION:-sa-east-1}}  # Required for Parameter Store access
       - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}  # For Parameter Store access
       - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}  # For Parameter Store access
       - SCHEDULER_ENABLED=false  # Scheduler runs in dedicated scheduler service
@@ -70,13 +77,17 @@ services:
     logging: *default-logging
 
   scheduler:
+    image: ${BMH_APP_IMAGE:-bmh-production-app:local}
+    stop_grace_period: 150s
     build:
       context: .
       dockerfile: Dockerfile.prod
     # Same env as web so app can connect to DB/Redis and load config; scheduler runs here only
     environment:
+      - APP_ENV=production
+      - FLASK_SKIP_DOTENV=1
       - FLASK_DEBUG=0
-      - AWS_REGION=sa-east-1
+      - AWS_REGION=${AWS_REGION:-${AWS_DEFAULT_REGION:-sa-east-1}}
       - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
       - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
       - SCHEDULER_ENABLED=true
@@ -93,9 +104,8 @@ services:
     restart: unless-stopped
     command: ["python", "run_scheduler.py"]
     healthcheck:
-      # Scheduler is a worker process (no HTTP server). Consider it healthy if PID 1
-      # is still running the scheduler entrypoint.
-      test: ["CMD-SHELL", "grep -aq 'run_scheduler.py' /proc/1/cmdline"]
+      # Readiness follows successful application and scheduler startup.
+      test: ["CMD-SHELL", "test -f /tmp/bmh-scheduler-ready && grep -aq 'run_scheduler.py' /proc/1/cmdline"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -109,11 +119,11 @@ services:
     image: mysql:8.0
     environment:
       # These must be set as environment variables on the host
-      # Run: export DB_ROOT_PASSWORD=$(aws ssm get-parameter --name /bmh/prod/db-root-password --with-decryption --query Parameter.Value --output text --region sa-east-1)
-      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+      # Run: export DB_ROOT_PASSWORD=$(aws ssm get-parameter --name /bmh/prod/db-root-password --with-decryption --query Parameter.Value --output text --region "$AWS_REGION")
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?Load DB_ROOT_PASSWORD before starting production}
       MYSQL_DATABASE: bmh_db
       MYSQL_USER: ${DB_USER:-bmh_user}
-      MYSQL_PASSWORD: ${DB_PASSWORD}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?Load DB_PASSWORD before starting production}
     # Port 3306 not exposed externally for security
     # Services communicate via internal network
     volumes:
@@ -172,22 +182,34 @@ services:
     # Services communicate via internal network
     environment:
       # This must be set as environment variable on the host
-      # Run: export REDIS_PASSWORD=$(aws ssm get-parameter --name /bmh/prod/redis-password --with-decryption --query Parameter.Value --output text --region sa-east-1)
-      - REDIS_PASSWORD=${REDIS_PASSWORD}
+      # Run: export REDIS_PASSWORD=$(aws ssm get-parameter --name /bmh/prod/redis-password --with-decryption --query Parameter.Value --output text --region "$AWS_REGION")
+      - REDIS_PASSWORD=${REDIS_PASSWORD:?Load REDIS_PASSWORD before starting production}
     volumes:
       - redis_data:/data
     restart: unless-stopped
-    command: >
-      redis-server
-      --requirepass ${REDIS_PASSWORD}
-      --appendonly yes
-      --appendfsync everysec
-      --maxmemory 512mb
-      --maxmemory-policy allkeys-lru
-      --save 900 1
-      --save 300 10
-      --save 60 10000
-      --databases 16
+    command:
+      - redis-server
+      - --requirepass
+      - ${REDIS_PASSWORD:?Load REDIS_PASSWORD before starting production}
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+      - --maxmemory
+      - 512mb
+      - --maxmemory-policy
+      - allkeys-lru
+      - --save
+      - "900"
+      - "1"
+      - --save
+      - "300"
+      - "10"
+      - --save
+      - "60"
+      - "10000"
+      - --databases
+      - "16"
     healthcheck:
       test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
       interval: 10s

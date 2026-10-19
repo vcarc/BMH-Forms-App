@@ -34,7 +34,7 @@ class PatientDeletionService:
         """
         try:
             # Get the patient
-            patient = db.session.get(Patient, patient_id)
+            patient = Patient.query.filter_by(id=patient_id, professional_id=professional_id).first()
             if not patient:
                 return False, f"Patient with ID {patient_id} not found"
             
@@ -148,13 +148,15 @@ class PatientDeletionService:
             bool: True if successful, False otherwise
         """
         try:
+            patient = db.session.get(Patient, patient_id)
+            if patient is None:
+                return False
+
             # Delete UserResponse records
             UserResponse.query.filter_by(
-                user_identifier=patient.email if patient else None
+                user_identifier=patient.email,
+                professional_id=str(patient.professional_id),
             ).delete()
-            
-            # Delete form results
-            FormResult.query.filter_by(patient_id=patient_id).delete()
             
             # Delete OTP codes and email logs
             form_results = FormResult.query.filter_by(patient_id=patient_id).all()
@@ -162,6 +164,7 @@ class PatientDeletionService:
                 if result.share_id:
                     OTPCode.query.filter_by(share_id=result.share_id).delete()
                 ResultEmailLog.query.filter_by(result_id=result.id).delete()
+                db.session.delete(result)
             
             db.session.commit()
             return True
@@ -195,7 +198,7 @@ class PatientDeletionService:
             # Find orphaned form results (patient_id exists but patient doesn't)
             orphaned_form_results = db.session.query(FormResult).outerjoin(
                 Patient, FormResult.patient_id == Patient.id
-            ).filter(Patient.id.is_(None)).all()
+            ).filter(Patient.id.is_(None), FormResult.patient_id.isnot(None)).all()
             
             orphaned_count = len(orphaned_form_results)
             
@@ -215,6 +218,5 @@ class PatientDeletionService:
             db.session.rollback()
             logger.error(f"Error cleaning up orphaned records: {str(e)}")
             return 0
-
 
 

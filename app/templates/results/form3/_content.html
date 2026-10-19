@@ -3,7 +3,7 @@
 {% if result.form_name == 'form3' %}
 
 {% if score_data %}
-<div class="max-w-4xl mx-auto space-y-6">
+<div class="max-w-4xl mx-auto sibling-space-y-6">
     <!-- Total Score Gauge -->
     <div class="bg-white rounded-xl border border-gray-200 p-6 shadow-lg">
         <h3 class="font-semibold text-[#333333] mb-4">Pontuação Total</h3>
@@ -53,7 +53,7 @@
                                     {{ score }} pontos ({{ score_data.high_scoring_symptoms[score]|length }} sintoma{{ 's' if score_data.high_scoring_symptoms[score]|length != 1 else '' }})
                                 </h4>
                             </div>
-                            <div class="space-y-4">
+                            <div class="sibling-space-y-4">
                                 {% for symptom in score_data.high_scoring_symptoms[score] %}
                                     {% set category_info = categories[symptom.category] %}
                                     <div class="bg-gray-50 rounded-lg p-3 shadow-sm border border-gray-100">
@@ -106,7 +106,7 @@
                         <p class="text-xs text-gray-600">É importante observar segmentos com mais de 10 pontos, pois esses indicam categorias com maior predominância de sintomas.</p>
                     </div>
                     
-                    <div class="space-y-2">
+                    <div class="sibling-space-y-2">
                         <!-- Table header -->
                         <div class="flex justify-between items-center py-2 px-3 bg-white rounded-lg border border-gray-200 font-medium text-sm text-gray-700">
                             <span>Segmento</span>
@@ -149,7 +149,7 @@
                         <p class="text-xs text-gray-600">Percentual de cada segmento em relação à pontuação total.</p>
                     </div>
                     
-                    <div class="space-y-2">
+                    <div class="sibling-space-y-2">
                         <!-- Table header -->
                         <div class="flex justify-between items-center py-2 px-3 bg-white rounded-lg border border-gray-200 font-medium text-sm text-gray-700">
                             <span>Segmento</span>
@@ -207,7 +207,7 @@
         </button>
         
         <div id="responsesContent-{{ result.short_id }}" class="mt-4 overflow-hidden transition-all duration-300 max-h-0 opacity-0 invisible">
-            <div class="space-y-4">
+            <div class="sibling-space-y-4">
                 {% for i in range(1, questions|length + 1) %}
                 {% set question = questions[i-1] %}
                 {% set category_info = categories[question.category] %}
@@ -259,7 +259,7 @@
                             A avaliação consiste em 66 sintomas organizados em 14 categorias diferentes do corpo. Cada sintoma é avaliado em uma escala de 0 a 4 pontos, considerando a frequência e intensidade dos sintomas nos últimos 30 dias:
                         </p>
                         
-                        <div class="space-y-2 mb-4">
+                        <div class="sibling-space-y-2 mb-4">
                             <p class="text-sm text-gray-700">
                                 • <strong>0 pontos:</strong> Nunca ou quase nunca teve o sintoma
                             </p>
@@ -281,7 +281,7 @@
                             Categorias de Sintomas:
                         </h4>
                         <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
-                            <div class="space-y-2">
+                            <div class="sibling-space-y-2">
                                 <p class="text-sm text-gray-700">
                                     • <strong>Cabeça:</strong> Dores de cabeça, tonturas, insônia
                                 </p>
@@ -305,7 +305,7 @@
                                 </p>
                             </div>
                             
-                            <div class="space-y-2">
+                            <div class="sibling-space-y-2">
                                 <p class="text-sm text-gray-700">
                                     • <strong>Pulmões:</strong> Congestão, asma, falta de ar
                                 </p>
@@ -368,7 +368,7 @@
         </button>
         
         <div id="responsesContent-{{ result.short_id }}" class="mt-4 overflow-hidden transition-all duration-300 max-h-0 opacity-0 invisible">
-            <div class="space-y-4">
+            <div class="sibling-space-y-4">
                 {% for i in range(1, questions|length + 1) %}
                 {% set question = questions[i-1] %}
                 {% set category_info = categories[question.category] %}
@@ -420,7 +420,7 @@
                             A avaliação consiste em 66 sintomas organizados em 14 categorias diferentes do corpo. Cada sintoma é avaliado em uma escala de 0 a 4 pontos, considerando a frequência e intensidade dos sintomas nos últimos 30 dias:
                         </p>
                         
-                        <div class="space-y-2 mb-4">
+                        <div class="sibling-space-y-2 mb-4">
                             <p class="text-sm text-gray-700">
                                 • <strong>0 pontos:</strong> Nunca ou quase nunca teve o sintoma
                             </p>
@@ -442,7 +442,7 @@
                             Categorias de Sintomas:
                         </h4>
                         <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
-                            <div class="space-y-2">
+                            <div class="sibling-space-y-2">
                                 <p class="text-sm text-gray-700">
                                     • <strong>Cabeça:</strong> Dores de cabeça, tonturas, insônia
                                 </p>
@@ -466,7 +466,7 @@
                                 </p>
                             </div>
                             
-                            <div class="space-y-2">
+                            <div class="sibling-space-y-2">
                                 <p class="text-sm text-gray-700">
                                     • <strong>Pulmões:</strong> Congestão, asma, falta de ar
                                 </p>

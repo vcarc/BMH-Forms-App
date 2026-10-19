@@ -1,0 +1,112 @@
+# Independent disposable stack. No .env, AWS credentials, host ports or prod volumes.
+x-app: &app
+  image: bmh-verify-web:test
+  environment:
+    APP_ENV: production
+    FLASK_SKIP_DOTENV: '1'
+    BMH_DISPOSABLE_STACK: '1'
+    PYTHONPATH: /test-support:/app
+    SCHEDULER_ENABLED: 'false'
+    SCHEDULER_API_ENABLED: 'false'
+    USE_HTTPS: 'true'
+    AWS_EC2_METADATA_DISABLED: 'true'
+    SSL_CERT_FILE: /test-certificates/cert.pem
+    GUNICORN_WORKERS: '2'
+    GUNICORN_THREADS: '2'
+  volumes:
+    - ./tests/stack:/test-support:ro
+    - certificates:/test-certificates:ro
+  networks: [verification]
+
+services:
+  db:
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: synthetic-test-root
+      MYSQL_DATABASE: bmh_db
+      MYSQL_USER: bmh_test
+      MYSQL_PASSWORD: synthetic-test-user
+    tmpfs: [/var/lib/mysql]
+    healthcheck:
+      test: [CMD, mysql, -ubmh_test, -psynthetic-test-user, bmh_db, -e, 'SELECT 1']
+      interval: 2s
+      timeout: 3s
+      retries: 60
+    networks: [verification]
+  redis:
+    image: redis:7-alpine
+    command: [redis-server, --requirepass, synthetic-test-redis, --save, '', --appendonly, 'no']
+    healthcheck:
+      test: [CMD, redis-cli, -a, synthetic-test-redis, ping]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+    networks: [verification]
+  certificates:
+    image: bmh-verify-nginx:test
+    entrypoint: [sh, -ec]
+    command:
+      - 'openssl req -x509 -nodes -newkey rsa:2048 -days 1 -keyout /certs/key.pem -out /certs/cert.pem -subj /CN=nginx -addext subjectAltName=DNS:nginx,DNS:mail; chmod 644 /certs/*'
+    volumes: [certificates:/certs]
+    networks: [verification]
+  mail:
+    image: axllent/mailpit:v1.20
+    environment:
+      MP_SMTP_AUTH_ACCEPT_ANY: 'true'
+      MP_SMTP_TLS_CERT: /certs/cert.pem
+      MP_SMTP_TLS_KEY: /certs/key.pem
+    volumes: [certificates:/certs:ro]
+    depends_on:
+      certificates: {condition: service_completed_successfully}
+    networks: [verification]
+  seed:
+    <<: *app
+    command: [python, /test-support/seed.py]
+    depends_on:
+      db: {condition: service_healthy}
+      redis: {condition: service_healthy}
+  web:
+    <<: *app
+    command: [gunicorn, --config, gunicorn.conf.py, 'application:create_stack_app()']
+    depends_on:
+      seed: {condition: service_completed_successfully}
+      mail: {condition: service_started}
+    healthcheck:
+      test: [CMD, curl, -f, 'http://localhost:5000/health']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  nginx:
+    image: bmh-verify-nginx:test
+    environment: {DOMAIN: nginx, SSL_MODE: production}
+    volumes: [certificates:/etc/nginx/ssl:ro]
+    depends_on:
+      web: {condition: service_healthy}
+    networks:
+      verification:
+        aliases: [phpmyadmin]
+    healthcheck:
+      test: [CMD, wget, --no-check-certificate, -q, -O, /dev/null, 'https://127.0.0.1/login']
+      interval: 2s
+      timeout: 3s
+      retries: 20
+  browser:
+    image: bmh-verify-tools:test
+    working_dir: /workspace
+    environment:
+      BMH_TEST_BROWSER: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      BMH_ARTIFACTS: /artifacts/browser
+    volumes:
+      - .:/workspace:ro
+      - ${BMH_VERIFICATION_ARTIFACTS:-./test-artifacts/verification}:/artifacts
+    command: [python, -m, pytest, tests/browser, -q, -p, no:cacheprovider, -p, tests.support.verification_plugin, '--junitxml=/artifacts/browser.xml', '--timeout=180']
+    depends_on:
+      nginx: {condition: service_healthy}
+    networks: [verification]
+
+volumes:
+  certificates:
+networks:
+  verification:
+    internal: true

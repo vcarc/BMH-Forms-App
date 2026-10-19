@@ -1,4 +1,5 @@
 import click
+import sys
 import pandas as pd
 import re
 from flask.cli import with_appcontext
@@ -53,8 +54,7 @@ def import_cvs_members_command(file_path, sheet):
         
         # Validate required columns
         if not cpf_column or not name_column:
-            click.echo("Error: Required columns 'CPF' and 'Nome' not found in file")
-            return
+            raise click.ClickException("Required columns 'CPF' and 'Nome' not found in file")
         
         for index, row in df.iterrows():
             # Skip rows with empty CPF
@@ -126,7 +126,7 @@ def import_cvs_members_command(file_path, sheet):
                 
     except Exception as e:
         db.session.rollback()
-        click.echo(f"Error during import: {str(e)}")
+        raise click.ClickException(f"Error during import: {str(e)}") from None
 
 @click.command('list-cvs-members')
 @click.option('--limit', default=10, help='Number of members to display')
@@ -159,8 +159,7 @@ def make_admin_command(email):
     user = User.query.filter_by(email=email).first()
     
     if not user:
-        click.echo(f"User with email {email} not found.")
-        return
+        raise click.ClickException(f"User with email {email} not found.")
     
     user.is_admin = True
     db.session.commit()
@@ -220,7 +219,7 @@ def cleanup_duplicate_forms_command():
         
     except Exception as e:
         db.session.rollback()
-        click.echo(f"Error during cleanup: {str(e)}")
+        raise click.ClickException(f'Error during cleanup: {str(e)}')
 
 @click.command('expire-forms')
 @with_appcontext
@@ -233,9 +232,9 @@ def expire_forms_command():
         if success:
             click.echo(f"Expired {expired_count} forms using FormStatusService")
         else:
-            click.echo(f"Error expiring forms: {error}")
+            raise click.ClickException(f'Error expiring forms: {error}')
     except Exception as e:
-        click.echo(f"Error: {str(e)}")
+        raise click.ClickException(f'Error: {str(e)}')
 
 @click.command('cleanup-tokens')
 @with_appcontext
@@ -246,7 +245,7 @@ def cleanup_tokens_command():
         password_tokens = PasswordResetToken.cleanup_expired_tokens()
         click.echo(f"Cleaned {email_tokens} email verification tokens, {password_tokens} password reset tokens")
     except Exception as e:
-        click.echo(f"Error: {str(e)}")
+        raise click.ClickException(f'Error: {str(e)}')
 
 @click.command('cleanup-security-attempts')
 @with_appcontext
@@ -256,7 +255,7 @@ def cleanup_security_attempts_command():
         cleaned_count = SecurityAttempt.cleanup_old_attempts(hours_to_keep=1)
         click.echo(f"Cleaned {cleaned_count} expired security attempt records (older than 1 hour)")
     except Exception as e:
-        click.echo(f"Error: {str(e)}")
+        raise click.ClickException(f'Error: {str(e)}')
 
 @click.command('list-scheduler-jobs')
 @with_appcontext
@@ -284,14 +283,13 @@ def run_scheduler_job_command(job_id):
     try:
         job = scheduler.get_job(job_id)
         if not job:
-            click.echo(f"Job '{job_id}' not found.")
-            return
+            raise click.ClickException(f"Job '{job_id}' not found.")
         
         click.echo(f"Running job: {job_id}")
         job.func()
         click.echo(f"Job '{job_id}' completed successfully.")
     except Exception as e:
-        click.echo(f"Error running job '{job_id}': {str(e)}")
+        raise click.ClickException(f"Error running job '{job_id}': {str(e)}")
 
 @click.command('migrate-patient-ids')
 @with_appcontext
@@ -323,32 +321,40 @@ def migrate_patient_ids_command():
     
     db.session.commit()
     click.echo(f"Migration complete: {migrated_count} migrated, {error_count} errors")
+    if error_count:
+        raise click.ClickException(f"Patient ID migration finished with {error_count} errors")
 
 @click.command('create-admin')
 @click.option('--email', required=True, help='Admin user email address')
 @click.option('--name', required=True, help='Admin user full name')
 @click.option('--cpf', required=True, help='Admin user CPF (format: 123.456.789-00)')
 @click.option('--password', help='Admin user password (optional - if not provided, user will be pre-registered)')
+@click.option('--password-stdin', is_flag=True, help='Read one password line from standard input')
 @click.option('--cvs-member', is_flag=True, help='Mark user as CVS member')
 @click.option('--skip-confirmation', is_flag=True, help='Skip email confirmation (user can login immediately)')
 @with_appcontext
-def create_admin_command(email, name, cpf, password, cvs_member, skip_confirmation):
+def create_admin_command(email, name, cpf, password, password_stdin, cvs_member, skip_confirmation):
     """Create a new admin user. If no password is provided, user will be pre-registered."""
     from app.blueprints.auth.utils import validate_cpf, validate_email_format
+
+    if password_stdin:
+        if password is not None:
+            raise click.UsageError('Use either --password or --password-stdin, not both.')
+        password = sys.stdin.readline().rstrip('\r\n')
+        if not password:
+            raise click.UsageError('Password from standard input must not be empty.')
     
     # Validate email format
     email_validation = validate_email_format(email)
     if not email_validation['valid']:
-        click.echo(f"Error: {email_validation['message']}")
-        return
+        raise click.ClickException(f"Error: {email_validation['message']}")
     
     validated_email = email_validation['email']
     
     # Validate CPF format (use admin_creation mode for flexible validation)
     cpf_validation = validate_cpf(cpf, validation_mode='admin_creation')
     if not cpf_validation['valid']:
-        click.echo(f"Error: {cpf_validation['message']}")
-        return
+        raise click.ClickException(f"Error: {cpf_validation['message']}")
     
     validated_cpf = cpf_validation['cpf']
     
@@ -357,12 +363,10 @@ def create_admin_command(email, name, cpf, password, cvs_member, skip_confirmati
     existing_user_by_cpf = User.query.filter_by(cpf=validated_cpf).first()
     
     if existing_user_by_email:
-        click.echo(f"Error: User with email {validated_email} already exists.")
-        return
+        raise click.ClickException(f'Error: User with email {validated_email} already exists.')
     
     if existing_user_by_cpf:
-        click.echo(f"Error: User with CPF {validated_cpf} already exists.")
-        return
+        raise click.ClickException(f'Error: User with CPF {validated_cpf} already exists.')
     
     try:
         # Create new admin user
@@ -386,10 +390,7 @@ def create_admin_command(email, name, cpf, password, cvs_member, skip_confirmati
         # Success message
         if password:
             click.echo(f"Admin user created successfully: {validated_email}")
-            if skip_confirmation:
-                click.echo("User can login immediately (email confirmation skipped).")
-            else:
-                click.echo("User needs to confirm email before first login.")
+            click.echo("User can login immediately (account is confirmed).")
         else:
             click.echo(f"Admin user pre-registered successfully: {validated_email}")
             click.echo("User can complete registration through the normal registration flow.")
@@ -405,10 +406,12 @@ def create_admin_command(email, name, cpf, password, cvs_member, skip_confirmati
         
     except Exception as e:
         db.session.rollback()
-        click.echo(f"Error creating admin user: {str(e)}")
-        return
+        raise click.ClickException('Error creating admin user; database transaction rolled back.') from e
 
 def register_commands(app):
+    if app.config.get('APP_ENV') == 'development':
+        from app.dev_seed import seed_dev_command
+        app.cli.add_command(seed_dev_command)
     app.cli.add_command(import_cvs_members_command)
     app.cli.add_command(list_cvs_members_command)
     app.cli.add_command(make_admin_command)
