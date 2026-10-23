@@ -16,7 +16,7 @@ class TestStartupScripts(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="bmh-script-test-")
         self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name)
+        self.root = Path(self.temporary.name).resolve()
         self.bin = self.root / "bin"
         self.bin.mkdir()
         (self.root / "scripts/lib").mkdir(parents=True)
@@ -25,6 +25,7 @@ class TestStartupScripts(unittest.TestCase):
             os.environ,
             PATH=str(self.bin) + os.pathsep + os.environ["PATH"],
             BMH_COMMAND_LOG=str(self.log),
+            BMH_BACKUP_MODE="local",
         )
         for name in ("compose.sh", "production.sh"):
             shutil.copy(ROOT / "scripts/lib" / name, self.root / "scripts/lib" / name)
@@ -40,6 +41,8 @@ class TestStartupScripts(unittest.TestCase):
         )
         (self.root / "scripts/deploy_release.sh").write_text('rm -f .deploy/lock/pid\nrmdir .deploy/lock\nexit 0\n')
         self.stub("df", 'print("Filesystem MB Used Available Capacity Mounted")\nprint("synthetic 102400 10000 92400 10% /")\n')
+        shutil.copy(ROOT / "scripts/backup_database.py", self.root / "scripts/backup_database.py")
+        self.stub("python3", "import os, sys\nos.execv(sys.executable, [sys.executable, *sys.argv[1:]])\n")
         self.stub("aws", "pass\n")
         self.stub("curl", "pass\n")
         (self.root / "docker-compose.prod.yml").write_text("services: {}\n")
@@ -55,9 +58,13 @@ if os.getenv('BMH_FAIL_COMMAND') and os.environ['BMH_FAIL_COMMAND'] in ' '.join(
 if '--password-stdin' in sys.argv and os.getenv('BMH_EXPECT_PASSWORD'):
     assert sys.stdin.readline().rstrip('\\r\\n') == os.environ['BMH_EXPECT_PASSWORD']
 if 'mysqldump' in sys.argv:
-    print(os.getenv('BMH_DUMP', '-- Dump synthetic SQL'))
+    print(os.getenv('BMH_DUMP', 'CREATE TABLE synthetic (id INT);'))
+if 'mysql' in sys.argv:
+    print(('0' if os.getenv('BMH_EMPTY_DATABASE') else '1') if 'SELECT COUNT(*)' in sys.argv[-1] and 'SELECT VERSION()' not in sys.argv[-1] else '8.0.44\\n8a9b0c1d2e3f\\n0')
+if 'inspect' in sys.argv and '{{.Image}}' in sys.argv:
+    print('sha256:' + 'a' * 64)
 if 'ps' in sys.argv:
-    print('Up (healthy)')
+    print('synthetic-db' if '-q' in sys.argv else 'Up (healthy)')
 if 'list-admins' in sys.argv:
     print('- synthetic-admin')
 if 'current' in sys.argv:
@@ -370,8 +377,8 @@ print('synthetic @:/#%+ $value' if not name.endswith('/domain') else 'synthetic.
             i for i, args in enumerate(calls) if "scripts/init_database.py" in args
         )
         self.assertLess(dump, upgrade)
-        self.assertEqual(len(list((self.root / "backups").glob("*.sql"))), 1)
-        backup = next((self.root / "backups").glob("*.sql"))
+        self.assertEqual(len(list((self.root / "backups").glob("*.sql.gz"))), 1)
+        backup = next((self.root / "backups").glob("*.sql.gz"))
         self.assertEqual(backup.stat().st_mode & 0o777, 0o600)
         self.assertEqual((self.root / "migrations.log").stat().st_mode & 0o777, 0o600)
 
@@ -403,42 +410,77 @@ print('synthetic @:/#%+ $value' if not name.endswith('/domain') else 'synthetic.
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("Migrations completed successfully", result.stdout)
 
-    def test_backup_retention_keeps_three_and_only_removes_owned_completed_dumps(self):
+    def test_local_backup_retention_counts_legacy_and_preserves_unrelated_files(self):
         script = self.copy_script("run_migrations_safe.sh")
-        self.environment["DB_ROOT_PASSWORD"] = "synthetic-root"
         directory = self.root / "backups"
         directory.mkdir()
-        old = []
-        for number in range(5):
-            backup = directory / f"backup_before_migration_20200101_00000{number}.sql"
-            backup.write_text("-- Dump older SQL")
-            os.utime(backup, (number + 1, number + 1))
-            old.append(backup)
-        unrelated = directory / "manual.sql"
-        partial = directory / "backup_before_migration_interrupted.sql.partial"
-        for path in (unrelated, partial):
+        legacy = directory / "backup_before_migration_20200101_000001.sql"
+        legacy.write_text("old restore point")
+        preserved = [directory / "manual.sql", directory / "interrupted.sql.partial"]
+        for path in preserved:
             path.write_text("preserve me")
-        link = directory / "backup_before_migration_symlink.sql"
-        link.symlink_to(unrelated)
-        result = self.run_script(script)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        completed = [p for p in directory.glob("backup_before_migration_*.sql") if not p.is_symlink()]
-        self.assertEqual(len(completed), 3)
-        self.assertTrue(all(path.exists() for path in old[-2:]))
-        self.assertTrue(all(not path.exists() for path in old[:-2]))
-        self.assertTrue(all(path.exists() for path in (unrelated, partial, link)))
+        for _ in range(4):
+            result = self.run_script(script)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(len(list(directory.glob("*.sql.gz"))), 3)
+        self.assertEqual(len(list(directory.glob("*.json"))), 3)
+        self.assertTrue(all(path.read_text() == "preserve me" for path in preserved))
+        self.assertFalse(legacy.exists())
 
-    def test_failed_migration_does_not_prune_existing_backups(self):
-        self.environment.update(DB_ROOT_PASSWORD="synthetic-root", BMH_FAIL_COMMAND="scripts/init_database.py")
-        directory = self.root / "backups"
-        directory.mkdir()
-        old = [directory / f"backup_before_migration_20200101_00000{i}.sql" for i in range(3)]
-        for path in old:
-            path.write_text("-- Dump existing SQL")
+    def test_failed_migration_retains_the_completed_backup(self):
+        self.environment["BMH_FAIL_COMMAND"] = "scripts/init_database.py"
         result = self.run_script(self.copy_script("run_migrations_safe.sh"))
         self.assertEqual(result.returncode, 19, result.stdout + result.stderr)
-        self.assertTrue(all(path.exists() for path in old))
-        self.assertEqual(len(list(directory.glob("*.sql"))), 4)
+        self.assertEqual(len(list((self.root / "backups").glob("*.sql.gz"))), 1)
+        self.assertFalse((self.root / ".deploy/lock").exists())
+
+    def test_empty_database_initializes_without_a_fictitious_backup(self):
+        self.environment['BMH_EMPTY_DATABASE'] = '1'
+        result = self.run_script(self.copy_script('run_migrations_safe.sh'))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('empty-database', result.stdout)
+        self.assertFalse(any('mysqldump' in c['args'] for c in self.commands()))
+        self.assertTrue(any('scripts/init_database.py' in c['args'] for c in self.commands()))
+
+    def test_s3_backup_failure_stops_migration_without_local_fallback(self):
+        self.stub('aws', (ROOT / 'tests/support/backup_fake_aws.py').read_text())
+        self.environment.update(BMH_BACKUP_MODE='s3', BMH_BACKUP_PARAMETER_PREFIX='/bmh/backup/prod',
+                                BMH_BACKUP_PARAMETER_REGION='sa-east-1',
+                                BMH_FAKE_S3=str(self.root / 'fake-s3'))
+        script = self.copy_script('run_migrations_safe.sh')
+        for mode in ('fail', 'manifest-fail', 'corrupt'):
+            with self.subTest(mode=mode):
+                self.environment['BMH_FAKE_AWS_MODE'] = mode
+                self.log.unlink(missing_ok=True)
+                result = self.run_script(script)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(any('scripts/init_database.py' in c['args'] for c in self.commands()))
+                self.assertFalse((self.root / 'backups').exists())
+                self.assertFalse((self.root / '.deploy/lock').exists())
+        self.environment.pop('BMH_FAKE_AWS_MODE')
+        self.log.unlink(missing_ok=True)
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        calls = [c['args'] for c in self.commands()]
+        self.assertLess(next(i for i, c in enumerate(calls) if 'mysqldump' in c),
+                        next(i for i, c in enumerate(calls) if 'scripts/init_database.py' in c))
+
+    def test_existing_lock_blocks_standalone_migrations(self):
+        lock = self.root / '.deploy/lock'
+        lock.mkdir(parents=True)
+        (lock / 'pid').write_text('another-owner')
+        result = self.run_script(self.copy_script('run_migrations_safe.sh'))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual((lock / 'pid').read_text(), 'another-owner')
+        self.assertFalse(any('mysqldump' in c['args'] or 'scripts/init_database.py' in c['args']
+                             for c in self.commands()))
+
+    def test_uncertain_dump_cleanup_retains_standalone_lock(self):
+        self.environment['BMH_FAIL_COMMAND'] = 'backup-cleanup'
+        result = self.run_script(self.copy_script('run_migrations_safe.sh'))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue((self.root / '.deploy/lock/retain').exists())
+        self.assertFalse(any('scripts/init_database.py' in c['args'] for c in self.commands()))
 
     def test_migration_selects_active_image_but_preserves_candidate_override(self):
         script = self.copy_script("run_migrations_safe.sh")
@@ -552,9 +594,7 @@ if 'certonly' in sys.argv:
             (ssl / name).write_text("synthetic existing certificate")
         for name in ("aws", "curl"):
             self.stub(name, "pass\n")
-        # Host Python must not be needed for deployment. Docker commands are
-        # recording stubs executed via sys.executable, independent of this name.
-        self.stub("python3", "import sys\nsys.exit(88)\n")
+        # The shared host backup command uses standard-library Python only.
         self.environment["TMUX"] = "test"
         return script
 
@@ -595,7 +635,16 @@ if 'certonly' in sys.argv:
         )
         assert migration < start_web
 
-    def test_full_deploy_fetches_tracked_parameters_without_host_python(self):
+    def test_deploy_preserves_lock_when_container_dump_cleanup_is_uncertain(self):
+        script = self.prepare_full_deployment()
+        (self.root / 'load_secrets.sh').write_text('export DOMAIN=synthetic.example.test\n')
+        self.environment['BMH_FAIL_COMMAND'] = 'backup-cleanup'
+        result = self.run_script(script)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue((self.root / '.deploy/lock/retain').exists())
+        self.assertFalse(any('scripts/init_database.py' in c['args'] for c in self.commands()))
+
+    def test_full_deploy_fetches_tracked_parameters_before_build(self):
         script = self.prepare_full_deployment()
         self.stub_aws()
         result = self.run_script(script)
@@ -638,7 +687,9 @@ if 'certonly' in sys.argv:
     def test_compose_missing_both_commands_fails_with_useful_error(self):
         self.stub("docker", "import sys\nsys.exit(1)\n")
         script = self.root / "check.sh"
-        script.write_text('source "../scripts/lib/compose.sh"\ncompose version\n')
+        script.write_text('source "../scripts/lib/compose.sh"\n'
+                          'command() { if [ "$1" = -v ] && [ "$2" = docker-compose ]; then return 1; fi; builtin command "$@"; }\n'
+                          'compose version\n')
         result = self.run_script(script)
         self.assertEqual(result.returncode, 127, result.stderr)
         self.assertIn("Docker Compose is required", result.stderr)
@@ -812,3 +863,17 @@ assert '--insecure' not in sys.argv
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Insufficient free disk", result.stderr)
         self.assertFalse(any("build" in item["args"] or "up" in item["args"] or "stop" in item["args"] for item in self.commands()))
+
+    def test_s3_migration_uses_backup_defaults_without_shell_overrides(self):
+        self.stub('aws', "import sys\nif 'ssm' in sys.argv:\n"
+                  "    assert sys.argv[sys.argv.index('--profile') + 1] == 'bmh-app-prod'\n"
+                  "    assert '--region' not in sys.argv\n" +
+                  (ROOT / 'tests/support/backup_fake_aws.py').read_text())
+        self.environment.update(BMH_BACKUP_MODE='s3', BMH_FAKE_S3=str(self.root / 'fake-s3'))
+        for name in ('BMH_BACKUP_PARAMETER_PREFIX', 'BMH_BACKUP_PARAMETER_PROFILE',
+                     'BMH_BACKUP_PARAMETER_REGION', 'BMH_BACKUP_EXPECTED_BUCKET_OWNER'):
+            self.environment.pop(name, None)
+        result = self.run_script(self.copy_script('run_migrations_safe.sh'))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(any('scripts/init_database.py' in c['args'] for c in self.commands()))
+        self.assertFalse((self.root / 'backups').exists())

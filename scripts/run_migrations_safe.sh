@@ -24,67 +24,73 @@ if [ -z "${BMH_APP_IMAGE:-}" ] && [ -f "$PROJECT_ROOT/.deploy/active" ]; then
     fi
 fi
 
-# Create backups directory if it doesn't exist
-mkdir -p "$BACKUP_DIR"
-
-# Check if DB_ROOT_PASSWORD is set
-if [ -z "${DB_ROOT_PASSWORD:-}" ]; then
-    echo "❌ Error: DB_ROOT_PASSWORD environment variable is not set"
-    echo "Please set it before running migrations:"
-    echo "  export DB_ROOT_PASSWORD=\$(aws ssm get-parameter --name /bmh/prod/db-root-password --with-decryption --query Parameter.Value --output text --region \"${AWS_REGION:-YOUR_PARAMETER_STORE_REGION}\")"
+# Standalone maintenance acquires the same lock as releases/daily backups.
+# A deploy may delegate only its own lock to this direct child.
+STATE="$PROJECT_ROOT/.deploy"
+if [ -L "$STATE" ] || [ -L "$STATE/lock" ] || [ -L "$STATE/lock/pid" ]; then
+    echo 'Deployment lock paths must not be symlinks; migration aborted.' >&2
     exit 1
 fi
-
-# Create backup with timestamp
-BACKUP_TIMESTAMP=$(date +'%Y%m%d_%H%M%S')-$$
-BACKUP_FILE="${BACKUP_DIR}/backup_before_migration_${BACKUP_TIMESTAMP}.sql"
-PARTIAL_BACKUP="${BACKUP_FILE}.partial"
-# Only successfully completed dumps become restore candidates.
-trap 'rm -f "$PARTIAL_BACKUP"' EXIT
+mkdir -p "$STATE"
+parent_owner=${BMH_DEPLOY_LOCK_PID:-}
+if [ -n "$parent_owner" ]; then
+    if [ "$parent_owner" != "$PPID" ] || [ ! -f "$STATE/lock/pid" ] ||
+        [ "$(cat "$STATE/lock/pid")" != "$parent_owner" ] || [ -e "$STATE/lock/retain" ]; then
+        echo 'Invalid inherited deployment lock; migration aborted.' >&2
+        exit 1
+    fi
+elif ! mkdir "$STATE/lock" 2>/dev/null; then
+    echo 'Another backup or deployment owns the lock; migration aborted.' >&2
+    exit 1
+fi
+echo $$ > "$STATE/lock/pid"
+finish_migration() {
+    local status=$?
+    trap - EXIT
+    if [ -n "$parent_owner" ]; then
+        echo "$parent_owner" > "$STATE/lock/pid"
+    else
+        release_deployment_lock "$STATE"
+    fi
+    exit "$status"
+}
+trap finish_migration EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-echo ""
-echo "💾 Creating database backup..."
-echo "Backup file: $BACKUP_FILE"
-
-# Check if database container is running
-if ! compose -f docker-compose.prod.yml ps db | grep -q "Up"; then
-    echo "❌ Error: Database container is not running"
+container=$(compose -f docker-compose.prod.yml ps -q db)
+if [ -z "$container" ] || [[ "$container" = *$'\n'* ]]; then
+    echo 'Expected exactly one running database container; migration aborted.' >&2
     exit 1
 fi
+backup_options=(--container "$container" --kind pre-migration --state-dir "$STATE"
+                --lock-owner-pid "$$" --allow-empty-database)
+# Local backups remain available only by explicit operator selection.
+# All normal manual deployments use the same SSM defaults as the daily command.
+case "${BMH_BACKUP_MODE:-s3}" in
+    s3)
+        # Let the backup command own its defaults, as it does for systemd.
+        [ -z "${BMH_BACKUP_PARAMETER_PREFIX:-}" ] || backup_options+=(--parameter-prefix "$BMH_BACKUP_PARAMETER_PREFIX")
+        [ -z "${BMH_BACKUP_PARAMETER_PROFILE:-}" ] || backup_options+=(--parameter-profile "$BMH_BACKUP_PARAMETER_PROFILE")
+        [ -z "${BMH_BACKUP_PARAMETER_REGION:-}" ] || backup_options+=(--parameter-region "$BMH_BACKUP_PARAMETER_REGION")
+        [ -z "${BMH_BACKUP_EXPECTED_BUCKET_OWNER:-}" ] || backup_options+=(--expected-bucket-owner "$BMH_BACKUP_EXPECTED_BUCKET_OWNER")
+        ;;
+    local) backup_options+=(--local-directory "$BACKUP_DIR") ;;
+    *) echo 'BMH_BACKUP_MODE must be s3 or local; migration aborted.' >&2; exit 2 ;;
+esac
 
-# Create backup using mysqldump
-echo "Creating backup (this may take a moment)..."
-if ! compose -f docker-compose.prod.yml exec -T db mysqldump \
-    -u root \
-    -p"${DB_ROOT_PASSWORD}" \
-    --single-transaction \
-    --routines \
-    --triggers \
-    bmh_db > "$PARTIAL_BACKUP"; then
-    echo "❌ Error: Failed to create backup"
-    echo "Please check:"
-    echo "  1. Database container is running"
-    echo "  2. DB_ROOT_PASSWORD is correct"
-    echo "  3. Database 'bmh_db' exists"
-    exit 1
+echo 'Creating and validating the pre-migration backup...'
+set +e
+python3 "$SCRIPT_DIR/backup_database.py" "${backup_options[@]}"
+backup_status=$?
+set -e
+if [ "$backup_status" -ne 0 ]; then
+    if [ "$backup_status" -eq 137 ]; then
+        echo 'Backup was killed; inspect container dump processes before retrying.' > "$STATE/lock/retain"
+    fi
+    exit "$backup_status"
 fi
-
-if [ ! -s "$PARTIAL_BACKUP" ]; then
-    echo "Error: backup is empty; migration aborted." >&2
-    exit 1
-fi
-
-# No override for an invalid backup: both SSH and automation must stop safely.
-if ! grep -q "CREATE TABLE\|INSERT INTO\|-- MySQL dump\|-- Dump" "$PARTIAL_BACKUP"; then
-    echo "Error: backup did not contain recognized SQL dump content; migration aborted." >&2
-    exit 1
-fi
-
-mv "$PARTIAL_BACKUP" "$BACKUP_FILE"
-BACKUP_SIZE=$(du -h "$BACKUP_FILE" | cut -f1)
-echo "✅ Backup created successfully (Size: $BACKUP_SIZE)"
+# No fallback after an S3 error: set -e stops before any migration.
 
 echo ""
 echo "🚀 Running Alembic migrations in a one-off container..."
@@ -109,26 +115,9 @@ fi
 
 if [ $EXIT_CODE -eq 0 ]; then
     echo ""
-    # Retain this restore point plus the two newest older dumps. Cleanup only
-    # owns our generated SQL files; unrelated backups and partials are untouched.
-    retained=1
-    while IFS= read -r backup; do
-        [ "$backup" != "$BACKUP_FILE" ] || continue
-        [ -f "$backup" ] && [ ! -L "$backup" ] || continue
-        if [ "$retained" -lt 3 ]; then
-            retained=$((retained + 1))
-        elif ! rm -- "$backup"; then
-            echo "WARNING: could not remove old backup: $backup" >&2
-        fi
-    done < <(LC_ALL=C ls -1t -- "$BACKUP_DIR"/backup_before_migration_*.sql)
-
     echo "✅ Migrations completed successfully!"
-    echo "Backup retention: keep the newest 3 completed migration backups."
     echo "Log saved to: $LOG_FILE"
-    
-    echo "📦 Backup saved at: $BACKUP_FILE"
-    echo "   (Keep this backup until you verify the migration is working correctly)"
-    echo ""
+    echo 'Backup location is reported above. Local backups retain three completed pairs; S3 uses bucket lifecycle retention.'
     if [ -f "$PROJECT_ROOT/.deploy/active" ] || [ "${BMH_RELEASE_DEPLOYMENT:-}" = 1 ]; then
         echo "The release manager controls application startup and traffic switching."
         echo "Do not start the legacy Compose web service on an initialized host."
@@ -145,6 +134,6 @@ else
     echo "To inspect using the selected release without starting web:"
     echo "  docker compose -f docker-compose.prod.yml run --rm --no-deps -T web flask --app app.database:create_migration_app db current"
     echo "Application rollback does not undo schema changes. Do not automatically downgrade or restore over live data."
-    echo "Backup retained at: $BACKUP_FILE"
+    echo 'The completed backup remains at the location reported above.'
     exit $EXIT_CODE
 fi

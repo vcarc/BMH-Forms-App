@@ -1,0 +1,11 @@
+[Unit]
+Description=BMH backup health metrics hourly (%i)
+
+[Timer]
+OnBootSec=2min
+OnCalendar=*-*-* *:00:00 UTC
+Persistent=true
+Unit=bmh-backup-monitor@%i.service
+
+[Install]
+WantedBy=timers.target

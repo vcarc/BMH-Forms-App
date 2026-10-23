@@ -3,6 +3,14 @@ set -euo pipefail
 
 # Initialized installations use blue/green updates and explicit rollback.
 DISPATCH_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+if [ "${1:-}" = --setup-backups ]; then
+    [ "$#" -eq 1 ] || { echo 'Usage: ./deploy.sh --setup-backups' >&2; exit 2; }
+    PROJECT_ROOT=$DISPATCH_ROOT
+    cd "$PROJECT_ROOT"
+    source "$PROJECT_ROOT/scripts/lib/production.sh"
+    setup_production_backups
+    exit 0
+fi
 if [ -f "$DISPATCH_ROOT/.deploy/active" ]; then
     exec bash "$DISPATCH_ROOT/scripts/deploy_release.sh" "$@"
 fi
@@ -10,7 +18,8 @@ fi
 case "${1:-}" in
     "") ;;
     --help|-h)
-        echo "Usage: $0"
+        echo "Usage: $0 [--setup-backups]"
+        echo "--setup-backups: commission host backups without deploying the application."
         echo "Build, back up, apply pending migrations, start services and check health."
         exit 0
         ;;
@@ -32,7 +41,7 @@ if ! mkdir "$PROJECT_ROOT/.deploy/lock" 2>/dev/null; then
     exit 1
 fi
 echo $$ > "$PROJECT_ROOT/.deploy/lock/pid"
-trap 'rm -f "$PROJECT_ROOT/.deploy/lock/pid"; rmdir "$PROJECT_ROOT/.deploy/lock"' EXIT
+trap 'release_deployment_lock "$PROJECT_ROOT/.deploy"' EXIT
 
 echo "🚀 BMH Forms App - Production Deployment Script"
 echo "=============================================="
@@ -205,12 +214,12 @@ assert_release_disk "$PROJECT_ROOT"
 bootstrap_project=${COMPOSE_PROJECT_NAME:-$(basename "$PROJECT_ROOT" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9_-')}
 bootstrap_builder=bmh-$bootstrap_project
 prepare_release_builder "$bootstrap_builder" "$PROJECT_ROOT/.deploy"
-trap 'status=$?; finish_release_build "$bootstrap_builder" || true; rm -f "$PROJECT_ROOT/.deploy/lock/pid"; rmdir "$PROJECT_ROOT/.deploy/lock"; exit "$status"' EXIT
+trap 'status=$?; finish_release_build "$bootstrap_builder" || true; release_deployment_lock "$PROJECT_ROOT/.deploy"; exit "$status"' EXIT
 export BMH_APP_IMAGE=bmh-production-app:local BMH_NGINX_IMAGE=bmh-production-nginx:local
 docker buildx build --builder "$bootstrap_builder" --load -f Dockerfile.prod -t "$BMH_APP_IMAGE" .
 docker buildx build --builder "$bootstrap_builder" --load -f nginx/prod/Dockerfile -t "$BMH_NGINX_IMAGE" .
 finish_release_build "$bootstrap_builder"
-trap 'rm -f "$PROJECT_ROOT/.deploy/lock/pid"; rmdir "$PROJECT_ROOT/.deploy/lock"' EXIT
+trap 'release_deployment_lock "$PROJECT_ROOT/.deploy"' EXIT
 compose -f docker-compose.prod.yml up -d db redis
 wait_for_service_health db
 wait_for_service_health redis
@@ -218,7 +227,7 @@ wait_for_service_health redis
 # Full schema-changing deployments use a maintenance window on this single host.
 # No volume is deleted. On failure leave workers stopped for explicit recovery.
 compose -f docker-compose.prod.yml stop web scheduler
-bash "$SCRIPT_DIR/run_migrations_safe.sh"
+BMH_DEPLOY_LOCK_PID=$$ bash "$SCRIPT_DIR/run_migrations_safe.sh"
 
 # Application processes start only after successful schema validation.
 compose -f docker-compose.prod.yml up -d --no-deps web phpmyadmin

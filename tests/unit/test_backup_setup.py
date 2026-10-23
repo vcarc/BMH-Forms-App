@@ -1,0 +1,285 @@
+"""Exercise host commissioning with recording commands; no sudo, AWS or Docker access."""
+import fcntl
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class TestBackupSetup(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='bmh-backup-setup-')
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        (self.root / 'scripts/lib').mkdir(parents=True)
+        self.bin = self.root / 'bin'
+        self.bin.mkdir()
+        self.log = self.root / 'commands.jsonl'
+        self.installed = self.root / 'units'
+        self.installed.mkdir()
+        for name in ('deploy_production.sh', 'lib/production.sh', 'lib/compose.sh'):
+            shutil.copy(ROOT / 'scripts' / name, self.root / 'scripts' / name)
+        # Substitute only the real installation path/PATH in the copied fixture.
+        helper = self.root / 'scripts/lib/production.sh'
+        helper.write_text(helper.read_text().replace('/opt/bmh-forms-app', str(self.root))
+                          .replace('/usr/bin/python3', str(self.bin / 'python3'))
+                          .replace('/etc/systemd/system/', str(self.installed) + '/')
+                          .replace('export PATH=/usr/local/bin:/usr/bin:/bin',
+                                   'export PATH="' + str(self.bin) + ':$PATH"'))
+        shutil.copytree(ROOT / 'deploy', self.root / 'deploy')
+        (self.root / 'scripts/deploy_release.sh').write_text('echo RELEASE_DISPATCH; exit 29\n')
+        (self.root / '.deploy').mkdir()
+        # Setup must bypass the existing-release dispatch.
+        (self.root / '.deploy/active').write_text('synthetic release metadata')
+        self.env = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ['PATH'],
+                        SETUP_LOG=str(self.log))
+        stub = r"""import json, os, sys
+from pathlib import Path
+name = Path(sys.argv[0]).name
+args = sys.argv[1:]
+with open(os.environ['SETUP_LOG'], 'a') as stream:
+    stream.write(json.dumps([name, *args]) + '\n')
+if name == 'sudo':
+    if args == ['-v']: sys.exit(0)
+    if args[0] == '-n':
+        if os.getenv('NO_SUDO'): sys.exit(1)
+        args = args[1:]
+    os.execvp(args[0], args)
+if name == 'install':
+    import shutil
+    for source in args[6:-1]: shutil.copy(source, Path(args[-1]) / Path(source).name)
+if name == 'systemd-analyze' and os.getenv('BAD_UNITS'): sys.exit(1)
+if name == 'uname': print('Linux')
+if name == 'id': print('1000' if args == ['-u'] else 'synthetic-user')
+if name == 'aws':
+    if '--version' in args: print('aws-cli/2.31.0')
+    else: print('{"IfNoneMatch": "", "ChecksumSHA256": ""}')
+if name == 'docker' and 'ps' in args:
+    print('' if os.getenv('BAD_DATABASE') else 'a' * 12)
+if name == 'python3' and len(args) > 1 and args[0] == '-c' and 'json.load' in args[1]:
+    value = json.load(sys.stdin)
+    assert 'IfNoneMatch' in value and 'ChecksumSHA256' in value
+if name == 'python3' and args == ['-'] and os.getenv('FAIL_PREFLIGHT'): sys.exit(11)
+if name == 'python3' and any(a.endswith('/backup_health.py') for a in args) and os.getenv('FAIL_METRICS'): sys.exit(12)
+if name == 'systemctl':
+    if args[0] == 'show' and os.getenv('FAIL_SERVICE_QUERY'): sys.exit(1)
+    if args[0] == 'show': print('activating' if os.getenv('ACTIVE_BACKUP') else 'inactive')
+    if args[0] == 'is-failed': sys.exit(1)
+    if args[0] == 'daemon-reload' and os.getenv('FAIL_RELOAD'): sys.exit(1)
+    if args[0] in ('is-active', 'is-enabled') and any(a.endswith('.timer') for a in args):
+        sys.exit(0 if os.getenv('EXISTING_TIMER') else 3)
+    if args[0] == 'start' and os.getenv('FAIL_BACKUP'): sys.exit(13)
+    if args[0] == 'enable' and os.getenv('FAIL_ENABLE'): sys.exit(14)
+"""
+        for command in ('uname', 'id', 'aws', 'docker', 'python3', 'sudo', 'systemctl', 'systemd-analyze', 'install'):
+            path = self.bin / command
+            path.write_text('#!' + sys.executable + '\n' + stub)
+            path.chmod(0o755)
+
+    def run_setup(self, *extra):
+        result = subprocess.run(['bash', str(self.root / 'scripts/deploy_production.sh'),
+                                 '--setup-backups', *extra], env=self.env,
+                                capture_output=True, text=True, timeout=20)
+        return result
+
+    def commands(self, name):
+        return [v[1:] for v in map(json.loads, self.log.read_text().splitlines()) if v[0] == name] if self.log.exists() else []
+
+    def assert_not_enabled(self):
+        self.assertFalse(any(c[0] == 'enable' for c in self.commands('systemctl')))
+        self.assertFalse((self.root / '.deploy/backup-setup-complete').exists())
+
+    def test_first_setup_commissions_before_enabling_and_bypasses_release(self):
+        result = self.run_setup()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('RELEASE_DISPATCH', result.stdout)
+        commands = list(map(json.loads, self.log.read_text().splitlines()))
+        backup = commands.index(['systemctl', 'start', 'bmh-backup@synthetic-user.service'])
+        publication = next(i for i, c in enumerate(commands) if any(a.endswith('/backup_health.py') for a in c))
+        enable = next(i for i, c in enumerate(commands) if c[:2] == ['systemctl', 'enable'])
+        self.assertLess(backup, publication)
+        self.assertLess(publication, enable)
+        self.assertTrue((self.root / '.deploy/backup-setup-complete').exists())
+        self.assertFalse(any(c[0] in ('build', 'compose', 'exec') for c in self.commands('docker')))
+
+    def test_repeat_preserves_paused_timers_and_skips_commissioning(self):
+        self.assertEqual(self.run_setup().returncode, 0)
+        self.log.unlink()
+        result = self.run_setup()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(any(c[0] in ('enable', 'disable', 'start', 'stop') for c in self.commands('systemctl')))
+        self.assertTrue(any(a.endswith('/backup_health.py') for c in self.commands('python3') for a in c))
+        self.assertTrue(self.commands('install'))
+
+    def test_parameter_failure_does_not_install_or_enable(self):
+        self.env['FAIL_PREFLIGHT'] = '1'
+        self.assertNotEqual(self.run_setup().returncode, 0)
+        self.assertFalse(self.commands('sudo'))
+        self.assert_not_enabled()
+
+    def test_missing_database_does_not_install(self):
+        self.env['BAD_DATABASE'] = '1'
+        self.assertNotEqual(self.run_setup().returncode, 0)
+        self.assertFalse(self.commands('install'))
+
+    def test_backup_failure_cancels_retry_and_leaves_timers_disabled(self):
+        self.env['FAIL_BACKUP'] = '1'
+        self.assertNotEqual(self.run_setup().returncode, 0)
+        self.assertIn(['stop', 'bmh-backup@synthetic-user.service'], self.commands('systemctl'))
+        self.assertFalse(any(a.endswith('/backup_health.py') for c in self.commands('python3') for a in c))
+        self.assert_not_enabled()
+
+    def test_metric_failure_leaves_timers_disabled_and_can_be_retried(self):
+        self.env['FAIL_METRICS'] = '1'
+        self.assertNotEqual(self.run_setup().returncode, 0)
+        self.assert_not_enabled()
+        del self.env['FAIL_METRICS']
+        self.assertEqual(self.run_setup().returncode, 0)
+
+    def test_partial_enable_failure_disables_both_timers(self):
+        self.env['FAIL_ENABLE'] = '1'
+        self.assertNotEqual(self.run_setup().returncode, 0)
+        self.assertIn(['disable', '--now', 'bmh-backup@synthetic-user.timer',
+                       'bmh-backup-monitor@synthetic-user.timer'], self.commands('systemctl'))
+        self.assertFalse((self.root / '.deploy/backup-setup-complete').exists())
+
+    def test_shared_deployment_lock_prevents_installation(self):
+        (self.root / '.deploy/lock').mkdir()
+        self.assertNotEqual(self.run_setup().returncode, 0)
+        self.assertFalse(self.commands('install'))
+
+    def test_uncommissioned_active_schedule_requires_explicit_pause(self):
+        self.env['EXISTING_TIMER'] = '1'
+        self.assertNotEqual(self.run_setup().returncode, 0)
+        self.assertFalse(self.commands('install'))
+        self.assert_not_enabled()
+
+    def test_extra_arguments_are_rejected_before_commands(self):
+        self.assertEqual(self.run_setup('--unexpected').returncode, 2)
+        self.assertFalse(self.log.exists())
+
+    def test_concurrent_setup_lock_prevents_installation(self):
+        with (self.root / '.deploy/backup-setup.lock').open('w') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            result = self.run_setup()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.commands('install'))
+
+    def test_active_service_prevents_unit_replacement(self):
+        self.env['ACTIVE_BACKUP'] = '1'
+        self.assertNotEqual(self.run_setup().returncode, 0)
+        self.assertFalse(self.commands('install'))
+
+    def run_refresh(self):
+        return subprocess.run(['bash', '-c',
+            'PROJECT_ROOT=$1; source "$PROJECT_ROOT/scripts/lib/production.sh"; '
+            'if ! refresh_installed_backup_units; then exit 7; fi', '--', str(self.root)],
+            env=self.env, capture_output=True, text=True, timeout=20)
+
+    def prepare_refresh(self):
+        (self.root / '.deploy/backup-setup-complete').write_text('Commissioned for synthetic-user\n')
+        for unit in (self.root / 'deploy/systemd').iterdir():
+            shutil.copy(unit, self.installed / unit.name)
+        (self.installed / 'bmh-backup@.timer').write_text('previous timer configuration')
+
+    def test_refresh_skips_uncommissioned_hosts_without_privileged_commands(self):
+        self.assertEqual(self.run_refresh().returncode, 0)
+        self.assertFalse(self.commands('sudo'))
+        self.assertFalse(self.commands('python3'))
+
+    def test_refresh_changes_units_without_touching_schedule_or_running_checks(self):
+        self.prepare_refresh()
+        # Enabled and paused states must not be queried to decide to start them.
+        for enabled in ('', '1'):
+            with self.subTest(enabled=enabled):
+                self.env['EXISTING_TIMER'] = enabled
+                (self.installed / 'bmh-backup@.timer').write_text('previous timer configuration')
+                result = self.run_refresh()
+                self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.installed / 'bmh-backup@.timer').read_bytes(),
+                         (self.root / 'deploy/systemd/bmh-backup@.timer').read_bytes())
+        self.assertFalse(any(c[0] in ('enable', 'disable', 'start', 'stop', 'restart') for c in self.commands('systemctl')))
+        self.assertFalse(self.commands('python3'))
+        self.assertFalse(self.commands('aws'))
+        self.assertFalse(self.commands('docker'))
+
+    def test_refresh_skips_identical_units_without_requiring_sudo(self):
+        self.prepare_refresh()
+        shutil.copy(self.root / 'deploy/systemd/bmh-backup@.timer', self.installed)
+        self.env['NO_SUDO'] = '1'
+        self.assertEqual(self.run_refresh().returncode, 0)
+        self.assertFalse(self.commands('sudo'))
+
+    def test_refresh_failures_propagate_without_schedule_changes(self):
+        for fault in ('NO_SUDO', 'BAD_UNITS', 'FAIL_RELOAD', 'ACTIVE_BACKUP', 'FAIL_SERVICE_QUERY'):
+            with self.subTest(fault=fault):
+                self.prepare_refresh()
+                self.env[fault] = '1'
+                self.assertEqual(self.run_refresh().returncode, 7)
+                del self.env[fault]
+        self.assertFalse(any(c[0] in ('enable', 'disable', 'start', 'stop') for c in self.commands('systemctl')))
+
+    def test_refresh_respects_setup_lock_and_commissioning_owner(self):
+        self.prepare_refresh()
+        with (self.root / '.deploy/backup-setup.lock').open('w') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertEqual(self.run_refresh().returncode, 7)
+        (self.root / '.deploy/backup-setup-complete').write_text('Commissioned for another-user\n')
+        self.assertEqual(self.run_refresh().returncode, 7)
+        self.assertFalse(self.commands('install'))
+
+    def test_refresh_retries_failed_reload_even_when_installed_files_match(self):
+        self.prepare_refresh()
+        self.env['FAIL_RELOAD'] = '1'
+        self.assertEqual(self.run_refresh().returncode, 7)
+        pending = self.root / '.deploy/backup-refresh-pending'
+        self.assertTrue(pending.exists())
+        self.assertEqual((self.installed / 'bmh-backup@.timer').read_bytes(),
+                         (self.root / 'deploy/systemd/bmh-backup@.timer').read_bytes())
+        del self.env['FAIL_RELOAD']
+        self.log.unlink()
+        self.assertEqual(self.run_refresh().returncode, 0)
+        self.assertIn(['daemon-reload'], self.commands('systemctl'))
+        self.assertFalse(pending.exists())
+
+    def test_explicit_setup_clears_pending_refresh_after_successful_reload(self):
+        self.prepare_refresh()
+        pending = self.root / '.deploy/backup-refresh-pending'
+        pending.write_text('Backup unit reload pending\n')
+        result = self.run_setup()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(pending.exists())
+        self.assertTrue(any(a.endswith('/backup_health.py') for c in self.commands('python3') for a in c))
+
+    def test_setup_rejects_a_different_service_user_without_replacing_units(self):
+        (self.root / '.deploy/backup-setup-complete').write_text('Commissioned for another-user\n')
+        result = self.run_setup()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('another user', result.stderr)
+        self.assertFalse(self.commands('install'))
+        self.assertFalse(any(c[0] in ('enable', 'disable', 'start', 'stop') for c in self.commands('systemctl')))
+
+    def test_setup_rejects_a_different_compose_project_before_external_checks(self):
+        self.env['COMPOSE_PROJECT_NAME'] = 'another-project'
+        result = self.run_setup()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('COMPOSE_PROJECT_NAME', result.stderr)
+        self.assertFalse(self.commands('aws'))
+        self.assertFalse(self.commands('docker'))
+        self.assertFalse(self.commands('install'))
+
+    def test_setup_rejects_shell_only_aws_files_unavailable_to_scheduled_units(self):
+        for variable in ('AWS_CONFIG_FILE', 'AWS_SHARED_CREDENTIALS_FILE'):
+            with self.subTest(variable=variable):
+                self.env[variable] = str(self.root / 'shell-only-credentials')
+                result = self.run_setup()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('shell-only AWS file overrides', result.stderr)
+                self.assertFalse(self.commands('install'))
+                del self.env[variable]
