@@ -20,7 +20,7 @@ elif ! mkdir "$STATE/lock" 2>/dev/null; then
     echo 'Another release owns .deploy/lock; inspect it before retrying.' >&2; exit 1
 fi
 echo $$ > "$STATE/lock/pid"
-trap 'rm -f "$STATE/lock/pid"; rmdir "$STATE/lock"' EXIT
+trap 'release_deployment_lock "$STATE"' EXIT
 project=${COMPOSE_PROJECT_NAME:-$(basename "$ROOT" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9_-')}
 [[ "$project" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || exit 2
 old_id= old_image= old_container= prev_id= prev_image= prev_container=
@@ -68,8 +68,8 @@ cleanup() {
     if [ "$committed" != true ] && [ -n "$builder" ] && [ "$builder_finished" != true ]; then
         finish_release_build "$builder" >/dev/null || echo 'WARNING: failed-build cleanup needs attention.' >&2
     fi
-    rm -f "$route_before" "$STATE/lock/pid"
-    rmdir "$STATE/lock" || true
+    rm -f "$route_before"
+    release_deployment_lock "$STATE" || true
     exit "$status"
 }
 trap cleanup EXIT
@@ -182,7 +182,7 @@ else
     fi
     scheduler_changed=true
     compose -f docker-compose.prod.yml stop scheduler
-    BMH_RELEASE_DEPLOYMENT=1 bash scripts/run_migrations_safe.sh
+    BMH_DEPLOY_LOCK_PID=$$ BMH_RELEASE_DEPLOYMENT=1 bash scripts/run_migrations_safe.sh
     assert_release_memory
     candidate=bmh-$project-$id
     compose -f docker-compose.prod.yml run -d --no-deps --name "$candidate" \
@@ -237,3 +237,8 @@ if drain; then
     done
 fi
 echo "Release ready: $id (previous: ${old_id:-none}). Current and previous releases are retained."
+# The application is already committed and healthy. An operations refresh must
+# not roll it back or turn an intentionally paused schedule back on.
+if ! refresh_installed_backup_units; then
+    echo 'WARNING: application release succeeded, but backup unit refresh needs attention. Run ./deploy.sh --setup-backups to refresh units.' >&2
+fi

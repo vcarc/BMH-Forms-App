@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily BMH database backup at 06:00 UTC / 03:00 Sao Paulo (%i)
+
+[Timer]
+OnCalendar=*-*-* 06:00:00 UTC
+AccuracySec=1min
+Persistent=true
+Unit=bmh-backup@%i.service
+
+[Install]
+WantedBy=timers.target

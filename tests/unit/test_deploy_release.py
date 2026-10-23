@@ -93,6 +93,8 @@ class TestDeployRelease(unittest.TestCase):
         (self.root/'scripts/run_migrations_safe.sh').write_text('exit 0\n')
         (self.root/'fake.py').write_text(FAKE)
         (self.root/'scripts/lib/production.sh').write_text('''
+release_deployment_lock() { if [ ! -e "$1/lock/retain" ]; then rm -f "$1/lock/pid"; rmdir "$1/lock"; fi; }
+refresh_installed_backup_units() { echo refresh >> refresh-calls; return "${BMH_FAIL_BACKUP_REFRESH:-0}"; }
 load_production_secrets() { export DOMAIN=synthetic.invalid; }
 compose() {
     if [[ "$*" == *"exec -T nginx ps -o args" ]]; then
@@ -308,3 +310,29 @@ curl() { "$TEST_PYTHON" fake.py curl "$@"; }
         self.assertFalse(state['containers']['p']['running'])
         self.assertIn('bmh-fixture-app:p',state['images'])
         self.assertEqual((self.root/'.deploy/active').read_text(),'a bmh-fixture-app:a a\n')
+
+    def test_backup_failure_restores_scheduler_and_preserves_retained_lock(self):
+        (self.root / 'scripts/run_migrations_safe.sh').write_text(
+            '[ "$BMH_DEPLOY_LOCK_PID" = "$PPID" ] || exit 98\n'
+            'touch .deploy/lock/retain\nexit 1\n')
+        result = self.release()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue((self.root / '.deploy/lock/retain').exists())
+        self.assertEqual((self.root / '.deploy/active').read_text(), 'a bmh-fixture-app:a a\n')
+        self.assertEqual(self.load()['scheduler_history'][-1], 'bmh-fixture-app:a')
+        self.assertFalse(any(c[0] == 'compose' and 'scripts/init_database.py' in c and
+                             '--validate-only' not in c for c in self.calls()))
+
+    def test_successful_release_refreshes_backups_without_rolling_back_on_failure(self):
+        result = self.release(BMH_FAIL_BACKUP_REFRESH='1')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('Release ready:', result.stdout)
+        self.assertIn('backup unit refresh needs attention', result.stderr)
+        self.assertTrue((self.root / 'refresh-calls').exists())
+        self.assertTrue((self.root / '.deploy/active').read_text().startswith('c '))
+        self.assertTrue(self.load()['containers']['bmh-fixture-c']['running'])
+
+    def test_failed_release_never_refreshes_backup_units(self):
+        result = self.release(BMH_ROUTE_MISMATCH='1')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.root / 'refresh-calls').exists())
