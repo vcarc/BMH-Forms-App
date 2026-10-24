@@ -5,31 +5,82 @@ source "${PROJECT_ROOT}/scripts/lib/compose.sh"
 load_production_secrets() {
     if [ -f "${PROJECT_ROOT}/load_secrets.sh" ]; then
         # Preserve existing Lightsail-specific loading and credential behavior.
+        echo 'Using untracked ./load_secrets.sh instead of scripts/load_secrets.sh.' >&2
         source "${PROJECT_ROOT}/load_secrets.sh"
     else
         source "${PROJECT_ROOT}/scripts/load_secrets.sh"
     fi
 }
 
-set_static_file_version() {
-    STATIC_FILE_VERSION=$(git -C "$PROJECT_ROOT" rev-parse --short HEAD 2>/dev/null || true)
-    if [ -z "$STATIC_FILE_VERSION" ]; then
-        STATIC_FILE_VERSION=$(date +%Y%m%d-%H%M%S)
+# One-off commands (admin creation, standalone migrations) use the deployed image.
+select_active_release() {
+    local record="${PROJECT_ROOT}/.deploy/current-image" image extra
+    [ -f "$record" ] || return 0
+    if ! read -r image extra < "$record" || [ -z "$image" ] || [ -n "$extra" ]; then
+        echo 'Invalid .deploy/current-image; refusing to select an application image.' >&2
+        return 1
     fi
-    export STATIC_FILE_VERSION
+    export BMH_APP_IMAGE=$image
 }
 
-select_active_release() {
-    if [ -f "${PROJECT_ROOT}/.deploy/active" ]; then
-        local release_id release_image release_container extra
-        if ! read -r release_id release_image release_container extra < "${PROJECT_ROOT}/.deploy/active" ||
-            [ -z "$release_id" ] || [ -z "$release_image" ] ||
-            [ -z "$release_container" ] || [ -n "$extra" ]; then
-            echo 'Invalid active release metadata; refusing to select an application image.' >&2
-            return 1
-        fi
-        export BMH_APP_IMAGE=$release_image STATIC_FILE_VERSION=$release_id
+# The release embedded in the image is also the namespace of its static assets.
+image_release() {
+    local version
+    version=$(docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$1" | sed -n 's/^STATIC_FILE_VERSION=//p') || return 1
+    if ! [[ "$version" =~ ^[a-z0-9][a-z0-9_.-]*$ ]] || [ "$version" = dev ]; then
+        echo "Image $1 has no release ID; build with --build-arg BMH_VERSION=<commit>." >&2
+        return 1
     fi
+    printf '%s\n' "$version"
+}
+
+# Snapshot assets before routing traffic. A private staging directory prevents
+# nginx from seeing a partially copied release; existing releases stay immutable.
+cache_release_assets() (
+    set -euo pipefail
+    local container=$1 version=$2 assets="$PROJECT_ROOT/.deploy/assets" staging=
+    [[ "$version" =~ ^[a-z0-9][a-z0-9_.-]*$ ]] || exit 1
+    [ ! -L "$assets" ] && [ ! -L "$assets/$version" ] || exit 1
+    mkdir -p "$assets"
+    chmod 755 "$assets"
+    [ ! -d "$assets/$version" ] || exit 0
+    staging=$(mktemp -d "$assets/.extract.XXXXXX")
+    trap 'rm -rf -- "$staging"' EXIT
+    docker cp "$container:/app/app/static/." "$staging/"
+    chmod -R a+rX "$staging"
+    mv "$staging" "$assets/$version"
+)
+
+prune_release_assets() {
+    local current=$1 previous=${2:-} directory version
+    for directory in "$PROJECT_ROOT/.deploy/assets"/*; do
+        [ -d "$directory" ] && [ ! -L "$directory" ] || continue
+        version=${directory##*/}
+        [[ "$version" =~ ^[a-z0-9][a-z0-9_.-]*$ ]] || continue
+        [ "$version" = "$current" ] || [ "$version" = "$previous" ] || rm -rf -- "$directory"
+    done
+}
+
+# Build the checked-out commit with the memory-capped builder; prints the image.
+build_release_image() {
+    local version project builder image
+    if ! git -C "$PROJECT_ROOT" diff --quiet HEAD --; then
+        echo 'Tracked files have uncommitted changes; commit them before building a release.' >&2
+        return 1
+    fi
+    version=$(git -C "$PROJECT_ROOT" rev-parse --short=12 HEAD) || return 1
+    project=${COMPOSE_PROJECT_NAME:-$(basename "$PROJECT_ROOT" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9_-')}
+    builder=bmh-$project image=bmh-app:$version
+    assert_release_memory >&2 || return 1
+    assert_release_disk "$PROJECT_ROOT" >&2 || return 1
+    prepare_release_builder "$builder" "$PROJECT_ROOT/.deploy" >&2 || return 1
+    if ! docker buildx build --builder "$builder" --load --build-arg "BMH_VERSION=$version" \
+        -t "$image" -f "$PROJECT_ROOT/Dockerfile.prod" "$PROJECT_ROOT" >&2; then
+        finish_release_build "$builder" >&2 || true
+        return 1
+    fi
+    finish_release_build "$builder" >&2 || return 1
+    echo "$image"
 }
 
 assert_release_memory() {

@@ -14,11 +14,13 @@ class TestRuntimeDependencies(unittest.TestCase):
 
     def test_node_version_matches_all_css_builds(self):
         self.assertEqual((ROOT / '.nvmrc').read_text().strip(), '24')
-        for name in ('Dockerfile', 'Dockerfile.prod', 'nginx/prod/Dockerfile'):
+        for name in ('Dockerfile', 'Dockerfile.prod'):
             text = (ROOT / name).read_text()
             self.assertIn('FROM node:24-alpine', text)
             self.assertIn('RUN npm ci', text)
             self.assertNotIn('RUN npm install', text)
+        # The production proxy serves no static files, so it must not build CSS.
+        self.assertNotIn('node:', (ROOT / 'nginx/prod/Dockerfile').read_text())
         self.assertIn('image: node:24-alpine', (ROOT / 'docker-compose.yml').read_text())
 
     def test_shared_packages_have_same_version_in_every_lock(self):

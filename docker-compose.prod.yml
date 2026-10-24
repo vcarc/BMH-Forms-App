@@ -17,8 +17,8 @@ services:
       - ./nginx/ssl:/etc/letsencrypt:ro  # Mount Let's Encrypt directory structure (read-only)
       - ./nginx/ssl:/etc/nginx/ssl:ro     # So start-nginx.sh finds cert.pem/key.pem
       - ./nginx/certbot:/var/www/certbot
-      - ./.deploy/routing:/etc/nginx/routing:ro
       - ./.deploy/assets:/srv/bmh-releases:ro
+      - ./.deploy/routing:/etc/nginx/routing:ro
     environment:
       - DOMAIN=${DOMAIN:?Load DOMAIN from Parameter Store before starting production}
       - SSL_MODE=production
@@ -30,12 +30,15 @@ services:
       - bmh-network
     logging: *default-logging
 
+  # Rolling updates run two copies briefly: no container_name or host ports here.
   web:
     image: ${BMH_APP_IMAGE:-bmh-production-app:local}
     stop_grace_period: 150s
     build:
       context: .
       dockerfile: Dockerfile.prod
+      args:
+        BMH_VERSION: ${BMH_VERSION:-dev}
     expose:
       - "5000"  # Internal only, nginx proxies to this
     # AWS credentials are loaded from Parameter Store on host via load_secrets.sh
@@ -53,7 +56,6 @@ services:
       - SCHEDULER_TIMEZONE=America/Sao_Paulo  # Set to Brazil timezone
       - LOG_LEVEL=INFO
       - USE_HTTPS=true  # SSL configured for ${DOMAIN}
-      - STATIC_FILE_VERSION=${STATIC_FILE_VERSION:-1.0.0}  # Cache busting for static files
       # Gunicorn configuration
       - GUNICORN_WORKERS=${GUNICORN_WORKERS:-2}  # Number of worker processes
       - GUNICORN_THREADS=${GUNICORN_THREADS:-2}  # Threads per worker
@@ -71,6 +73,7 @@ services:
       timeout: 10s
       retries: 3
       start_period: 40s
+      start_interval: 2s  # Docker Engine 25+; lets rolling updates switch within seconds
     # Logs are written to stdout/stderr in containers (see LOG_TO_FILES in app)
     networks:
       - bmh-network
@@ -82,6 +85,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.prod
+      args:
+        BMH_VERSION: ${BMH_VERSION:-dev}
     # Same env as web so app can connect to DB/Redis and load config; scheduler runs here only
     environment:
       - APP_ENV=production
@@ -95,7 +100,6 @@ services:
       - SCHEDULER_TIMEZONE=America/Sao_Paulo
       - LOG_LEVEL=INFO
       - USE_HTTPS=true
-      - STATIC_FILE_VERSION=${STATIC_FILE_VERSION:-1.0.0}
     depends_on:
       db:
         condition: service_healthy
@@ -131,7 +135,9 @@ services:
       - ./backups:/backups  # For database backups
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${DB_ROOT_PASSWORD}"]
+      # Query over TCP with the application account: mysqladmin ping can succeed
+      # against MySQL's temporary initialization server before it accepts clients.
+      test: ["CMD-SHELL", 'MYSQL_PWD="$${MYSQL_PASSWORD}" mysql --protocol=TCP -h127.0.0.1 -u"$${MYSQL_USER}" "$${MYSQL_DATABASE}" -e "SELECT 1"']
       interval: 10s
       timeout: 5s
       retries: 5
@@ -221,7 +227,7 @@ services:
     logging: *default-logging
 
   phpmyadmin:
-    image: phpmyadmin/phpmyadmin:latest
+    image: phpmyadmin/phpmyadmin:5.2
     environment:
       PMA_HOST: db
       PMA_PORT: 3306
@@ -243,7 +249,7 @@ services:
     logging: *default-logging
 
   certbot:
-    image: certbot/certbot:latest
+    image: certbot/certbot:v5.8.0
     container_name: bmh-certbot
     # Use exec-form command to avoid YAML/Compose token-splitting of multi-line shell loops.
     entrypoint: []

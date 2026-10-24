@@ -102,9 +102,9 @@ elif [ "$MODE" = "production" ]; then
     # Ensure nginx is running so HTTP-01 challenges can be served
     if ! compose -f docker-compose.prod.yml ps nginx 2>/dev/null | grep -q "Up"; then
         log "Starting nginx (required for webroot challenge)..."
-        if [ -f "$PROJECT_ROOT/.deploy/active" ]; then
-            # The active release is a named container, not the legacy web service.
-            # Starting dependencies here could start an extra application copy.
+        if [ -f "$PROJECT_ROOT/.deploy/current-image" ]; then
+            # deploy.sh owns the web containers and their image; starting
+            # dependencies here could replace them with a default image.
             compose -f docker-compose.prod.yml up -d --no-deps phpmyadmin nginx
         else
             compose -f docker-compose.prod.yml up -d phpmyadmin nginx
@@ -148,8 +148,10 @@ elif [ "$MODE" = "production" ]; then
     compose -f docker-compose.prod.yml exec -T nginx nginx -s reload
 fi
 
-# Set proper permissions
-chmod 600 "$SSL_DIR"/*.pem 2>/dev/null || true
+# Keep the certificate world-readable and the private key owner-only.
+# Do not chmod *.pem: cert.pem/key.pem are often symlinks into live/.
+chmod 644 "$SSL_DIR/cert.pem" 2>/dev/null || true
+chmod 600 "$SSL_DIR/key.pem" 2>/dev/null || true
 
 success "SSL setup completed for $MODE mode"
 log "Certificate location: $SSL_DIR/"

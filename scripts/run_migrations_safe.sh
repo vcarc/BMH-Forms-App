@@ -14,14 +14,9 @@ BACKUP_DIR="${PROJECT_ROOT}/backups"
 cd "$PROJECT_ROOT"
 source "$SCRIPT_DIR/lib/production.sh"
 
-# Release deployments pass the candidate image. Standalone maintenance defaults
-# to the active release rather than the old bootstrap image.
-if [ -z "${BMH_APP_IMAGE:-}" ] && [ -f "$PROJECT_ROOT/.deploy/active" ]; then
+# deploy.sh passes the new image. Standalone maintenance uses the deployed one.
+if [ -z "${BMH_APP_IMAGE:-}" ]; then
     select_active_release
-    if [ -z "${BMH_APP_IMAGE:-}" ]; then
-        echo "Error: active release metadata has no image; migration aborted." >&2
-        exit 1
-    fi
 fi
 
 # Standalone maintenance acquires the same lock as releases/daily backups.
@@ -118,12 +113,6 @@ if [ $EXIT_CODE -eq 0 ]; then
     echo "✅ Migrations completed successfully!"
     echo "Log saved to: $LOG_FILE"
     echo 'Backup location is reported above. Local backups retain three completed pairs; S3 uses bucket lifecycle retention.'
-    if [ -f "$PROJECT_ROOT/.deploy/active" ] || [ "${BMH_RELEASE_DEPLOYMENT:-}" = 1 ]; then
-        echo "The release manager controls application startup and traffic switching."
-        echo "Do not start the legacy Compose web service on an initialized host."
-    else
-        echo "Start and verify the selected release through ./scripts/deploy_production.sh."
-    fi
 
 else
     echo ""

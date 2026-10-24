@@ -82,6 +82,7 @@ docker run --rm --network none \
     --ignore=tests/integration/test_redis_backend.py \
     --ignore=tests/integration/test_compose_startup.py \
     --ignore=tests/integration/test_container_runtime.py \
+    --ignore=tests/integration/test_deployment_rehearsal.py \
     --ignore=tests/integration/test_pdf_runtime.py \
     -p no:cacheprovider -p tests.support.verification_plugin \
     --cov=app --cov-branch --cov-report=json:/artifacts/coverage.json \
@@ -144,3 +145,10 @@ BMH_TEST_CONTAINER_RUNTIME=1 BMH_RUNTIME_WEB_IMAGE=bmh-verify-web:test \
 "${compose[@]}" down --volumes --remove-orphans
 printf '\nChecking backup restoration in disposable MySQL\n'
 BMH_TEST_BACKUP_RESTORE=1 "$verification_python" -m unittest tests.integration.database.test_backup_restore -v
+
+# Explicit opt-in: exercise the real deploy script with isolated production
+# services and a test-only secret provider. No staging/AWS acceptance is implied.
+if [ "${BMH_TEST_DEPLOYMENT_REHEARSAL:-}" = 1 ]; then
+    BMH_REHEARSAL_WEB_IMAGE=bmh-verify-web:test BMH_REHEARSAL_NGINX_IMAGE=bmh-verify-nginx:test \
+        "$verification_python" -m unittest tests.integration.test_deployment_rehearsal -v
+fi
