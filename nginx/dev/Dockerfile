@@ -1,5 +1,5 @@
 # Nginx Dockerfile for BMH Forms App - Development
-FROM nginx:alpine
+FROM nginx:1.30-alpine
 
 # Install certbot and openssl for SSL certificate management
 RUN apk add --no-cache certbot openssl

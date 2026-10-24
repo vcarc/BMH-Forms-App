@@ -109,7 +109,7 @@ services:
     logging: *default-logging
       
   phpmyadmin:
-    image: phpmyadmin/phpmyadmin
+    image: phpmyadmin/phpmyadmin:5.2
     environment:
       PMA_HOST: db
       PMA_PORT: 3306

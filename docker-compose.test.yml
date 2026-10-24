@@ -76,12 +76,21 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
+  assets:
+    image: bmh-verify-web:test
+    user: root
+    entrypoint: [sh, -ec]
+    command:
+      - 'mkdir -p "/release-assets/$$STATIC_FILE_VERSION"; cp -a /app/app/static/. "/release-assets/$$STATIC_FILE_VERSION/"; chmod -R a+rX /release-assets'
+    volumes: [assets:/release-assets]
+    networks: [verification]
   nginx:
     image: bmh-verify-nginx:test
     environment: {DOMAIN: nginx, SSL_MODE: production}
-    volumes: [certificates:/etc/nginx/ssl:ro]
+    volumes: [certificates:/etc/nginx/ssl:ro, assets:/srv/bmh-releases:ro]
     depends_on:
       web: {condition: service_healthy}
+      assets: {condition: service_completed_successfully}
     networks:
       verification:
         aliases: [phpmyadmin]
@@ -106,6 +115,7 @@ services:
     networks: [verification]
 
 volumes:
+  assets:
   certificates:
 networks:
   verification:

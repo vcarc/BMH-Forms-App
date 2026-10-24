@@ -27,10 +27,9 @@ def create_app(test_config=None):
     from flask import Response
     app.response_class = Response
     
-    # Static file version for cache busting
-    # Uses environment variable if set, otherwise uses app version
-    # This should be set at build time (e.g., git commit hash, build timestamp)
-    app.config['STATIC_FILE_VERSION'] = os.getenv('STATIC_FILE_VERSION', '1.0.0')
+    # Release identifier for cache busting and the X-BMH-Release header.
+    # Production images bake it in at build time (Dockerfile.prod BMH_VERSION).
+    app.config['STATIC_FILE_VERSION'] = os.getenv('STATIC_FILE_VERSION') or '1.0.0'
     
     # Make static file version available to templates
     @app.context_processor
@@ -50,7 +49,25 @@ def create_app(test_config=None):
         if os.getenv('BMH_VERSIONED_ASSETS') == 'true':
             return url_for('static', filename=f'releases/{version}/{filename}')
         return url_for('static', filename=filename, v=version)
-    
+
+    # Direct container requests serve only this image. Public release assets are
+    # served by nginx from retained current/previous snapshots.
+    @app.route('/static/releases/<release>/<path:filename>')
+    @limiter.exempt
+    def release_static(release, filename):
+        from flask import abort, send_from_directory
+        if release != app.config['STATIC_FILE_VERSION']:
+            abort(404)
+        response = send_from_directory(app.static_folder, filename, max_age=31536000)
+        response.cache_control.public = True
+        response.cache_control.immutable = True
+        return response
+
+    @app.after_request
+    def add_release_header(response):
+        response.headers['X-BMH-Release'] = app.config['STATIC_FILE_VERSION']
+        return response
+
     configure_app(app, overrides=test_config)
 
     # Setup comprehensive logging first
@@ -118,15 +135,16 @@ def create_app(test_config=None):
     @app.route('/health')
     def health_check():
         """Health check endpoint for monitoring"""
+        payload = {
+            'status': 'healthy',
+            'timestamp': datetime.now().isoformat(),
+            'version': app.config['STATIC_FILE_VERSION'],
+        }
         try:
             # In test environment, just return healthy without database checks
             if app.config.get('TESTING', False):
-                return jsonify({
-                    'status': 'healthy',
-                    'timestamp': datetime.now().isoformat(),
-                    'version': '1.0.0',
-                    'environment': 'testing'
-                }), 200
+                payload['environment'] = 'testing'
+                return jsonify(payload), 200
             
             # Check database connection
             from sqlalchemy import text
@@ -136,11 +154,7 @@ def create_app(test_config=None):
             if app.config.get('CACHE_TYPE') == 'RedisCache':
                 cache.get('health_check')
             
-            return jsonify({
-                'status': 'healthy',
-                'timestamp': datetime.now().isoformat(),
-                'version': '1.0.0'
-            }), 200
+            return jsonify(payload), 200
         except Exception as e:
             app.logger.error(f'Health check failed: {str(e)}')
             return jsonify({

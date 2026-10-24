@@ -59,12 +59,12 @@ fi
 # Substitute environment variables in nginx config (if DOMAIN is set)
 if [ -n "$DOMAIN" ]; then
     log "Substituting DOMAIN variable ($DOMAIN) in nginx config..."
-    BMH_ROUTING_FILE=/etc/nginx/default-routing.conf
-    if [ -f /etc/nginx/routing/active.conf ]; then
-        BMH_ROUTING_FILE=/etc/nginx/routing/active.conf
+    BMH_UPSTREAM_FILE=/etc/nginx/default-upstream.conf
+    if [ -f /etc/nginx/routing/web.conf ]; then
+        BMH_UPSTREAM_FILE=/etc/nginx/routing/web.conf
     fi
-    export BMH_ROUTING_FILE
-    envsubst '${DOMAIN} ${BMH_ROUTING_FILE}' < /etc/nginx/nginx.conf > /tmp/nginx.conf
+    export BMH_UPSTREAM_FILE
+    envsubst '${DOMAIN} ${BMH_UPSTREAM_FILE}' < /etc/nginx/nginx.conf > /tmp/nginx.conf
     mv /tmp/nginx.conf /etc/nginx/nginx.conf
 fi
 

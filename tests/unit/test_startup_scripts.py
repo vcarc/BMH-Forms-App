@@ -32,14 +32,6 @@ class TestStartupScripts(unittest.TestCase):
         shutil.copy(
             ROOT / "scripts/load_secrets.sh", self.root / "scripts/load_secrets.sh"
         )
-        shutil.copy(
-            ROOT / "scripts/quick_update.sh", self.root / "scripts/quick_update.sh"
-        )
-        shutil.copy(
-            ROOT / "scripts/deploy_production.sh",
-            self.root / "scripts/deploy_production.sh",
-        )
-        (self.root / "scripts/deploy_release.sh").write_text('rm -f .deploy/lock/pid\nrmdir .deploy/lock\nexit 0\n')
         self.stub("df", 'print("Filesystem MB Used Available Capacity Mounted")\nprint("synthetic 102400 10000 92400 10% /")\n')
         shutil.copy(ROOT / "scripts/backup_database.py", self.root / "scripts/backup_database.py")
         self.stub("python3", "import os, sys\nos.execv(sys.executable, [sys.executable, *sys.argv[1:]])\n")
@@ -94,35 +86,6 @@ if 'current' in sys.argv:
             if self.log.exists()
             else []
         )
-
-    def test_failed_secret_loader_prevents_build_or_restart(self):
-        (self.root / "load_secrets.sh").write_text("return 9\n")
-        result = self.run_script(self.root / "scripts/quick_update.sh")
-        self.assertEqual(result.returncode, 9)
-        self.assertFalse(
-            any(
-                "build" in item["args"] or "up" in item["args"]
-                for item in self.commands()
-            )
-        )
-
-    def test_failed_build_prevents_restart(self):
-        (self.root / "load_secrets.sh").write_text(
-            "export DOMAIN=synthetic.example.test\n"
-        )
-        self.environment["BMH_FAIL_BUILD"] = "1"
-        result = self.run_script(self.root / "scripts/quick_update.sh")
-        self.assertEqual(result.returncode, 17)
-        self.assertFalse(any("up" in item["args"] for item in self.commands()))
-
-    def test_root_entrypoint_delegates_and_preserves_arguments_and_exit_code(self):
-        shutil.copy(ROOT / "deploy.sh", self.root / "deploy.sh")
-        (self.root / "scripts/deploy_production.sh").write_text(
-            '#!/usr/bin/env bash\n[ "$PWD" = "' + str(self.root) + '" ] || exit 99\n'
-            '[ "$1" = "argument with spaces" ] || exit 98\nexit 7\n'
-        )
-        result = self.run_script(self.root / "deploy.sh", "argument with spaces")
-        self.assertEqual(result.returncode, 7)
 
     def test_compose_helper_falls_back_to_legacy_hosts(self):
         self.stub("docker", "import sys\nsys.exit(1)\n")
@@ -289,15 +252,6 @@ print('synthetic @:/#%+ $value' if not name.endswith('/domain') else 'synthetic.
         self.assertIn("IP Address:127.0.0.1", details)
         self.assertEqual(self.commands(), [])
 
-    def test_deploy_config_failure_prevents_build(self):
-        (self.root / "load_secrets.sh").write_text(
-            "export DOMAIN=synthetic.example.test\n"
-        )
-        self.environment["BMH_FAIL_COMMAND"] = "config --quiet"
-        result = self.run_script(self.root / "scripts/quick_update.sh")
-        self.assertEqual(result.returncode, 19, result.stderr)
-        self.assertFalse(any("build" in item["args"] for item in self.commands()))
-
     def test_admin_command_preserves_arguments_and_failure(self):
         script = self.copy_script("create_admin_safe.sh")
         args = (
@@ -344,7 +298,7 @@ print('synthetic @:/#%+ $value' if not name.endswith('/domain') else 'synthetic.
     def test_admin_uses_active_image_and_does_not_start_dependencies(self):
         script = self.copy_script("create_admin_safe.sh")
         (self.root / ".deploy").mkdir()
-        (self.root / ".deploy/active").write_text("release1 bmh-app:release1 app-release1\n")
+        (self.root / ".deploy/current-image").write_text("bmh-app:release1\n")
         self.environment["BMH_EXPECT_PASSWORD"] = "Synthetic $ stdin password"
         result = self.run_script(script, "admin@example.test", "Admin Name", "123.456.789-00", "--password-stdin", input="Synthetic $ stdin password\n")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -486,7 +440,7 @@ print('synthetic @:/#%+ $value' if not name.endswith('/domain') else 'synthetic.
         script = self.copy_script("run_migrations_safe.sh")
         self.environment["DB_ROOT_PASSWORD"] = "synthetic-root"
         (self.root / ".deploy").mkdir()
-        (self.root / ".deploy/active").write_text("release1 bmh-app:release1 app-release1\n")
+        (self.root / ".deploy/current-image").write_text("bmh-app:release1\n")
         for override in (None, "bmh-app:candidate"):
             with self.subTest(override=override):
                 self.log.unlink(missing_ok=True)
@@ -527,7 +481,7 @@ if 'certonly' in sys.argv:
         for initialized in (False, True):
             if initialized:
                 (self.root / ".deploy").mkdir()
-                (self.root / ".deploy/active").write_text("r1 image:r1 active-r1\n")
+                (self.root / ".deploy/current-image").write_text("image:r1\n")
             result = self.run_script(script, "synthetic.example.test")
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             for name, target in (
@@ -584,92 +538,6 @@ if 'certonly' in sys.argv:
         self.assertFalse(any("restart" in item["args"] for item in self.commands()))
         self.assertNotIn("SSL setup completed", result.stdout)
 
-    def prepare_full_deployment(self):
-        script = self.copy_script("deploy_production.sh")
-        self.copy_script("run_migrations_safe.sh")
-        self.environment["DB_ROOT_PASSWORD"] = "synthetic-root"
-        ssl = self.root / "nginx/ssl"
-        ssl.mkdir(parents=True)
-        for name in ("cert.pem", "key.pem"):
-            (ssl / name).write_text("synthetic existing certificate")
-        for name in ("aws", "curl"):
-            self.stub(name, "pass\n")
-        # The shared host backup command uses standard-library Python only.
-        self.environment["TMUX"] = "test"
-        return script
-
-    def test_full_deploy_order_and_migration_failure_stop_success(self):
-        script = self.prepare_full_deployment()
-        (self.root / "load_secrets.sh").write_text(
-            "export DOMAIN=synthetic.example.test\n"
-        )
-        self.environment["BMH_FAIL_COMMAND"] = "scripts/init_database.py"
-        result = self.run_script(script)
-        self.assertEqual(result.returncode, 19, result.stdout + result.stderr)
-        calls = [item["args"] for item in self.commands()]
-        calls = [args for args in calls if args[:2] != ["buildx", "stop"]]
-        for earlier, later in (
-            ("config", "build"),
-            ("build", "stop"),
-            ("stop", "scripts/init_database.py"),
-        ):
-            self.assertLess(
-                next(i for i, a in enumerate(calls) if earlier in a),
-                next(i for i, a in enumerate(calls) if later in a),
-            )
-        self.assertNotIn("Deployment complete!", result.stdout)
-        assert not any("up" in args and "web" in args for args in calls)
-        assert not any("exec" in args and "web" in args for args in calls)
-        self.log.unlink()
-
-        self.environment.pop("BMH_FAIL_COMMAND")
-        result = self.run_script(script)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("Deployment complete!", result.stdout)
-        calls = [item["args"] for item in self.commands()]
-        migration = next(
-            i for i, args in enumerate(calls) if "scripts/init_database.py" in args
-        )
-        start_web = next(
-            i for i, args in enumerate(calls) if "up" in args and "web" in args
-        )
-        assert migration < start_web
-
-    def test_deploy_preserves_lock_when_container_dump_cleanup_is_uncertain(self):
-        script = self.prepare_full_deployment()
-        (self.root / 'load_secrets.sh').write_text('export DOMAIN=synthetic.example.test\n')
-        self.environment['BMH_FAIL_COMMAND'] = 'backup-cleanup'
-        result = self.run_script(script)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertTrue((self.root / '.deploy/lock/retain').exists())
-        self.assertFalse(any('scripts/init_database.py' in c['args'] for c in self.commands()))
-
-    def test_full_deploy_fetches_tracked_parameters_before_build(self):
-        script = self.prepare_full_deployment()
-        self.stub_aws()
-        result = self.run_script(script)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        calls = [item["args"] for item in self.commands()]
-        self.assertEqual(sum("get-parameter" in args for args in calls), 7)
-        last_fetch = max(i for i, args in enumerate(calls) if "get-parameter" in args)
-        config = next(i for i, args in enumerate(calls) if "config" in args)
-        build = next(i for i, args in enumerate(calls) if "build" in args)
-        self.assertLess(last_fetch, config)
-        self.assertLess(config, build)
-
-        # Access failure cannot be mistaken for a new environment or trigger
-        # parameter provisioning. It must stop before a build or startup.
-        self.log.unlink()
-        self.environment["BMH_FAIL_PARAMETER"] = "redis-password"
-        result = self.run_script(script)
-        self.assertEqual(result.returncode, 23, result.stdout + result.stderr)
-        self.assertFalse(
-            any(
-                "build" in item["args"] or "up" in item["args"]
-                for item in self.commands()
-            )
-        )
-
     def test_failed_certificate_request_never_restarts_nginx_or_claims_success(self):
         ssl = self.root / "nginx/ssl"
         ssl.mkdir(parents=True)
@@ -693,22 +561,6 @@ if 'certonly' in sys.argv:
         result = self.run_script(script)
         self.assertEqual(result.returncode, 127, result.stderr)
         self.assertIn("Docker Compose is required", result.stderr)
-
-    def test_full_deploy_checks_public_login_without_exposing_private_health(self):
-        script = self.prepare_full_deployment()
-        (self.root / "load_secrets.sh").write_text(
-            "export DOMAIN=synthetic.example.test\n"
-        )
-        self.stub(
-            "curl",
-            """import sys
-assert sys.argv[-1] == 'https://synthetic.example.test/login', sys.argv
-assert '--insecure' not in sys.argv
-""",
-        )
-        result = self.run_script(script)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("Deployment complete!", result.stdout)
 
     def test_loader_uses_parameter_store_region_from_environment_or_profile(self):
         self.stub_aws()
@@ -746,54 +598,22 @@ assert '--insecure' not in sys.argv
         self.assertIn("Set the Parameter Store region", result.stderr)
         self.assertEqual(self.commands(), [])
 
-    def test_update_wrapper_preserves_arguments_and_exit_status(self):
-        (self.root / "scripts/deploy_production.sh").write_text(
-            '#!/usr/bin/env bash\n[ "$PWD" = "' + str(self.root) + '" ] || exit 98\n'
-            '[ "$1" = "argument with spaces" ] || exit 99\nexit 7\n'
-        )
-        result = self.run_script(
-            self.root / "scripts/quick_update.sh", "argument with spaces"
-        )
-        self.assertEqual(result.returncode, 7)
-
-    def test_deploy_health_or_start_failure_never_reports_success(self):
-        self.prepare_full_deployment()
-        (self.root / "load_secrets.sh").write_text(
-            "export DOMAIN=synthetic.example.test\n"
-        )
-        for failure in ("up -d", "curl -f http://localhost:5000/health"):
-            self.environment["BMH_FAIL_COMMAND"] = failure
-            result = self.run_script(self.root / "scripts/quick_update.sh")
-            self.assertNotEqual(result.returncode, 0)
-            self.assertNotIn("Deployment complete!", result.stdout)
-        self.environment.pop("BMH_FAIL_COMMAND")
-        self.stub("curl", "import sys\nsys.exit(18)\n")
-        result = self.run_script(self.root / "scripts/quick_update.sh")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertNotIn("Deployment complete!", result.stdout)
-        self.assertIn("public HTTPS login check failed", result.stderr)
-
-    def test_unknown_deploy_mode_stops_before_any_operation(self):
-        result = self.run_script(self.root / "scripts/deploy_production.sh", "--typo")
-        self.assertEqual(result.returncode, 2)
-        self.assertEqual(self.commands(), [])
-
     def run_helper(self, body):
         script = self.root / "helper-check.sh"
         script.write_text(f'PROJECT_ROOT="{self.root}"\nsource "$PROJECT_ROOT/scripts/lib/production.sh"\n' + body)
         return self.run_script(script)
 
-    def test_active_release_metadata_failure_does_not_override_selected_image(self):
+    def test_invalid_current_image_record_does_not_override_selected_image(self):
         (self.root / ".deploy").mkdir()
-        metadata = self.root / ".deploy/active"
-        for record in ("", "release1\n", "release1 bmh-app:release1\n", "release1 bmh-app:release1 app1 unexpected\n"):
-            with self.subTest(record=record):
-                metadata.write_text(record)
-                result = self.run_helper('export BMH_APP_IMAGE=before STATIC_FILE_VERSION=before\n'
+        record = self.root / ".deploy/current-image"
+        for contents in ("", "\n", "bmh-app:release1 unexpected\n"):
+            with self.subTest(contents=contents):
+                record.write_text(contents)
+                result = self.run_helper('export BMH_APP_IMAGE=before\n'
                     'select_active_release\nstatus=$?\n'
-                    '[ "$BMH_APP_IMAGE" = before ] && [ "$STATIC_FILE_VERSION" = before ] || exit 99\nexit "$status"\n')
+                    '[ "$BMH_APP_IMAGE" = before ] || exit 99\nexit "$status"\n')
                 self.assertEqual(result.returncode, 1, result.stderr)
-                self.assertIn('Invalid active release metadata', result.stderr)
+                self.assertIn('Invalid .deploy/current-image', result.stderr)
         self.assertFalse(self.commands())
 
     def test_malformed_or_unavailable_memory_is_rejected(self):
@@ -854,15 +674,6 @@ assert '--insecure' not in sys.argv
         self.assertIn("memory=512m,memory-swap=768m,cpu-period=100000,cpu-quota=50000", create)
         self.assertIn("max-parallelism = 1", (state / "buildkitd.toml").read_text())
         self.assertEqual(calls[-1], ["buildx", "stop", "bmh-synthetic"])
-
-    def test_low_disk_stops_before_build_or_worker_changes(self):
-        script = self.prepare_full_deployment()
-        (self.root / "load_secrets.sh").write_text("export DOMAIN=synthetic.example.test\n")
-        self.stub("df", 'print("Filesystem MB Used Available Capacity Mounted")\nprint("synthetic 10000 9999 1 99% /")\n')
-        result = self.run_script(script)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Insufficient free disk", result.stderr)
-        self.assertFalse(any("build" in item["args"] or "up" in item["args"] or "stop" in item["args"] for item in self.commands()))
 
     def test_s3_migration_uses_backup_defaults_without_shell_overrides(self):
         self.stub('aws', "import sys\nif 'ssm' in sys.argv:\n"

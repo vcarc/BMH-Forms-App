@@ -23,7 +23,7 @@ class TestBackupSetup(unittest.TestCase):
         self.log = self.root / 'commands.jsonl'
         self.installed = self.root / 'units'
         self.installed.mkdir()
-        for name in ('deploy_production.sh', 'lib/production.sh', 'lib/compose.sh'):
+        for name in ('setup_backups.sh', 'lib/production.sh', 'lib/compose.sh'):
             shutil.copy(ROOT / 'scripts' / name, self.root / 'scripts' / name)
         # Substitute only the real installation path/PATH in the copied fixture.
         helper = self.root / 'scripts/lib/production.sh'
@@ -33,10 +33,7 @@ class TestBackupSetup(unittest.TestCase):
                           .replace('export PATH=/usr/local/bin:/usr/bin:/bin',
                                    'export PATH="' + str(self.bin) + ':$PATH"'))
         shutil.copytree(ROOT / 'deploy', self.root / 'deploy')
-        (self.root / 'scripts/deploy_release.sh').write_text('echo RELEASE_DISPATCH; exit 29\n')
         (self.root / '.deploy').mkdir()
-        # Setup must bypass the existing-release dispatch.
-        (self.root / '.deploy/active').write_text('synthetic release metadata')
         self.env = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ['PATH'],
                         SETUP_LOG=str(self.log))
         stub = r"""import json, os, sys
@@ -67,6 +64,13 @@ if name == 'python3' and len(args) > 1 and args[0] == '-c' and 'json.load' in ar
     assert 'IfNoneMatch' in value and 'ChecksumSHA256' in value
 if name == 'python3' and args == ['-'] and os.getenv('FAIL_PREFLIGHT'): sys.exit(11)
 if name == 'python3' and any(a.endswith('/backup_health.py') for a in args) and os.getenv('FAIL_METRICS'): sys.exit(12)
+if name == 'flock':
+    import fcntl
+    flags = fcntl.LOCK_EX | (fcntl.LOCK_NB if {'-n', '--nonblock'} & set(args) else 0)
+    try:
+        fcntl.flock(int(args[-1]), flags)
+    except (BlockingIOError, OSError, ValueError):
+        sys.exit(1)
 if name == 'systemctl':
     if args[0] == 'show' and os.getenv('FAIL_SERVICE_QUERY'): sys.exit(1)
     if args[0] == 'show': print('activating' if os.getenv('ACTIVE_BACKUP') else 'inactive')
@@ -77,14 +81,14 @@ if name == 'systemctl':
     if args[0] == 'start' and os.getenv('FAIL_BACKUP'): sys.exit(13)
     if args[0] == 'enable' and os.getenv('FAIL_ENABLE'): sys.exit(14)
 """
-        for command in ('uname', 'id', 'aws', 'docker', 'python3', 'sudo', 'systemctl', 'systemd-analyze', 'install'):
+        for command in ('uname', 'id', 'aws', 'docker', 'python3', 'sudo', 'systemctl',
+                        'systemd-analyze', 'install', 'flock'):
             path = self.bin / command
             path.write_text('#!' + sys.executable + '\n' + stub)
             path.chmod(0o755)
 
     def run_setup(self, *extra):
-        result = subprocess.run(['bash', str(self.root / 'scripts/deploy_production.sh'),
-                                 '--setup-backups', *extra], env=self.env,
+        result = subprocess.run(['bash', str(self.root / 'scripts/setup_backups.sh'), *extra], env=self.env,
                                 capture_output=True, text=True, timeout=20)
         return result
 

@@ -106,6 +106,13 @@ USER appuser
 ENV APP_ENV=production
 ENV FLASK_SKIP_DOTENV=1
 
+# Release identifier (CI passes the commit ID). URL-safe: [a-z0-9_.-].
+ARG BMH_VERSION=dev
+ENV STATIC_FILE_VERSION=${BMH_VERSION}
+# deploy.sh keeps the current and previous labelled images and removes the rest.
+LABEL io.bmh.app="true"
+ENV BMH_VERSIONED_ASSETS=true
+
 # Expose port 5000
 EXPOSE 5000
 
