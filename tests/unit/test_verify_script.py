@@ -27,6 +27,7 @@ class TestVerifyScript(unittest.TestCase):
         (self.root / "tests/support").mkdir(parents=True)
         shutil.copy(ROOT / "tests/support/artifacts.py", self.root / "tests/support")
         shutil.copy(ROOT / "scripts/verify.sh", self.root / "scripts")
+        shutil.copy(ROOT / "scripts/check_python.sh", self.root / "scripts")
         self.bin = self.root / "bin"
         self.bin.mkdir()
         self.log = self.root / "commands.jsonl"
@@ -127,7 +128,7 @@ if 'ps' in args and '-q' in args:
                 self.assertEqual(args[args.index('--env-file') + 1], '/dev/null')
                 projects.add(project)
         self.assertEqual(len(projects), 1)
-        self.assertIn('All required checks passed', result.stdout)
+        self.assertIn('Selected verification checks passed', result.stdout)
         manifest = json.loads((self.root / 'test-artifacts/verification/verified-image.json').read_text())
         self.assertEqual(manifest['image'], image)
 
@@ -146,7 +147,7 @@ if 'ps' in args and '-q' in args:
         runtime = next(call for call in self.calls() if 'tests.integration.infrastructure.test_container_runtime' in call['args'])
         self.assertEqual(runtime['app_image'], selected)
         manifest = json.loads((self.root / 'test-artifacts/verification/verified-image.json').read_text())
-        self.assertEqual(manifest, dict(image=image, image_id=selected, revision='1' * 40, source_clean=True, visual_css_sha256=''))
+        self.assertEqual(manifest, dict(image=image, image_id=selected, revision='1' * 40, source_clean=True, visual_css_sha256='', checks='all'))
 
     def test_separate_visual_job_requires_identical_candidate_css(self):
         result = self.run_script('--no-build', '--visual-css-sha256', 'c' * 64)
@@ -161,6 +162,16 @@ if 'ps' in args and '-q' in args:
         self.assertIn('Candidate CSS differs', result.stdout + result.stderr)
         self.assertFalse((self.root / 'test-artifacts/verification/verified-image.json').exists())
 
+
+    def test_runtime_selection_reports_its_scope_and_omits_python_checks(self):
+        result = self.run_script('--no-build', '--runtime-only', '--visual-css-sha256', 'c' * 64)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(any('--cov=app' in call['args'] or '--no-cov' in call['args']
+                             or 'bmh-ansible-check:test' in call['args']
+                             for call in self.calls()))
+        self.assertTrue(any('up' in call['args'] for call in self.calls()))
+        report = json.loads((self.root / 'test-artifacts/verification/verified-image.json').read_text())
+        self.assertEqual(report['checks'], 'runtime')
 
     def test_wrong_image_metadata_fails_before_tests_and_writes_no_success_manifest(self):
         for name, value in [('BMH_IMAGE_VERSION', 'dev'), ('BMH_IMAGE_REVISION', '2' * 40)]:
@@ -195,7 +206,7 @@ if 'ps' in args and '-q' in args:
                 result = self.run_script()
                 self.assertEqual(result.returncode, 17, result.stdout + result.stderr)
                 self.assertTrue(any('down' in c['args'] for c in self.calls()))
-                self.assertNotIn('All required checks passed', result.stdout)
+                self.assertNotIn('Selected verification checks passed', result.stdout)
                 if failure in ('build', 'tests/unit/test_deploy.py', 'tests/unit'):
                     self.assertFalse(any('up' in c['args'] for c in self.calls()))
                 if failure == 'tests/unit/test_deploy.py':
@@ -206,7 +217,7 @@ if 'ps' in args and '-q' in args:
         result = self.run_script('--no-build')
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('test stack cleanup failed', result.stdout + result.stderr)
-        self.assertNotIn('All required checks passed', result.stdout)
+        self.assertNotIn('Selected verification checks passed', result.stdout)
         self.environment['BMH_FAIL_VERIFY'] = 'tests/unit'
         result = self.run_script('--no-build')
         self.assertEqual(result.returncode, 17)
@@ -283,7 +294,7 @@ if 'ps' in args and '-q' in args:
                 result = self.run_script('--no-build')
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn('baseline files or Git status changed', result.stdout + result.stderr)
-                self.assertNotIn('All required checks passed', result.stdout)
+                self.assertNotIn('Selected verification checks passed', result.stdout)
                 self.assertFalse((self.root / 'test-artifacts/verification/verified-image.json').exists())
 
     def test_dirty_baseline_blocks_before_output_cleanup_or_docker(self):

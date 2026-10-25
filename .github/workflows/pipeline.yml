@@ -63,7 +63,18 @@ jobs:
         run: |
           test "$(uname -m)" = aarch64
           python3 tests/support/artifacts.py --check-baseline
-          docker build -f Dockerfile -t bmh-verify-tools:test .
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - name: Build visual runner
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: Dockerfile
+          load: true
+          tags: bmh-verify-tools:test
+          cache-from: type=gha,scope=tools-arm64
+          cache-to: type=gha,mode=max,scope=tools-arm64
+          provenance: false
 
       - name: Compare screenshots
         id: visual
@@ -89,10 +100,53 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
+  python_checks:
+    name: Python and host checks
+    if: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - name: Build Python runner
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: Dockerfile
+          load: true
+          tags: bmh-verify-tools:test
+          cache-from: type=gha,scope=tools-amd64
+          cache-to: type=gha,mode=max,scope=tools-amd64
+          provenance: false
+      - name: Build Ansible runner
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: infra/ansible
+          file: tests/support/ansible/Dockerfile
+          load: true
+          tags: bmh-ansible-check:test
+          cache-from: type=gha,scope=ansible-amd64
+          cache-to: type=gha,mode=max,scope=ansible-amd64
+          provenance: false
+
+      - name: Run Python and host checks
+        run: bash scripts/check_python.sh test-artifacts/python
+
+      - name: Upload Python results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-${{ github.run_attempt }}
+          path: test-artifacts/python/
+          retention-days: 7
+          if-no-files-found: warn
+
   checks:
     name: Application checks
     if: ${{ github.event_name == 'pull_request' }}
-    needs: [visual, infrastructure_checks]
+    needs: [visual, infrastructure_checks, python_checks]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     # Share the test steps, while keeping PR tokens read-only.
@@ -107,15 +161,57 @@ jobs:
           repository=${GITHUB_REPOSITORY,,}
           printf 'APP_IMAGE=ghcr.io/%s:sha-%s\n' "$repository" "$GITHUB_SHA" >> "$GITHUB_ENV"
 
-      # This builds the app once and runs unit, integration, host and browser checks.
-      # The candidate must contain the exact CSS approved by the visual job.
-      - name: Build and verify the application
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - name: Build candidate image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: Dockerfile.prod
+          load: true
+          tags: ${{ env.APP_IMAGE }}
+          cache-from: type=gha,scope=app-amd64
+          cache-to: type=gha,mode=max,scope=app-amd64
+          provenance: false
+          build-args: BMH_VERSION=${{ github.sha }}
+      - name: Build Nginx runner
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: nginx/prod/Dockerfile
+          load: true
+          tags: bmh-verify-nginx:test
+          cache-from: type=gha,scope=nginx-amd64
+          cache-to: type=gha,mode=max,scope=nginx-amd64
+          provenance: false
+      - name: Build browser runner
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: Dockerfile
+          load: true
+          tags: bmh-verify-tools:test
+          cache-from: type=gha,scope=tools-amd64
+          provenance: false
+      - name: Build CSS runner
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: Dockerfile.prod
+          load: true
+          tags: bmh-verify-css:test
+          cache-from: type=gha,scope=css-amd64
+          cache-to: type=gha,mode=max,scope=css-amd64
+          provenance: false
+          target: css-builder
+
+      # Python checks ran independently; these checks use the exact candidate image.
+      - name: Verify application runtime
         env:
           VISUAL_CSS_SHA256: ${{ needs.visual.outputs.css_sha256 }}
           BMH_TEST_DEPLOYMENT_REHEARSAL: '1'
         run: |
           test -n "$VISUAL_CSS_SHA256"
-          bash scripts/verify.sh --image "$APP_IMAGE" --visual-css-sha256 "$VISUAL_CSS_SHA256"
+          bash scripts/verify.sh --no-build --runtime-only --image "$APP_IMAGE" --visual-css-sha256 "$VISUAL_CSS_SHA256"
 
       - name: Sign in to GHCR
         if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
@@ -129,6 +225,7 @@ jobs:
       - name: Publish the verified image
         id: publish
         env:
+          PYTHON_CHECKS_RESULT: ${{ needs.python_checks.result }}
           VISUAL_CSS_SHA256: ${{ needs.visual.outputs.css_sha256 }}
         if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
         run: |
@@ -145,7 +242,9 @@ jobs:
           report = Path('test-artifacts/verification')
           verified = json.loads((report / 'verified-image.json').read_text())
           image = os.environ['APP_IMAGE']
-          if (verified['image'] != image or verified['revision'] != os.environ['GITHUB_SHA']
+          if os.environ.get('PYTHON_CHECKS_RESULT') != 'success':
+              raise SystemExit('Python and host checks must pass before publication.')
+          if (verified.get('checks') != 'runtime' or verified['image'] != image or verified['revision'] != os.environ['GITHUB_SHA']
                   or verified['source_clean'] is not True
                   or verified['visual_css_sha256'] != os.environ['VISUAL_CSS_SHA256']):
               raise SystemExit('Only a verified image from this clean commit can be published.')
@@ -185,7 +284,7 @@ jobs:
   release:
     name: Verify and publish
     if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
-    needs: [visual, infrastructure_checks]
+    needs: [visual, infrastructure_checks, python_checks]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
