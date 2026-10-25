@@ -190,11 +190,36 @@ class TestHostConfiguration(unittest.TestCase):
                 self.assertEqual(calls.read_text(), before_invalid)
 
     @unittest.skipUnless(shutil.which('ansible-playbook'), 'Install infra/ansible/requirements.txt')
+    def test_pipeline_caches_builds_and_runs_python_checks_independently(self):
+        import yaml
+        jobs = yaml.safe_load((ROOT / '.github/workflows/pipeline.yml').read_text())['jobs']
+        self.assertNotIn('needs', jobs['python_checks'])
+        self.assertNotIn('needs', jobs['visual'])
+        self.assertEqual(set(jobs['release']['needs']),
+                         {'visual', 'infrastructure_checks', 'python_checks'})
+        for job in ('visual', 'python_checks', 'release'):
+            builds = [step['with'] for step in jobs[job]['steps']
+                      if step.get('uses', '').startswith('docker/build-push-action@')]
+            self.assertTrue(builds)
+            for build in builds:
+                self.assertTrue(build['load'])
+                self.assertFalse(build.get('push', False))
+                self.assertIn('type=gha,scope=', build['cache-from'])
+        steps = jobs['release']['steps']
+        candidate = [step for step in steps
+                     if step.get('with', {}).get('file') == 'Dockerfile.prod'
+                     and 'target' not in step['with']]
+        self.assertEqual(len(candidate), 1)
+        runtime = next(step for step in steps if step.get('name') == 'Verify application runtime')
+        self.assertIn('--no-build --runtime-only', runtime['run'])
+
     def test_pipeline_publication_checks_the_verified_image_before_and_after_push(self):
         import sys
         import yaml
 
         workflow = yaml.safe_load((ROOT / '.github/workflows/pipeline.yml').read_text())
+        self.assertIn('python_checks', workflow['jobs']['release']['needs'])
+        self.assertNotIn('needs', workflow['jobs']['python_checks'])
         steps = workflow['jobs']['release']['steps']
         publish = next(step for step in steps if step.get('id') == 'publish')
         code = publish['run'].splitlines()
@@ -224,13 +249,15 @@ elif args[0] == 'push':
 """)
             docker.chmod(0o755)
             base = dict(image=image, image_id=image_id, revision=revision,
-                        source_clean=True, visual_css_sha256='c' * 64)
+                        source_clean=True, visual_css_sha256='c' * 64, checks='runtime')
             env = dict(os.environ, PATH=str(tools) + ':' + os.environ['PATH'],
-                       APP_IMAGE=image, GITHUB_SHA=revision, GITHUB_OUTPUT=str(folder / 'output'),
+                       PYTHON_CHECKS_RESULT='success', APP_IMAGE=image, GITHUB_SHA=revision, GITHUB_OUTPUT=str(folder / 'output'),
                        VISUAL_CSS_SHA256='c' * 64, LOCAL_IMAGE_ID=image_id,
                        REGISTRY_IMAGE_ID=image_id, REGISTRY_DIGEST=digest)
             cases = [
                 ('success', {}, {}, True),
+                ('Python checks failed', {}, {'PYTHON_CHECKS_RESULT': 'failure'}, False),
+                ('unknown scope', {'checks': 'unknown'}, {}, False),
                 ('dirty checkout', {'source_clean': False}, {}, False),
                 ('different CSS', {'visual_css_sha256': 'd' * 64}, {}, False),
                 ('changed tag', {}, {'LOCAL_IMAGE_ID': 'sha256:' + 'd' * 64}, False),
