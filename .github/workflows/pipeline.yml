@@ -1,0 +1,273 @@
+name: Application pipeline
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Cancel outdated PR checks; main runs finish so publication is not interrupted.
+concurrency:
+  group: pipeline-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  infrastructure_checks:
+    name: Infrastructure checks
+    if: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.17.0
+          terraform_wrapper: false
+      # Provider mocks need no AWS identity and cannot provision resources.
+      - name: Validate Terraform and run mocked plans
+        run: |
+          terraform fmt -check -recursive infra
+          for directory in infra/bootstrap infra/environments/staging infra/environments/production; do
+            terraform -chdir="$directory" init -backend=false -input=false -lockfile=readonly
+            terraform -chdir="$directory" validate
+            terraform -chdir="$directory" test
+          done
+          # The reusable module receives its aliased providers from callers.
+          terraform -chdir=infra/modules/environment init -backend=false -input=false -lockfile=readonly
+          terraform -chdir=infra/modules/environment test
+
+  visual:
+    name: Visual regression
+    if: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    outputs:
+      css_sha256: ${{ steps.visual.outputs.css_sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Keep the reviewed ARM64 references; do not regenerate them in CI.
+      - name: Build visual test tools
+        run: |
+          test "$(uname -m)" = aarch64
+          python3 tests/support/artifacts.py --check-baseline
+          docker build -f Dockerfile -t bmh-verify-tools:test .
+
+      - name: Compare screenshots
+        id: visual
+        run: |
+          mkdir -p test-artifacts
+          docker run --rm --network none -e PYTHONPATH=/workspace \
+            -e PYTHONDONTWRITEBYTECODE=1 \
+            -v "$PWD:/workspace:ro" -v "$PWD/test-artifacts:/artifacts" -w /workspace \
+            bmh-verify-tools:test python tests/visual/tailwind_regression.py \
+            --output /artifacts/visual --css /app/app/static/dist/css/output.css \
+            --baseline tests/visual/baseline --extra-states
+          css=$(docker run --rm --network none --entrypoint sha256sum \
+            bmh-verify-tools:test /app/app/static/dist/css/output.css)
+          printf 'css_sha256=%s\n' "${css%% *}" >> "$GITHUB_OUTPUT"
+          git diff --exit-code -- tests/visual/baseline
+
+      - name: Upload visual results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: visual-${{ github.run_attempt }}
+          path: test-artifacts/visual/
+          retention-days: 7
+          if-no-files-found: warn
+
+  checks:
+    name: Application checks
+    if: ${{ github.event_name == 'pull_request' }}
+    needs: [visual, infrastructure_checks]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    # Share the test steps, while keeping PR tokens read-only.
+    steps: &application_steps
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select the commit tag
+        run: |
+          test "$(uname -m)" = x86_64
+          repository=${GITHUB_REPOSITORY,,}
+          printf 'APP_IMAGE=ghcr.io/%s:sha-%s\n' "$repository" "$GITHUB_SHA" >> "$GITHUB_ENV"
+
+      # This builds the app once and runs unit, integration, host and browser checks.
+      # The candidate must contain the exact CSS approved by the visual job.
+      - name: Build and verify the application
+        env:
+          VISUAL_CSS_SHA256: ${{ needs.visual.outputs.css_sha256 }}
+          BMH_TEST_DEPLOYMENT_REHEARSAL: '1'
+        run: |
+          test -n "$VISUAL_CSS_SHA256"
+          bash scripts/verify.sh --image "$APP_IMAGE" --visual-css-sha256 "$VISUAL_CSS_SHA256"
+
+      - name: Sign in to GHCR
+        if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+          GHCR_USER: ${{ github.actor }}
+        run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GHCR_USER" --password-stdin
+
+      # Push the verified local image, then confirm its registry digest resolves
+      # to the same image. A local image ID and a registry digest are different.
+      - name: Publish the verified image
+        id: publish
+        env:
+          VISUAL_CSS_SHA256: ${{ needs.visual.outputs.css_sha256 }}
+        if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+
+          def run(*args):
+              return subprocess.check_output(args, text=True).strip()
+
+          report = Path('test-artifacts/verification')
+          verified = json.loads((report / 'verified-image.json').read_text())
+          image = os.environ['APP_IMAGE']
+          if (verified['image'] != image or verified['revision'] != os.environ['GITHUB_SHA']
+                  or verified['source_clean'] is not True
+                  or verified['visual_css_sha256'] != os.environ['VISUAL_CSS_SHA256']):
+              raise SystemExit('Only a verified image from this clean commit can be published.')
+          image_id = verified['image_id']
+          if run('docker', 'image', 'inspect', '--format', '{{.Id}}', image) != image_id:
+              raise SystemExit('The candidate tag changed after verification.')
+          pushed = run('docker', 'push', image)
+          print(pushed)
+          match = re.search(r'digest: (sha256:[0-9a-f]{64})', pushed)
+          if not match:
+              raise SystemExit('The registry did not return an image digest.')
+          pinned = image.rsplit(':', 1)[0] + '@' + match[1]
+          run('docker', 'pull', '--platform', 'linux/amd64', pinned)
+          if run('docker', 'image', 'inspect', '--format', '{{.Id}}', pinned) != image_id:
+              raise SystemExit('The registry image differs from the verified image.')
+          (report / 'release.json').write_text(json.dumps({
+              'image': pinned, 'tag': image, 'revision': verified['revision'],
+          }, indent=2) + '\n')
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write('image=' + pinned + '\n')
+              output.write('revision=' + verified['revision'] + '\n')
+          PY
+
+      - name: Sign out of GHCR
+        if: ${{ always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+        run: docker logout ghcr.io
+
+      - name: Upload verification results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verification-${{ github.run_attempt }}
+          path: test-artifacts/verification/
+          retention-days: 7
+          if-no-files-found: warn
+
+  release:
+    name: Verify and publish
+    if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    needs: [visual, infrastructure_checks]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.publish.outputs.image }}
+      revision: ${{ steps.publish.outputs.revision }}
+    steps: *application_steps
+
+  staging:
+    name: Deploy and accept staging
+    if: ${{ github.ref == 'refs/heads/main' && vars.STAGING_DEPLOYMENT_ENABLED == 'true' }}
+    needs: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    permissions:
+      contents: read
+      packages: read
+      id-token: write
+    concurrency:
+      group: bmh-staging
+      cancel-in-progress: false
+    env:
+      TF_IN_AUTOMATION: 'true'
+      TF_INPUT: 'false'
+      STAGING_TFVARS: ${{ vars.STAGING_TFVARS }}
+      TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+      AWS_ROLE: ${{ vars.STAGING_AWS_ROLE }}
+      APP_IMAGE: ${{ needs.release.outputs.image }}
+      APP_REVISION: ${{ needs.release.outputs.revision }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Validate staging configuration
+        run: python3 infra/pipeline.py configure
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.17.0
+          terraform_wrapper: false
+
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ vars.STAGING_AWS_ROLE }}
+          aws-region: us-east-1
+          role-session-name: bmh-staging-${{ github.run_id }}
+
+      - name: Read the commissioned staging instance
+        id: host
+        run: |
+          terraform -chdir=infra/environments/staging init -input=false -lockfile=readonly -backend-config=backend.hcl
+          python3 infra/pipeline.py deployment-target
+
+      - name: Install runner deployment tools
+        if: ${{ steps.host.outputs.active == 'true' }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/bmh-deploy"
+          "$RUNNER_TEMP/bmh-deploy/bin/pip" install -r infra/ansible/requirements.txt 'boto3==1.43.114' 'playwright==1.64.0'
+          "$RUNNER_TEMP/bmh-deploy/bin/playwright" install --with-deps chromium
+          printf '%s\n' "$RUNNER_TEMP/bmh-deploy/bin" >> "$GITHUB_PATH"
+
+      - name: Commission, deploy and check staging
+        if: ${{ steps.host.outputs.active == 'true' }}
+        env:
+          STAGING_SECRETS: ${{ secrets.STAGING_SECRETS }}
+          GHCR_USERNAME: ${{ github.actor }}
+          GHCR_TOKEN: ${{ github.token }}
+          INSTANCE: ${{ steps.host.outputs.instance }}
+          REGION: ${{ steps.host.outputs.region }}
+        run: |
+          python scripts/runner_access.py --environment staging --instance "$INSTANCE" \
+            --region "$REGION" --https --timeout 2700 -- python infra/pipeline.py deploy
+
+      - name: Upload staging acceptance results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: staging-${{ github.run_attempt }}
+          path: test-artifacts/staging/
+          retention-days: 7
+          if-no-files-found: warn

@@ -47,7 +47,7 @@ echo $$ > "$STATE/lock/pid"
 trap 'release_deployment_lock "$STATE"' EXIT
 
 load_production_secrets
-[ -n "${DOMAIN:-}" ] || { echo 'DOMAIN is missing from Parameter Store (/bmh/prod/domain).' >&2; exit 1; }
+[ -n "${DOMAIN:-}" ] || { echo 'DOMAIN is missing from the selected Parameter Store prefix.' >&2; exit 1; }
 dc config --quiet
 
 mkdir -p logs backups nginx/ssl
@@ -58,22 +58,18 @@ if ! mkdir -p nginx/certbot/.well-known/acme-challenge 2>/dev/null; then
 fi
 chmod 755 logs backups nginx/ssl nginx/certbot nginx/certbot/.well-known nginx/certbot/.well-known/acme-challenge
 
-# nginx reads flat cert.pem/key.pem; for Let's Encrypt they link into live/.
-if { [ ! -f nginx/ssl/cert.pem ] || [ ! -f nginx/ssl/key.pem ]; } &&
-    [ -f "nginx/ssl/live/$DOMAIN/fullchain.pem" ] && [ -f "nginx/ssl/live/$DOMAIN/privkey.pem" ]; then
-    ln -sf "live/$DOMAIN/fullchain.pem" nginx/ssl/cert.pem
-    ln -sf "live/$DOMAIN/privkey.pem" nginx/ssl/key.pem
-fi
+# Inspect Certbot-owned files as root inside its container.
+certificate_state=$(prepare_production_certificate "$DOMAIN")
 temporary_certificate=false
-if [ ! -f nginx/ssl/cert.pem ] || [ ! -f nginx/ssl/key.pem ]; then
+if [ "$certificate_state" = missing ]; then
     echo 'No certificate yet; creating a temporary self-signed one so nginx can start.'
     openssl req -x509 -nodes -days 30 -newkey rsa:2048 \
         -keyout nginx/ssl/key.pem -out nginx/ssl/cert.pem \
         -subj "/CN=$DOMAIN" -addext "subjectAltName=DNS:$DOMAIN" 2>/dev/null
+    chmod 644 nginx/ssl/cert.pem
+    chmod 600 nginx/ssl/key.pem
     temporary_certificate=true
 fi
-chmod 644 nginx/ssl/cert.pem 2>/dev/null || true
-chmod 600 nginx/ssl/key.pem 2>/dev/null || true
 
 if [ "$1" = --build ]; then
     image=$(build_release_image)

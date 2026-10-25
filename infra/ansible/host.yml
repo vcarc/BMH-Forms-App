@@ -1,0 +1,99 @@
+---
+- name: Configure the BMH Lightsail host
+  hosts: all
+  become: true
+  gather_facts: true
+  serial: 1
+  vars:
+    bmh_root: /opt/bmh-forms-app
+    bmh_user: ubuntu
+    bmh_home: /home/ubuntu
+    bmh_source: "{{ playbook_dir }}/../.."
+    bmh_ssm_region: sa-east-1
+    bmh_region: us-east-1
+    bmh_enable_backups: false
+    bmh_enable_backup_monitoring: false
+    bmh_enable_logging: false
+    bmh_awscli_version: 2.31.0
+    bmh_cloudwatch_version: "1.300074.0b1920"
+  pre_tasks:
+    - name: Validate the target and release inputs
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.distribution == 'Ubuntu'
+          - ansible_facts.distribution_version in ['22.04', '24.04']
+          - ansible_facts.architecture in ['x86_64', 'aarch64']
+          - bmh_environment in ['staging', 'prod']
+          - bmh_account_id is match('^[0-9]{12}$')
+          - bmh_server is match('^[A-Za-z0-9_-]+$')
+          - bmh_commit is match('^[0-9a-f]{40}$')
+          - bmh_image is match('^ghcr\.io/[a-z0-9_./-]+@sha256:[0-9a-f]{64}$')
+          - bmh_migration_mode in ['maintenance', 'compatible-migrations']
+          - bmh_user == ansible_user
+          - bmh_user == 'ubuntu'
+          - bmh_home == '/home/ubuntu'
+          - bmh_root == '/opt/bmh-forms-app'
+          - bmh_region is match('^[a-z]{2}(-[a-z]+)+-[0-9]+$')
+          - bmh_ssm_region is match('^[a-z]{2}(-[a-z]+)+-[0-9]+$')
+          - lookup('ansible.builtin.env', 'BMH_SSH_ENVIRONMENT') == bmh_environment
+        fail_msg: Use the commissioned Ubuntu account, environment and tested image digest.
+    - name: Require registry credentials
+      ansible.builtin.assert:
+        that:
+          - lookup('ansible.builtin.env', 'GHCR_USERNAME') | length > 0
+          - lookup('ansible.builtin.env', 'GHCR_TOKEN') | length > 0
+      no_log: true
+    - name: Verify the runner checkout matches the selected commit
+      ansible.builtin.command:
+        argv: [git, -C, "{{ bmh_source }}", rev-parse, HEAD]
+      delegate_to: localhost
+      become: false
+      changed_when: false
+      register: bmh_runner_commit
+      failed_when: bmh_runner_commit.stdout != bmh_commit
+    - name: Read the host credential file metadata
+      ansible.builtin.stat:
+        path: "{{ bmh_home }}/.aws/credentials"
+        follow: false
+      register: bmh_credentials
+    - name: Require commissioned host credentials
+      ansible.builtin.assert:
+        that:
+          - bmh_credentials.stat.isreg | default(false)
+          - not (bmh_credentials.stat.islnk | default(false))
+          - bmh_credentials.stat.pw_name | default('') == bmh_user
+          - bmh_credentials.stat.mode | default('') == '0600'
+        fail_msg: Run setup_credentials.py through runner_access.py first.
+  tasks:
+    - name: Install host dependencies
+      ansible.builtin.import_tasks: tasks/packages.yml
+      tags: packages
+    - name: Install the selected source and host configuration
+      ansible.builtin.import_tasks: tasks/application.yml
+      tags: application
+    - name: Configure log collection
+      ansible.builtin.import_tasks: tasks/logging.yml
+      when: bmh_enable_logging | bool
+      tags: logging
+    - name: Apply configuration before deploying
+      ansible.builtin.meta: flush_handlers
+    - name: Deploy and commission operations
+      ansible.builtin.import_tasks: tasks/release.yml
+      tags: release
+  handlers:
+    - name: Load CloudWatch configuration
+      ansible.builtin.command:
+        argv:
+          - /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl
+          - -a
+          - fetch-config
+          - -m
+          - onPremise
+          - -s
+          - -c
+          - file:/etc/bmh/cloudwatch.json
+      changed_when: true
+    - name: Restart system journal
+      ansible.builtin.systemd_service:
+        name: systemd-journald
+        state: restarted

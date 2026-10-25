@@ -1,0 +1,198 @@
+#!/usr/bin/env python3
+"""Commission environment secrets and deliver host credentials over verified SSH.
+
+External parameter values arrive as a JSON object on stdin, never CLI arguments.
+Run through runner_access.py; AWS authentication comes from the caller's chain.
+"""
+import argparse
+import json
+import os
+import secrets
+import subprocess
+import sys
+
+
+class SetupError(RuntimeError):
+    pass
+
+
+def read_parameter(ssm, name, kind):
+    try:
+        parameter = ssm.get_parameter(Name=name, WithDecryption=True)['Parameter']
+    except Exception as error:
+        if getattr(error, 'response', {}).get('Error', {}).get('Code') == 'ParameterNotFound':
+            return None
+        raise SetupError('Unable to read a required SSM parameter') from None
+    if parameter.get('Type') != kind or not parameter.get('Value', '').strip():
+        raise SetupError('An existing parameter has an invalid type or empty value')
+    return parameter['Value']
+
+
+def put_parameter(ssm, name, value, kind):
+    options = dict(Name=name, Value=value, Type=kind, Overwrite=False)
+    if kind == 'SecureString':
+        options['KeyId'] = 'alias/aws/ssm'
+    ssm.put_parameter(**options)
+
+
+def key_pair(iam, ssm, user, prefix, environment):
+    names = [prefix + '/aws-access-key', prefix + '/aws-secret-key']
+    pair = [read_parameter(ssm, names[0], 'String'), read_parameter(ssm, names[1], 'SecureString')]
+    keys = iam.list_access_keys(UserName=user)['AccessKeyMetadata']
+    if all(pair):
+        if not any(key['AccessKeyId'] == pair[0] and key['Status'] == 'Active' for key in keys):
+            raise SetupError('Stored credentials do not match an active key for the configured IAM user')
+        return pair
+    if any(pair):
+        raise SetupError('Incomplete SSM credential pair; recover it before retrying')
+    if environment == 'prod' or keys:
+        raise SetupError('Existing IAM keys require recovery into SSM; automatic replacement is disabled')
+    # Never retry CreateAccessKey automatically: a timeout can leave an orphan.
+    key = iam.create_access_key(UserName=user)['AccessKey']
+    created = []
+    try:
+        for name, value, kind in [(names[0], key['AccessKeyId'], 'String'),
+                                  (names[1], key['SecretAccessKey'], 'SecureString')]:
+            put_parameter(ssm, name, value, kind)
+            created.append(name)
+    except BaseException:
+        # Delete only confirmed writes owned by this attempt, never existing values.
+        failed = False
+        for name in reversed(created):
+            try:
+                ssm.delete_parameter(Name=name)
+            except Exception:
+                failed = True
+        try:
+            iam.delete_access_key(UserName=user, AccessKeyId=key['AccessKeyId'])
+        except Exception:
+            failed = True
+        if failed:
+            raise SetupError('Credential setup failed; inspect partial SSM writes and IAM keys before retrying') from None
+        raise SetupError('Credential setup failed; new key and confirmed writes were removed') from None
+    return [key['AccessKeyId'], key['SecretAccessKey']]
+
+
+# Fixed remote program; secrets are passed only on SSH stdin. The bootstrap user
+# is the same Ubuntu account used by manual operations and scheduled backups.
+INSTALL = r"""import configparser, io, json, os, pathlib, stat, tempfile
+value = json.load(__import__('sys').stdin)
+home = pathlib.Path.home()
+folder = home / '.aws'
+if folder.is_symlink():
+    raise RuntimeError('Unsafe AWS directory')
+folder.mkdir(mode=0o700, exist_ok=True)
+os.chmod(folder, 0o700)
+path = folder / 'credentials'
+if path.is_symlink() or (path.exists() and not stat.S_ISREG(path.stat().st_mode)):
+    raise RuntimeError('Unsafe credentials path')
+config = configparser.RawConfigParser()
+if path.exists():
+    config.read(path)
+profile = value['profile']
+if not config.has_section(profile):
+    config.add_section(profile)
+config.set(profile, 'aws_access_key_id', value['access'])
+config.set(profile, 'aws_secret_access_key', value['secret'])
+config.remove_option(profile, 'aws_session_token')
+fd, temporary = tempfile.mkstemp(dir=folder)
+try:
+    with os.fdopen(fd, 'w') as stream:
+        os.fchmod(stream.fileno(), 0o600)
+        config.write(stream)
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(temporary, path)
+finally:
+    if os.path.exists(temporary):
+        os.unlink(temporary)
+"""
+
+
+def deliver(pair, environment):
+    config = os.environ.get('BMH_SSH_CONFIG')
+    if not config or os.environ.get('BMH_SSH_HOST') != 'bmh-target' or os.environ.get('BMH_SSH_ENVIRONMENT') != environment:
+        raise SetupError('Run credential setup through runner_access.py')
+    import shlex
+    result = subprocess.run(['ssh', '-F', config, 'bmh-target',
+                             'python3 -c ' + shlex.quote(INSTALL)],
+                            input=json.dumps(dict(profile='bmh-app-' + environment,
+                                                  access=pair[0], secret=pair[1])),
+                            text=True, capture_output=True, timeout=60)
+    if result.returncode:
+        raise SetupError('Host credential installation failed; SSM values were preserved for retry')
+
+
+def commission(iam, ssm, environment, values, host_user, backup_user=None):
+    prefix = '/bmh/' + environment
+    kinds = {name: 'SecureString' for name in [
+        'secret-key', 'db-password', 'db-root-password', 'redis-password',
+        'mail-username', 'mail-password', 'recaptcha-secret-key']}
+    kinds.update({name: 'String' for name in [
+        'db-user', 'domain', 'mail-server', 'mail-sender', 'recaptcha-site-key']})
+    if not isinstance(values, dict) or set(values) - set(kinds):
+        raise SetupError('Input must contain only supported application parameter names')
+    if any(not isinstance(value, str) or not value.strip() for value in values.values()):
+        raise SetupError('Input parameter values must be nonempty strings')
+    existing = {name: read_parameter(ssm, prefix + '/' + name, kind) for name, kind in kinds.items()}
+    generated = {'secret-key', 'db-password', 'db-root-password', 'redis-password'}
+    missing = [name for name in kinds if existing[name] is None and name not in values and name not in generated]
+    if missing:
+        raise SetupError('Supply missing external application parameters through stdin: ' + ', '.join(missing))
+    if environment == 'prod' and any(value is None for value in existing.values()):
+        raise SetupError('Production adoption requires all existing application parameters; creation is staging-only')
+    # An omitted backup user means Terraform has not enabled backups.
+    backup_prefix = '/bmh/backup/' + environment
+    if backup_user is not None:
+        settings = [read_parameter(ssm, backup_prefix + '/' + name, 'String')
+                    for name in ['bucket', 'region']]
+        if not all(settings):
+            raise SetupError('Provision backup bucket and region parameters first')
+    host = key_pair(iam, ssm, host_user, prefix, environment)
+    if backup_user is not None:
+        key_pair(iam, ssm, backup_user, backup_prefix, environment)
+    for name, kind in kinds.items():
+        if existing[name] is None:
+            put_parameter(ssm, prefix + '/' + name,
+                          values.get(name) or secrets.token_urlsafe(48), kind)
+    deliver(host, environment)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--environment', required=True, choices=['staging', 'prod'])
+    parser.add_argument('--ssm-region', required=True)
+    parser.add_argument('--account-id', required=True)
+    parser.add_argument('--host-user', required=True)
+    parser.add_argument('--backup-user', help='Backup IAM user; omit when backups are disabled')
+    args = parser.parse_args(argv)
+    try:
+        if (not os.environ.get('BMH_SSH_CONFIG') or os.environ.get('BMH_SSH_HOST') != 'bmh-target'
+                or os.environ.get('BMH_SSH_ENVIRONMENT') != args.environment):
+            raise SetupError('Run credential setup through runner_access.py')
+        import boto3
+        from botocore.config import Config
+        session = boto3.Session()
+        config = Config(connect_timeout=5, read_timeout=15, retries={'mode': 'standard', 'total_max_attempts': 1})
+        if session.client('sts', config=config).get_caller_identity()['Account'] != args.account_id:
+            raise SetupError('AWS account does not match the selected environment')
+        if (args.host_user != 'bmh-app-' + args.environment
+                or (args.backup_user is not None and args.backup_user != 'bmh-backup-' + args.environment)):
+            raise SetupError('IAM users must match the selected environment')
+        values = json.load(sys.stdin)
+        commission(session.client('iam', config=config),
+                   session.client('ssm', region_name=args.ssm_region, config=config),
+                   args.environment, values, args.host_user, args.backup_user)
+        print('Environment credentials configured; existing secrets preserved.')
+        return 0
+    except SetupError as error:
+        print(str(error), file=sys.stderr)
+    except (KeyboardInterrupt, InterruptedError):
+        return 130
+    except Exception:
+        print('Credential setup failed; inspect IAM/SSM state before retrying. No values were logged.', file=sys.stderr)
+    return 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

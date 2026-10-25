@@ -1,0 +1,29 @@
+aws_account_id = "000000000000"
+state_bucket_name = "YOUR_UNIQUE_TERRAFORM_STATE_BUCKET"
+aws_region = "us-east-1"
+
+# Configure after reviewing the repository's OIDC subject format.
+# github_repository = "YOUR_OWNER/YOUR_REPOSITORY"
+# github_environments = ["staging"]
+# create_github_oidc_provider = true # Only if the account has no GitHub provider.
+# github_owner_id = "000000"        # Both IDs are needed for immutable subjects.
+# github_repository_id = "000000"
+
+ssm_region = "sa-east-1"
+# Opt in after reviewing the resource names and runtime permission ceilings.
+# Existing production static IPs are imported here; never allocate a replacement.
+# provisioning = {
+#   staging = {
+#     dns_record          = { zone_id = "ZEXAMPLE", name = "staging.example.com" }
+#     host_policy_name    = "BMH-Staging-ParameterStore-Policy"
+#     backup_policy_name  = "BMH-Staging-S3Backup-Policy"
+#     restore_policy_name = "BMH-Staging-S3Restore-Policy"
+#     backup_bucket_name  = "YOUR_STAGING_BACKUP_BUCKET"
+#     sns_topic_name      = "bmh-staging-backup-alerts"
+#     alarm_name_prefix   = "bmh-staging-backup"
+#   }
+# }
+# enable_credential_setup = true
+
+# Optional human Terraform role. Use an existing IAM user; no new user/key.
+# operator_user_arn = "arn:aws:iam::000000000000:user/operator"

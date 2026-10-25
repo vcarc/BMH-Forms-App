@@ -27,7 +27,7 @@ class TestStartupScripts(unittest.TestCase):
             BMH_COMMAND_LOG=str(self.log),
             BMH_BACKUP_MODE="local",
         )
-        for name in ("compose.sh", "production.sh"):
+        for name in ("compose.sh", "production.sh", "environment.sh"):
             shutil.copy(ROOT / "scripts/lib" / name, self.root / "scripts/lib" / name)
         shutil.copy(
             ROOT / "scripts/load_secrets.sh", self.root / "scripts/load_secrets.sh"
@@ -49,6 +49,12 @@ if os.getenv('BMH_FAIL_COMMAND') and os.environ['BMH_FAIL_COMMAND'] in ' '.join(
     sys.exit(19)
 if '--password-stdin' in sys.argv and os.getenv('BMH_EXPECT_PASSWORD'):
     assert sys.stdin.readline().rstrip('\\r\\n') == os.environ['BMH_EXPECT_PASSWORD']
+if 'bmh-certificates' in sys.argv:
+    import subprocess
+    from pathlib import Path
+    args = sys.argv[sys.argv.index('-ec') + 1:]
+    args[2] = str(Path.cwd() / 'nginx/ssl')
+    sys.exit(subprocess.run(['sh', '-ec', *args]).returncode)
 if 'mysqldump' in sys.argv:
     print(os.getenv('BMH_DUMP', 'CREATE TABLE synthetic (id INT);'))
 if 'mysql' in sys.argv:
@@ -469,6 +475,11 @@ for flag in ('-keyout', '-out'):
 from pathlib import Path
 with open(os.environ['BMH_COMMAND_LOG'], 'a') as output:
     output.write(json.dumps({'args': sys.argv[1:], 'cwd': os.getcwd()}) + '\\n')
+if 'bmh-certificates' in sys.argv:
+    import subprocess
+    args = sys.argv[sys.argv.index('-ec') + 1:]
+    args[2] = str(Path.cwd() / 'nginx/ssl')
+    sys.exit(subprocess.run(['sh', '-ec', *args]).returncode)
 if 'certonly' in sys.argv:
     assert Path('nginx/ssl/cert.pem').is_file()
     assert Path('nginx/ssl/key.pem').is_file()
@@ -507,6 +518,26 @@ if 'certonly' in sys.argv:
         self.assertTrue(all(check < reload for check, reload in zip(checks, reloads)))
         self.assertIn("curl --fail https://synthetic.example.test/login", result.stdout)
         self.assertNotIn("/health", result.stdout)
+
+    def test_incomplete_managed_certificate_is_not_overwritten(self):
+        target = self.root / "nginx/ssl/live/synthetic.example.test"
+        target.mkdir(parents=True)
+        (target / "fullchain.pem").write_text("preserve this certificate")
+        result = self.run_script(self.copy_script("generate-ssl.sh"), "synthetic.example.test")
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Incomplete managed certificate", result.stderr)
+        self.assertEqual((target / "fullchain.pem").read_text(), "preserve this certificate")
+        self.assertFalse(any("certonly" in call["args"] for call in self.commands()))
+
+    def test_missing_issued_pair_fails_without_reload(self):
+        ssl = self.root / "nginx/ssl"
+        ssl.mkdir(parents=True)
+        for name in ("cert.pem", "key.pem"):
+            (ssl / name).write_text("existing bootstrap pair")
+        result = self.run_script(self.copy_script("generate-ssl.sh"), "synthetic.example.test")
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Certbot returned without", result.stderr)
+        self.assertFalse(any("reload" in call["args"] for call in self.commands()))
 
     def test_development_certificate_cannot_overwrite_production_symlinks(self):
         ssl = self.root / "nginx/ssl"
@@ -688,3 +719,67 @@ if 'certonly' in sys.argv:
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertTrue(any('scripts/init_database.py' in c['args'] for c in self.commands()))
         self.assertFalse((self.root / 'backups').exists())
+
+    def test_persisted_staging_selection_loads_only_staging_parameters(self):
+        self.stub_aws()
+        (self.root / '.deploy').mkdir()
+        (self.root / '.deploy/environment').write_text('BMH_ENVIRONMENT=staging\nAWS_REGION=sa-east-1\n')
+        script = self.root / 'staging-check.sh'
+        script.write_text('source "../scripts/load_secrets.sh" || exit $?\n'
+                          '[ "$BMH_ENVIRONMENT" = staging ] && '
+                          '[ "$AWS_PROFILE" = bmh-app-staging ] && '
+                          '[ "$BMH_BACKUP_PARAMETER_PROFILE" = bmh-app-staging ]\n')
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = [c['args'] for c in self.commands()]
+        self.assertEqual(len(calls), 7)
+        self.assertTrue(all(args[args.index('--name') + 1].startswith('/bmh/staging/') for args in calls))
+
+    def test_invalid_host_selection_cannot_execute_file_contents_or_read_aws(self):
+        self.stub_aws()
+        (self.root / '.deploy').mkdir()
+        path = self.root / '.deploy/environment'
+        script = self.root / 'invalid-selection.sh'
+        script.write_text('source "../scripts/load_secrets.sh"\n')
+        for text in ('BMH_ENVIRONMENT=staging\nSSM_PARAMETER_PREFIX=/bmh/prod\n',
+                     'AWS_SECRET_ACCESS_KEY=not-allowed\n',
+                     'BMH_ENVIRONMENT=$(touch forbidden)\n'):
+            with self.subTest(text=text):
+                path.write_text(text)
+                result = self.run_script(script)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(self.commands())
+                self.assertFalse((self.root / 'forbidden').exists())
+
+    def test_staging_bypasses_legacy_production_loader(self):
+        self.stub_aws()
+        (self.root / 'load_secrets.sh').write_text('echo legacy-production-loader; return 99\n')
+        self.environment['BMH_ENVIRONMENT'] = 'staging'
+        script = self.root / 'staging-legacy.sh'
+        script.write_text(f'PROJECT_ROOT="{self.root}"\nsource "$PROJECT_ROOT/scripts/lib/production.sh"\nload_production_secrets\n')
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('legacy-production-loader', result.stdout)
+
+    def test_managed_logging_override_only_applies_to_production(self):
+        (self.root / '.deploy').mkdir()
+        override = self.root / '.deploy/compose.logging.yml'
+        override.write_text('services: {}\n')
+        script = self.root / 'check-compose.sh'
+        script.write_text('source "' + str(self.root / 'scripts/lib/compose.sh') + '"\ncompose -f docker-compose.prod.yml config --quiet\ncompose -f docker-compose.yml config --quiet\n')
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        configs = [c['args'] for c in self.commands() if 'config' in c['args']]
+        self.assertEqual(configs[0], ['compose', '-f', 'docker-compose.prod.yml', '-f', str(override), 'config', '--quiet'])
+        self.assertEqual(configs[1], ['compose', '-f', 'docker-compose.yml', 'config', '--quiet'])
+
+    def test_managed_logging_symlink_is_refused_before_docker(self):
+        (self.root / '.deploy').mkdir()
+        target = self.root / 'foreign.yml'
+        target.write_text('services: {}\n')
+        (self.root / '.deploy/compose.logging.yml').symlink_to(target)
+        script = self.root / 'check-compose.sh'
+        script.write_text('source "' + str(self.root / 'scripts/lib/compose.sh') + '"\ncompose -f docker-compose.prod.yml config --quiet\n')
+        result = self.run_script(script)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.commands(), [])

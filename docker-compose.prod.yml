@@ -45,6 +45,8 @@ services:
     # Container uses these credentials to fetch all other secrets from Parameter Store
     environment:
       - APP_ENV=production
+      - BMH_ENVIRONMENT=${BMH_ENVIRONMENT:-}
+      - SSM_PARAMETER_PREFIX=${SSM_PARAMETER_PREFIX:-/bmh/${BMH_ENVIRONMENT:-prod}}
       - FLASK_SKIP_DOTENV=1
       - FLASK_DEBUG=0
       - FLASK_APP=app:create_app
@@ -90,6 +92,8 @@ services:
     # Same env as web so app can connect to DB/Redis and load config; scheduler runs here only
     environment:
       - APP_ENV=production
+      - BMH_ENVIRONMENT=${BMH_ENVIRONMENT:-}
+      - SSM_PARAMETER_PREFIX=${SSM_PARAMETER_PREFIX:-/bmh/${BMH_ENVIRONMENT:-prod}}
       - FLASK_SKIP_DOTENV=1
       - FLASK_DEBUG=0
       - AWS_REGION=${AWS_REGION:-${AWS_DEFAULT_REGION:-sa-east-1}}
@@ -123,7 +127,7 @@ services:
     image: mysql:8.0
     environment:
       # These must be set as environment variables on the host
-      # Run: export DB_ROOT_PASSWORD=$(aws ssm get-parameter --name /bmh/prod/db-root-password --with-decryption --query Parameter.Value --output text --region "$AWS_REGION")
+      # Load using scripts/load_secrets.sh with the selected host environment.
       MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?Load DB_ROOT_PASSWORD before starting production}
       MYSQL_DATABASE: bmh_db
       MYSQL_USER: ${DB_USER:-bmh_user}
@@ -188,7 +192,7 @@ services:
     # Services communicate via internal network
     environment:
       # This must be set as environment variable on the host
-      # Run: export REDIS_PASSWORD=$(aws ssm get-parameter --name /bmh/prod/redis-password --with-decryption --query Parameter.Value --output text --region "$AWS_REGION")
+      # Load using scripts/load_secrets.sh with the selected host environment.
       - REDIS_PASSWORD=${REDIS_PASSWORD:?Load REDIS_PASSWORD before starting production}
     volumes:
       - redis_data:/data

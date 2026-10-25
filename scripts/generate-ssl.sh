@@ -86,11 +86,8 @@ elif [ "$MODE" = "production" ]; then
     # Ensure required dirs exist
     mkdir -p ./nginx/certbot/.well-known/acme-challenge
 
-    # Existing LE certificates remain the source of truth across renewals.
-    if [ -f "$SSL_DIR/live/$DOMAIN/fullchain.pem" ] && [ -f "$SSL_DIR/live/$DOMAIN/privkey.pem" ]; then
-        ln -sf "live/$DOMAIN/fullchain.pem" "$SSL_DIR/cert.pem"
-        ln -sf "live/$DOMAIN/privkey.pem" "$SSL_DIR/key.pem"
-    elif [ ! -f "$SSL_DIR/cert.pem" ] || [ ! -f "$SSL_DIR/key.pem" ]; then
+    certificate_state=$(prepare_production_certificate "$DOMAIN")
+    if [ "$certificate_state" = missing ]; then
         # TLS-configured nginx needs a certificate before it can serve HTTP-01.
         # This short-lived bootstrap pair is replaced only after certbot succeeds.
         warning "Creating a temporary certificate to serve the initial ACME challenge"
@@ -125,21 +122,8 @@ elif [ "$MODE" = "production" ]; then
         --no-eff-email \
         --keep-until-expiring
 
-    if [ ! -f "$SSL_DIR/live/$DOMAIN/fullchain.pem" ] || [ ! -f "$SSL_DIR/live/$DOMAIN/privkey.pem" ]; then
-        error "Certbot returned without the expected certificate files; refusing to report success"
-    fi
-
-    # Nginx is configured to use flat /etc/nginx/ssl/cert.pem + key.pem.
-    # In production we keep those as symlinks to the LE live cert so renewal updates are picked up.
-    if [ -f "./nginx/ssl/live/$DOMAIN/fullchain.pem" ] && [ -f "./nginx/ssl/live/$DOMAIN/privkey.pem" ]; then
-        ln -sf "live/$DOMAIN/fullchain.pem" "./nginx/ssl/cert.pem"
-        ln -sf "live/$DOMAIN/privkey.pem" "./nginx/ssl/key.pem"
-    fi
-
-    # Permissions: nginx needs to read; keep private key restricted.
-    chmod 755 ./nginx/ssl 2>/dev/null || true
-    chmod 644 ./nginx/ssl/cert.pem 2>/dev/null || true
-    chmod 600 ./nginx/ssl/key.pem 2>/dev/null || true
+    # Validate and link the issued pair without traversing root-owned host paths.
+    prepare_production_certificate "$DOMAIN" managed >/dev/null
 
     success "Let's Encrypt certificate ready for $DOMAIN"
 
@@ -150,8 +134,10 @@ fi
 
 # Keep the certificate world-readable and the private key owner-only.
 # Do not chmod *.pem: cert.pem/key.pem are often symlinks into live/.
-chmod 644 "$SSL_DIR/cert.pem" 2>/dev/null || true
-chmod 600 "$SSL_DIR/key.pem" 2>/dev/null || true
+if [ "$MODE" = development ]; then
+    chmod 644 "$SSL_DIR/cert.pem"
+    chmod 600 "$SSL_DIR/key.pem"
+fi
 
 success "SSL setup completed for $MODE mode"
 log "Certificate location: $SSL_DIR/"

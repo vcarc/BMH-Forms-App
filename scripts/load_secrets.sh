@@ -7,7 +7,11 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     exit 1
 fi
 
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/environment.sh"
+
 load_host_parameters() {
+    configure_host_environment "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)" || return $?
+
     if ! command -v aws >/dev/null 2>&1; then
         echo "AWS CLI is required to load Parameter Store values." >&2
         return 127
@@ -25,13 +29,13 @@ load_host_parameters() {
     local access_key secret_key db_user db_password root_password redis_password domain
     local -a request=(aws ssm get-parameter --query Parameter.Value --output text
         --region "$region" --cli-connect-timeout 10 --cli-read-timeout 30)
-    access_key=$("${request[@]}" --name /bmh/prod/aws-access-key --with-decryption) || return $?
-    secret_key=$("${request[@]}" --name /bmh/prod/aws-secret-key --with-decryption) || return $?
-    db_user=$("${request[@]}" --name /bmh/prod/db-user) || return $?
-    db_password=$("${request[@]}" --name /bmh/prod/db-password --with-decryption) || return $?
-    root_password=$("${request[@]}" --name /bmh/prod/db-root-password --with-decryption) || return $?
-    redis_password=$("${request[@]}" --name /bmh/prod/redis-password --with-decryption) || return $?
-    domain=$("${request[@]}" --name /bmh/prod/domain) || return $?
+    access_key=$("${request[@]}" --name "$SSM_PARAMETER_PREFIX/aws-access-key" --with-decryption) || return $?
+    secret_key=$("${request[@]}" --name "$SSM_PARAMETER_PREFIX/aws-secret-key" --with-decryption) || return $?
+    db_user=$("${request[@]}" --name "$SSM_PARAMETER_PREFIX/db-user") || return $?
+    db_password=$("${request[@]}" --name "$SSM_PARAMETER_PREFIX/db-password" --with-decryption) || return $?
+    root_password=$("${request[@]}" --name "$SSM_PARAMETER_PREFIX/db-root-password" --with-decryption) || return $?
+    redis_password=$("${request[@]}" --name "$SSM_PARAMETER_PREFIX/redis-password" --with-decryption) || return $?
+    domain=$("${request[@]}" --name "$SSM_PARAMETER_PREFIX/domain") || return $?
     local value
     for value in "$access_key" "$secret_key" "$db_user" "$db_password" "$root_password" "$redis_password" "$domain"; do
         if [ -z "$value" ] || [ "$value" = "None" ]; then

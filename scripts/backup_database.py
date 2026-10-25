@@ -31,7 +31,48 @@ ROOT = Path(__file__).resolve().parents[1]
 MAX_PUT_BYTES = 5 * 1024 ** 3
 MIN_FREE_BYTES = 256 * 1024 ** 2
 DEFAULT_PARAMETER_PROFILE = 'bmh-app-prod'
-DEFAULT_PARAMETER_PREFIX = '/bmh/backup/prod'
+HOST_SETTING_NAMES = frozenset((
+    'BMH_ENVIRONMENT', 'SSM_PARAMETER_PREFIX', 'AWS_REGION', 'AWS_PROFILE',
+    'BMH_BACKUP_PARAMETER_PREFIX', 'BMH_BACKUP_PARAMETER_PROFILE',
+    'BMH_BACKUP_PARAMETER_REGION', 'BMH_BACKUP_SERVER', 'BMH_BACKUP_METRIC_REGION',
+    'BMH_BACKUP_EXPECTED_BUCKET_OWNER',
+))
+
+
+def deployment_settings(state_dir):
+    """Read non-secret host selection without executing shell or changing os.environ."""
+    path = state_dir / 'environment'
+    settings = {}
+    if path.exists() or path.is_symlink():
+        if state_dir.is_symlink() or path.is_symlink() or not path.is_file() or path.stat().st_uid != os.getuid():
+            raise ValueError('Host environment must be a regular file owned by the deployment user')
+        if path.stat().st_size > 16384:
+            raise ValueError('Host environment is too large')
+        for line in path.read_text().splitlines():
+            if not line or line.startswith('#'):
+                continue
+            name, separator, value = line.partition('=')
+            if name not in HOST_SETTING_NAMES or not separator or not re.fullmatch(r'[A-Za-z0-9_./:@+\-]+', value):
+                raise ValueError('Invalid non-secret host environment entry')
+            settings[name] = value
+    settings.update({name: os.environ[name] for name in HOST_SETTING_NAMES if name in os.environ})
+    prefix = settings.get('SSM_PARAMETER_PREFIX') or ''
+    environment = settings.get('BMH_ENVIRONMENT') or prefix.rsplit('/', 1)[-1] or 'prod'
+    prefix = prefix or '/bmh/' + environment
+    if environment not in ('prod', 'staging') or prefix != '/bmh/' + environment:
+        raise ValueError('Application parameter path must match BMH_ENVIRONMENT')
+    backup_prefix = settings.get('BMH_BACKUP_PARAMETER_PREFIX') or '/bmh/backup/' + environment
+    if backup_prefix != '/bmh/backup/' + environment:
+        raise ValueError('Backup parameter path must match BMH_ENVIRONMENT')
+    profile = settings.get('BMH_BACKUP_PARAMETER_PROFILE') or 'bmh-app-' + environment
+    if environment == 'staging' and (profile == DEFAULT_PARAMETER_PROFILE or settings.get('AWS_PROFILE') == DEFAULT_PARAMETER_PROFILE):
+        raise ValueError('Staging must not use the production AWS profile')
+    settings.update(BMH_ENVIRONMENT=environment, SSM_PARAMETER_PREFIX=prefix,
+                    BMH_BACKUP_PARAMETER_PREFIX=backup_prefix,
+                    BMH_BACKUP_PARAMETER_PROFILE=profile)
+    return settings
+
+
 DUMP_OPTIONS = (
     '--single-transaction', '--quick', '--routines', '--triggers', '--events',
     '--hex-blob', '--no-tablespaces', '--set-gtid-purged=OFF',
@@ -465,7 +506,7 @@ def backup(args):
                   'compressed_bytes': manifest['compressed_bytes']}
         if args.kind == 'daily':
             atomic_json(args.state_dir / 'backup-status' / 'daily-success.json',
-                        dict(result, kind='daily', completed_at=datetime.now(timezone.utc).isoformat()))
+                        dict(result, kind='daily', environment=args.environment, completed_at=datetime.now(timezone.utc).isoformat()))
         return result
 
 
@@ -482,7 +523,7 @@ def arguments(argv=None):
     parser.add_argument('--profile', help='Optional local AWS CLI profile; environment credentials also work')
     parser.add_argument('--parameter-prefix', help='Load backup keys, bucket and region from this SSM path')
     parser.add_argument('--parameter-region', help='Override the Parameter Store region; otherwise use the bootstrap profile region')
-    parser.add_argument('--parameter-profile', help='Bootstrap profile used only for SSM (default: bmh-app-prod)')
+    parser.add_argument('--parameter-profile', help='Bootstrap profile used only for SSM (default: selected environment profile)')
     parser.add_argument('--expected-bucket-owner', help='Optional 12-digit AWS account ID')
     parser.add_argument('--kind', choices=('manual', 'daily', 'pre-migration'), default='manual')
     parser.add_argument('--database', default='bmh_db')
@@ -494,12 +535,21 @@ def arguments(argv=None):
                      'remove local temporary files. Uncertain container cleanup retains the deployment '
                      'lock for inspection; do not clear a lock without checking its owner.')
     args = parser.parse_args(argv)
+    try:
+        settings = deployment_settings(args.state_dir)
+    except (ValueError, OSError, UnicodeError) as error:
+        parser.error(str(error) if isinstance(error, ValueError) else 'Unable to read host environment')
+    args.environment = settings['BMH_ENVIRONMENT']
     if not args.container and not args.compose_project:
         args.compose_project = ROOT.name.lower()
     if not args.local_directory and not args.bucket and not args.region:
-        args.parameter_prefix = args.parameter_prefix or DEFAULT_PARAMETER_PREFIX
+        args.parameter_prefix = args.parameter_prefix or settings['BMH_BACKUP_PARAMETER_PREFIX']
     if args.parameter_prefix:
-        args.parameter_profile = args.parameter_profile or DEFAULT_PARAMETER_PROFILE
+        args.parameter_profile = args.parameter_profile or settings['BMH_BACKUP_PARAMETER_PROFILE']
+        args.parameter_region = args.parameter_region or settings.get('BMH_BACKUP_PARAMETER_REGION')
+        args.expected_bucket_owner = args.expected_bucket_owner or settings.get('BMH_BACKUP_EXPECTED_BUCKET_OWNER')
+        if args.environment == 'staging' and (args.parameter_prefix != settings['BMH_BACKUP_PARAMETER_PREFIX'] or args.parameter_profile == DEFAULT_PARAMETER_PROFILE):
+            parser.error('Staging backup must use its own parameter path and AWS profile')
     if args.local_directory:
         if any((args.bucket, args.region, args.profile, args.parameter_prefix,
                 args.parameter_region, args.parameter_profile, args.expected_bucket_owner)):

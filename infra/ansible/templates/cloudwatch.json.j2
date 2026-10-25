@@ -1,0 +1,15 @@
+{
+  "agent": {"region": "{{ bmh_region }}", "run_as_user": "root", "omit_hostname": true},
+  "logs": {
+    "force_flush_interval": 30,
+    "logs_collected": {
+      "journald": {
+        "collect_list": [
+          {"log_group_name": "/bmh/{{ bmh_environment }}/app", "log_stream_name": "{{ bmh_server }}", "matches": [{"SYSLOG_IDENTIFIER": "bmh-app"}]},
+          {"log_group_name": "/bmh/{{ bmh_environment }}/nginx", "log_stream_name": "{{ bmh_server }}", "matches": [{"SYSLOG_IDENTIFIER": "bmh-nginx"}]},
+          {"log_group_name": "/bmh/{{ bmh_environment }}/backup", "log_stream_name": "{{ bmh_server }}", "units": ["bmh-backup@{{ bmh_user }}.service", "bmh-backup-alert@{{ bmh_user }}.service", "bmh-backup-monitor@{{ bmh_user }}.service"]}
+        ]
+      }
+    }
+  }
+}

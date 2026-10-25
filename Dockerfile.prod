@@ -110,7 +110,8 @@ ENV FLASK_SKIP_DOTENV=1
 ARG BMH_VERSION=dev
 ENV STATIC_FILE_VERSION=${BMH_VERSION}
 # deploy.sh keeps the current and previous labelled images and removes the rest.
-LABEL io.bmh.app="true"
+LABEL io.bmh.app="true" \
+      org.opencontainers.image.revision="${BMH_VERSION}"
 ENV BMH_VERSIONED_ASSETS=true
 
 # Expose port 5000

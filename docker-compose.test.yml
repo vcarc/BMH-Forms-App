@@ -1,6 +1,6 @@
 # Independent disposable stack. No .env, AWS credentials, host ports or prod volumes.
 x-app: &app
-  image: bmh-verify-web:test
+  image: ${BMH_TEST_APP_IMAGE:-bmh-verify-web:test}
   environment:
     APP_ENV: production
     FLASK_SKIP_DOTENV: '1'
@@ -77,7 +77,7 @@ services:
       timeout: 3s
       retries: 30
   assets:
-    image: bmh-verify-web:test
+    image: ${BMH_TEST_APP_IMAGE:-bmh-verify-web:test}
     user: root
     entrypoint: [sh, -ec]
     command:

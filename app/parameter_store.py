@@ -1,27 +1,27 @@
-"""Load only the application's existing production parameters at startup."""
+"""Load application parameters from the explicitly selected deployment environment."""
 
 import os
 
-# (Flask config key, exact parameter name, decrypt, missing-parameter default).
+# (Flask config key, parameter suffix, decrypt, missing-parameter default).
 # Deployment-only secrets such as db-root-password are deliberately absent.
 PARAMETERS = (
-    ("SECRET_KEY", "/bmh/prod/secret-key", True, None),
-    ("RECAPTCHA_SITE_KEY", "/bmh/prod/recaptcha-site-key", False, None),
-    ("RECAPTCHA_SECRET_KEY", "/bmh/prod/recaptcha-secret-key", True, None),
-    ("AWS_ACCESS_KEY", "/bmh/prod/aws-access-key", True, None),
-    ("AWS_SECRET_KEY", "/bmh/prod/aws-secret-key", True, None),
+    ("SECRET_KEY", "secret-key", True, None),
+    ("RECAPTCHA_SITE_KEY", "recaptcha-site-key", False, None),
+    ("RECAPTCHA_SECRET_KEY", "recaptcha-secret-key", True, None),
+    ("AWS_ACCESS_KEY", "aws-access-key", True, None),
+    ("AWS_SECRET_KEY", "aws-secret-key", True, None),
     (
         "MAIL_SERVER",
-        "/bmh/prod/mail-server",
+        "mail-server",
         False,
         "email-smtp.sa-east-1.amazonaws.com",
     ),
-    ("MAIL_USERNAME", "/bmh/prod/mail-username", True, None),
-    ("MAIL_PASSWORD", "/bmh/prod/mail-password", True, None),
-    ("MAIL_DEFAULT_SENDER", "/bmh/prod/mail-sender", False, None),
-    ("DB_USER", "/bmh/prod/db-user", False, "bmh_user"),
-    ("DB_PASSWORD", "/bmh/prod/db-password", True, None),
-    ("REDIS_PASSWORD", "/bmh/prod/redis-password", True, None),
+    ("MAIL_USERNAME", "mail-username", True, None),
+    ("MAIL_PASSWORD", "mail-password", True, None),
+    ("MAIL_DEFAULT_SENDER", "mail-sender", False, None),
+    ("DB_USER", "db-user", False, "bmh_user"),
+    ("DB_PASSWORD", "db-password", True, None),
+    ("REDIS_PASSWORD", "redis-password", True, None),
 )
 
 
@@ -32,6 +32,13 @@ def load_secrets():
     for the load, with bounded per-request timeouts and standard retries. There
     is no global secret cache: a fresh application load reads current values.
     """
+    environment = os.getenv("BMH_ENVIRONMENT") or (
+        os.getenv("SSM_PARAMETER_PREFIX", "/bmh/prod").rsplit("/", 1)[-1]
+    )
+    prefix = os.getenv("SSM_PARAMETER_PREFIX") or f"/bmh/{environment}"
+    if environment not in ("prod", "staging") or prefix != f"/bmh/{environment}":
+        raise RuntimeError("Application parameter path must match BMH_ENVIRONMENT (prod or staging)")
+
     import boto3
     from botocore.config import Config
     from botocore.exceptions import ClientError
@@ -51,7 +58,8 @@ def load_secrets():
 
     values = {}
     invalid = []
-    for key, name, decrypt, default in PARAMETERS:
+    for key, suffix, decrypt, default in PARAMETERS:
+        name = f"{prefix}/{suffix}"
         try:
             value = client.get_parameter(Name=name, WithDecryption=decrypt)[
                 "Parameter"

@@ -67,7 +67,9 @@ class TestBackupHealth(unittest.TestCase):
         data = json.loads(command[command.index('--metric-data') + 1])
         self.assertEqual({v['MetricName']: v['Value'] for v in data}, {'BackupHealthy': 1, 'Heartbeat': 1})
         for item in data:
-            self.assertEqual(item['Dimensions'], health.DIMENSIONS)
+            self.assertEqual(item['Dimensions'], [
+                {'Name': 'Environment', 'Value': 'prod'},
+                {'Name': 'Server', 'Value': 'bmh-forms-app'}])
             self.assertEqual(item['StorageResolution'], 60)
             self.assertEqual(item['Timestamp'], self.now.isoformat())
         for name in ('AWS_REGION', 'AWS_DEFAULT_REGION', 'AWS_ACCESS_KEY_ID',
@@ -145,6 +147,30 @@ class TestBackupHealth(unittest.TestCase):
                      ['--max-age-hours', '0'], ['--profile', ' '], ['--test-email'], ['--failed']):
             with self.subTest(argv=argv), patch.object(sys, 'stderr'), self.assertRaises(SystemExit):
                 health.arguments(argv)
+
+    def test_staging_metrics_and_profile_are_isolated_and_old_prod_records_are_invalid(self):
+        (self.directory / 'environment').write_text(
+            'BMH_ENVIRONMENT=staging\nBMH_BACKUP_SERVER=synthetic-staging\n'
+            'BMH_BACKUP_METRIC_REGION=us-east-1\n')
+        args = health.arguments(['--state-dir', str(self.directory)])
+        self.assertEqual(args.profile, 'bmh-app-staging')
+        self.assertEqual(health.check(args, self.now)['status'], 'invalid')
+        self.success['environment'] = 'staging'
+        self.path.write_text(json.dumps(self.success))
+        self.assertEqual(health.check(args, self.now)['status'], 'healthy')
+        command = self.run.call_args.args[0]
+        self.assertEqual(command[command.index('--profile') + 1], 'bmh-app-staging')
+        metrics = json.loads(command[command.index('--metric-data') + 1])
+        for metric in metrics:
+            self.assertEqual(metric['Dimensions'], [
+                {'Name': 'Environment', 'Value': 'staging'},
+                {'Name': 'Server', 'Value': 'synthetic-staging'}])
+
+    def test_staging_profile_mismatch_is_rejected_before_publication(self):
+        with patch.dict(os.environ, {'BMH_ENVIRONMENT': 'staging'}, clear=True), \
+             patch.object(sys, 'stderr'), self.assertRaises(SystemExit):
+            health.arguments(['--profile', 'bmh-app-prod', '--state-dir', str(self.directory)])
+        self.run.assert_not_called()
 
 
 class TestBackupMonitorSchedule(unittest.TestCase):

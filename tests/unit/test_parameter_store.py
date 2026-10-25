@@ -192,3 +192,28 @@ class TestParameterStore(unittest.TestCase):
         second = load_secrets()
         self.assertEqual(first["SECRET_KEY"], "synthetic-value")
         self.assertEqual(second["SECRET_KEY"], "rotated-synthetic-value")
+
+    def test_staging_selects_only_its_parameters_using_production_config(self):
+        self.values = {f"/bmh/staging/{name}": f"synthetic-{name}" for name in NAMES}
+        with patch.dict(os.environ, {"BMH_ENVIRONMENT": "staging"}, clear=True):
+            app = Flask(__name__)
+            configure_app(app, env="production")
+        self.assertEqual(app.config["DB_PASSWORD"], "synthetic-db-password")
+        self.assertEqual({c.kwargs["Name"] for c in self.client.get_parameter.call_args_list}, set(self.values))
+
+    def test_explicit_staging_prefix_and_missing_secret_never_fall_back_to_prod(self):
+        with patch.dict(os.environ, {"SSM_PARAMETER_PREFIX": "/bmh/staging"}, clear=True):
+            with self.assertRaisesRegex(RuntimeError, "/bmh/staging/secret-key"):
+                load_secrets()
+        self.assertTrue(self.client.get_parameter.called)
+        self.assertTrue(all(c.kwargs["Name"].startswith("/bmh/staging/")
+                            for c in self.client.get_parameter.call_args_list))
+
+    def test_mismatched_environment_is_rejected_before_contacting_aws(self):
+        for settings in ({"BMH_ENVIRONMENT": "staging", "SSM_PARAMETER_PREFIX": "/bmh/prod"},
+                         {"SSM_PARAMETER_PREFIX": "/bmh/prod/../staging"},
+                         {"BMH_ENVIRONMENT": "development"}):
+            with self.subTest(settings=settings), patch.dict(os.environ, settings, clear=True):
+                with self.assertRaisesRegex(RuntimeError, "parameter path"):
+                    load_secrets()
+        self.factory.assert_not_called()

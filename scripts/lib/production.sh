@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Shared host-side setup. Callers resolve PROJECT_ROOT and change into it first.
 source "${PROJECT_ROOT}/scripts/lib/compose.sh"
+source "${PROJECT_ROOT}/scripts/lib/environment.sh"
+configure_host_environment "$PROJECT_ROOT" || return $?
 
 load_production_secrets() {
-    if [ -f "${PROJECT_ROOT}/load_secrets.sh" ]; then
+    if [ "$BMH_ENVIRONMENT" = prod ] && [ -f "${PROJECT_ROOT}/load_secrets.sh" ]; then
         # Preserve existing Lightsail-specific loading and credential behavior.
         echo 'Using untracked ./load_secrets.sh instead of scripts/load_secrets.sh.' >&2
         source "${PROJECT_ROOT}/load_secrets.sh"
@@ -168,7 +170,7 @@ setup_production_backups() (
         echo 'Backup setup requires the Linux checkout at /opt/bmh-forms-app.' >&2; exit 1;
     }
     [ "$(id -u)" -ne 0 ] || { echo 'Run as the deployment user, without sudo.' >&2; exit 1; }
-    local user state unit variable project=${PROJECT_ROOT##*/} python=/usr/bin/python3
+    local user state unit variable value project=${PROJECT_ROOT##*/} python=/usr/bin/python3
     user=$(id -un)
     [[ "$user" =~ ^[a-z_][a-z0-9_-]*$ ]] || { echo 'Unsupported service user name.' >&2; exit 1; }
     [ "${COMPOSE_PROJECT_NAME:-$project}" = "$project" ] || {
@@ -177,7 +179,7 @@ setup_production_backups() (
     # Scheduled units do not inherit these login-shell file overrides.
     for variable in AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE; do
         [ -z "${!variable:-}" ] || {
-            echo 'Configure bmh-app-prod in ~/.aws/config and ~/.aws/credentials; shell-only AWS file overrides cannot be used for setup.' >&2; exit 1;
+            echo 'Configure the selected bootstrap profile in ~/.aws/config and ~/.aws/credentials; shell-only AWS file overrides cannot be used for setup.' >&2; exit 1;
         }
     done
     state="$PROJECT_ROOT/.deploy"
@@ -226,6 +228,21 @@ PYCODE
             fi
         done
     fi
+    local settings temporary
+    settings="$state/environment"
+    [ ! -L "$settings" ] || { echo 'Host environment must not be a symlink.' >&2; exit 1; }
+    temporary=$(mktemp "$state/.environment.XXXXXX")
+    for variable in BMH_ENVIRONMENT SSM_PARAMETER_PREFIX AWS_REGION AWS_PROFILE BMH_BACKUP_PARAMETER_PREFIX BMH_BACKUP_PARAMETER_PROFILE BMH_BACKUP_PARAMETER_REGION BMH_BACKUP_SERVER BMH_BACKUP_METRIC_REGION BMH_BACKUP_EXPECTED_BUCKET_OWNER; do
+        value=${!variable:-}
+        [ -n "$value" ] || continue
+        if ! [[ "$value" =~ ^[A-Za-z0-9_./:@+-]+$ ]]; then
+            rm -f "$temporary"
+            echo 'Invalid non-secret host setting; no units were installed.' >&2; exit 1
+        fi
+        printf '%s=%s\n' "$variable" "$value" >> "$temporary"
+    done
+    chmod 600 "$temporary"
+    mv "$temporary" "$settings"
     sudo -v
     install_backup_unit_files || exit 1
     if [ -f "$state/backup-setup-complete" ]; then
