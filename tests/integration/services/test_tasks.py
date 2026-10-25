@@ -155,22 +155,6 @@ class TestCleanupExpiredSessionsTask:
                 mock_model.query.filter.return_value.delete.assert_called_once()
                 mock_db.session.commit.assert_called_once()
 
-    def test_logs_deleted_count_when_positive(self, app_context, app):
-        """Task logs count when delete returns > 0."""
-        mock_model = MagicMock()
-        mock_model.query.filter.return_value.delete.return_value = 2
-        mock_model.expiry.__le__ = MagicMock(return_value=MagicMock())
-        mock_si = MagicMock()
-        mock_si.sql_session_model = mock_model
-
-        with patch.object(tasks, 'scheduler') as mock_sched:
-            mock_sched.app = app
-            with patch('app.tasks.db') as mock_db:
-                with patch.object(app, 'session_interface', mock_si):
-                    with patch.object(tasks.logger, 'info') as mock_info:
-                        tasks.cleanup_expired_sessions_task()
-                        mock_info.assert_called_once()
-                        assert '2' in str(mock_info.call_args)
 
     def test_handles_error_gracefully(self, app_context, app):
         """Task logs and does not raise when db or interface raises."""
@@ -211,17 +195,6 @@ class TestCleanupOrphanedImportTempFilesTask:
             assert search.call_count == 2
             remove.assert_not_called()
 
-    def test_logs_deleted_count_when_positive(self, app_context, app):
-        """Task logs count when it removes files (getmtime < cutoff)."""
-        # glob is called for each pattern; return one file for first pattern only so count=1
-        with patch('app.tasks.glob.glob', side_effect=[['/tmp/professionals_import_abc'], []]):
-            with patch('app.tasks.os.path.isfile', return_value=True):
-                with patch('app.tasks.os.path.getmtime', return_value=0):  # very old
-                    with patch('app.tasks.os.remove'):
-                        with patch.object(tasks.logger, 'info') as mock_info:
-                            tasks.cleanup_orphaned_import_temp_files_task()
-                            mock_info.assert_called_once()
-                            assert '1' in str(mock_info.call_args)
 
     def test_handles_os_error_gracefully(self, app_context, app):
         """Task logs and does not raise when os.remove raises."""
@@ -345,18 +318,11 @@ class TestInitSchedulerJobAddBehaviour:
             mock_sched = self._run_init(app)
             mock_clear.assert_called_once()
             assert self._added_ids(mock_sched) == self.ALL_JOB_IDS
+            mock_sched.start.assert_called_once()
+            for call in mock_sched.add_job.call_args_list:
+                assert call.kwargs.get('misfire_grace_time') is None
 
-    def test_each_job_has_misfire_grace_time_none(self, app):
-        """All add_job calls pass misfire_grace_time=None so overdue jobs run."""
-        mock_sched = self._run_init(app)
-        assert self._added_ids(mock_sched) == self.ALL_JOB_IDS
-        for call in mock_sched.add_job.call_args_list:
-            assert call.kwargs.get('misfire_grace_time') is None
 
-    def test_scheduler_start_called(self, app):
-        """scheduler.start() is called."""
-        mock_sched = self._run_init(app)
-        mock_sched.start.assert_called_once()
 
     def test_skipped_when_testing_true(self, app):
         """init_scheduler is a no-op when TESTING=True."""

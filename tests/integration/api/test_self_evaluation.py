@@ -4,6 +4,7 @@ Integration tests for self_evaluation (Paciente Zero) routes: /paciente-zero/*.
 
 import json
 from uuid import uuid4
+from urllib.parse import urlsplit, parse_qs
 
 import pytest
 from app.extensions import db
@@ -29,23 +30,19 @@ class TestSelfEvaluationAccess:
                              ('form3', 'Rastreamento Metabólico'), ('form4', 'DASS-21')]:
             assert f'<option value="{value}">{label}</option>' in content
 
-    def test_paciente_zero_start_without_forms_selected(self, authenticated_client):
-        response = authenticated_client.post("/paciente-zero/start", data={})
-        assert response.status_code == 302
-        assert "paciente-zero" in response.location
-        # Flash: select at least one form
-        with authenticated_client.session_transaction() as sess:
-            flashes = sess.get("_flashes", [])
-            flash_text = " ".join(str(m) for m in flashes).lower()
-            assert "selecione pelo menos um formulário" in flash_text
+    def test_start_rejects_empty_or_invalid_selection_without_creating_records(self, authenticated_client):
+        for data, message in [({}, 'selecione pelo menos um formulário'),
+                              ({'forms': ['invalid_form']}, 'Formulários selecionados são inválidos')]:
+            response = authenticated_client.post('/paciente-zero/start', data=data)
+            assert response.status_code == 302
+            assert response.location == '/paciente-zero/'
+            assert FormResult.query.count() == 0
+            with authenticated_client.session_transaction() as session:
+                category, text = session['_flashes'][-1]
+                assert category == 'error'
+                assert message in text
+                assert 'self_eval_pending_forms' not in session
 
-    def test_paciente_zero_start_with_invalid_form_name(self, authenticated_client):
-        response = authenticated_client.post(
-            "/paciente-zero/start",
-            data={"forms": ["invalid_form"]},
-        )
-        assert response.status_code == 302
-        assert "paciente-zero" in response.location
 
 @pytest.fixture
 def self_form(app_context, confirmed_user):
@@ -61,24 +58,31 @@ def self_form(app_context, confirmed_user):
     return create
 
 
-def test_new_self_evaluation_creates_owned_pending_record(authenticated_client, confirmed_user, app_context):
-    response = authenticated_client.post('/paciente-zero/start', data={'forms': 'form4'})
+def test_new_self_evaluation_creates_all_selected_forms_and_starts_first(authenticated_client, confirmed_user):
+    selected = ['form4', 'form2', 'form1', 'form3']
+    response = authenticated_client.post('/paciente-zero/start', data={'forms': selected})
     assert response.status_code == 302
-    record = FormResult.query.one()
-    assert record.patient_id is None and record.professional_id == str(confirmed_user.id)
-    assert record.user_identifier == confirmed_user.email and record.submission_status == 'pending'
-    assert record.form_token and record.form_token in response.location
-    assert '/form4/' in response.location
+    records = FormResult.query.all()
+    assert len(records) == 4
+    assert {row.form_name for row in records} == set(selected)
+    assert all(row.patient_id is None and row.professional_id == str(confirmed_user.id) for row in records)
+    assert all(row.user_identifier == confirmed_user.email and row.submission_status == 'pending' for row in records)
+    assert len({row.form_token for row in records}) == 4
+    url = urlsplit(response.location)
+    assert url.path == '/form4/intro'
+    first = next(row for row in records if row.form_name == selected[0])
+    assert parse_qs(url.query) == {'token': [first.form_token], 'prof': [str(confirmed_user.id)]}
 
 
 def test_existing_pending_evaluation_is_continued_without_replacement(authenticated_client, self_form):
     record = self_form()
-    token = record.form_token
+    token, original_data = record.form_token, record.form_data
     response = authenticated_client.post('/paciente-zero/start', data={'forms': 'form4'})
     assert response.status_code == 302 and response.location == '/dashboard/'
     db.session.expire_all()
     assert FormResult.query.count() == 1
     assert db.session.get(FormResult, record.id).form_token == token
+    assert db.session.get(FormResult, record.id).form_data == original_data
 
 
 def test_completed_evaluation_requires_confirmation_and_confirmation_cannot_replay(authenticated_client, self_form):
@@ -116,9 +120,9 @@ def test_cancel_self_evaluation_persists_and_prevents_resumption(authenticated_c
     assert record.submission_status == 'cancelled'
 
 
-@pytest.mark.parametrize('status', ['completed', 'cancelled'])
-def test_delete_self_evaluation_removes_only_its_token_scoped_answers(authenticated_client, self_form, status):
-    target, sibling = self_form(status), self_form('completed')
+@pytest.mark.parametrize('field', ['short_id', 'formIds'])
+def test_delete_self_evaluation_removes_only_its_token_scoped_answers(authenticated_client, self_form, field):
+    target, sibling = self_form('completed'), self_form('completed')
     target_id, sibling_id = target.id, sibling.id
     tokens = [target.form_token, sibling.form_token]
     for record in (target, sibling):
@@ -126,7 +130,7 @@ def test_delete_self_evaluation_removes_only_its_token_scoped_answers(authentica
                                    professional_id=record.professional_id, form_token=record.form_token,
                                    question_id=1, answer='3'))
     db.session.commit()
-    response = authenticated_client.post('/paciente-zero/delete', data={'short_id': target.short_id})
+    response = authenticated_client.post('/paciente-zero/delete', data={field: target.short_id if field == 'short_id' else str(target.id)})
     assert response.status_code == 302 and response.location == '/dashboard/'
     db.session.expire_all()
     assert db.session.get(FormResult, target_id) is None
@@ -138,19 +142,26 @@ def test_delete_self_evaluation_removes_only_its_token_scoped_answers(authentica
 @pytest.mark.parametrize('action', ['cancel', 'delete'])
 def test_other_professional_cannot_mutate_self_evaluation(authenticated_client, self_form, sample_user, action):
     record = self_form(owner=sample_user)
+    original_token = record.form_token
     response = authenticated_client.post(f'/paciente-zero/{action}', data={'formIds': record.id})
     assert response.status_code == 302
+    assert response.location == '/dashboard/'
+    with authenticated_client.session_transaction() as session:
+        assert session['_flashes'][-1][0] == 'error'
     db.session.expire_all()
     assert db.session.get(FormResult, record.id).submission_status == 'pending'
+    assert db.session.get(FormResult, record.id).form_token == original_token
 
 
 @pytest.mark.parametrize('field', ['formIds', 'short_id'])
 def test_self_delete_rejects_patient_results(authenticated_client, self_form, sample_patient, field):
     record = self_form('completed', patient=sample_patient)
-    response = authenticated_client.post('/paciente-zero/delete', data={field: record.id if field == 'formIds' else record.short_id})
+    owned = self_form('completed')
+    original_ids = {record.id, owned.id}
+    response = authenticated_client.post('/paciente-zero/delete', data={field: f'{owned.id},{record.id}' if field == 'formIds' else record.short_id})
     assert response.status_code == 302
     db.session.expire_all()
-    assert db.session.get(FormResult, record.id) is not None
+    assert {row.id for row in FormResult.query.all()} == original_ids
 
 
 @pytest.mark.parametrize('action', ['cancel', 'delete'])
@@ -162,11 +173,17 @@ def test_malformed_batch_ids_are_rejected_without_partial_changes(authenticated_
     assert db.session.get(FormResult, record.id).submission_status == 'pending'
 
 
-@pytest.mark.parametrize('action', ['start', 'confirm', 'cancel', 'delete'])
-def test_self_evaluation_mutations_require_login(client, self_form, action):
+def test_self_evaluation_mutations_require_login(client, self_form):
     record = self_form()
-    response = client.post(f'/paciente-zero/{action}', data={'forms': 'form4', 'formIds': record.id})
-    assert response.status_code == 302 and response.location == '/login'
-    db.session.expire_all()
-    assert FormResult.query.count() == 1
-    assert db.session.get(FormResult, record.id).submission_status == 'pending'
+    original_token = record.form_token
+    for action in ('start', 'confirm', 'cancel', 'delete'):
+        response = client.post(f'/paciente-zero/{action}', data={
+            'forms': 'form4', 'formIds': record.id,
+        })
+        assert response.status_code == 302
+        assert response.location == '/login'
+        db.session.expire_all()
+        assert FormResult.query.count() == 1
+        persisted = db.session.get(FormResult, record.id)
+        assert persisted.submission_status == 'pending'
+        assert persisted.form_token == original_token

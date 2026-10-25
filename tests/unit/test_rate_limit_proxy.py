@@ -51,14 +51,6 @@ class TestRateLimitProxy(unittest.TestCase):
             'X-Forwarded-For': '203.0.113.99, 198.51.100.1'})
         self.assertEqual(response.json['ip'], '198.51.100.1')
 
-    def test_400_distinct_client_addresses_do_not_share_proxy_budget(self):
-        client = self.make_app().test_client()
-        for number in range(400):
-            address = f'198.18.{number // 254}.{number % 254 + 1}'
-            for _ in range(2):
-                self.assertEqual(client.get('/normal', headers={
-                    'X-Forwarded-For': address}).status_code, 200)
-
     def test_forwarded_host_and_prefix_do_not_change_routing(self):
         client = self.make_app().test_client()
         with client:

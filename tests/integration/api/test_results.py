@@ -1,6 +1,7 @@
 """Result route contracts with real persistence and mocked PDF/SMTP boundaries."""
 import importlib
 import json
+from uuid import uuid4
 from unittest.mock import patch
 
 from flask import Response
@@ -17,7 +18,7 @@ def completed_result(sample_patient, confirmed_user):
     scorer = importlib.import_module('app.blueprints.forms.form1.scoring')
     result = FormResult(user_identifier=sample_patient.email, patient_id=sample_patient.id,
                         form_name='form1', professional_id=str(confirmed_user.id),
-                        form_token='synthetic-result-token', submission_status='completed',
+                        form_token=uuid4().hex, submission_status='completed',
                         result_data=json.dumps(scorer.process_responses(answers)))
     db.session.add(result)
     for question, answer in answers.items():
@@ -34,10 +35,38 @@ def test_result_owner_can_view_patient_result(authenticated_client, completed_re
     assert sample_patient.name in response.get_data(as_text=True)
 
 
-def test_anonymous_user_cannot_view_private_result(client, completed_result):
-    response = client.get(f'/resultados/{completed_result.short_id}')
-    assert response.status_code == 302
-    assert response.location == '/login'
+@pytest.mark.parametrize('logged_in', [False, True], ids=['anonymous', 'other-professional'])
+def test_private_result_actions_require_authorization(client, completed_result, sample_user, logged_in):
+    if logged_in:
+        with client.session_transaction() as session:
+            session.update(user_id=sample_user.id, user_email=sample_user.email, is_admin=False)
+    original = (completed_result.share_id, completed_result.recipient_email, completed_result.form_token)
+    short_id = completed_result.short_id
+    with patch('app.blueprints.results.pdf_utils.generate_pdf_response_from_url') as generate, \
+            patch('app.blueprints.results.utils.send_result_email_with_pdf') as send:
+        for suffix in ('', '/pdf'):
+            response = client.get(f'/resultados/{short_id}{suffix}')
+            assert response.status_code == 302
+            assert response.location == '/login'
+        response = client.post(f'/resultados/{short_id}/enviar-email',
+                               json={'email': 'recipient@example.test'})
+        assert response.status_code == (403 if logged_in else 401)
+        assert response.json['success'] is False
+        response = client.post(f'/resultados/regenerate-share-token/{short_id}')
+        assert response.status_code == (403 if logged_in else 401)
+        assert response.json['success'] is False
+        for payload in ({}, {'formIds': str(completed_result.id)}):
+            response = client.post(f'/resultados/{short_id}/excluir', data=payload)
+            assert response.status_code == 302
+            assert response.location == '/dashboard/'
+            db.session.expire_all()
+            assert db.session.get(FormResult, completed_result.id) is not None
+        generate.assert_not_called()
+        send.assert_not_called()
+    db.session.refresh(completed_result)
+    assert (completed_result.share_id, completed_result.recipient_email, completed_result.form_token) == original
+    assert ResultEmailLog.query.count() == 0
+    assert UserResponse.query.count() == 32
 
 
 def test_missing_result_redirects_to_dashboard(authenticated_client):
@@ -57,14 +86,6 @@ def test_pdf_response_uses_pdf_generator(authenticated_client, completed_result)
     assert generate.call_args.args[0] == completed_result.short_id
 
 
-def test_other_professional_cannot_download_pdf(client, completed_result, sample_user):
-    with client.session_transaction() as session:
-        session.update(user_id=sample_user.id, user_email=sample_user.email, is_admin=False)
-    with patch('app.blueprints.results.pdf_utils.generate_pdf_response_from_url') as generate:
-        response = client.get(f'/resultados/{completed_result.short_id}/pdf')
-    assert response.status_code == 302
-    assert response.location == '/login'
-    generate.assert_not_called()
 
 
 def test_email_success_persists_log_and_prevents_accidental_duplicate(authenticated_client, completed_result):
@@ -78,7 +99,24 @@ def test_email_success_persists_log_and_prevents_accidental_duplicate(authentica
         assert duplicate.status_code == 200
         assert duplicate.json['confirm_resend'] is True
         send.assert_called_once()
-    assert ResultEmailLog.query.filter_by(result_id=completed_result.id, email=payload['email']).count() == 1
+        arguments = send.call_args.kwargs
+        assert arguments['recipient_email'] == payload['email']
+        assert arguments['attach_pdf'] is False
+        assert arguments['result']['id'] == completed_result.id
+        assert arguments['form_result_obj'] is completed_result
+        assert completed_result.share_id in arguments['share_url']
+        assert duplicate.json['confirm_url'] == f'/resultados/{completed_result.short_id}/enviar'
+        confirm_page = authenticated_client.get(duplicate.json['confirm_url'])
+        assert confirm_page.status_code == 200
+        assert completed_result.user_identifier in confirm_page.get_data(as_text=True)
+        resent = authenticated_client.post(url, json={**payload, 'force_resend': True, 'attach_pdf': True})
+        assert resent.status_code == 200
+        assert resent.json['success'] is True
+        assert send.call_count == 2
+        assert send.call_args.kwargs['attach_pdf'] is True
+    logs = ResultEmailLog.query.filter_by(result_id=completed_result.id, email=payload['email']).all()
+    assert len(logs) == 2
+    assert all(log.professional_id == completed_result.professional_id for log in logs)
 
 
 def test_email_failure_does_not_create_success_log(authenticated_client, completed_result):
@@ -91,17 +129,69 @@ def test_email_failure_does_not_create_success_log(authenticated_client, complet
 
 
 def test_share_token_regeneration_updates_persisted_token(authenticated_client, completed_result):
+    completed_result.generate_share_id()
+    db.session.commit()
     old = completed_result.share_id
+    assert old
     response = authenticated_client.post(f'/resultados/regenerate-share-token/{completed_result.short_id}')
     assert response.status_code == 200
     assert response.json['success'] is True
     db.session.refresh(completed_result)
     assert completed_result.share_id
     assert completed_result.share_id != old
+    assert completed_result.share_id in response.json['share_url']
+    assert FormResult.query.filter_by(share_id=old).first() is None
 
 
-def test_deleting_result_removes_persisted_record(authenticated_client, completed_result):
-    result_id = completed_result.id
-    response = authenticated_client.post(f'/resultados/{completed_result.short_id}/excluir')
+def test_deleting_result_removes_only_its_submission_and_email_logs(authenticated_client, completed_result):
+    result_id, short_id, token = completed_result.id, completed_result.short_id, completed_result.form_token
+    other_token = uuid4().hex
+    other = FormResult(user_identifier=completed_result.user_identifier, patient_id=completed_result.patient_id,
+                       form_name=completed_result.form_name, professional_id=completed_result.professional_id,
+                       form_token=other_token, submission_status='completed')
+    answer = UserResponse(user_identifier=other.user_identifier, professional_id=other.professional_id,
+                          form_name=other.form_name, form_token=other_token, question_id=1, answer='4')
+    db.session.add_all([other, answer])
+    db.session.flush()
+    logs = [ResultEmailLog(result_id=record.id, email='recipient@example.test',
+                           professional_id=record.professional_id) for record in (completed_result, other)]
+    db.session.add_all(logs)
+    db.session.commit()
+    other_id, answer_id, log_id = other.id, answer.id, logs[1].id
+
+    response = authenticated_client.post(f'/resultados/{short_id}/excluir')
+
     assert response.status_code == 302
+    assert response.location == '/dashboard/'
+    db.session.expire_all()
     assert db.session.get(FormResult, result_id) is None
+    assert UserResponse.query.filter_by(form_token=token).count() == 0
+    assert ResultEmailLog.query.filter_by(result_id=result_id).count() == 0
+    assert db.session.get(FormResult, other_id).form_token == other_token
+    assert db.session.get(UserResponse, answer_id).answer == '4'
+    assert db.session.get(ResultEmailLog, log_id).result_id == other_id
+
+
+
+def test_missing_email_is_rejected_without_sending_or_writing(authenticated_client, completed_result):
+    with patch('app.blueprints.results.utils.send_result_email_with_pdf') as send:
+        response = authenticated_client.post(f'/resultados/{completed_result.short_id}/enviar-email', json={})
+    assert response.status_code == 400
+    assert response.json['success'] is False
+    send.assert_not_called()
+    assert ResultEmailLog.query.count() == 0
+    db.session.refresh(completed_result)
+    assert completed_result.recipient_email is None
+
+
+def test_pdf_failure_returns_to_result_without_caching_failure(authenticated_client, completed_result):
+    with patch('app.blueprints.results.pdf_utils.generate_pdf_response_from_url',
+               side_effect=RuntimeError('Synthetic PDF failure')) as generate, \
+            patch('app.services.cache_management_service.CacheManagementService.cache_pdf') as cache_pdf:
+        response = authenticated_client.get(f'/resultados/{completed_result.short_id}/pdf')
+    assert response.status_code == 302
+    assert response.location == f'/resultados/{completed_result.short_id}'
+    generate.assert_called_once()
+    cache_pdf.assert_not_called()
+    with authenticated_client.session_transaction() as session:
+        assert session['_flashes'][-1][0] == 'error'

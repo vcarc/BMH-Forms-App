@@ -65,7 +65,7 @@ def test_baselines_and_source_ancestors_are_rejected(output_root, relative):
     assert (baseline / 'reference.png').read_bytes() == b'keep'
 
 
-@pytest.mark.parametrize('component', ['test-artifacts', 'browser'])
+@pytest.mark.parametrize('component', ['test-artifacts', 'verification', 'browser'])
 def test_symlink_in_any_output_component_is_rejected(output_root, component):
     target = artifacts.ROOT / 'outside'
     target.mkdir()
@@ -74,9 +74,10 @@ def test_symlink_in_any_output_component_is_rejected(output_root, component):
         output_root.symlink_to(target, target_is_directory=True)
     else:
         output_root.mkdir()
-        (output_root / 'browser').symlink_to(target, target_is_directory=True)
+        (output_root / component).symlink_to(target, target_is_directory=True)
+    relative = 'verification/browser' if component == 'verification' else 'browser'
     with pytest.raises(ValueError):
-        artifacts.reset_artifacts(output_root / 'browser')
+        artifacts.reset_artifacts(output_root / relative)
     assert (target / 'keep').read_text() == 'keep'
 
 

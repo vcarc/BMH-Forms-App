@@ -1,12 +1,11 @@
 """
-Unit tests for CacheManagementService.
+Integration tests for CacheManagementService.
 Tests cache operations for the simplified API: form questions, results, members, PDFs, clear operations.
 """
 
 import pytest
 from unittest.mock import patch, MagicMock
 from app.services.cache_management_service import CacheManagementService, CacheTTL
-from app.extensions import cache
 
 
 class TestCacheManagementService:
@@ -17,19 +16,7 @@ class TestCacheManagementService:
         CacheManagementService._instance = None
         self.service = CacheManagementService()
 
-    def test_singleton_pattern(self):
-        """Test that CacheManagementService follows singleton pattern."""
-        service1 = CacheManagementService()
-        service2 = CacheManagementService()
-        assert service1 is service2
-        assert service1 is self.service
 
-    def test_initialization_flag(self):
-        """Test that initialization flag is set correctly."""
-        CacheManagementService._instance = None
-        service = CacheManagementService()
-        assert hasattr(service, '_initialized')
-        assert service._initialized is True
 
     # ---------------------------------------------------------------------------
     # Form questions
@@ -39,15 +26,12 @@ class TestCacheManagementService:
     def test_get_form_questions_cache_miss_loads_from_module(self, mock_cache, app_context):
         """get_form_questions loads from module when not cached and caches result."""
         mock_cache.get.return_value = None
-        with patch.object(self.service, '_load_questions_from_module', return_value=['Q1', 'Q2']) as load:
-            result = self.service.get_form_questions('form1')
-            assert result == ['Q1', 'Q2']
-            load.assert_called_once_with('form1')
-            mock_cache.set.assert_called_once()
-            args, kwargs = mock_cache.set.call_args
-            assert args[0] == 'form:questions:form1'
-            assert args[1] == ['Q1', 'Q2']
-            assert kwargs.get('timeout') == CacheTTL.STATIC_DATA
+        from app.blueprints.forms.form1.questions import QUESTIONS
+
+        result = self.service.get_form_questions('form1')
+        assert result == QUESTIONS
+        mock_cache.set.assert_called_once_with(
+            'form:questions:form1', QUESTIONS, timeout=CacheTTL.STATIC_DATA)
 
     @patch('app.services.cache_management_service.cache')
     def test_get_form_questions_cache_hit(self, mock_cache, app_context):
@@ -251,7 +235,7 @@ class TestCacheManagementService:
                 stats = self.service.get_cache_stats()
         assert stats['memory_used_mb'] == 10.0
         assert stats['memory_peak_mb'] == 15.0
-        assert stats.get('keys_count') == 100 or 'keys_count' in str(stats)
+        assert stats['keys_count'] == 100
         assert stats['cache_prefix'] == 'test:'
         assert stats['cache_type'] == 'RedisCache'
 
@@ -269,8 +253,3 @@ class TestCacheManagementService:
         assert stats.get('cache_type') == 'SimpleCache'
         assert stats.get('cache_prefix') == 'test:'
         assert 'error' in stats and 'not available' in stats['error'].lower()
-
-    def test_cache_ttl_constants(self):
-        """CacheTTL has expected values for CI."""
-        assert CacheTTL.STATIC_DATA == 86400
-        assert CacheTTL.MEMBERS == 180

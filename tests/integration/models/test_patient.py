@@ -1,10 +1,10 @@
 """
-Unit tests for Patient model.
-Tests all Patient model functionality including relationships and data integrity.
+Patient schema, persistence and form-result relationship contracts.
 """
 
 import pytest
-from datetime import datetime, timedelta
+from datetime import datetime, timezone
+from sqlalchemy.exc import IntegrityError
 from app.models import Patient, User, FormResult
 from app.extensions import db
 
@@ -39,7 +39,7 @@ class TestPatientModel:
         )
         db.session.add(patient)
 
-        with pytest.raises(Exception):  # name is required
+        with pytest.raises(IntegrityError):
             db.session.commit()
 
         db.session.rollback()
@@ -51,7 +51,7 @@ class TestPatientModel:
         )
         db.session.add(patient)
 
-        with pytest.raises(Exception):  # email is required
+        with pytest.raises(IntegrityError):
             db.session.commit()
 
         db.session.rollback()
@@ -63,188 +63,10 @@ class TestPatientModel:
         )
         db.session.add(patient)
 
-        with pytest.raises(Exception):  # professional_id is required
+        with pytest.raises(IntegrityError):
             db.session.commit()
 
-    def test_patient_professional_relationship(self, app_context, confirmed_user):
-        """Test patient-professional relationship."""
-        patient = Patient(
-            name="Test Patient",
-            email="patient@example.com",
-            professional_id=confirmed_user.id
-        )
-
-        db.session.add(patient)
-        db.session.commit()
-
-        # Test that we can access the professional
-        assert patient.professional_id == confirmed_user.id
         # Note: The relationship would be defined in the User model if it exists
-
-    def test_patient_form_results_relationship(self, app_context, confirmed_user):
-        """Test patient-form results relationship."""
-        patient = Patient(
-            name="Test Patient",
-            email="patient@example.com",
-            professional_id=confirmed_user.id
-        )
-
-        db.session.add(patient)
-        db.session.commit()
-
-        # Create form results for this patient
-        form_result1 = FormResult(
-            form_name="form1",
-            user_identifier="patient@example.com",
-            professional_id=str(confirmed_user.id),
-            patient_id=patient.id,
-            submission_status="completed"
-        )
-
-        form_result2 = FormResult(
-            form_name="form2",
-            user_identifier="patient@example.com",
-            professional_id=str(confirmed_user.id),
-            patient_id=patient.id,
-            submission_status="pending"
-        )
-
-        db.session.add_all([form_result1, form_result2])
-        db.session.commit()
-
-        # Test the relationship
-        assert hasattr(patient, 'form_results')
-        form_results = patient.form_results.all()
-        assert len(form_results) == 2
-        assert form_result1 in form_results
-        assert form_result2 in form_results
-
-    def test_patient_last_form_sent_tracking(self, app_context, confirmed_user):
-        """Test last_form_sent field functionality."""
-        patient = Patient(
-            name="Test Patient",
-            email="patient@example.com",
-            professional_id=confirmed_user.id
-        )
-
-        db.session.add(patient)
-        db.session.commit()
-
-        # Initially should be None
-        assert patient.last_form_sent is None
-
-        # Set last form sent
-        now = datetime.utcnow()
-        patient.last_form_sent = now
-        db.session.commit()
-
-        assert patient.last_form_sent == now
-
-    def test_patient_form_token_tracking(self, app_context, confirmed_user):
-        """Test form_token field functionality."""
-        patient = Patient(
-            name="Test Patient",
-            email="patient@example.com",
-            professional_id=confirmed_user.id
-        )
-
-        db.session.add(patient)
-        db.session.commit()
-
-        # Initially should be None
-        assert patient.form_token is None
-
-        # Set form token
-        token = "patient-form-token-123"
-        patient.form_token = token
-        db.session.commit()
-
-        assert patient.form_token == token
-
-    def test_patient_query_methods(self, app_context, confirmed_user):
-        """Test patient query methods."""
-        # Create test patients
-        patient1 = Patient(
-            name="Patient One",
-            email="patient1@example.com",
-            professional_id=confirmed_user.id
-        )
-
-        patient2 = Patient(
-            name="Patient Two",
-            email="patient2@example.com",
-            professional_id=confirmed_user.id
-        )
-
-        # Create another professional
-        other_professional = User(
-            email="other@example.com",
-            cpf="999.888.777-66",
-            full_name="Other Professional"
-        )
-        other_professional.set_password("OtherPass123!")
-        db.session.add(other_professional)
-        db.session.commit()
-
-        patient3 = Patient(
-            name="Patient Three",
-            email="patient3@example.com",
-            professional_id=other_professional.id
-        )
-
-        db.session.add_all([patient1, patient2, patient3])
-        db.session.commit()
-
-        # Test querying by email
-        found_patient = Patient.query.filter_by(email="patient1@example.com").first()
-        assert found_patient == patient1
-
-        # Test querying by professional_id
-        professional_patients = Patient.query.filter_by(professional_id=confirmed_user.id).all()
-        assert len(professional_patients) == 2
-        assert patient1 in professional_patients
-        assert patient2 in professional_patients
-        assert patient3 not in professional_patients
-
-        # Test querying by name
-        found_patient = Patient.query.filter_by(name="Patient Two").first()
-        assert found_patient == patient2
-
-    def test_patient_repr(self, app_context, confirmed_user):
-        """Test patient string representation."""
-        patient = Patient(
-            name="Test Patient",
-            email="patient@example.com",
-            professional_id=confirmed_user.id
-        )
-
-        db.session.add(patient)
-        db.session.commit()
-
-        expected_repr = "<Patient Test Patient>"
-        assert repr(patient) == expected_repr
-
-    def test_patient_deletion(self, app_context, confirmed_user):
-        """Test patient deletion."""
-        patient = Patient(
-            name="Delete Patient",
-            email="delete@example.com",
-            professional_id=confirmed_user.id
-        )
-
-        db.session.add(patient)
-        db.session.commit()
-
-        patient_id = patient.id
-        assert patient_id is not None
-
-        # Delete patient
-        db.session.delete(patient)
-        db.session.commit()
-
-        # Verify patient is deleted
-        deleted_patient = db.session.get(Patient, patient_id)
-        assert deleted_patient is None
 
     def test_patient_update(self, app_context, confirmed_user):
         """Test patient update operations."""
@@ -260,18 +82,20 @@ class TestPatientModel:
         # Update patient fields
         patient.name = "Updated Patient Name"
         patient.email = "updated@example.com"
-        patient.last_form_sent = datetime.utcnow()
+        sent_at = datetime.now(timezone.utc).replace(tzinfo=None)
+        patient.last_form_sent = sent_at
         patient.form_token = "updated-token-123"
 
         db.session.commit()
 
-        # Verify updates
+        db.session.expire_all()
+        # Verify the database values rather than the assigned Python attributes.
         assert patient.name == "Updated Patient Name"
         assert patient.email == "updated@example.com"
-        assert patient.last_form_sent is not None
+        assert patient.last_form_sent == sent_at
         assert patient.form_token == "updated-token-123"
 
-    def test_patient_cascade_operations(self, app_context, confirmed_user):
+    def test_orm_deletion_detaches_forms_without_deleting_results(self, app_context, confirmed_user):
         """Test patient cascade operations with related data."""
         patient = Patient(
             name="Cascade Patient",
@@ -334,7 +158,6 @@ class TestPatientModel:
             cpf="111.222.333-44",
             full_name="Other Professional"
         )
-        other_professional.set_password("OtherPass123!")
         db.session.add(other_professional)
         db.session.commit()
 
@@ -350,64 +173,10 @@ class TestPatientModel:
         db.session.commit()
 
         # Both patients should exist
-        assert Patient.query.filter_by(email="unique@example.com").count() == 2
-
-    def test_patient_name_validation(self, app_context, confirmed_user):
-        """Test patient name validation and edge cases."""
-        # Test various name formats
-        test_names = [
-            "John Doe",
-            "Maria José da Silva",
-            "José",
-            "A",  # Single character
-            "Very Long Name That Exceeds Normal Length But Should Still Work",
-            "Name-With-Hyphens",
-            "Name With Numbers 123",
-            "Name With Special Chars !@#$%"
-        ]
-
-        for i, name in enumerate(test_names):
-            patient = Patient(
-                name=name,
-                email=f"test{i}@example.com",
-                professional_id=confirmed_user.id
-            )
-            db.session.add(patient)
-            db.session.commit()
-
-            # Verify name is stored correctly
-            assert patient.name == name
-
-            # Clean up for next iteration
-            db.session.delete(patient)
-            db.session.commit()
-
-    def test_patient_email_validation(self, app_context, confirmed_user):
-        """Test patient email validation and edge cases."""
-        # Test various email formats
-        test_emails = [
-            "test@example.com",
-            "user.name@domain-co-uk.example.test",
-            "user+tag@example.org",
-            "123@example.com",
-            "user@sub-domain-com.example.test"
-        ]
-
-        for i, email in enumerate(test_emails):
-            patient = Patient(
-                name=f"Test Patient {i}",
-                email=email,
-                professional_id=confirmed_user.id
-            )
-            db.session.add(patient)
-            db.session.commit()
-
-            # Verify email is stored correctly
-            assert patient.email == email
-
-            # Clean up for next iteration
-            db.session.delete(patient)
-            db.session.commit()
+        matches = Patient.query.filter_by(email="unique@example.com").all()
+        assert {patient.professional_id for patient in matches} == {
+            confirmed_user.id, other_professional.id}
+        assert len(matches) == 2
 
     def test_patient_professional_foreign_key_constraint(self):
         from sqlalchemy import create_engine

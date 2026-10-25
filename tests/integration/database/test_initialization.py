@@ -1,8 +1,6 @@
 """The production migration chain on empty, current and invalid schemas."""
 
-from pathlib import Path
 import os
-import runpy
 from unittest.mock import Mock
 
 from alembic.migration import MigrationContext
@@ -18,13 +16,11 @@ from app import database
 from app.extensions import db
 from config import configure_app
 
-pytestmark = pytest.mark.skipif(
-    not os.getenv("BMH_TEST_MYSQL_PORT"), reason="Requires disposable MySQL test port"
-)
-
 
 @pytest.fixture
 def migration_app():
+    if not os.getenv("BMH_TEST_MYSQL_PORT"):
+        pytest.skip("Requires disposable MySQL test port")
     # Fixed synthetic database/credentials; never accepts a production URL.
     app = Flask("schema-test")
     configure_app(
@@ -64,11 +60,11 @@ def migration_app():
 
 
 def test_fresh_migrations_create_all_application_columns_without_sample_data(
-    migration_app,
+    migration_app, monkeypatch, capsys
 ):
-    with migration_app.app_context(), db.engine.connect() as connection:
-        assert inspect(connection).get_table_names() == []
-    database.initialize_database(migration_app)
+    monkeypatch.setattr(database, "create_migration_app", lambda: migration_app)
+    assert database.main([]) == 0
+    assert "schema validated" in capsys.readouterr().out
     with migration_app.app_context(), db.engine.connect() as connection:
         database.validate_schema(connection)
         inspector = inspect(connection)
@@ -116,11 +112,13 @@ def test_repeat_upgrade_and_validation_preserve_existing_user_and_revision(
             ) == set(ScriptDirectory(database.MIGRATIONS).get_heads())
 
 
-def test_validation_of_empty_schema_does_not_create_tables(migration_app):
-    with pytest.raises(database.SchemaValidationError, match="revision"):
-        database.initialize_database(migration_app, validate_only=True)
+def test_validation_of_empty_schema_does_not_create_tables(
+    migration_app, monkeypatch, capsys
+):
+    monkeypatch.setattr(database, "create_migration_app", lambda: migration_app)
+    assert database.main(["--validate-only"]) == 1
+    assert "revision does not match" in capsys.readouterr().err
     with migration_app.app_context(), db.engine.connect() as connection:
-        # Alembic revision inspection itself does not bootstrap its version table.
         assert inspect(connection).get_table_names() == []
 
 
@@ -199,20 +197,6 @@ def test_failed_upgrade_is_not_reported_as_success_or_repaired(
         assert inspect(connection).get_table_names() == []
 
 
-def test_command_validate_only_has_nonzero_status_and_useful_diagnostic(
-    migration_app, monkeypatch, capsys
-):
-    monkeypatch.setattr(database, "create_migration_app", lambda: migration_app)
-    assert database.main(["--validate-only"]) == 1
-    assert "revision does not match" in capsys.readouterr().err
-
-
-def test_command_success(migration_app, monkeypatch, capsys):
-    monkeypatch.setattr(database, "create_migration_app", lambda: migration_app)
-    assert database.main([]) == 0
-    assert "schema validated" in capsys.readouterr().out
-
-
 def test_manual_development_command_uses_environment_configuration(
     migration_app, monkeypatch
 ):
@@ -259,16 +243,6 @@ def test_unsafe_legacy_flags_are_rejected_before_initialization(monkeypatch):
             database.main(args)
         assert error.value.code == 2
     factory.assert_not_called()
-
-
-def test_script_entrypoint_delegates_and_propagates_status(monkeypatch):
-    root = Path(__file__).resolve().parents[3]
-    command = Mock(return_value=7)
-    monkeypatch.setattr(database, "main", command)
-    with pytest.raises(SystemExit) as error:
-        runpy.run_path(str(root / "scripts/init_database.py"), run_name="__main__")
-    assert error.value.code == 7
-    command.assert_called_once_with()
 
 
 def test_session_storage_exists_before_workers_and_preserves_previous_sessions(

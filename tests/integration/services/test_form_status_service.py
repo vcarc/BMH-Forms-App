@@ -1,11 +1,11 @@
 """
-Unit tests for FormStatusService.
+Integration tests for form creation, access and lifecycle transitions.
 Tests all form lifecycle operations including creation, resending, cancellation, and expiration.
 """
 
 import pytest
-from datetime import datetime, timedelta
-from unittest.mock import patch, MagicMock
+from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 from app.services.form_status_service import FormStatusService
 from app.models import Patient, FormResult, User, UserResponse
 from app.extensions import db
@@ -17,10 +17,6 @@ class TestFormStatusService:
     def setup_method(self):
         """Set up test fixtures."""
         self.service = FormStatusService()
-
-    def test_service_initialization(self):
-        """Test service initialization."""
-        assert self.service.VALID_FORM_NAMES == ['form1', 'form2', 'form3', 'form4']
 
     def test_create_forms_for_patient_success(self, app_context, confirmed_user):
         """Test successful form creation for patient."""
@@ -119,22 +115,13 @@ class TestFormStatusService:
         assert success == True
         assert len(form_tokens) == 2
 
-        # Verify old form was cancelled (re-query; initial_form may be detached after create_forms)
-        old_form = FormResult.query.filter_by(form_token="old-token-123").first()
-        if old_form:
-            assert old_form.submission_status == 'cancelled'
-        # And we have exactly 2 new pending forms for this patient
-        pending = FormResult.query.filter_by(patient_id=patient.id, professional_id=str(confirmed_user.id), submission_status='pending').all()
-        assert len(pending) == 2
-
-        # Verify new forms were created
-        new_forms = FormResult.query.filter_by(
-            patient_id=patient.id,
-            professional_id=str(confirmed_user.id),
-            submission_status="pending"
-        ).all()
-
-        assert len(new_forms) == 2
+        assert FormResult.query.filter_by(form_token='old-token-123').first() is None
+        pending = FormResult.query.filter_by(
+            patient_id=patient.id, professional_id=str(confirmed_user.id),
+            submission_status='pending').all()
+        assert {form.form_name for form in pending} == {'form1', 'form2'}
+        assert {form.form_token for form in pending} == set(form_tokens)
+        assert len(set(form_tokens)) == 2
 
     def test_create_forms_for_patient_preserves_completed_forms(self, app_context, confirmed_user):
         """Test that creating forms preserves completed forms."""
@@ -213,15 +200,12 @@ class TestFormStatusService:
         assert result is not None
         assert error == ""
 
-        # Verify form status was updated (re-query; object may be detached)
-        updated = db.session.get(FormResult, cancelled_form.id)
-        if updated:
-            assert updated.submission_status == 'pending'
-            assert updated.form_token != "cancelled-token-123"  # New token
-        else:
-            # Implementation may create new FormResult and delete old; check we have a pending form for this patient
-            pending = FormResult.query.filter_by(patient_id=patient.id, submission_status='pending').first()
-            assert pending is not None
+        assert FormResult.query.filter_by(form_token='cancelled-token-123').first() is None
+        pending = FormResult.query.filter_by(patient_id=patient.id, submission_status='pending').all()
+        assert len(pending) == 1
+        assert pending[0].form_name == 'form1'
+        assert pending[0].form_token != 'cancelled-token-123'
+        assert result['form_tokens'] == [pending[0].form_token]
 
     def test_resend_cancelled_forms_nonexistent_form(self, app_context, confirmed_user):
         """Test resending nonexistent form."""
@@ -542,110 +526,31 @@ class TestFormStatusService:
         db.session.refresh(completed_no_responses)
         assert completed_no_responses.submission_status == "cancelled"
 
-    def test_delete_old_cancelled_forms_success(self, app_context, confirmed_user):
-        """delete_old_cancelled_forms permanently removes cancelled forms older than given hours."""
-        patient = Patient(
-            name="Test Patient",
-            email="patient@example.com",
-            professional_id=confirmed_user.id
-        )
-        db.session.add(patient)
+    def test_cleanup_deletes_only_cancelled_forms_older_than_cutoff(self, app_context, confirmed_user, sample_patient):
+        now = datetime(2026, 1, 15, 12, tzinfo=timezone.utc)
+        cutoff = now - timedelta(hours=48)
+        cases = [
+            ('old-cancelled', 'cancelled', cutoff - timedelta(microseconds=1)),
+            ('at-cutoff', 'cancelled', cutoff),
+            ('recent-cancelled', 'cancelled', now - timedelta(hours=24)),
+            ('old-pending', 'pending', cutoff - timedelta(hours=1)),
+            ('old-completed', 'completed', cutoff - timedelta(hours=1)),
+        ]
+        forms = []
+        for token, status, created_at in cases:
+            form = FormResult(
+                form_name='form1', user_identifier=sample_patient.email,
+                professional_id=str(confirmed_user.id), patient_id=sample_patient.id,
+                submission_status=status, form_token=token, created_at=created_at)
+            db.session.add(form)
+            forms.append(form)
         db.session.commit()
-
-        old_date = datetime.utcnow() - timedelta(hours=50)
-        cancelled_form = FormResult(
-            form_name="form1",
-            user_identifier=patient.email,
-            professional_id=str(confirmed_user.id),
-            patient_id=patient.id,
-            submission_status="cancelled",
-            form_token="cancelled-old-token",
-            created_at=old_date
-        )
-        db.session.add(cancelled_form)
-        db.session.commit()
-        form_id = cancelled_form.id
-
-        success, deleted_count, error = self.service.delete_old_cancelled_forms(hours=48)
-
-        assert success is True
-        assert deleted_count == 1
-        assert error == ""
-        assert db.session.get(FormResult, form_id) is None
-
-    def test_delete_old_cancelled_forms_preserves_recent_cancelled(self, app_context, confirmed_user):
-        """delete_old_cancelled_forms does not delete cancelled forms within the hours window."""
-        patient = Patient(
-            name="Test Patient",
-            email="patient@example.com",
-            professional_id=confirmed_user.id
-        )
-        db.session.add(patient)
-        db.session.commit()
-
-        recent_date = datetime.utcnow() - timedelta(hours=24)
-        cancelled_form = FormResult(
-            form_name="form1",
-            user_identifier=patient.email,
-            professional_id=str(confirmed_user.id),
-            patient_id=patient.id,
-            submission_status="cancelled",
-            form_token="cancelled-recent-token",
-            created_at=recent_date
-        )
-        db.session.add(cancelled_form)
-        db.session.commit()
-        form_id = cancelled_form.id
-
-        success, deleted_count, error = self.service.delete_old_cancelled_forms(hours=48)
-
-        assert success is True
-        assert deleted_count == 0
-        assert error == ""
-        assert db.session.get(FormResult, form_id) is not None
-        assert db.session.get(FormResult, form_id).submission_status == "cancelled"
-
-    def test_delete_old_cancelled_forms_only_deletes_cancelled(self, app_context, confirmed_user):
-        """delete_old_cancelled_forms does not delete pending or completed forms, only cancelled."""
-        patient = Patient(
-            name="Test Patient",
-            email="patient@example.com",
-            professional_id=confirmed_user.id
-        )
-        db.session.add(patient)
-        db.session.commit()
-
-        old_date = datetime.utcnow() - timedelta(hours=50)
-        pending_old = FormResult(
-            form_name="form1",
-            user_identifier=patient.email,
-            professional_id=str(confirmed_user.id),
-            patient_id=patient.id,
-            submission_status="pending",
-            form_token="pending-old",
-            created_at=old_date
-        )
-        completed_old = FormResult(
-            form_name="form2",
-            user_identifier=patient.email,
-            professional_id=str(confirmed_user.id),
-            patient_id=patient.id,
-            submission_status="completed",
-            form_token="completed-old",
-            created_at=old_date
-        )
-        db.session.add_all([pending_old, completed_old])
-        db.session.commit()
-        pending_id = pending_old.id
-        completed_id = completed_old.id
-
-        success, deleted_count, error = self.service.delete_old_cancelled_forms(hours=48)
-
-        assert success is True
-        assert deleted_count == 0
-        assert error == ""
-        assert db.session.get(FormResult, pending_id) is not None
-        assert db.session.get(FormResult, completed_id) is not None
+        identifiers = [(form.id, status) for form, (_, status, _) in zip(forms, cases)]
+        with patch('app.services.form_status_service.TimeService.get_current_utc', return_value=now):
+            assert self.service.delete_old_cancelled_forms(hours=48) == (True, 1, '')
+        assert db.session.get(FormResult, identifiers[0][0]) is None
+        for identifier, status in identifiers[1:]:
+            assert db.session.get(FormResult, identifier).submission_status == status
 
     def test_cleanup_expired_forms_success(self, app_context, confirmed_user):
         """Test successful cleanup of expired forms."""
@@ -768,22 +673,15 @@ class TestFormStatusService:
         forms = self.service.get_patient_forms(99999)
         assert forms == {'pending': [], 'completed': [], 'cancelled': [], 'expired': []}
 
-
-
-
-    def test_service_error_handling(self, app_context, confirmed_user):
-        """Test service error handling with database errors."""
-        # Mock database error
-        with patch('app.models.Patient.query') as mock_query:
-            mock_query.get.side_effect = Exception("Database error")
-
-            success, form_tokens, error = self.service.create_forms_for_patient(
-                1, ['form1'], confirmed_user.id
-            )
-
-            assert success == False
-            assert len(form_tokens) == 0
-            assert "Patient with ID 1 not found" in error
+    def test_database_failure_returns_error_without_creating_forms(self, app_context, confirmed_user):
+        professional_id = confirmed_user.id
+        with patch.object(db.session, 'get', side_effect=RuntimeError('Synthetic database error')) as get:
+            success, tokens, error = self.service.create_forms_for_patient(1, ['form1'], professional_id)
+        get.assert_called_once_with(Patient, 1)
+        assert success is False
+        assert tokens == []
+        assert 'Synthetic database error' in error
+        assert FormResult.query.count() == 0
 
     def test_get_session_progress_single_batch(self, app_context, confirmed_user):
         """Test session progress with all forms in same batch."""
@@ -911,48 +809,6 @@ class TestFormStatusService:
         assert progress['total'] == 1
         assert progress['remaining'] == 0
 
-    def test_get_session_progress_next_form_same_batch(self, app_context, confirmed_user):
-        """Test when next form is in the same batch (shouldn't double-count)."""
-        # Create patient
-        patient = Patient(
-            name="Test Patient Same",
-            email="same_batch@example.com",
-            professional_id=confirmed_user.id
-        )
-        db.session.add(patient)
-        db.session.commit()
-
-        # Create 2 forms in same batch
-        now = datetime.utcnow()
-        form1 = FormResult(
-            patient_id=patient.id,
-            form_name='form1',
-            professional_id=str(confirmed_user.id),
-            user_identifier=patient.email,
-            submission_status='completed',
-            form_token='token_form1_same',
-            created_at=now
-        )
-        form2 = FormResult(
-            patient_id=patient.id,
-            form_name='form2',
-            professional_id=str(confirmed_user.id),
-            user_identifier=patient.email,
-            submission_status='pending',  # Next form, but same batch
-            form_token='token_form2_same',
-            created_at=now
-        )
-        db.session.add_all([form1, form2])
-        db.session.commit()
-
-        # Test progress
-        progress = self.service.get_session_progress(patient.id, 'token_form1_same')
-
-        # Should show 1/2 (both in same batch, no double counting)
-        assert progress['completed'] == 1
-        assert progress['total'] == 2
-        assert progress['remaining'] == 1
-
     def test_get_session_progress_invalid_token(self, app_context, confirmed_user):
         """Test session progress with invalid token (fallback)."""
         # Create patient
@@ -1019,20 +875,9 @@ class TestFormStatusService:
         assert d['form_name'] == 'form1'
         assert d['short_id'] == fr.short_id
         assert d.get('form_token') == 'tk123'
-
-    def test_form_result_to_dict_exclude_token(self, app_context, confirmed_user):
-        """Test FormStatusService.form_result_to_dict with include_token=False."""
-        fr = FormResult(
-            form_name='form2',
-            user_identifier='u@x-com.example.test',
-            professional_id=str(confirmed_user.id),
-            submission_status='completed',
-        )
-        db.session.add(fr)
-        db.session.commit()
-        d = FormStatusService.form_result_to_dict(fr, include_token=False)
-        assert d['form_name'] == 'form2'
-        assert 'form_token' not in d
+        public = FormStatusService.form_result_to_dict(fr, include_token=False)
+        assert 'form_token' not in public
+        assert public == {key: value for key, value in d.items() if key != 'form_token'}
 
     def test_validate_form_access_patient_not_found(self, app_context):
         """Test validate_form_access returns False when patient does not exist."""

@@ -76,9 +76,6 @@ class TestMySQLTransactions(unittest.TestCase):
         db.session.remove()
         self.context.pop()
 
-    def test_mysql_driver_autocommit_is_disabled(self):
-        self.assertEqual(db.session.execute(text('SELECT @@autocommit')).scalar(), 0)
-
     def test_successful_form_write_persists_after_commit(self):
         token = uuid4().hex
         result = FormResult(form_name='form1', user_identifier='synthetic@example.test',

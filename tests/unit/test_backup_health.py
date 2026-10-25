@@ -42,8 +42,10 @@ class TestBackupHealth(unittest.TestCase):
                 self.assertEqual(health.evaluate(self.success, state, self.now, 30), 'healthy')
         self.assertEqual(health.evaluate(self.success, 'failed', self.now, 30), 'failed')
         self.assertEqual(health.evaluate(None, 'inactive', self.now, 30), 'missing')
-        self.success['completed_at'] = (self.now - timedelta(hours=31)).isoformat()
-        self.assertEqual(health.evaluate(self.success, 'inactive', self.now, 30), 'overdue')
+        self.success['completed_at'] = (self.now - timedelta(hours=30)).isoformat()
+        self.assertEqual(health.evaluate(self.success, 'inactive', self.now, 30), 'healthy')
+        self.assertEqual(health.evaluate(self.success, 'inactive',
+                                        self.now + timedelta(microseconds=1), 30), 'overdue')
 
     def test_invalid_or_future_records_never_report_healthy(self):
         cases = [[], {}, dict(self.success, kind='manual'), dict(self.success, bucket=''),
@@ -117,10 +119,17 @@ class TestBackupHealth(unittest.TestCase):
                     self.assertEqual(self.run.call_count, 1)
 
     def test_cli_returns_nonzero_for_publication_failure(self):
-        self.run.side_effect = health.BackupError('Unavailable')
+        def command(args, *unused):
+            if args[0] == 'systemctl':
+                return 'inactive'
+            raise health.BackupError('Publication unavailable')
+
+        self.run.side_effect = command
         with patch.object(sys, 'stderr'), patch.object(sys, 'stdout') as output:
             self.assertEqual(health.main(['--state-dir', str(self.directory)]), 1)
             output.write.assert_not_called()
+        self.assertEqual(self.run.call_count, 2)
+        self.assertIn('put-metric-data', self.run.call_args.args[0])
 
     def test_success_hook_publishes_health_without_retrying_backup_on_metric_failure(self):
         unit = configparser.ConfigParser(interpolation=None, strict=False)

@@ -2,7 +2,7 @@
 """Read-only acceptance checks against a deployed staging release.
 
 Authenticated patient/form journeys run in the disposable verifier stack. This
-checks the real DNS, trusted TLS, release, dependencies and browser asset path.
+checks the real DNS, trusted TLS, release, access gates and browser asset path.
 """
 import argparse
 import json
@@ -53,7 +53,8 @@ def accept(url, revision, output):
                 result = context.request.get(asset)
                 assert result.status == 200 and result.body(), 'An application asset is unavailable'
             health = context.request.get('/health')
-            assert health.status == 200, 'Application dependencies are unhealthy'
+            # Deployment checks dependencies through the container's private health route.
+            assert health.status == 404, 'Internal health endpoint is publicly exposed'
             protected = context.request.get('/dashboard/', max_redirects=0)
             assert protected.status == 302 and '/login' in protected.headers.get('location', ''), 'Authentication gate failed'
             assert not errors, 'Uncaught browser errors'
@@ -68,8 +69,8 @@ def accept(url, revision, output):
             browser.close()
     (output / 'acceptance.json').write_text(json.dumps(dict(revision=revision,
         trusted_https=True, release=True, login=True, csrf=True, assets=True,
-        health=True, authentication_gate=True), indent=2) + '\n')
-    print('Staging HTTPS, release, dependencies and browser smoke checks passed.')
+        health_private=True, authentication_gate=True), indent=2) + '\n')
+    print('Staging HTTPS, release, access gates and browser smoke checks passed.')
 
 
 if __name__ == '__main__':

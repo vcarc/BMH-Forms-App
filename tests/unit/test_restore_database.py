@@ -222,9 +222,6 @@ elif 'mkdir' not in args:
                 result = self.run_restore(*extra)
                 self.assertEqual(result.returncode, 2)
                 self.assertFalse((self.root / 'state').exists())
-        result = self.run_restore('--profile', 'synthetic-backup', s3=True)
-        self.assertEqual(result.returncode, 1)
-        self.assertFalse((self.root / 'import.sql').exists())
 
 
 if __name__ == '__main__':

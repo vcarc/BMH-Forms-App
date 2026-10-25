@@ -14,7 +14,9 @@ PASSWORD = "Synthetic $:@ admin password"
 
 @pytest.mark.parametrize("mode", ["legacy", "stdin", "preregister", "preregister-confirmed"])
 def test_create_admin_preserves_registration_and_password_behavior(runner, app_context, mode):
-    args = ["create-admin", *IDENTITY, "--cvs-member"]
+    args = ["create-admin", *IDENTITY]
+    if mode in ("legacy", "stdin"):
+        args += ["--cvs-member"]
     if mode == "legacy":
         args += ["--password", PASSWORD]
     elif mode == "stdin":
@@ -24,7 +26,8 @@ def test_create_admin_preserves_registration_and_password_behavior(runner, app_c
     result = runner.invoke(args=args, input=PASSWORD + "\n" if mode == "stdin" else None)
     assert result.exit_code == 0, result.output
     user = User.query.one()
-    assert user.is_admin and user.is_cvs_member
+    assert user.is_admin is True
+    assert user.is_cvs_member is (mode in ("legacy", "stdin"))
     has_password = mode in ("legacy", "stdin")
     assert user.is_preregistered == (not has_password)
     assert user.is_confirmed == (has_password or mode == "preregister-confirmed")
@@ -33,6 +36,8 @@ def test_create_admin_preserves_registration_and_password_behavior(runner, app_c
         assert user.password_hash != PASSWORD
         assert "can login immediately" in result.output
         assert "needs to confirm" not in result.output
+    if not has_password:
+        assert user.password_hash is None
     assert PASSWORD not in result.output
 
 
@@ -40,6 +45,7 @@ def test_create_admin_preserves_registration_and_password_behavior(runner, app_c
 def test_duplicate_admin_is_rejected_without_changing_existing_account(runner, app_context, duplicate):
     original = runner.invoke(args=["create-admin", *IDENTITY, "--password", PASSWORD])
     assert original.exit_code == 0, original.output
+    original_id, original_hash = User.query.one().id, User.query.one().password_hash
     args = IDENTITY.copy()
     if duplicate == "email":
         args[-1] = "111.444.777-35"
@@ -50,7 +56,8 @@ def test_duplicate_admin_is_rejected_without_changing_existing_account(runner, a
     assert "already exists" in result.output
     user = User.query.one()
     assert user.email == "admin@example.test"
-    assert user.check_password(PASSWORD)
+    assert user.id == original_id
+    assert user.password_hash == original_hash
 
 
 @pytest.mark.parametrize("case", ["email", "cpf", "empty-stdin", "conflicting-passwords"])

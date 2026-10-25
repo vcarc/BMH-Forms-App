@@ -129,20 +129,52 @@ if [ -n "$visual_css_sha256" ]; then
     fi
 fi
 
-printf '\nRunning isolated Python checks\n'
+# Script checks launch many Python stand-ins for external commands. Measuring
+# application coverage in those processes adds cost without useful app coverage.
+infrastructure_tests=(
+    tests/unit/test_artifacts.py
+    tests/unit/test_backup_database.py
+    tests/unit/test_backup_health.py
+    tests/unit/test_backup_setup.py
+    tests/unit/test_deploy.py
+    tests/unit/test_infra_pipeline.py
+    tests/unit/test_lock_requirements.py
+    tests/unit/test_restore_database.py
+    tests/unit/test_runner_access.py
+    tests/unit/test_runtime_dependencies.py
+    tests/unit/test_setup_credentials.py
+    tests/unit/test_startup_scripts.py
+    tests/unit/test_verify_script.py
+    tests/unit/test_visual_harness.py
+)
+application_ignores=()
+for test_file in "${infrastructure_tests[@]}"; do
+    application_ignores+=("--ignore=$test_file")
+done
+
+printf '\nRunning infrastructure Python checks without coverage\n'
+docker run --rm --network none \
+    -e PYTHONDONTWRITEBYTECODE=1 \
+    -v "$root:/workspace:ro" -v "$artifacts:/artifacts" -w /workspace \
+    bmh-verify-tools:test python -m pytest "${infrastructure_tests[@]}" \
+    -p no:cacheprovider -p tests.support.verification_plugin --no-cov \
+    --junitxml=/artifacts/infrastructure-python.xml
+
+printf '\nRunning application Python checks with coverage\n'
 docker run --rm --network none \
     -e PYTHONDONTWRITEBYTECODE=1 -e COVERAGE_FILE=/artifacts/.coverage \
     -v "$root:/workspace:ro" -v "$artifacts:/artifacts" -w /workspace \
     bmh-verify-tools:test python -m pytest tests/unit tests/integration tests/frontend \
+    "${application_ignores[@]}" \
     --ignore=tests/unit/test_ansible_host.py \
     --ignore=tests/integration/database/test_mysql_transactions.py \
     --ignore=tests/integration/database/test_initialization.py \
     --ignore=tests/integration/database/test_backup_restore.py \
-    --ignore=tests/integration/test_redis_backend.py \
-    --ignore=tests/integration/test_compose_startup.py \
-    --ignore=tests/integration/test_container_runtime.py \
-    --ignore=tests/integration/test_deployment_rehearsal.py \
-    --ignore=tests/integration/test_pdf_runtime.py \
+    --ignore=tests/integration/infrastructure/test_redis_backend.py \
+    --ignore=tests/integration/infrastructure/test_compose_startup.py \
+    --ignore=tests/integration/infrastructure/test_container_runtime.py \
+    --ignore=tests/integration/infrastructure/test_deployment_rehearsal.py \
+    --ignore=tests/integration/infrastructure/test_pdf_runtime.py \
     -p no:cacheprovider -p tests.support.verification_plugin \
     --cov=app --cov-branch --cov-report=json:/artifacts/coverage.json \
     --junitxml=/artifacts/python.xml
@@ -157,7 +189,7 @@ printf '\nChecking PDF rendering/permissions and visual comparator\n'
 docker run --rm --network none -e BMH_TEST_PDF_RUNTIME=1 \
     -e BMH_PDF_ARTIFACTS=/artifacts/pdf \
     -v "$root:/workspace:ro" -v "$artifacts:/artifacts" -w /workspace bmh-verify-tools:test \
-    python -m unittest tests.integration.test_pdf_runtime tests.visual.check_comparator -v
+    python -m unittest tests.integration.infrastructure.test_pdf_runtime tests.visual.check_comparator -v
 
 if [ -z "$visual_css_sha256" ]; then
     printf '\nComparing UI with the reviewed Git design\n'
@@ -185,7 +217,7 @@ docker run --rm --network "container:$db_id" -e BMH_TEST_MYSQL_PORT=3306 \
     tests/integration/database/test_mysql_transactions.py tests/integration/database/test_initialization.py -p no:cacheprovider -p tests.support.verification_plugin
 docker run --rm --network "container:$redis_id" -e BMH_TEST_REDIS_PORT=6379 \
     -v "$root:/workspace:ro" -w /workspace bmh-verify-tools:test python -m pytest \
-    tests/integration/test_redis_backend.py -p no:cacheprovider -p tests.support.verification_plugin
+    tests/integration/infrastructure/test_redis_backend.py -p no:cacheprovider -p tests.support.verification_plugin
 
 printf '\nChecking SMTP certificate validation and timeouts\n'
 "${compose[@]}" exec -T web python /test-support/assert_smtp_transport.py
@@ -202,10 +234,10 @@ for service in redis db; do
 done
 
 printf '\nChecking proxy/certificate reload and shutdown\n'
-BMH_TEST_COMPOSE_CONFIG=1 "$verification_python" -m unittest tests.integration.test_compose_startup -v
+BMH_TEST_COMPOSE_CONFIG=1 "$verification_python" -m unittest tests.integration.infrastructure.test_compose_startup -v
 BMH_TEST_CONTAINER_RUNTIME=1 BMH_RUNTIME_WEB_IMAGE="$image_id" \
     BMH_RUNTIME_NGINX_IMAGE=bmh-verify-nginx:test \
-    "$verification_python" -m unittest tests.integration.test_container_runtime -v
+    "$verification_python" -m unittest tests.integration.infrastructure.test_container_runtime -v
 # Free the main test stack before the restore check starts its own MySQL.
 # Save logs first; the EXIT trap still retries cleanup if teardown fails.
 "${compose[@]}" logs --no-color > "$artifacts/stack.log" 2>&1
@@ -217,5 +249,5 @@ BMH_TEST_BACKUP_RESTORE=1 "$verification_python" -m unittest tests.integration.d
 # services and a test-only secret provider. No staging/AWS acceptance is implied.
 if [ "${BMH_TEST_DEPLOYMENT_REHEARSAL:-}" = 1 ]; then
     BMH_REHEARSAL_WEB_IMAGE="$app_image" BMH_REHEARSAL_NGINX_IMAGE=bmh-verify-nginx:test \
-        "$verification_python" -m unittest tests.integration.test_deployment_rehearsal -v
+        "$verification_python" -m unittest tests.integration.infrastructure.test_deployment_rehearsal -v
 fi

@@ -317,6 +317,8 @@ class ComparisonService:
             Returns None if error occurs
         """
         try:
+            # Compare distinct results, preserving the requested selection order.
+            form_ids = list(dict.fromkeys(form_ids))
             # Validate form count
             if len(form_ids) < 2:
                 logger.warning(f"Comparison requires at least 2 forms, got {len(form_ids)}")
@@ -351,16 +353,16 @@ class ComparisonService:
                         logger.warning(f"Form {form_id} patient_id does not match requested patient_id")
                         continue
 
+                # Ensure form is completed
+                if form_result.submission_status != 'completed':
+                    logger.warning(f"Form {form_id} is not completed, status: {form_result.submission_status}")
+                    continue
+
                 # Same form type
                 if form_name is None:
                     form_name = form_result.form_name
                 elif form_name != form_result.form_name:
                     logger.warning(f"Form {form_id} is type {form_result.form_name}, expected {form_name}")
-                    continue
-                
-                # Ensure form is completed
-                if form_result.submission_status != 'completed':
-                    logger.warning(f"Form {form_id} is not completed, status: {form_result.submission_status}")
                     continue
                 
                 form_results.append(form_result)

@@ -67,6 +67,7 @@ services:
       redis: {condition: service_healthy}
   web:
     <<: *app
+    tmpfs: ['/tmp:rw,exec,size=256m']
     command: [gunicorn, --config, gunicorn.conf.py, 'application:create_stack_app()']
     depends_on:
       seed: {condition: service_completed_successfully}
@@ -101,6 +102,7 @@ services:
       retries: 20
   browser:
     image: bmh-verify-tools:test
+    tmpfs: ['/tmp:rw,exec,size=512m']
     working_dir: /workspace
     environment:
       BMH_TEST_BROWSER: '1'

@@ -1,5 +1,5 @@
 """
-Production-parity unit tests for scheduler admin UX.
+Scheduler service contracts for the separate web and scheduler containers.
 
 In production, the scheduler runs in a *dedicated container* with SCHEDULER_ENABLED=true,
 while the web container serves the admin UI with SCHEDULER_ENABLED=false.
@@ -61,8 +61,8 @@ class TestSchedulerMonitorInWebContainer:
 
         expire = next(j for j in jobs if j["id"] == "expire_forms")
         assert expire["status"] == "active"  # has next_run_time from DB
-        assert expire["last_run"] is not None
-        assert expire["next_run"] is not None
+        assert expire["last_run"] == last_run
+        assert expire["next_run"] == datetime.fromtimestamp(next_run_ts, tz=timezone.utc)
         assert "A cada 1 hora" in expire["display_schedule"]
 
         cleanup_tokens = next(j for j in jobs if j["id"] == "cleanup_tokens")
@@ -70,11 +70,12 @@ class TestSchedulerMonitorInWebContainer:
         assert cleanup_tokens["display_schedule"] == "Diariamente às 2 h"
 
         assert "active_count" in summary
-        assert summary["active_count"] >= 1
+        assert summary["active_count"] == 1
 
 
 class TestManualRunInWebContainer:
-    def test_run_scheduler_job_uses_registry_when_scheduler_has_no_job(self, app_context):
+    @pytest.mark.parametrize('fails', [False, True], ids=['success', 'failure'])
+    def test_run_scheduler_job_uses_registry_when_scheduler_has_no_job(self, app_context, fails):
         from app.services import scheduler_service as ss
 
         with patch.object(ss, "scheduler") as mock_scheduler:
@@ -82,19 +83,43 @@ class TestManualRunInWebContainer:
 
             # Patch the task function that the registry resolves to.
             with patch("app.tasks.expire_forms_task") as mock_task:
+                if fails:
+                    mock_task.side_effect = RuntimeError('Synthetic task failure')
                 with patch.object(ss, "record_scheduler_job_run") as mock_record_run, \
                      patch.object(ss, "record_scheduler_job_success") as mock_record_success, \
                      patch.object(ss, "record_scheduler_job_failure") as mock_record_failure:
                     ok, msg = ss.run_scheduler_job_and_record("expire_forms")
 
-        assert ok is True
-        assert msg is None
         mock_task.assert_called_once_with()
-        mock_record_run.assert_called_once()
-        mock_record_success.assert_called_once()
-        mock_record_failure.assert_not_called()
+        if fails:
+            assert ok is False
+            assert msg == 'Synthetic task failure'
+            mock_record_run.assert_not_called()
+            mock_record_success.assert_not_called()
+            mock_record_failure.assert_called_once_with(
+                job_id='expire_forms', exception=mock_task.side_effect, source='manual')
+        else:
+            assert ok is True
+            assert msg is None
+            mock_record_run.assert_called_once_with('expire_forms')
+            mock_record_success.assert_called_once_with(job_id='expire_forms', source='manual')
+            mock_record_failure.assert_not_called()
 
-    def test_run_all_scheduler_jobs_uses_registry_when_scheduler_has_no_jobs(self, app_context):
+    def test_unknown_job_does_not_execute_or_record_success(self, app_context):
+        from app.services import scheduler_service as ss
+
+        with patch.object(ss, 'scheduler') as scheduler, \
+                patch.object(ss, 'record_scheduler_job_run') as record_run, \
+                patch.object(ss, 'record_scheduler_job_success') as record_success:
+            scheduler.get_job.return_value = None
+            ok, message = ss.run_scheduler_job_and_record('unknown-job')
+        assert ok is False
+        assert 'unknown-job' in message
+        record_run.assert_not_called()
+        record_success.assert_not_called()
+
+    @pytest.mark.parametrize('fails', [False, True], ids=['success', 'one-failure'])
+    def test_run_all_scheduler_jobs_uses_registry_when_scheduler_has_no_jobs(self, app_context, fails):
         from app.services import scheduler_service as ss
 
         with patch.object(ss, "scheduler") as mock_scheduler:
@@ -106,19 +131,27 @@ class TestManualRunInWebContainer:
                  patch("app.tasks.delete_old_cancelled_forms_task") as t4, \
                  patch("app.tasks.cleanup_expired_sessions_task") as t5, \
                  patch("app.tasks.cleanup_orphaned_import_temp_files_task") as t6:
+                if fails:
+                    t1.side_effect = RuntimeError('Synthetic task failure')
                 with patch.object(ss, "record_scheduler_job_run") as mock_record_run, \
                      patch.object(ss, "record_scheduler_job_success") as mock_record_success, \
                      patch.object(ss, "record_scheduler_job_failure") as mock_record_failure:
                     result = ss.run_all_scheduler_jobs_and_record()
 
-        assert result["ran"] == 6
-        assert result["failed"] == []
-        assert result["success"] is True
+        assert result["ran"] == (5 if fails else 6)
+        assert result["failed"] == ([('expire_forms', 'Synthetic task failure')] if fails else [])
+        assert result["success"] is not fails
 
         for t in (t1, t2, t3, t4, t5, t6):
             t.assert_called_once_with()
 
         # Called once per job.
-        assert mock_record_run.call_count == 6
-        assert mock_record_success.call_count == 6
-        mock_record_failure.assert_not_called()
+        assert mock_record_run.call_count == (5 if fails else 6)
+        assert mock_record_success.call_count == (5 if fails else 6)
+        if fails:
+            mock_record_failure.assert_called_once()
+            assert mock_record_failure.call_args.kwargs['job_id'] == 'expire_forms'
+            assert 'expire_forms' not in [call.args[0] for call in mock_record_run.call_args_list]
+            assert 'expire_forms' not in [call.kwargs['job_id'] for call in mock_record_success.call_args_list]
+        else:
+            mock_record_failure.assert_not_called()

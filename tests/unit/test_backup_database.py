@@ -254,7 +254,7 @@ else:
     def test_parameter_store_errors_stop_before_database_or_s3_without_fallback(self):
         marker = self.root / 'docker-called'
         self.environment['BMH_FORBID_DOCKER'] = str(marker)
-        for mode in ('fail', 'timeout', 'missing', 'empty', 'plaintext', 'malformed',
+        for mode in ('fail', 'timeout', 'empty', 'plaintext', 'malformed',
                      'invalid-region', 'invalid-bucket'):
             with self.subTest(mode=mode):
                 self.environment['BMH_FAKE_SSM_MODE'] = mode

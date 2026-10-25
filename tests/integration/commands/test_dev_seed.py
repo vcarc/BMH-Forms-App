@@ -43,7 +43,10 @@ def test_seed_refuses_non_development_before_querying(
     app_context, monkeypatch, environment
 ):
     monkeypatch.setitem(app_context.config, "APP_ENV", environment)
-    result = CliRunner().invoke(seed_dev_command)
+    with patch("app.dev_seed.User") as users, patch("app.dev_seed.CVSMember") as members:
+        result = CliRunner().invoke(seed_dev_command)
+        assert users.mock_calls == []
+        assert members.mock_calls == []
     assert result.exit_code != 0
     assert "only in development" in result.output
     assert User.query.count() == 0

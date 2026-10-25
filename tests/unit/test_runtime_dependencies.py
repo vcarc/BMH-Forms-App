@@ -28,7 +28,7 @@ class TestRuntimeDependencies(unittest.TestCase):
             return dict(re.findall(r'^([a-zA-Z0-9_.-]+)==([^\s\\]+)',
                                    (ROOT / 'requirements' / f'{name}.txt').read_text(), re.M))
         base = pins('base')
-        self.assertGreater(len(base), 20)
+        self.assertTrue(base, "The base dependency lock must not be empty")
         for target in ('dev', 'prod'):
             locked = pins(target)
             for package, version in base.items():

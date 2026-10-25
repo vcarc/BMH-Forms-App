@@ -71,7 +71,8 @@ if os.getenv('BMH_MUTATE_BASELINE') and tool == 'docker':
     from pathlib import Path
     baseline = Path('tests/visual/baseline')
     baseline.mkdir(parents=True, exist_ok=True)
-    (baseline / 'unexpected.png').write_text('changed')
+    name = 'approved.png' if os.getenv('BMH_MUTATE_BASELINE') == 'changed' else 'unexpected.png'
+    (baseline / name).write_text('changed')
 if os.getenv('BMH_PAUSE_CLEANUP') and 'down' in args:
     from pathlib import Path
     import time
@@ -95,13 +96,24 @@ if 'ps' in args and '-q' in args:
         return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
 
     def test_success_selects_restore_separately_and_tears_down_private_stack_first(self):
-        result = self.run_script('--no-build')
+        image = 'ghcr.io/example/app@sha256:' + 'a' * 64
+        result = self.run_script('--no-build', '--image', image)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         calls = self.calls()
         self.assertFalse(any('build' in call['args'] for call in calls))
         isolated = next(call for call in calls if 'tests/unit' in call['args'])
         self.assertIn('--ignore=tests/integration/database/test_backup_restore.py', isolated['args'])
         self.assertIn('tests.support.verification_plugin', isolated['args'])
+        infrastructure = next(call for call in calls if '--no-cov' in call['args'])
+        self.assertNotIn('--cov=app', infrastructure['args'])
+        self.assertIn('--junitxml=/artifacts/infrastructure-python.xml', infrastructure['args'])
+        self.assertIn('--cov=app', isolated['args'])
+        self.assertIn('--cov-branch', isolated['args'])
+        infrastructure_files = [arg for arg in infrastructure['args']
+                                if arg.startswith('tests/unit/') and arg.endswith('.py')]
+        self.assertIn('tests/unit/test_deploy.py', infrastructure_files)
+        for path in infrastructure_files:
+            self.assertIn('--ignore=' + path, isolated['args'])
         restore = next(i for i, call in enumerate(calls) if 'tests.integration.database.test_backup_restore' in call['args'])
         teardown = next(i for i, call in enumerate(calls) if 'down' in call['args'])
         self.assertLess(teardown, restore)
@@ -116,6 +128,8 @@ if 'ps' in args and '-q' in args:
                 projects.add(project)
         self.assertEqual(len(projects), 1)
         self.assertIn('All required checks passed', result.stdout)
+        manifest = json.loads((self.root / 'test-artifacts/verification/verified-image.json').read_text())
+        self.assertEqual(manifest['image'], image)
 
     def test_build_tags_the_candidate_with_commit_metadata_and_records_verified_content(self):
         image = 'ghcr.io/example/app:sha-' + '1' * 40
@@ -129,7 +143,7 @@ if 'ps' in args and '-q' in args:
         selected = 'sha256:' + 'a' * 64
         stack = next(call for call in self.calls() if 'compose' in call['args'] and 'up' in call['args'])
         self.assertEqual(stack['app_image'], selected)
-        runtime = next(call for call in self.calls() if 'tests.integration.test_container_runtime' in call['args'])
+        runtime = next(call for call in self.calls() if 'tests.integration.infrastructure.test_container_runtime' in call['args'])
         self.assertEqual(runtime['app_image'], selected)
         manifest = json.loads((self.root / 'test-artifacts/verification/verified-image.json').read_text())
         self.assertEqual(manifest, dict(image=image, image_id=selected, revision='1' * 40, source_clean=True, visual_css_sha256=''))
@@ -147,13 +161,6 @@ if 'ps' in args and '-q' in args:
         self.assertIn('Candidate CSS differs', result.stdout + result.stderr)
         self.assertFalse((self.root / 'test-artifacts/verification/verified-image.json').exists())
 
-    def test_existing_digest_is_tested_without_rebuilding(self):
-        image = 'ghcr.io/example/app@sha256:' + 'a' * 64
-        result = self.run_script('--no-build', '--image', image)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertFalse(any('build' in call['args'] for call in self.calls()))
-        manifest = json.loads((self.root / 'test-artifacts/verification/verified-image.json').read_text())
-        self.assertEqual(manifest['image'], image)
 
     def test_wrong_image_metadata_fails_before_tests_and_writes_no_success_manifest(self):
         for name, value in [('BMH_IMAGE_VERSION', 'dev'), ('BMH_IMAGE_REVISION', '2' * 40)]:
@@ -181,7 +188,7 @@ if 'ps' in args and '-q' in args:
         self.assertFalse(manifest['source_clean'])
 
     def test_failure_stops_later_stages_preserves_status_and_cleans_up(self):
-        for failure in ('build', 'tests/unit', 'tests.integration.database.test_backup_restore'):
+        for failure in ('build', 'tests/unit/test_deploy.py', 'tests/unit', 'tests.integration.database.test_backup_restore'):
             with self.subTest(failure=failure):
                 self.log.unlink(missing_ok=True)
                 self.environment['BMH_FAIL_VERIFY'] = failure
@@ -189,8 +196,10 @@ if 'ps' in args and '-q' in args:
                 self.assertEqual(result.returncode, 17, result.stdout + result.stderr)
                 self.assertTrue(any('down' in c['args'] for c in self.calls()))
                 self.assertNotIn('All required checks passed', result.stdout)
-                if failure in ('build', 'tests/unit'):
+                if failure in ('build', 'tests/unit/test_deploy.py', 'tests/unit'):
                     self.assertFalse(any('up' in c['args'] for c in self.calls()))
+                if failure == 'tests/unit/test_deploy.py':
+                    self.assertFalse(any('--cov=app' in c['args'] for c in self.calls()))
 
     def test_cleanup_failure_is_visible_and_original_failure_status_is_retained(self):
         self.environment['BMH_FAIL_CLEANUP'] = '1'
@@ -265,11 +274,17 @@ if 'ps' in args and '-q' in args:
                                  (output / 'baseline-after.json').read_bytes())
 
     def test_changed_or_new_baseline_fails_verification(self):
-        self.environment['BMH_MUTATE_BASELINE'] = '1'
-        result = self.run_script('--no-build')
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('baseline files or Git status changed', result.stdout + result.stderr)
-        self.assertNotIn('All required checks passed', result.stdout)
+        baseline = self.root / 'tests/visual/baseline'
+        for mode in ('changed', 'new'):
+            with self.subTest(mode=mode):
+                (baseline / 'approved.png').write_bytes(b'approved-fixture')
+                (baseline / 'unexpected.png').unlink(missing_ok=True)
+                self.environment['BMH_MUTATE_BASELINE'] = mode
+                result = self.run_script('--no-build')
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('baseline files or Git status changed', result.stdout + result.stderr)
+                self.assertNotIn('All required checks passed', result.stdout)
+                self.assertFalse((self.root / 'test-artifacts/verification/verified-image.json').exists())
 
     def test_dirty_baseline_blocks_before_output_cleanup_or_docker(self):
         output = self.root / 'test-artifacts/verification'

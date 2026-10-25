@@ -1,13 +1,14 @@
 """
-Unit tests for FormResult model.
-Tests all FormResult model functionality including form data handling, sharing, and lifecycle.
+Result persistence, identifiers and current/legacy answer recovery.
 """
 
 import pytest
 import json
 import uuid
-from datetime import datetime, timedelta
-from app.models import FormResult, User, Patient, UserResponse
+from datetime import datetime, timezone
+from unittest.mock import Mock, patch
+from sqlalchemy.exc import IntegrityError
+from app.models import FormResult, Patient, UserResponse
 from app.extensions import db
 
 
@@ -20,12 +21,17 @@ class TestFormResultModel:
             form_name="form1",
             user_identifier="test@example.com",
             professional_id=str(confirmed_user.id),
-            submission_status="pending"
         )
 
+        before = datetime.now(timezone.utc).replace(tzinfo=None)
         db.session.add(form_result)
         db.session.commit()
-
+        db.session.expire_all()
+        after = datetime.now(timezone.utc).replace(tzinfo=None)
+        assert before <= form_result.created_at <= after
+        assert form_result.patient_id is None
+        assert form_result.last_email_sent is None
+        assert form_result.recipient_email is None
         assert form_result.id is not None
         assert form_result.form_name == "form1"
         assert form_result.user_identifier == "test@example.com"
@@ -35,30 +41,21 @@ class TestFormResultModel:
         assert len(form_result.short_id) == 8
         assert form_result.created_at is not None
 
-    def test_short_id_generation(self, app_context, confirmed_user):
-        """Test short ID generation and uniqueness."""
-        # Create multiple form results
-        form_results = []
-        for i in range(5):
-            form_result = FormResult(
-                form_name="form1",
-                user_identifier=f"test{i}@example.com",
-                professional_id=str(confirmed_user.id),
-                submission_status="pending"
-            )
-            form_results.append(form_result)
-            db.session.add(form_result)
-
+    def test_short_id_generation_retries_a_collision(self, app_context, confirmed_user):
+        existing = FormResult(form_name='form1', user_identifier=confirmed_user.email,
+                              professional_id=str(confirmed_user.id), short_id='deadbeef')
+        db.session.add(existing)
         db.session.commit()
-
-        # Verify all short IDs are unique
-        short_ids = [fr.short_id for fr in form_results]
-        assert len(set(short_ids)) == 5  # All unique
-
-        # Verify all short IDs are 8 characters
-        for short_id in short_ids:
-            assert len(short_id) == 8
-            assert short_id.isalnum()  # Should be alphanumeric
+        with patch('hashlib.sha256', side_effect=[
+            Mock(hexdigest=lambda: 'deadbeef' + '0' * 56),
+            Mock(hexdigest=lambda: 'cafebabe' + '0' * 56),
+        ]) as digest:
+            generated = existing.generate_short_id()
+        assert generated == 'cafebabe'
+        assert len(generated) == 8 and generated.isalnum()
+        assert digest.call_count == 2
+        assert FormResult.get_by_short_id('deadbeef').id == existing.id
+        assert FormResult.get_by_short_id('missing') is None
 
     def test_form_result_with_patient_relationship(self, app_context, confirmed_user):
         """Test form result with patient relationship."""
@@ -124,64 +121,13 @@ class TestFormResultModel:
         assert share_id is not None
         assert len(share_id) == 36  # UUID length
         assert form_result.share_id == share_id
+        assert uuid.UUID(share_id).version == 4
+        db.session.commit()
+        db.session.expire_all()
 
         # Test querying by share ID
         found_result = FormResult.query.filter_by(share_id=share_id).first()
         assert found_result == form_result
-
-    def test_form_result_status_transitions(self, app_context, confirmed_user):
-        """Test form result status transitions."""
-        form_result = FormResult(
-            form_name="form1",
-            user_identifier="test@example.com",
-            professional_id=str(confirmed_user.id),
-            submission_status="pending"
-        )
-
-        db.session.add(form_result)
-        db.session.commit()
-
-        # Test status transitions
-        assert form_result.submission_status == "pending"
-
-        # Complete the form
-        form_result.submission_status = "completed"
-        db.session.commit()
-        assert form_result.submission_status == "completed"
-
-        # Cancel the form
-        form_result.submission_status = "cancelled"
-        db.session.commit()
-        assert form_result.submission_status == "cancelled"
-
-    def test_form_result_data_storage(self, app_context, confirmed_user):
-        """Test form result data storage and retrieval."""
-        form_data = {
-            "responses": [1, 2, 3, 4, 5],
-            "form_name": "form1"
-        }
-
-        result_data = {
-            "score": 15,
-            "category": "Normal",
-            "recommendations": ["Continue monitoring"]
-        }
-
-        form_result = FormResult(
-            form_name="form1",
-            user_identifier="test@example.com",
-            professional_id=str(confirmed_user.id),
-            form_data=json.dumps(form_data),
-            result_data=json.dumps(result_data),
-            submission_status="completed"
-        )
-
-        db.session.add(form_result)
-        db.session.commit()
-
-        # Test data retrieval
-        assert form_result.form_data == json.dumps(form_data)
-        assert form_result.result_data == json.dumps(result_data)
 
     def test_form_result_get_form_answers_from_user_response(self, app_context, confirmed_user):
         """Test getting form answers from UserResponse table."""
@@ -191,6 +137,7 @@ class TestFormResultModel:
             user_identifier="test@example.com",
             professional_id=str(confirmed_user.id),
             form_token="test-token-123",
+            form_data=json.dumps({"1": "1"}),
             submission_status="completed"
         )
         db.session.add(form_result)
@@ -216,9 +163,19 @@ class TestFormResultModel:
             )
         ]
 
-        for response in responses:
-            db.session.add(response)
+        for overrides in [
+            {'form_token': 'another-instance'},
+            {'professional_id': str(confirmed_user.id + 1)},
+            {'form_name': 'form2'},
+            {'user_identifier': 'other@example.test'},
+        ]:
+            fields = dict(user_identifier='test@example.com', form_name='form1', question_id=1,
+                          answer='5', professional_id=str(confirmed_user.id), form_token='test-token-123')
+            fields.update(overrides)
+            responses.append(UserResponse(**fields))
+        db.session.add_all(responses)
         db.session.commit()
+        db.session.expire_all()
 
         # Test getting answers
         answers = form_result.get_form_answers()
@@ -290,10 +247,7 @@ class TestFormResultModel:
         db.session.add(form_result)
         db.session.commit()
         answers = form_result.get_form_answers()
-        assert "1" in answers
-        assert answers["1"] == "1"
-        assert answers["2"] == "2"
-        assert answers["3"] == "3"
+        assert answers == {"1": "1", "2": "2", "3": "3"}
 
     def test_form_result_get_form_answers_no_data_returns_empty_dict(self, app_context, confirmed_user):
         """Test get_form_answers when no UserResponse, no form_data, no result_data returns {}."""
@@ -343,6 +297,10 @@ class TestFormResultModel:
         # Test getting answers from result_data
         answers = form_result.get_form_answers()
         assert answers == {"1": "3", "2": "4"}
+        form_result.result_data = str(result_data)
+        db.session.commit()
+        db.session.expire_all()
+        assert form_result.get_form_answers() == {"1": "3", "2": "4"}
 
     def test_form_result_get_result_summary(self, app_context, confirmed_user):
         """Test getting result summary."""
@@ -368,175 +326,6 @@ class TestFormResultModel:
         summary = form_result.get_result_summary()
         assert summary is None
 
-    def test_form_result_reconstruct_form1_answers(self, app_context, confirmed_user):
-        """Test reconstructing form1 answers from subscale scores."""
-        subscale_scores = {
-            "subscale1": [1, 2, 3],
-            "subscale2": [4, 5, 6]
-        }
-
-        form_result = FormResult(
-            form_name="form1",
-            user_identifier="test@example.com",
-            professional_id=str(confirmed_user.id),
-            submission_status="completed"
-        )
-
-        # Test reconstruction
-        answers = form_result._reconstruct_form1_answers(subscale_scores)
-        expected = {"1": "1", "2": "2", "3": "3", "4": "4", "5": "5", "6": "6"}
-        assert answers == expected
-
-    def test_form_result_query_methods(self, app_context, confirmed_user):
-        """Test form result query methods."""
-        # Create test form results
-        form_result1 = FormResult(
-            form_name="form1",
-            user_identifier="user1@example.com",
-            professional_id=str(confirmed_user.id),
-            short_id="abc12345",
-            submission_status="completed"
-        )
-
-        form_result2 = FormResult(
-            form_name="form2",
-            user_identifier="user2@example.com",
-            professional_id=str(confirmed_user.id),
-            short_id="def67890",
-            submission_status="pending"
-        )
-
-        db.session.add_all([form_result1, form_result2])
-        db.session.commit()
-
-        # Test querying by short_id
-        found_result = FormResult.get_by_short_id("abc12345")
-        assert found_result == form_result1
-
-        # Test querying by form_name
-        form1_results = FormResult.query.filter_by(form_name="form1").all()
-        assert len(form1_results) == 1
-        assert form1_results[0] == form_result1
-
-        # Test querying by submission_status
-        completed_results = FormResult.query.filter_by(submission_status="completed").all()
-        assert len(completed_results) == 1
-        assert completed_results[0] == form_result1
-
-        pending_results = FormResult.query.filter_by(submission_status="pending").all()
-        assert len(pending_results) == 1
-        assert pending_results[0] == form_result2
-
-    def test_form_result_email_logging(self, app_context, confirmed_user):
-        """Test form result email logging functionality."""
-        form_result = FormResult(
-            form_name="form1",
-            user_identifier="test@example.com",
-            professional_id=str(confirmed_user.id),
-            submission_status="completed"
-        )
-
-        db.session.add(form_result)
-        db.session.commit()
-
-        # Test email log relationship
-        assert hasattr(form_result, 'email_logs')
-        assert form_result.email_logs is not None
-
-    def test_form_result_created_at_timestamp(self, app_context, confirmed_user):
-        """Test that created_at is automatically set."""
-        before_creation = datetime.utcnow()
-
-        form_result = FormResult(
-            form_name="form1",
-            user_identifier="test@example.com",
-            professional_id=str(confirmed_user.id),
-            submission_status="pending"
-        )
-
-        db.session.add(form_result)
-        db.session.commit()
-
-        after_creation = datetime.utcnow()
-
-        assert form_result.created_at is not None
-        assert before_creation <= form_result.created_at <= after_creation
-
-    def test_form_result_last_email_sent(self, app_context, confirmed_user):
-        """Test last_email_sent field functionality."""
-        form_result = FormResult(
-            form_name="form1",
-            user_identifier="test@example.com",
-            professional_id=str(confirmed_user.id),
-            submission_status="completed"
-        )
-
-        db.session.add(form_result)
-        db.session.commit()
-
-        # Initially should be None
-        assert form_result.last_email_sent is None
-
-        # Set last email sent
-        now = datetime.utcnow()
-        form_result.last_email_sent = now
-        db.session.commit()
-
-        assert form_result.last_email_sent == now
-
-    def test_form_result_recipient_email(self, app_context, confirmed_user):
-        """Test recipient_email field functionality."""
-        form_result = FormResult(
-            form_name="form1",
-            user_identifier="test@example.com",
-            professional_id=str(confirmed_user.id),
-            recipient_email="recipient@example.com",
-            submission_status="completed"
-        )
-
-        db.session.add(form_result)
-        db.session.commit()
-
-        assert form_result.recipient_email == "recipient@example.com"
-
-    def test_form_result_repr(self, app_context, confirmed_user):
-        """Test form result string representation."""
-        form_result = FormResult(
-            form_name="form1",
-            user_identifier="test@example.com",
-            professional_id=str(confirmed_user.id),
-            submission_status="pending"
-        )
-
-        db.session.add(form_result)
-        db.session.commit()
-
-        expected_repr = f"<FormResult {form_result.id}: form1 for test@example.com>"
-        assert repr(form_result) == expected_repr
-
-    def test_form_result_deletion(self, app_context, confirmed_user):
-        """Test form result deletion."""
-        form_result = FormResult(
-            form_name="form1",
-            user_identifier="test@example.com",
-            professional_id=str(confirmed_user.id),
-            submission_status="pending"
-        )
-
-        db.session.add(form_result)
-        db.session.commit()
-
-        form_result_id = form_result.id
-        assert form_result_id is not None
-
-        # Delete form result
-        db.session.delete(form_result)
-        db.session.commit()
-
-        # Verify form result is deleted
-        deleted_result = db.session.get(FormResult, form_result_id)
-        assert deleted_result is None
-
     def test_form_result_update(self, app_context, confirmed_user):
         """Test form result update operations."""
         form_result = FormResult(
@@ -553,8 +342,11 @@ class TestFormResultModel:
         form_result.submission_status = "completed"
         form_result.result_data = json.dumps({"score": 15})
         form_result.recipient_email = "updated@example.com"
-
+        sent_at = datetime.now(timezone.utc).replace(tzinfo=None)
+        form_result.last_email_sent = sent_at
         db.session.commit()
+        db.session.expire_all()
+        assert form_result.last_email_sent == sent_at
 
         # Verify updates
         assert form_result.submission_status == "completed"
@@ -588,7 +380,7 @@ class TestFormResultModel:
 
         db.session.add(form_result2)
 
-        with pytest.raises(Exception):  # Should raise integrity error
+        with pytest.raises(IntegrityError):
             db.session.commit()
 
         db.session.rollback()
@@ -604,7 +396,7 @@ class TestFormResultModel:
 
         db.session.add(form_result3)
 
-        with pytest.raises(Exception):  # Should raise integrity error
+        with pytest.raises(IntegrityError):
             db.session.commit()
 
         db.session.rollback()
@@ -620,5 +412,12 @@ class TestFormResultModel:
 
         db.session.add(form_result4)
 
-        with pytest.raises(Exception):  # Should raise integrity error
+        with pytest.raises(IntegrityError):
             db.session.commit()
+
+    def test_form_name_and_respondent_are_required(self, app_context):
+        for fields in ({'form_name': 'form1'}, {'user_identifier': 'patient@example.test'}):
+            db.session.add(FormResult(**fields))
+            with pytest.raises(IntegrityError):
+                db.session.commit()
+            db.session.rollback()

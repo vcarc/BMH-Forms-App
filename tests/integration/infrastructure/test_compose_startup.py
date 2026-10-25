@@ -1,6 +1,6 @@
 """Render Compose with synthetic variables; no daemon, services or AWS access.
 
-BMH_TEST_COMPOSE_CONFIG=1 python3 -m unittest tests.integration.test_compose_startup -v
+BMH_TEST_COMPOSE_CONFIG=1 python3 -m unittest tests.integration.infrastructure.test_compose_startup -v
 """
 
 import json
@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 
 
 @unittest.skipUnless(
@@ -86,6 +86,7 @@ class TestComposeStartup(unittest.TestCase):
             self.assertFalse(services[name].get("volumes"))
             environment = services[name]["environment"]
             self.assertEqual(environment["APP_ENV"], "production")
+            self.assertEqual(environment["AWS_REGION"], "eu-west-1")
             self.assertEqual(environment["FLASK_DEBUG"], "0")
             self.assertEqual(environment["FLASK_SKIP_DOTENV"], "1")
             self.assertEqual(environment["USE_HTTPS"], "true")
@@ -126,10 +127,6 @@ class TestComposeStartup(unittest.TestCase):
         self.assertEqual(service["environment"]["FLASK_DEBUG"], "1")
         self.assertEqual(service["environment"]["FLASK_SKIP_DOTENV"], "1")
 
-    def test_production_passes_selected_parameter_store_region_to_both_workers(self):
-        services = self.services()
-        for name in ("web", "scheduler"):
-            self.assertEqual(services[name]["environment"]["AWS_REGION"], "eu-west-1")
 
     def test_local_defaults_initialize_before_web_and_capture_email(self):
         services = self.services(production=False)

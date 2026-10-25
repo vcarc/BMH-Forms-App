@@ -3,7 +3,7 @@ import importlib.util
 import json
 from pathlib import Path
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 spec = importlib.util.spec_from_file_location('setup_credentials', Path(__file__).resolve().parents[2] / 'scripts/setup_credentials.py')
 setup = importlib.util.module_from_spec(spec)
@@ -102,6 +102,16 @@ class TestCredentialSetup(unittest.TestCase):
 
     def test_complete_setup_and_rerun_preserve_all_values(self):
         store = {}
+        pairs = {user: [f'synthetic-{user}-id', f'synthetic-{user}-secret']
+                 for user in ('host', 'backup')}
+        active_keys = {}
+        def create_key(*, UserName):
+            access, secret = pairs[UserName]
+            active_keys[UserName] = [{'AccessKeyId': access, 'Status': 'Active'}]
+            return {'AccessKey': {'AccessKeyId': access, 'SecretAccessKey': secret}}
+        self.iam.create_access_key.side_effect = create_key
+        self.iam.list_access_keys.side_effect = lambda *, UserName: {
+            'AccessKeyMetadata': active_keys.get(UserName, [])}
         def get(**kwargs):
             if kwargs['Name'] not in store: raise Missing()
             return {'Parameter': store[kwargs['Name']]}
@@ -116,11 +126,14 @@ class TestCredentialSetup(unittest.TestCase):
         with patch.object(setup, 'deliver') as deliver:
             setup.commission(self.iam, self.ssm, 'staging', external, 'host', 'backup')
             before = {name: value.copy() for name, value in store.items()}
-            self.iam.list_access_keys.return_value = {'AccessKeyMetadata': [{'AccessKeyId': 'synthetic-id', 'Status': 'Active'}]}
             setup.commission(self.iam, self.ssm, 'staging', {}, 'host', 'backup')
             self.assertEqual(store, before)
             self.assertEqual(self.iam.create_access_key.call_count, 2)
-            self.assertEqual(deliver.call_count, 2)
+            self.assertEqual(deliver.call_args_list, [
+                call(pairs['host'], 'staging'), call(pairs['host'], 'staging')])
+        for prefix, user in [('/bmh/staging', 'host'), ('/bmh/backup/staging', 'backup')]:
+            self.assertEqual(store[prefix + '/aws-access-key']['Value'], pairs[user][0])
+            self.assertEqual(store[prefix + '/aws-secret-key']['Value'], pairs[user][1])
 
     def test_backups_disabled_never_reads_backup_parameters_or_creates_backup_keys(self):
         external = {name: 'synthetic-' + name for name in [
