@@ -1911,7 +1911,9 @@ class FormStatusService:
                 # Failsafe: if this pending form is older than expiration time, cancel it now
                 try:
                     expiration_hours = current_app.config.get('FORM_LINK_EXPIRATION_HOURS', 168)
-                    if form_result.created_at and (TimeService.get_current_utc() - form_result.created_at) > timedelta(hours=expiration_hours):
+                    created_at = TimeService.to_naive_utc(form_result.created_at)
+                    now = TimeService.to_naive_utc(TimeService.get_current_utc())
+                    if created_at and (now - created_at) > timedelta(hours=expiration_hours):
                         form_result.submission_status = 'cancelled'
                         db.session.commit()
                         return False, "Link expirado ou inválido", None

@@ -4,7 +4,6 @@ This file contains pytest fixtures and test setup
 """
 
 import pytest
-import tempfile
 import os
 from app import create_app
 from app.extensions import db, limiter
@@ -37,10 +36,9 @@ def isolated_network(monkeypatch):
     monkeypatch.setattr(socket, 'getaddrinfo', guarded_lookup)
 
 @pytest.fixture(scope='session')
-def app():
+def app(tmp_path_factory):
     """Create application for the tests."""
-    # Create a temporary file for the test database
-    db_fd, db_path = tempfile.mkstemp()
+    db_path = tmp_path_factory.mktemp("application") / "test.sqlite"
 
     # Test configuration
     test_config = {
@@ -74,8 +72,6 @@ def app():
     with app.app_context():
         db.session.remove()
         db.engine.dispose()
-    os.close(db_fd)
-    os.unlink(db_path)
 
 @pytest.fixture
 def client(app):
@@ -92,12 +88,6 @@ def app_context(app):
     """Application context for tests."""
     with app.app_context():
         yield app
-
-@pytest.fixture
-def request_context(app):
-    """Request context for tests."""
-    with app.test_request_context():
-        yield
 
 @pytest.fixture(autouse=True)
 def setup_database(request):
@@ -140,14 +130,26 @@ def sample_cvs_member(app_context):
     db.session.commit()
     return member
 
+@pytest.fixture(scope='session')
+def password_hashes():
+    """Reuse fixture hashes without weakening the real password algorithm."""
+    return {
+        password: generate_password_hash(password)
+        for password in (
+            "TestPassword123!", "ConfirmedPass123!",
+            "AdminPass123!", "UnconfirmedPass123!",
+        )
+    }
+
+
 @pytest.fixture
-def sample_user(app_context):
+def sample_user(app_context, password_hashes):
     """Create a sample user for testing."""
     user = User(
         email="test@example.com",
         full_name="Test User",
         cpf="123.456.789-01",
-        password_hash=generate_password_hash("TestPassword123!"),
+        password_hash=password_hashes["TestPassword123!"],
         is_confirmed=True,
         is_cvs_member=False,
         is_admin=False
@@ -157,13 +159,13 @@ def sample_user(app_context):
     return user
 
 @pytest.fixture
-def confirmed_user(app_context):
+def confirmed_user(app_context, password_hashes):
     """Create a confirmed user for testing login flows."""
     user = User(
         email="confirmed@example.com",
         full_name="Confirmed User",
         cpf="987.654.321-00",
-        password_hash=generate_password_hash("ConfirmedPass123!"),
+        password_hash=password_hashes["ConfirmedPass123!"],
         is_confirmed=True,
         is_cvs_member=True,
         is_admin=False
@@ -173,13 +175,13 @@ def confirmed_user(app_context):
     return user
 
 @pytest.fixture
-def admin_user(app_context):
+def admin_user(app_context, password_hashes):
     """Create an admin user for testing admin functionality."""
     user = User(
         email="admin@example.com",
         full_name="Admin User",
         cpf="111.222.333-44",
-        password_hash=generate_password_hash("AdminPass123!"),
+        password_hash=password_hashes["AdminPass123!"],
         is_confirmed=True,
         is_cvs_member=True,
         is_admin=True
@@ -189,13 +191,13 @@ def admin_user(app_context):
     return user
 
 @pytest.fixture
-def unconfirmed_user(app_context):
+def unconfirmed_user(app_context, password_hashes):
     """Create an unconfirmed user for testing email confirmation."""
     user = User(
         email="unconfirmed@example.com",
         full_name="Unconfirmed User",
         cpf="555.666.777-88",
-        password_hash=generate_password_hash("UnconfirmedPass123!"),
+        password_hash=password_hashes["UnconfirmedPass123!"],
         is_confirmed=False,
         is_cvs_member=False,
         is_admin=False

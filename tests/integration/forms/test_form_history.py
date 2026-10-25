@@ -34,5 +34,8 @@ def test_form_operations_preserve_other_instances_answers(sample_patient, confir
         success, _, error = service.delete_old_cancelled_forms(hours=48)
     assert success, error
     assert db.session.get(FormResult, history_id).submission_status == 'completed'
-    assert UserResponse.query.filter_by(form_token='history-token').count() == 1
+    saved = UserResponse.query.filter_by(form_token='history-token').one()
+    assert saved.answer == '3'
+    assert saved.professional_id == str(confirmed_user.id)
+    assert FormResult.query.filter_by(form_token='target-token').first() is None
     assert UserResponse.query.filter_by(form_token='target-token').count() == 0

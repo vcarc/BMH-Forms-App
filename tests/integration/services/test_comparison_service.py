@@ -83,7 +83,7 @@ def test_invalid_selection_is_excluded_without_blocking_valid_patient_comparison
         "other_professional": dict(person=data.other_patient, professional=data.other),
         "other_patient": dict(person=data.second_patient),
         "self_evaluation": dict(person=None),
-        "pending": dict(status="pending"),
+        "pending": dict(status="pending", form_name="form2"),
         "mixed_type": dict(form_name="form2"),
     }
     invalid_id = (
@@ -93,8 +93,10 @@ def test_invalid_selection_is_excluded_without_blocking_valid_patient_comparison
     )
     service = ComparisonService()
     # Deliberately unsorted IDs: the returned data must be chronological.
+    selection = ([invalid_id, newer.id, older.id] if invalid_kind == 'pending'
+                 else [newer.id, invalid_id, older.id])
     comparison = service.prepare_comparison_data(
-        [newer.id, invalid_id, older.id],
+        selection,
         data.owner.id,
         patient_id=data.patient.id,
         is_self_evaluation=False,
@@ -130,6 +132,7 @@ def test_self_evaluation_comparison_rejects_patient_records_and_respects_limit(
     ]
     service = ComparisonService()
     assert service.prepare_comparison_data([records[0].id], data.owner.id) is None
+    assert service.prepare_comparison_data([records[0].id, records[0].id], data.owner.id) is None
     # Keep the first four requested IDs, then order those four chronologically.
     comparison = service.prepare_comparison_data(
         [r.id for r in reversed(records)], data.owner.id

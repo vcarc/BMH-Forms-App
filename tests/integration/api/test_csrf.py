@@ -62,3 +62,22 @@ def test_invalid_csrf_does_not_mutate(protected_app, invalid):
     assert response.status_code == 400
     with client.session_transaction() as session:
         assert "user_timezone" not in session
+
+
+def test_expired_csrf_does_not_mutate(protected_app, monkeypatch):
+    import time
+    from itsdangerous import TimestampSigner
+
+    now = int(time.time())
+    monkeypatch.setitem(protected_app.config, 'WTF_CSRF_TIME_LIMIT', 60)
+    monkeypatch.setattr(TimestampSigner, 'get_timestamp', lambda self: now)
+    client = protected_app.test_client()
+    value = token(client)
+    now += 61
+
+    response = client.post('/api/timezone', json={'timezone': 'UTC'},
+                           headers={'X-CSRFToken': value})
+
+    assert response.status_code == 400
+    with client.session_transaction() as session:
+        assert 'user_timezone' not in session

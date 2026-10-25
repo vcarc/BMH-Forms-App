@@ -67,3 +67,23 @@ class TestVisualHarness(unittest.TestCase):
                 self.assertEqual(str(local.tzinfo), zone)
                 self.assertEqual(local.day, local_day)
                 self.assertEqual(TimeService.get_relative_time(activity), label)
+
+
+    def test_shared_menu_selection_keeps_distinct_layout_references(self):
+        names = {'login-mobile-menu.png', 'dashboard-mobile-menu.png',
+                 'form1-question-mobile-menu.png', 'result1-mobile-menu.png',
+                 'admin-settings-mobile-menu.png', 'privacy-mobile-menu.png',
+                 'form4-question-mobile-default.png', 'result4-print-mobile-default.png'}
+        self.assertEqual(visual.required_baselines(names), names - {'privacy-mobile-menu.png', 'result4-print-mobile-default.png'})
+
+    def test_missing_required_capture_still_fails(self):
+        import json
+        output, baseline = self.root / 'output', self.root / 'baseline'
+        output.mkdir()
+        baseline.mkdir()
+        (output / 'report.json').write_text(json.dumps([{'image': 'login-mobile-menu.png'}]))
+        (baseline / 'report.json').write_text(json.dumps([
+            {'image': 'login-mobile-menu.png'}, {'image': 'login-desktop-default.png'},
+            {'image': 'privacy-mobile-menu.png'}]))
+        with self.assertRaisesRegex(AssertionError, 'Capture sets differ'):
+            visual.compare_captures(output, baseline)

@@ -3,6 +3,9 @@ Integration tests for app-level routes: /health, /api/timezone, /admin/cache/sta
 """
 
 import pytest
+from datetime import datetime
+from unittest.mock import patch
+from app.extensions import db
 
 
 @pytest.mark.integration
@@ -14,12 +17,10 @@ class TestHealthRoute:
         assert response.status_code == 200
         data = response.get_json()
         assert data["status"] == "healthy"
-        assert "timestamp" in data
+        assert datetime.fromisoformat(data["timestamp"])
+        assert response.mimetype == "application/json"
         assert data.get("environment") == "testing"
 
-    def test_health_returns_json(self, client):
-        response = client.get("/health")
-        assert response.content_type == "application/json"
 
 
 @pytest.mark.integration
@@ -40,8 +41,15 @@ class TestTimezoneApiRoute:
             assert sess.get("user_timezone_offset") == -180
 
     def test_timezone_post_empty_body_ok(self, client):
-        response = client.post("/api/timezone", json={}, content_type="application/json")
+        with client.session_transaction() as session:
+            session['user_timezone'] = 'America/Sao_Paulo'
+            session['user_timezone_offset'] = -180
+        response = client.post("/api/timezone", json={})
         assert response.status_code == 200
+        assert response.json == {'success': True}
+        with client.session_transaction() as session:
+            assert session['user_timezone'] == 'America/Sao_Paulo'
+            assert session['user_timezone_offset'] == -180
 
 
 @pytest.mark.integration
@@ -63,5 +71,19 @@ class TestAdminCacheStatsRoute:
         assert response.status_code == 200
         data = response.get_json()
         assert data.get("success") is True
-        assert "stats" in data
+        assert isinstance(data["stats"], dict)
+        assert response.cache_control.no_store is True
         assert "timestamp" in data
+
+@pytest.mark.parametrize('unavailable', [False, True], ids=['database-ready', 'database-unavailable'])
+def test_health_checks_database_outside_testing(app, client, monkeypatch, unavailable):
+    monkeypatch.setitem(app.config, 'TESTING', False)
+    monkeypatch.setitem(app.config, 'CACHE_TYPE', 'SimpleCache')
+    failure = RuntimeError('Synthetic database outage') if unavailable else None
+    with patch.object(db.session, 'execute', side_effect=failure) as execute:
+        response = client.get('/health')
+    execute.assert_called_once()
+    assert str(execute.call_args.args[0]) == 'SELECT 1'
+    assert response.status_code == (503 if unavailable else 200)
+    assert response.json['status'] == ('unhealthy' if unavailable else 'healthy')
+    assert 'environment' not in response.json

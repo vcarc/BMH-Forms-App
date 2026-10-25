@@ -4,9 +4,8 @@ import pandas as pd
 import re
 from flask.cli import with_appcontext
 from app import db
-from app.models import CVSMember, User, FormResult, EmailVerificationToken, PasswordResetToken, SecurityAttempt
+from app.models import CVSMember, User, EmailVerificationToken, PasswordResetToken, SecurityAttempt
 from datetime import datetime
-from sqlalchemy import text
 
 @click.command('import-cvs-members')
 @click.argument('file_path', type=click.Path(exists=True))
@@ -179,47 +178,6 @@ def list_admins_command():
     for admin in admins:
         click.echo(f"- {admin.email} ({admin.full_name})")
 
-@click.command('cleanup-duplicate-forms')
-@with_appcontext
-def cleanup_duplicate_forms_command():
-    """Clean up duplicate form results."""
-    try:
-        # Find duplicates based on user_identifier, form_name, and professional_id
-        duplicates = db.session.execute(text("""
-            SELECT user_identifier, form_name, professional_id, COUNT(*) as count
-            FROM form_result
-            GROUP BY user_identifier, form_name, professional_id
-            HAVING COUNT(*) > 1
-        """)).fetchall()
-        
-        if not duplicates:
-            click.echo("No duplicate forms found.")
-            return
-        
-        total_deleted = 0
-        for duplicate in duplicates:
-            user_identifier, form_name, professional_id, count = duplicate
-            
-            # Get all records for this combination
-            records = FormResult.query.filter_by(
-                user_identifier=user_identifier,
-                form_name=form_name,
-                professional_id=professional_id
-            ).order_by(FormResult.created_at.desc()).all()
-            
-            # Keep the most recent one, delete the rest
-            for record in records[1:]:
-                db.session.delete(record)
-                total_deleted += 1
-            
-            click.echo(f"Cleaned up {count-1} duplicates for {user_identifier} - {form_name}")
-        
-        db.session.commit()
-        click.echo(f"Total duplicates removed: {total_deleted}")
-        
-    except Exception as e:
-        db.session.rollback()
-        raise click.ClickException(f'Error during cleanup: {str(e)}')
 
 @click.command('expire-forms')
 @with_appcontext
@@ -291,38 +249,6 @@ def run_scheduler_job_command(job_id):
     except Exception as e:
         raise click.ClickException(f"Error running job '{job_id}': {str(e)}")
 
-@click.command('migrate-patient-ids')
-@with_appcontext
-def migrate_patient_ids_command():
-    """Migrate existing FormResult records to have patient_id"""
-    from app.models import FormResult, Patient
-    
-    # Get all FormResults without patient_id
-    form_results = FormResult.query.filter_by(patient_id=None).all()
-    
-    migrated_count = 0
-    error_count = 0
-    
-    for form_result in form_results:
-        try:
-            # Find patient by email (user_identifier)
-            patient = Patient.query.filter_by(email=form_result.user_identifier).first()
-            
-            if patient:
-                form_result.patient_id = patient.id
-                migrated_count += 1
-            else:
-                click.echo(f"Warning: No patient found for email {form_result.user_identifier}")
-                error_count += 1
-                
-        except Exception as e:
-            click.echo(f"Error migrating FormResult {form_result.id}: {e}")
-            error_count += 1
-    
-    db.session.commit()
-    click.echo(f"Migration complete: {migrated_count} migrated, {error_count} errors")
-    if error_count:
-        raise click.ClickException(f"Patient ID migration finished with {error_count} errors")
 
 @click.command('create-admin')
 @click.option('--email', required=True, help='Admin user email address')
@@ -417,10 +343,8 @@ def register_commands(app):
     app.cli.add_command(make_admin_command)
     app.cli.add_command(create_admin_command)
     app.cli.add_command(list_admins_command)
-    app.cli.add_command(cleanup_duplicate_forms_command)
     app.cli.add_command(expire_forms_command)
     app.cli.add_command(cleanup_tokens_command)
     app.cli.add_command(cleanup_security_attempts_command)
     app.cli.add_command(list_scheduler_jobs_command)
     app.cli.add_command(run_scheduler_job_command)
-    app.cli.add_command(migrate_patient_ids_command)

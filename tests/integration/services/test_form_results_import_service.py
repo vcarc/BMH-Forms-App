@@ -1,20 +1,20 @@
 """
-Unit tests for form results import service.
+Integration tests for form-result import behavior.
 Tests dry-run validation with minimal CSV (no DB writes), duplicate detection, and confirm skips.
 """
 
 import pytest
 from io import StringIO
 from datetime import datetime
+from unittest.mock import patch
 
 from app import db
-from app.models import FormResult, Patient
+from app.models import FormResult, Patient, UserResponse
 from app.services.form_results_import_service import (
     run_import,
     _normalize_name,
     _parse_brazil_timestamp,
     _validate_form_answers,
-    _get_form_answers,
     to_validation_session,
     to_last_import_session,
 )
@@ -47,49 +47,35 @@ class TestFormResultsImportService:
         assert result["errors"] == []
         assert result["rows_processed"] == 0
         assert result["forms_imported"] == 0
+        assert not stream.closed
+        stream.seek(0)
+        assert run_import(stream, dry_run=True) == result
 
     def test_run_import_valid_row_with_existing_professional_no_errors(self, app_context, confirmed_user):
-        """One valid row with existing professional email: should process without raising; may skip if no valid forms or log missing prof."""
-        # confirmed_user has email confirmed@example.com
-        header = "Data;Chave;Nome;Email;" + ";".join([f"F1_{i}" for i in range(32)]) + ";" + ";".join([f"F2_{i}" for i in range(18)]) + ";" + ";".join([f"F3_{i}" for i in range(66)]) + ";" + ";".join([f"F4_{i}" for i in range(21)])
-        row = _minimal_csv_row("confirmed@example.com", "patient@example.com")
-        content = header + "\n" + row + "\n"
-        stream = StringIO(content)
-        result = run_import(stream, dry_run=True)
-        # Should not have raised; errors list should be empty (no exception)
-        assert result["errors"] == [], f"Expected no errors but got: {result['errors']!r}. log_lines: {result.get('log_lines', [])}"
-        # Either we processed 1 row and got forms_imported, or we skipped (e.g. date parsing)
-        assert "rows_processed" in result
-        assert "forms_imported" in result
-        assert "log_lines" in result
-
-    def test_run_import_stream_readable_twice(self, app_context):
-        """Passing a stream that can be read should not cause 'I/O operation on closed file'."""
-        content = "A;B;C;D\n"
-        stream = StringIO(content)
-        result = run_import(stream, dry_run=True)
+        row = _minimal_csv_row(confirmed_user.email, "patient@example.test")
+        result = run_import(StringIO(_csv_with_header(row)), dry_run=True)
         assert result["errors"] == []
-        # Stream may be exhausted but must not have been closed by the service
-        assert not stream.closed
+        assert result["rows_processed"] == 1
+        assert result["rows_skipped"] == 0
+        assert result["forms_imported"] == 4
+        assert Patient.query.count() == 0
+        assert FormResult.query.count() == 0
+        assert UserResponse.query.count() == 0
 
     def test_run_import_short_row_padded_no_index_error(self, app_context, confirmed_user):
         """Row with fewer than 141 columns is padded; should not raise IndexError."""
         header = "Data;Chave;Nome;Email\n"
         # Only 4 columns + a few form1 values
-        short_row = "01/01/2025 12:00:00;confirmed@example.com;P;p@x-com.example.test;1;2;3;4;5"
+        short_row = f"01/01/2025 12:00:00;{confirmed_user.email};Patient;patient@example.test;1;2;3;4;5"
         content = header + short_row + "\n"
         stream = StringIO(content)
         result = run_import(stream, dry_run=True)
-        # No exception → errors empty (row may be skipped for other reasons e.g. invalid form data)
+        # Incomplete answers must not create a form result.
         assert result["errors"] == [], f"Expected no errors but got: {result['errors']!r}"
-
-    def test_run_import_return_contract_no_timestamp(self, app_context):
-        """Service returns canonical keys only; timestamp is route responsibility (TimeService in route)."""
-        stream = StringIO("Data;Chave;Nome;Email\n")
-        result = run_import(stream, dry_run=True)
-        expected_keys = {"rows_processed", "rows_skipped", "forms_imported", "log_lines", "errors"}
-        assert set(result.keys()) == expected_keys, "run_import must not add extra keys (e.g. timestamp)"
-        assert "timestamp" not in result
+        assert result["rows_skipped"] == 1
+        assert result["rows_processed"] == 0
+        assert result["forms_imported"] == 0
+        assert FormResult.query.count() == 0
 
     def test_dry_run_shows_already_imported_when_result_exists_same_day(self, app_context, confirmed_user):
         """When a FormResult already exists for same professional/patient/form/date, dry run logs 'já importados' and forms_imported excludes them."""
@@ -186,7 +172,7 @@ class TestFormResultsImportPatientMatching:
             confirmed_user.email,
             "patient_a_other@test.example.com",
             timestamp="02/07/2025 10:00:00",
-            name="Test Patient A",
+            name="TEST   Patient A",
         )
         content = _csv_with_header(row)
         result = run_import(StringIO(content), dry_run=False)
@@ -202,34 +188,12 @@ class TestFormResultsImportPatientMatching:
         assert fr is not None
         assert fr.patient_id == patient_id_before
 
-    def test_patient_match_by_name_normalized(self, app_context, confirmed_user):
-        """Matching by name uses normalized form (e.g. 'FOO  Bar' matches existing 'Foo Bar')."""
-        existing = Patient(
-            name="Foo Bar",
-            email="foo.bar@test.example.com",
-            professional_id=confirmed_user.id,
-        )
-        db.session.add(existing)
+    def test_patient_matching_is_scoped_to_professional(self, app_context, confirmed_user, sample_user):
+        foreign = Patient(name="New Test Patient", email="newpatient@test.example.com",
+                          professional_id=sample_user.id)
+        db.session.add(foreign)
         db.session.commit()
-        count_before = Patient.query.filter_by(professional_id=confirmed_user.id).count()
-
-        row = _minimal_csv_row(
-            confirmed_user.email,
-            "other@test.example.com",
-            timestamp="03/07/2025 09:00:00",
-            name="FOO  Bar",  # different casing and spacing
-        )
-        content = _csv_with_header(row)
-        result = run_import(StringIO(content), dry_run=False)
-
-        count_after = Patient.query.filter_by(professional_id=confirmed_user.id).count()
-        assert count_after == count_before
-        log_text = "\n".join(result.get("log_lines", []))
-        assert "usando registro existente" in log_text
-        assert result["forms_imported"] == 4
-
-    def test_patient_not_found_by_email_or_name_creates_new(self, app_context, confirmed_user):
-        """When no patient exists for that email or name, import creates a new patient."""
+        foreign_id = foreign.id
         count_before = Patient.query.filter_by(professional_id=confirmed_user.id).count()
 
         row = _minimal_csv_row(
@@ -249,6 +213,9 @@ class TestFormResultsImportPatientMatching:
         ).first()
         assert new_patient is not None
         assert new_patient.name == "New Test Patient"
+        assert new_patient.id != foreign_id
+        assert db.session.get(Patient, foreign_id).professional_id == sample_user.id
+        assert {form.patient_id for form in FormResult.query.all()} == {new_patient.id}
         assert result["forms_imported"] == 4
 
     def test_same_patient_different_email_same_date_not_imported_twice(self, app_context, confirmed_user):
@@ -283,60 +250,39 @@ class TestFormResultsImportPatientMatching:
 class TestFormResultsImportServiceHelpers:
     """Unit tests for pure helper functions."""
 
-    def test_normalize_name_empty(self):
-        assert _normalize_name("") == ""
-        assert _normalize_name("   ") == ""
-        assert _normalize_name(None) == ""
+    def test_normalize_name(self):
+        for original, expected in [
+            (None, ''), ('', ''), ('   ', ''),
+            ('SYNTHETIC PATIENT', 'Synthetic Patient'),
+            ('  PACIENTE   DE TESTE ', 'Paciente de Teste'),
+        ]:
+            assert _normalize_name(original) == expected
 
-    def test_normalize_name_title_case(self):
-        assert _normalize_name("MARIA SILVA") == "Maria Silva"
+    def test_parse_brazil_timestamp_returns_naive_utc(self):
+        for original, expected in [
+            ('15/06/2025 14:30:00', datetime(2025, 6, 15, 17, 30)),
+            ('01/01/2025', datetime(2025, 1, 1, 3)),
+            ('15/06/2025 23:30:00', datetime(2025, 6, 16, 2, 30)),
+            ('15/12/2018 14:30:00', datetime(2018, 12, 15, 16, 30)),
+            ('', None), ('not-a-date', None), ('   ', None),
+        ]:
+            assert _parse_brazil_timestamp(original) == expected
 
-    def test_normalize_name_particles_lowercase(self):
-        assert "da" in _normalize_name("Maria da Silva").split()
-        assert _normalize_name("Maria da Silva").split()[1] == "da"
-
-    def test_parse_brazil_timestamp_valid(self):
-        dt = _parse_brazil_timestamp("15/06/2025 14:30:00")
-        assert dt is not None
-        assert dt.year == 2025
-        assert dt.month == 6
-        assert dt.day == 15
-        assert dt.hour == 14 or dt.hour == 17  # UTC offset
-
-    def test_parse_brazil_timestamp_date_only(self):
-        dt = _parse_brazil_timestamp("01/01/2025")
-        assert dt is not None
-        assert dt.year == 2025 and dt.month == 1 and dt.day == 1
-
-    def test_parse_brazil_timestamp_invalid(self):
-        assert _parse_brazil_timestamp("") is None
-        assert _parse_brazil_timestamp("not-a-date") is None
-        assert _parse_brazil_timestamp("   ") is None
-
-    def test_validate_form_answers_form1_all_valid(self):
-        row = [""] * 4 + [str(i % 5 + 1) for i in range(32)]  # cols 4-35 = form1, values 1-5
-        valid, data = _validate_form_answers(row, "form1")
-        assert valid is True
-        assert len(data) == 32
-
-    def test_validate_form_answers_form1_out_of_range(self):
-        row = [""] * 4 + ["6"] + ["1"] * 31  # 6 is invalid for form1 (1-5)
-        valid, data = _validate_form_answers(row, "form1")
-        assert valid is False
-
-    def test_validate_form_answers_form4_valid(self):
-        row = [""] * 120 + [str(i % 4) for i in range(21)]  # form4 cols 120-140, values 0-3
-        valid, data = _validate_form_answers(row, "form4")
-        assert valid is True
-        assert len(data) == 21
-
-    def test_get_form_answers_extracts_only_valid_cells(self):
-        row = [""] * 4 + ["1", "2", "", "x", "3"] + [""] * 27  # form1: 5 cells, 3 valid
-        data = _get_form_answers(row, "form1")
-        assert data.get("1") == "1"
-        assert data.get("2") == "2"
-        assert data.get("5") == "3"
-        assert len(data) == 3
+    def test_answer_columns_and_ranges_for_each_form(self):
+        for form, start, count, minimum, maximum in [
+            ('form1', 4, 32, 1, 5), ('form2', 36, 18, 1, 5),
+            ('form3', 54, 66, 0, 4), ('form4', 120, 21, 0, 3),
+        ]:
+            row = [''] * 141
+            row[start:start + count] = [str(minimum if q % 2 else maximum) for q in range(count)]
+            valid, answers = _validate_form_answers(row, form)
+            assert valid is True, form
+            assert answers == {str(q + 1): row[start + q] for q in range(count)}, form
+            for invalid in (str(minimum - 1), str(maximum + 1), '', 'invalid'):
+                row[start] = invalid
+                valid, answers = _validate_form_answers(row, form)
+                assert valid is False, (form, invalid)
+                assert '1' not in answers, (form, invalid)
 
     def test_to_validation_session(self):
         result = {
@@ -359,3 +305,14 @@ class TestFormResultsImportServiceHelpers:
         assert out["timestamp"] == "2025-01-01T12:00:00"
         assert out["rows_processed"] == 5
         assert out["forms_imported"] == 5
+
+
+def test_failed_commit_rolls_back_patient_forms_and_answers(app_context, confirmed_user):
+    row = _minimal_csv_row(confirmed_user.email, 'rollback@example.test')
+    with patch.object(db.session, 'commit', side_effect=RuntimeError('Synthetic commit failure')) as commit:
+        result = run_import(StringIO(_csv_with_header(row)), dry_run=False)
+    commit.assert_called_once()
+    assert result['errors'] == ['Synthetic commit failure']
+    assert Patient.query.count() == 0
+    assert FormResult.query.count() == 0
+    assert UserResponse.query.count() == 0

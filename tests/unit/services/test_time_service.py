@@ -12,11 +12,21 @@ from app.services.time_service import TimeService
 NOW = datetime(2024, 1, 15, 12, 30, 45, tzinfo=timezone.utc)
 
 
-def test_current_utc_uses_an_aware_utc_clock():
-    with patch("app.services.time_service.datetime") as clock:
-        clock.now.return_value = NOW
-        assert TimeService.get_current_utc() == NOW
-        clock.now.assert_called_once_with(timezone.utc)
+def test_current_clocks_return_aware_instants_in_the_selected_timezone(app):
+    before = datetime.now(timezone.utc)
+    utc_now = TimeService.get_current_utc()
+    after = datetime.now(timezone.utc)
+    assert utc_now.tzinfo == timezone.utc
+    assert before <= utc_now <= after
+
+    for zone in ("America/Sao_Paulo", "Europe/London"):
+        with app.test_request_context():
+            session["user_timezone"] = zone
+            before = datetime.now(timezone.utc)
+            local_now = TimeService.get_current_local()
+            after = datetime.now(timezone.utc)
+            assert local_now.tzinfo.zone == zone
+            assert before <= local_now.astimezone(timezone.utc) <= after
 
 
 def test_naive_database_conversion_preserves_utc_fields_and_none():
@@ -24,20 +34,6 @@ def test_naive_database_conversion_preserves_utc_fields_and_none():
     assert TimeService.to_naive_utc(None) is None
     assert TimeService.to_naive_utc(NOW) == naive
     assert TimeService.to_naive_utc(naive) == naive
-
-
-def test_current_local_uses_the_detected_timezone(app):
-    for zone in ("America/Sao_Paulo", "Europe/London"):
-        with app.test_request_context():
-            session["user_timezone"] = zone
-            with patch("app.services.time_service.datetime") as clock:
-                clock.now.return_value = NOW.astimezone(pytz.timezone(zone))
-                assert TimeService.get_current_local().isoformat() == (
-                    "2024-01-15T09:30:45-03:00"
-                    if zone == "America/Sao_Paulo"
-                    else "2024-01-15T12:30:45+00:00"
-                )
-                clock.now.assert_called_once_with(pytz.timezone(zone))
 
 
 def test_utc_conversion_preserves_date_and_handles_dst_and_naive_input():
@@ -127,13 +123,6 @@ def test_expiry_boundary_and_countdown_are_exact(representation):
 def test_missing_creation_time_is_unusable_and_has_no_countdown():
     assert TimeService.is_form_expired(None) is True
     assert TimeService.get_time_until_expiry(None) is None
-
-
-def test_countdown_retains_exact_positive_duration():
-    with patch.object(TimeService, "get_current_utc", return_value=NOW):
-        assert TimeService.get_time_until_expiry(
-            NOW - timedelta(hours=12)
-        ) == timedelta(hours=12)
 
 
 def test_timezone_sources_follow_priority_with_conflicting_values(app):

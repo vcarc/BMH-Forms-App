@@ -43,15 +43,24 @@ def test_repeated_runs_create_independent_accounts_and_preserve_previous_data(ap
     assert FormResult.query.count() == 8
 
 
-@pytest.mark.parametrize('environment', ['production', 'staging'])
-def test_refuses_nonlocal_environment_without_writing(app_context, monkeypatch, environment):
-    monkeypatch.setitem(app_context.config, 'APP_ENV', environment)
-    with pytest.raises(RuntimeError, match='only in development or isolated tests'):
-        seed_profiles('form1')
-    assert User.query.count() == Patient.query.count() == FormResult.query.count() == 0
+def test_refuses_nonlocal_or_unverified_test_environments_without_writing(app_context, monkeypatch):
+    for environment, testing in [
+        ('production', True), ('staging', True), ('testing', False),
+        (None, True), ('unknown', True),
+    ]:
+        with monkeypatch.context() as settings:
+            settings.setitem(app_context.config, 'APP_ENV', environment)
+            settings.setitem(app_context.config, 'TESTING', testing)
+            with pytest.raises(RuntimeError, match='only in development or isolated tests'):
+                seed_profiles('form1')
+        assert User.query.count() == Patient.query.count() == FormResult.query.count() == 0
 
 
-def test_scoring_failure_rolls_back_all_created_data(app_context, monkeypatch):
+def test_scoring_failure_preserves_existing_data(app_context, monkeypatch, sample_form_result):
+    existing = {
+        model: {record.id for record in db.session.query(model).all()}
+        for model in (User, Patient, FormResult, UserResponse)
+    }
     scorer = importlib.import_module('app.blueprints.forms.form1.scoring')
     original = scorer.process_responses
     calls = 0
@@ -66,8 +75,9 @@ def test_scoring_failure_rolls_back_all_created_data(app_context, monkeypatch):
     monkeypatch.setattr(scorer, 'process_responses', fail_after_first_result)
     with pytest.raises(ValueError, match='Synthetic scoring failure'):
         seed_profiles('form1')
-    for model in (User, Patient, FormResult, UserResponse):
-        assert db.session.query(model).count() == 0
+    for model, identifiers in existing.items():
+        assert {record.id for record in db.session.query(model).all()} == identifiers
+    assert db.session.get(FormResult, sample_form_result.id).submission_status == 'completed'
 
 
 def test_cli_rejects_production_before_app_creation(monkeypatch):
@@ -78,15 +88,16 @@ def test_cli_rejects_production_before_app_creation(monkeypatch):
 
     monkeypatch.setattr(sys, 'argv', ['dashboard-fixtures'])
     monkeypatch.setattr(dotenv, 'load_dotenv', lambda: None)
-    monkeypatch.setenv('APP_ENV', 'production')
 
     def forbidden():
         pytest.fail('Must reject production before creating an application')
 
     monkeypatch.setattr(app.database, 'create_migration_app', forbidden)
-    with pytest.raises(SystemExit) as error:
-        run_cli('form1')
-    assert error.value.code == 2
+    for environment in ('production', 'staging', 'testing', ''):
+        monkeypatch.setenv('APP_ENV', environment)
+        with pytest.raises(SystemExit) as error:
+            run_cli('form1')
+        assert error.value.code == 2
 
 
 @pytest.mark.parametrize('label,severity', [

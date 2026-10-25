@@ -142,7 +142,7 @@ def view_shared_result(share_id):
     expires_at = datetime.fromisoformat(verified_shares[share_id])
     # Convert to UTC-aware for comparison with TimeService
     expires_at = expires_at.replace(tzinfo=timezone.utc)
-    if expires_at < TimeService.get_current_utc():
+    if expires_at <= TimeService.get_current_utc():
         # Clear expired verification
         del verified_shares[share_id]
         session['verified_shares'] = verified_shares

@@ -20,7 +20,7 @@ import urllib.request
 import urllib.error
 from uuid import uuid4
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 
 
 @unittest.skipUnless(os.getenv('BMH_TEST_DEPLOYMENT_REHEARSAL') == '1',

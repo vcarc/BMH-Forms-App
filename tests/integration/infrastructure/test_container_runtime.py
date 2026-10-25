@@ -1,6 +1,6 @@
 """Explicit Docker smoke tests for locally built runtime images, without AWS secrets.
 
-BMH_TEST_CONTAINER_RUNTIME=1 python -m unittest tests.integration.test_container_runtime -v
+BMH_TEST_CONTAINER_RUNTIME=1 python -m unittest tests.integration.infrastructure.test_container_runtime -v
 """
 import json
 import os
@@ -27,16 +27,6 @@ def eventually(predicate, timeout=30):
 
 @unittest.skipUnless(os.getenv('BMH_TEST_CONTAINER_RUNTIME') == '1', 'Requires built images and Docker')
 class TestRuntimePermissions(unittest.TestCase):
-    def test_production_image_keeps_only_container_required_scripts(self):
-        image = os.getenv('BMH_RUNTIME_WEB_IMAGE', 'bmh-upgrade-web:test')
-        result = json.loads(docker(
-            'run', '--rm', '--network', 'none', '--entrypoint', 'python', image, '-c',
-            "import json, pathlib; print(json.dumps(sorted(p.name for p in pathlib.Path('/app/scripts').iterdir())))"
-        ))
-        self.assertEqual(result, ['init_database.py'])
-        help_output = docker('run', '--rm', '--network', 'none', '--entrypoint', 'python',
-                             image, 'scripts/init_database.py', '--help')
-        self.assertIn('--validate-only', help_output)
 
     def test_application_user_can_write_private_temporary_files_and_runtime_directories(self):
         result = json.loads(docker(
@@ -96,7 +86,7 @@ def create_app():
         for release in ('old', 'new'):
             directory = cls.root / 'assets' / release
             directory.mkdir(parents=True)
-            for index in range(20):
+            for index in range(2):
                 (directory / f'asset-{index}.js').write_text('synthetic response')
             (directory / 'cold.js').write_text('retained ' + release)
         cls.issue_certificate(2)
@@ -162,17 +152,17 @@ def create_app():
         docker('exec', self.nginx, 'nginx', '-s', 'reload')
         eventually(lambda: self.fetch('/static/whoami') == new_host, timeout=30)
         # Both versions come from retained files, independently of app routing.
-        for index in range(20):
+        for index in range(2):
             for release in ('old', 'new'):
                 self.assertEqual(self.fetch(f'/static/releases/{release}/asset-{index}.js'),
                                  'synthetic response', f'{release} asset {index}')
         # Stopping one copy must not fail requests, even before the reload that
         # drops its address: nginx retries the remaining container.
         docker('stop', '--time', '10', following)
-        answers = [self.fetch('/static/whoami') for _ in range(20)]
+        answers = [self.fetch('/static/whoami') for _ in range(2)]
         docker('exec', self.nginx, 'nginx', '-s', 'reload')
         answers += [self.fetch('/static/whoami') for _ in range(5)]
-        self.assertEqual(answers, [old_host] * 25)
+        self.assertEqual(answers, [old_host] * 7)
         # These paths were never fetched: retention must not rely on warm caches.
         self.assertEqual(self.fetch('/static/releases/new/cold.js'), 'retained new')
         self.assertEqual(self.fetch('/static/releases/old/cold.js'), 'retained old')

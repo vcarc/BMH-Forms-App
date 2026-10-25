@@ -1,423 +1,182 @@
-"""
-Test shared results functionality for BMH Forms App
-Tests OTP verification, public access, and result sharing
-"""
+"""Shared-result OTP journeys, identity boundaries and HTTP throttling."""
 
 import json
-import pytest
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
-from datetime import datetime, timedelta
-from app.models import User, Patient, FormResult, OTPCode
+from uuid import uuid4
+
+import pytest
+
 from app.extensions import db
+from app.models import FormResult, OTPCode
 from app.services.time_service import TimeService
 
+AJAX = {'X-Requested-With': 'XMLHttpRequest'}
 
-class TestSharedResultsAccess:
-    """Test shared results access and verification"""
-    
-    def test_shared_results_public_access(self, client, app_context):
-        """Test that shared results are publicly accessible"""
-        # Create a form result with share_id
-        form_result = FormResult(
-            user_identifier="shared@example.com",
-            form_name="form1",
-            professional_id="1",
-            submission_status='completed',
-            share_id='test-share-123',
-            form_data=json.dumps({"1": "5", "2": "4"})
-        )
-        db.session.add(form_result)
-        db.session.commit()
-        
-        response = client.get('/verify-share/test-share-123')
+
+@pytest.fixture
+def shared_result(sample_patient, confirmed_user, monkeypatch):
+    now = datetime(2026, 1, 15, 15, tzinfo=timezone.utc)
+    monkeypatch.setattr(TimeService, 'get_current_utc', staticmethod(lambda: now))
+    row = FormResult(patient_id=sample_patient.id, user_identifier=sample_patient.email,
+                     professional_id=str(confirmed_user.id), form_name='form1',
+                     submission_status='completed', share_id=uuid4().hex,
+                     recipient_email=sample_patient.email,
+                     form_data=json.dumps({str(q): '3' for q in range(1, 33)}),
+                     created_at=now - timedelta(days=30))
+    db.session.add(row)
+    db.session.commit()
+    return row
+
+
+def test_old_shared_result_shows_verification_not_patient_data(client, shared_result, sample_patient):
+    response = client.get(f'/verify-share/{shared_result.share_id}')
+    assert response.status_code == 200
+    assert b'id="otpForm"' in response.data
+    assert sample_patient.name not in response.get_data(as_text=True)
+    with client.session_transaction() as session:
+        assert not session.get('verified_shares')
+
+
+def test_request_verify_view_and_single_use_journey(client, app_context, shared_result, sample_patient):
+    share = shared_result.share_id
+    url = f'/request-otp/{share}'
+    with patch('app.blueprints.shared_results.routes.send_otp_email', return_value=True) as send:
+        response = client.post(url, data={'email': sample_patient.email}, headers=AJAX)
         assert response.status_code == 200
-        content = response.get_data(as_text=True)
-        
-        # Should show verification form
-        assert 'verificar' in content.lower() or 'verify' in content.lower()
-    
-    def test_shared_results_invalid_share_id(self, client):
-        """Test accessing shared results with invalid share ID"""
-        response = client.get('/verify-share/invalid-share-id')
-        assert response.status_code == 302  # Should redirect with error
-        # Should show error message about invalid link
-    
-    def test_old_result_still_requires_otp(self, client, app_context):
-        """Result age alone does not expire the link; OTP verification is still required."""
-        # Create a form result with old share_id
-        form_result = FormResult(
-            user_identifier="expired@example.com",
-            form_name="form1",
-            professional_id="1",
-            submission_status='completed',
-            share_id='expired-share-123',
-            form_data=json.dumps({"1": "5", "2": "4"}),
-            created_at=TimeService.get_current_utc() - timedelta(days=30)  # Old result
-        )
-        db.session.add(form_result)
-        db.session.commit()
-        
-        response = client.get('/verify-share/expired-share-123')
-        # Should handle expired links gracefully
-        assert response.status_code == 200
-        assert b'id="otpForm"' in response.data
+        assert response.json == {'success': True}
+        first = OTPCode.query.filter_by(share_id=share).one()
+        first_id = first.id
+        assert send.call_args.args == (sample_patient.email, first.code)
+        assert len(first.code) == 6 and first.code.isdigit()
+        response = client.post(url, data={'email': sample_patient.email})
+        assert response.status_code == 302
+        assert response.location == f'/verify-share/{share}'
+        assert send.call_count == 2
+    db.session.refresh(first)
+    assert first.is_used is True
+    current = OTPCode.query.filter_by(share_id=share, is_used=False).one()
+    assert current.id != first_id
+    assert current.expires_at == (TimeService.get_current_utc() + timedelta(minutes=10)).replace(tzinfo=None)
+    assert send.call_args.args == (sample_patient.email, current.code)
+
+    response = client.post(f'/verify-share/{share}', data={'email': sample_patient.email, 'otp': current.code})
+    assert response.status_code == 302
+    assert response.location == f'/view-shared-result/{share}'
+    db.session.refresh(current)
+    assert current.is_used is True
+    with client.session_transaction() as session:
+        assert session['verified_shares'] == {
+            share: (TimeService.get_current_utc() + timedelta(minutes=30)).replace(tzinfo=None).isoformat()}
+    response = client.get(response.location)
+    assert response.status_code == 200
+    assert sample_patient.name in response.get_data(as_text=True)
+    assert client.get(f'/verify-share/{share}').location == f'/view-shared-result/{share}'
+
+    # A different browser cannot reuse a consumed code to gain access.
+    with app_context.test_client() as other_client:
+        response = other_client.post(f'/verify-share/{share}',
+            data={'email': sample_patient.email, 'otp': current.code}, headers=AJAX)
+        assert response.status_code == 400
+        assert response.json['success'] is False
+        with other_client.session_transaction() as session:
+            assert not session.get('verified_shares')
 
 
-class TestSharedResultsOTPVerification:
-    """Test OTP verification functionality"""
-    
-    def test_otp_verification_success(self, client, app_context):
-        """Test successful OTP verification"""
-        # Create a form result with share_id
-        form_result = FormResult(
-            user_identifier="otp@example.com",
-            form_name="form1",
-            professional_id="1",
-            submission_status='completed',
-            share_id='otp-share-123',
-            form_data=json.dumps({"1": "5", "2": "4"})
-        )
-        db.session.add(form_result)
-        db.session.commit()
-        
-        # Create an OTP code
-        otp_code = OTPCode(
-            share_id='otp-share-123',
-            email='otp@example.com',
-            code='123456',
-            expires_at=datetime.now() + timedelta(minutes=10),
-            is_used=False
-        )
-        db.session.add(otp_code)
-        db.session.commit()
-        
-        # Verify OTP
-        response = client.post('/verify-share/otp-share-123', data={
-            'email': 'otp@example.com',
-            'otp': '123456'
-        })
-        
-        assert response.status_code == 302  # Should redirect after verification
-        
-        # Check that OTP was marked as used
-        updated_otp = db.session.get(OTPCode, otp_code.id)
-        assert updated_otp.is_used is True
-    
-    def test_otp_verification_invalid_code(self, client, app_context):
-        """Test OTP verification with invalid code"""
-        # Create a form result with share_id
-        form_result = FormResult(
-            user_identifier="invalid-otp@example.com",
-            form_name="form1",
-            professional_id="1",
-            submission_status='completed',
-            share_id='invalid-otp-share-123',
-            form_data=json.dumps({"1": "5", "2": "4"})
-        )
-        db.session.add(form_result)
-        db.session.commit()
-        
-        # Try to verify with invalid OTP
-        response = client.post('/verify-share/invalid-otp-share-123', data={
-            'email': 'invalid-otp@example.com',
-            'otp': '999999'
-        })
-        
-        assert response.status_code == 302  # Should redirect with error
-        # Should show error message about invalid OTP
-    
-    def test_otp_verification_expired_code(self, client, app_context):
-        """Test OTP verification with expired code"""
-        # Create a form result with share_id
-        form_result = FormResult(
-            user_identifier="expired-otp@example.com",
-            form_name="form1",
-            professional_id="1",
-            submission_status='completed',
-            share_id='expired-otp-share-123',
-            form_data=json.dumps({"1": "5", "2": "4"})
-        )
-        db.session.add(form_result)
-        db.session.commit()
-        
-        # Create an expired OTP code
-        otp_code = OTPCode(
-            share_id='expired-otp-share-123',
-            email='expired-otp@example.com',
-            code='123456',
-            expires_at=datetime.now() - timedelta(minutes=10),  # Expired
-            is_used=False
-        )
-        db.session.add(otp_code)
-        db.session.commit()
-        
-        # Try to verify with expired OTP
-        response = client.post('/verify-share/expired-otp-share-123', data={
-            'email': 'expired-otp@example.com',
-            'otp': '123456'
-        })
-        
-        assert response.status_code == 302  # Should redirect with error
-        # Should show error message about expired OTP
-    
-    def test_otp_verification_unauthorized_email(self, client, app_context):
-        """Test OTP verification with unauthorized email"""
-        # Create a form result with share_id and recipient email
-        form_result = FormResult(
-            user_identifier="authorized@example.com",
-            form_name="form1",
-            professional_id="1",
-            submission_status='completed',
-            share_id='authorized-share-123',
-            recipient_email='authorized@example.com',
-            form_data=json.dumps({"1": "5", "2": "4"})
-        )
-        db.session.add(form_result)
-        db.session.commit()
-        
-        # Create an OTP code
-        otp_code = OTPCode(
-            share_id='authorized-share-123',
-            email='authorized@example.com',
-            code='123456',
-            expires_at=datetime.now() + timedelta(minutes=10),
-            is_used=False
-        )
-        db.session.add(otp_code)
-        db.session.commit()
-        
-        # Try to verify with unauthorized email
-        response = client.post('/verify-share/authorized-share-123', data={
-            'email': 'unauthorized@example.com',
-            'otp': '123456'
-        })
-        
-        assert response.status_code == 302  # Should redirect with error
-        # Should show error message about unauthorized email
+@pytest.mark.parametrize('failure', ['wrong-code', 'expired', 'wrong-recipient', 'missing-fields'])
+def test_invalid_verification_never_grants_access_or_consumes_code(client, shared_result, failure):
+    row = OTPCode(share_id=shared_result.share_id, email=shared_result.recipient_email,
+                  code='123456', expires_at=TimeService.get_current_utc() + timedelta(minutes=10))
+    if failure == 'expired':
+        row.expires_at = TimeService.get_current_utc() - timedelta(seconds=1)
+    db.session.add(row)
+    db.session.commit()
+    data = {'email': row.email, 'otp': row.code}
+    if failure == 'wrong-code':
+        data['otp'] = '654321'
+    elif failure == 'wrong-recipient':
+        data['email'] = 'unrelated@example.test'
+    elif failure == 'missing-fields':
+        data.pop('otp')
+    response = client.post(f'/verify-share/{shared_result.share_id}', data=data, headers=AJAX)
+    assert response.status_code == (403 if failure == 'wrong-recipient' else 400)
+    assert response.json['success'] is False
+    db.session.refresh(row)
+    assert row.is_used is False
+    with client.session_transaction() as session:
+        assert not session.get('verified_shares')
+    response = client.get(f'/view-shared-result/{shared_result.share_id}')
+    assert response.status_code == 302
+    assert response.location == f'/verify-share/{shared_result.share_id}'
 
 
-class TestSharedResultsOTPRequest:
-    """Test OTP request functionality"""
-    
-    def test_request_otp_success(self, client, app_context):
-        """Test successful OTP request"""
-        # Create a form result with share_id
-        form_result = FormResult(
-            user_identifier="request-otp@example.com",
-            form_name="form1",
-            professional_id="1",
-            submission_status='completed',
-            share_id='request-otp-share-123',
-            form_data=json.dumps({"1": "5", "2": "4"})
-        )
-        db.session.add(form_result)
-        db.session.commit()
-        
-        # Request OTP
-        response = client.post('/request-otp/request-otp-share-123', data={
-            'email': 'request-otp@example.com'
-        })
-        
-        assert response.status_code == 302  # Should redirect after request
-        
-        # Check that OTP was created
-        otp_code = OTPCode.query.filter_by(
-            share_id='request-otp-share-123',
-            email='request-otp@example.com'
-        ).first()
-        
-        assert otp_code is not None
-        assert otp_code.is_used is False
-    
-    def test_request_otp_invalid_share_id(self, client):
-        """Test OTP request with invalid share ID"""
-        response = client.post('/request-otp/invalid-share-id', data={
-            'email': 'test@example.com'
-        })
-        
-        assert response.status_code == 302  # Should redirect with error
-        # Should show error message about invalid link
-    
-    def test_request_otp_missing_email(self, client, app_context):
-        """Test OTP request without email"""
-        # Create a form result with share_id
-        form_result = FormResult(
-            user_identifier="missing-email@example.com",
-            form_name="form1",
-            professional_id="1",
-            submission_status='completed',
-            share_id='missing-email-share-123',
-            form_data=json.dumps({"1": "5", "2": "4"})
-        )
-        db.session.add(form_result)
-        db.session.commit()
-        
-        # Request OTP without email
-        response = client.post('/request-otp/missing-email-share-123', data={})
-        
-        assert response.status_code == 302  # Should redirect with error
-        # Should show error message about missing email
+def test_view_requires_matching_unexpired_verification(client, shared_result):
+    share = shared_result.share_id
+    now = TimeService.get_current_utc()
+    for verified in ({}, {'other-share': (now + timedelta(minutes=10)).isoformat()},
+                     {share: (now - timedelta(seconds=1)).isoformat()},
+                     {share: now.isoformat()}):
+        with client.session_transaction() as session:
+            session['verified_shares'] = verified
+        response = client.get(f'/view-shared-result/{share}')
+        assert response.status_code == 302
+        assert response.location == f'/verify-share/{share}'
+        with client.session_transaction() as session:
+            assert share not in session.get('verified_shares', {})
 
 
-class TestSharedResultsViewing:
-    """Test shared results viewing functionality"""
-    
-    def test_view_shared_result_after_verification(self, client, app_context):
-        """Test viewing shared result after successful verification"""
-        # Create a form result with share_id
-        form_result = FormResult(
-            user_identifier="view-shared@example.com",
-            form_name="form1",
-            professional_id="1",
-            submission_status='completed',
-            share_id='view-shared-123',
-            form_data=json.dumps({"1": "5", "2": "4"})
-        )
-        db.session.add(form_result)
-        db.session.commit()
-        
-        # Simulate verified session
-        with client.session_transaction() as sess:
-            sess['verified_shares'] = {
-                'view-shared-123': (datetime.now() + timedelta(minutes=30)).isoformat()
-            }
-        
-        # View shared result
-        response = client.get('/view-shared-result/view-shared-123')
-        assert response.status_code == 200
-        content = response.get_data(as_text=True)
-        
-        # Should show result information
-        assert 'resultado' in content.lower() or 'result' in content.lower()
-    
-    def test_view_shared_result_without_verification(self, client, app_context):
-        """Test viewing shared result without verification"""
-        # Create a form result with share_id
-        form_result = FormResult(
-            user_identifier="no-verify@example.com",
-            form_name="form1",
-            professional_id="1",
-            submission_status='completed',
-            share_id='no-verify-123',
-            form_data=json.dumps({"1": "5", "2": "4"})
-        )
-        db.session.add(form_result)
-        db.session.commit()
-        
-        # Try to view without verification
-        response = client.get('/view-shared-result/no-verify-123')
-        assert response.status_code == 302  # Should redirect to verification
-        # Should redirect to verification page
-    
-    def test_view_shared_result_expired_session(self, client, app_context):
-        """Test viewing shared result with expired session"""
-        # Create a form result with share_id
-        form_result = FormResult(
-            user_identifier="expired-session@example.com",
-            form_name="form1",
-            professional_id="1",
-            submission_status='completed',
-            share_id='expired-session-123',
-            form_data=json.dumps({"1": "5", "2": "4"})
-        )
-        db.session.add(form_result)
-        db.session.commit()
-        
-        # Simulate expired verified session
-        with client.session_transaction() as sess:
-            sess['verified_shares'] = {
-                'expired-session-123': (datetime.now() - timedelta(minutes=10)).isoformat()
-            }
-        
-        # Try to view with expired session
-        response = client.get('/view-shared-result/expired-session-123')
-        assert response.status_code == 302  # Should redirect to verification
-        # Should redirect to verification page
+@pytest.mark.parametrize('email', ['', 'unrelated@example.test'], ids=['missing', 'wrong-recipient'])
+def test_otp_request_rejects_missing_or_unauthorized_recipient(client, shared_result, email):
+    with patch('app.blueprints.shared_results.routes.send_otp_email') as send:
+        response = client.post(f'/request-otp/{shared_result.share_id}', data={'email': email}, headers=AJAX)
+    assert response.status_code == (403 if email else 400)
+    assert response.json['success'] is False
+    assert OTPCode.query.count() == 0
+    send.assert_not_called()
 
 
-class TestSharedResultsRateLimiting:
-    """Test rate limiting functionality"""
-    
-    def test_otp_verification_rate_limit(self, client, app_context):
-        """Test OTP verification rate limiting"""
-        # Create a form result with share_id
-        form_result = FormResult(
-            user_identifier="rate-limit@example.com",
-            form_name="form1",
-            professional_id="1",
-            submission_status='completed',
-            share_id='rate-limit-123',
-            form_data=json.dumps({"1": "5", "2": "4"})
-        )
-        db.session.add(form_result)
-        db.session.commit()
-        
-        # Try multiple verifications quickly (should hit rate limit)
-        for i in range(15):  # More than the 10 per minute limit
-            response = client.post('/verify-share/rate-limit-123', data={
-                'email': 'rate-limit@example.com',
-                'otp': f'00000{i}'
-            })
-            
-            if response.status_code == 429:  # Rate limit exceeded
-                break
-        
-        # Should eventually hit rate limit
+def test_unknown_share_cannot_create_otp_or_view_results(client, app_context):
+    with patch('app.blueprints.shared_results.routes.send_otp_email') as send:
+        response = client.post('/request-otp/unknown', data={'email': 'recipient@example.test'}, headers=AJAX)
+    assert response.status_code == 404
+    assert response.json['success'] is False
+    assert client.get('/verify-share/unknown').location == '/login'
+    assert client.get('/view-shared-result/unknown').location == '/verify-share/unknown'
+    assert OTPCode.query.count() == 0
+    send.assert_not_called()
+
+
+@pytest.mark.parametrize('endpoint,limit', [('verify-share', 10), ('request-otp', 5)])
+def test_rate_limit_blocks_next_attempt_before_processing(client, shared_result, endpoint, limit):
+    data = {'email': shared_result.recipient_email, 'otp': '000000'}
+    with patch('app.blueprints.shared_results.routes.send_otp_email', return_value=True) as send:
+        for _ in range(limit):
+            response = client.post(f'/{endpoint}/{shared_result.share_id}', data=data, headers=AJAX)
+            assert response.status_code == (400 if endpoint == 'verify-share' else 200)
+        before = OTPCode.query.count()
+        response = client.post(f'/{endpoint}/{shared_result.share_id}', data=data, headers=AJAX)
         assert response.status_code == 429
-    
-    def test_otp_request_rate_limit(self, client, app_context):
-        """Test OTP request rate limiting"""
-        # Create a form result with share_id
-        form_result = FormResult(
-            user_identifier="request-rate-limit@example.com",
-            form_name="form1",
-            professional_id="1",
-            submission_status='completed',
-            share_id='request-rate-limit-123',
-            form_data=json.dumps({"1": "5", "2": "4"})
-        )
-        db.session.add(form_result)
-        db.session.commit()
-        
-        # Try multiple requests quickly (should hit rate limit)
-        for i in range(10):  # More than the 5 per minute limit
-            response = client.post('/request-otp/request-rate-limit-123', data={
-                'email': 'request-rate-limit@example.com'
-            })
-            
-            if response.status_code == 429:  # Rate limit exceeded
-                break
-        
-        # Should eventually hit rate limit
-        assert response.status_code == 429
+        assert OTPCode.query.count() == before
+        assert send.call_count == (limit if endpoint == 'request-otp' else 0)
+    with client.session_transaction() as session:
+        assert not session.get('verified_shares')
 
 
-class TestSharedResultsErrorHandling:
-    """Test shared results error handling"""
-    
-    def test_shared_results_with_database_error(self, client, app, monkeypatch):
-        """A database failure is a server error, not a successful verification."""
-        monkeypatch.setitem(app.config, "PROPAGATE_EXCEPTIONS", False)
-        with patch("app.blueprints.shared_results.routes.FormResult") as model:
-            model.query.filter_by.side_effect = RuntimeError("synthetic database failure")
-            response = client.get('/verify-share/test-share-123')
-        assert response.status_code == 503
-        assert b"synthetic database failure" not in response.data
+def test_database_failure_returns_unavailable_without_internal_details(client, app, monkeypatch):
+    monkeypatch.setitem(app.config, 'PROPAGATE_EXCEPTIONS', False)
+    with patch('app.blueprints.shared_results.routes.FormResult') as model:
+        model.query.filter_by.side_effect = RuntimeError('synthetic database failure')
+        response = client.get('/verify-share/unknown')
+    assert response.status_code == 503
+    assert b'synthetic database failure' not in response.data
 
-    def test_shared_results_with_email_error(self, client, app_context):
-        form_result = FormResult(
-            user_identifier="email-error@example.test", form_name="form1",
-            professional_id="1", submission_status="completed",
-            share_id="email-error-123", form_data=json.dumps({"1": "5"}),
-        )
-        db.session.add(form_result)
-        db.session.commit()
-        with patch("app.blueprints.shared_results.routes.send_otp_email", return_value=False) as send:
-            response = client.post(
-                '/request-otp/email-error-123',
-                data={"email": "email-error@example.test"},
-                headers={"X-Requested-With": "XMLHttpRequest"},
-            )
-        assert response.status_code == 500
-        assert response.json["success"] is False
-        send.assert_called_once()
+
+def test_otp_email_failure_is_reported_without_verifying_session(client, shared_result):
+    with patch('app.blueprints.shared_results.routes.send_otp_email', return_value=False) as send:
+        response = client.post(f'/request-otp/{shared_result.share_id}',
+            data={'email': shared_result.recipient_email}, headers=AJAX)
+    assert response.status_code == 500
+    assert response.json['success'] is False
+    send.assert_called_once()
+    with client.session_transaction() as session:
+        assert not session.get('verified_shares')

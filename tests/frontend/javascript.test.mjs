@@ -28,21 +28,34 @@ test('questionnaire navigation reinitialization keeps one handler per action', a
   const form = new EventTarget();
   const back = new EventTarget();
   const previousDocument = globalThis.document;
-  globalThis.document = { getElementById: id => ({
+  const document = new EventTarget();
+  document.getElementById = id => ({
     'question-form': form, 'back-button': back, 'next-button': {},
-  })[id] };
+    'current-question': { value: '2' },
+  })[id];
+  document.querySelectorAll = () => [];
+  document.querySelector = selector => selector === 'input[name="answer"]:checked'
+    ? { value: '3' } : null;
+  back.getAttribute = () => 'false';
+  globalThis.document = document;
   try {
     const navigation = new NavigationComponent();
-    let submissions = 0;
-    let backwards = 0;
-    navigation.handleFormSubmit = () => { submissions += 1; };
-    navigation.handleBackNavigation = () => { backwards += 1; };
+    const submissions = [];
+    const backwards = [];
+    document.addEventListener('formSubmit', event => submissions.push(event.detail));
+    document.addEventListener('navigateToQuestion', event => backwards.push(event.detail));
     navigation.reinitialize();
     navigation.reinitialize();
-    form.dispatchEvent(new Event('submit'));
-    back.dispatchEvent(new Event('click'));
-    assert.equal(submissions, 1, 'One submit must not trigger duplicate saves');
-    assert.equal(backwards, 1, 'One back click must not navigate twice');
+    const submit = new Event('submit', { cancelable: true });
+    const click = new Event('click', { cancelable: true });
+    form.dispatchEvent(submit);
+    back.dispatchEvent(click);
+    assert.equal(submit.defaultPrevented, true, 'Submission must stay in the questionnaire');
+    assert.equal(click.defaultPrevented, true, 'Back navigation must stay in the questionnaire');
+    assert.deepEqual(submissions, [{ answer: '3', questionId: 2 }],
+      'One submit must save the selected answer once');
+    assert.deepEqual(backwards, [{ questionNumber: 1 }],
+      'One back click must navigate to the previous question once');
   } finally {
     if (previousDocument === undefined) delete globalThis.document;
     else globalThis.document = previousDocument;

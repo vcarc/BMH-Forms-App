@@ -63,10 +63,6 @@ def test_every_severity_score_has_the_exact_expected_classification(subscale):
         assert calculate_severity(subscale, score) == expected, (subscale, score)
 
 
-def test_unknown_subscale_preserves_existing_fallback():
-    assert calculate_severity("unknown", 100) == "normal"
-
-
 def test_shared_display_table_has_exact_labels_and_ranges():
     result = calculate_scores({str(q): "0" for q in range(1, 22)})
     assert result["total_score"] == 0

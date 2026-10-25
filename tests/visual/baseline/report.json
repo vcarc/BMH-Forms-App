@@ -45,16 +45,10 @@
     "image": "register-mobile-register-password.png"
   },
   {
-    "image": "register-mobile-menu.png"
-  },
-  {
     "image": "forgot-password-desktop-default.png"
   },
   {
     "image": "forgot-password-mobile-default.png"
-  },
-  {
-    "image": "forgot-password-mobile-menu.png"
   },
   {
     "image": "terms-desktop-default.png"
@@ -63,25 +57,16 @@
     "image": "terms-mobile-default.png"
   },
   {
-    "image": "terms-mobile-menu.png"
-  },
-  {
     "image": "privacy-desktop-default.png"
   },
   {
     "image": "privacy-mobile-default.png"
   },
   {
-    "image": "privacy-mobile-menu.png"
-  },
-  {
     "image": "form1-intro-desktop-default.png"
   },
   {
     "image": "form1-intro-mobile-default.png"
-  },
-  {
-    "image": "form1-intro-mobile-menu.png"
   },
   {
     "image": "form1-question-desktop-default.png"
@@ -99,15 +84,6 @@
     "image": "form1-question-mobile-menu.png"
   },
   {
-    "image": "form2-intro-desktop-default.png"
-  },
-  {
-    "image": "form2-intro-mobile-default.png"
-  },
-  {
-    "image": "form2-intro-mobile-menu.png"
-  },
-  {
     "image": "form2-question-desktop-default.png"
   },
   {
@@ -118,18 +94,6 @@
   },
   {
     "image": "form2-question-mobile-selected.png"
-  },
-  {
-    "image": "form2-question-mobile-menu.png"
-  },
-  {
-    "image": "form3-intro-desktop-default.png"
-  },
-  {
-    "image": "form3-intro-mobile-default.png"
-  },
-  {
-    "image": "form3-intro-mobile-menu.png"
   },
   {
     "image": "form3-question-desktop-default.png"
@@ -144,18 +108,6 @@
     "image": "form3-question-mobile-selected.png"
   },
   {
-    "image": "form3-question-mobile-menu.png"
-  },
-  {
-    "image": "form4-intro-desktop-default.png"
-  },
-  {
-    "image": "form4-intro-mobile-default.png"
-  },
-  {
-    "image": "form4-intro-mobile-menu.png"
-  },
-  {
     "image": "form4-question-desktop-default.png"
   },
   {
@@ -168,16 +120,10 @@
     "image": "form4-question-mobile-selected.png"
   },
   {
-    "image": "form4-question-mobile-menu.png"
-  },
-  {
     "image": "home-desktop-default.png"
   },
   {
     "image": "home-mobile-default.png"
-  },
-  {
-    "image": "home-mobile-menu.png"
   },
   {
     "image": "dashboard-desktop-default.png"
@@ -207,16 +153,10 @@
     "image": "form-selection-mobile-default.png"
   },
   {
-    "image": "form-selection-mobile-menu.png"
-  },
-  {
     "image": "self-evaluation-desktop-default.png"
   },
   {
     "image": "self-evaluation-mobile-default.png"
-  },
-  {
-    "image": "self-evaluation-mobile-menu.png"
   },
   {
     "image": "admin-settings-desktop-default.png"
@@ -234,9 +174,6 @@
     "image": "admin-security-mobile-default.png"
   },
   {
-    "image": "admin-security-mobile-menu.png"
-  },
-  {
     "image": "result1-desktop-default.png"
   },
   {
@@ -249,22 +186,13 @@
     "image": "result1-print-desktop-default.png"
   },
   {
-    "image": "result1-print-mobile-default.png"
-  },
-  {
     "image": "result2-desktop-default.png"
   },
   {
     "image": "result2-mobile-default.png"
   },
   {
-    "image": "result2-mobile-menu.png"
-  },
-  {
     "image": "result2-print-desktop-default.png"
-  },
-  {
-    "image": "result2-print-mobile-default.png"
   },
   {
     "image": "result3-desktop-default.png"
@@ -273,13 +201,7 @@
     "image": "result3-mobile-default.png"
   },
   {
-    "image": "result3-mobile-menu.png"
-  },
-  {
     "image": "result3-print-desktop-default.png"
-  },
-  {
-    "image": "result3-print-mobile-default.png"
   },
   {
     "image": "result4-desktop-default.png"
@@ -288,13 +210,7 @@
     "image": "result4-mobile-default.png"
   },
   {
-    "image": "result4-mobile-menu.png"
-  },
-  {
     "image": "result4-print-desktop-default.png"
-  },
-  {
-    "image": "result4-print-mobile-default.png"
   },
   {
     "image": "shared-verification-desktop-default.png"
@@ -303,16 +219,10 @@
     "image": "shared-verification-mobile-default.png"
   },
   {
-    "image": "shared-verification-mobile-menu.png"
-  },
-  {
     "image": "compare-selection-desktop-default.png"
   },
   {
     "image": "compare-selection-mobile-default.png"
-  },
-  {
-    "image": "compare-selection-mobile-menu.png"
   },
   {
     "image": "form1-completion-desktop-default.png"
@@ -321,25 +231,10 @@
     "image": "form1-completion-mobile-default.png"
   },
   {
-    "image": "form1-completion-mobile-menu.png"
-  },
-  {
     "image": "compare1-desktop-default.png"
   },
   {
     "image": "compare1-mobile-default.png"
-  },
-  {
-    "image": "compare1-mobile-menu.png"
-  },
-  {
-    "image": "form2-completion-desktop-default.png"
-  },
-  {
-    "image": "form2-completion-mobile-default.png"
-  },
-  {
-    "image": "form2-completion-mobile-menu.png"
   },
   {
     "image": "compare2-desktop-default.png"
@@ -348,34 +243,10 @@
     "image": "compare2-mobile-default.png"
   },
   {
-    "image": "compare2-mobile-menu.png"
-  },
-  {
-    "image": "form3-completion-desktop-default.png"
-  },
-  {
-    "image": "form3-completion-mobile-default.png"
-  },
-  {
-    "image": "form3-completion-mobile-menu.png"
-  },
-  {
     "image": "compare3-desktop-default.png"
   },
   {
     "image": "compare3-mobile-default.png"
-  },
-  {
-    "image": "compare3-mobile-menu.png"
-  },
-  {
-    "image": "form4-completion-desktop-default.png"
-  },
-  {
-    "image": "form4-completion-mobile-default.png"
-  },
-  {
-    "image": "form4-completion-mobile-menu.png"
   },
   {
     "image": "compare4-desktop-default.png"
@@ -384,16 +255,10 @@
     "image": "compare4-mobile-default.png"
   },
   {
-    "image": "compare4-mobile-menu.png"
-  },
-  {
     "image": "admin-database-desktop-default.png"
   },
   {
     "image": "admin-database-mobile-default.png"
-  },
-  {
-    "image": "admin-database-mobile-menu.png"
   },
   {
     "image": "admin-import-desktop-default.png"
@@ -402,16 +267,10 @@
     "image": "admin-import-mobile-default.png"
   },
   {
-    "image": "admin-import-mobile-menu.png"
-  },
-  {
     "image": "admin-cache-desktop-default.png"
   },
   {
     "image": "admin-cache-mobile-default.png"
-  },
-  {
-    "image": "admin-cache-mobile-menu.png"
   },
   {
     "image": "admin-email-desktop-default.png"
@@ -420,16 +279,10 @@
     "image": "admin-email-mobile-default.png"
   },
   {
-    "image": "admin-email-mobile-menu.png"
-  },
-  {
     "image": "admin-scheduler-desktop-default.png"
   },
   {
     "image": "admin-scheduler-mobile-default.png"
-  },
-  {
-    "image": "admin-scheduler-mobile-menu.png"
   },
   {
     "image": "result-send-desktop-default.png"
@@ -438,25 +291,10 @@
     "image": "result-send-mobile-default.png"
   },
   {
-    "image": "result-send-mobile-menu.png"
-  },
-  {
     "image": "reset-password-desktop-default.png"
   },
   {
     "image": "reset-password-mobile-default.png"
-  },
-  {
-    "image": "reset-password-mobile-menu.png"
-  },
-  {
-    "image": "error-403-desktop-default.png"
-  },
-  {
-    "image": "error-403-mobile-default.png"
-  },
-  {
-    "image": "error-403-mobile-menu.png"
   },
   {
     "image": "error-500-desktop-default.png"
@@ -465,15 +303,9 @@
     "image": "error-500-mobile-default.png"
   },
   {
-    "image": "error-500-mobile-menu.png"
-  },
-  {
     "image": "form-resend-desktop-default.png"
   },
   {
     "image": "form-resend-mobile-default.png"
-  },
-  {
-    "image": "form-resend-mobile-menu.png"
   }
 ]

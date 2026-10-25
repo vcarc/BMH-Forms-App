@@ -1,11 +1,11 @@
 """
-Unit tests for ResultTemplateService.
+Integration tests for ResultTemplateService.
 """
 
 import pytest
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 from app.services.result_template_service import ResultTemplateService
-from app.models import User, Patient, FormResult
+from app.models import FormResult
 from app.extensions import db, cache
 
 
@@ -25,24 +25,29 @@ class TestResultTemplateService:
             name = ResultTemplateService.get_form_display_name("form1")
         assert name == "Cached Name"
 
-    def test_prepare_template_vars_minimal(self, app_context):
+    def test_prepare_template_vars_preserves_view_modes_and_patient_privacy(self, app_context, confirmed_user, sample_patient):
         result = {
-            "form_name": "form1",
-            "form_data": {},
-            "user_identifier": "u@x-com.example.test",
-            "professional_id": "1",
+            "form_name": "form1", "form_data": {},
+            "user_identifier": sample_patient.email,
+            "professional_id": str(confirmed_user.id),
         }
-        vars = ResultTemplateService.prepare_template_vars(
-            result, patient_name="Patient", professional_name="Prof",
-            is_shared_view=False, is_print_mode=False,
-        )
-        assert vars["result"] == result
-        assert vars["form_name"] == "form1"
-        assert vars["patient_name"] == "Patient"
-        assert vars["professional_name"] == "Prof"
-        assert vars["form_display_name"] == "Escala de Estágios de Mudança"
-        assert vars["is_shared_view"] is False
-        assert vars["is_print_mode"] is False
+        for shared, printing in [(False, False), (True, False), (False, True)]:
+            variables = ResultTemplateService.prepare_template_vars(
+                result, patient_name=sample_patient.name,
+                professional_name=confirmed_user.full_name,
+                is_shared_view=shared, is_print_mode=printing,
+            )
+            assert variables["result"] == result
+            assert variables["form_name"] == "form1"
+            assert variables["patient_name"] == sample_patient.name
+            assert variables["professional_name"] == confirmed_user.full_name
+            assert variables["form_display_name"] == "Escala de Estágios de Mudança"
+            assert variables["is_shared_view"] is shared
+            assert variables["is_print_mode"] is printing
+            if shared:
+                assert "patient_email" not in variables
+            else:
+                assert variables["patient_email"] == sample_patient.email
 
     def test_get_patient_and_professional_info_self_eval(self, app_context, confirmed_user):
         result = {
@@ -53,6 +58,7 @@ class TestResultTemplateService:
             result, form_result_obj=None
         )
         assert is_self_eval is True
+        assert patient_name == confirmed_user.full_name
         assert professional_name == confirmed_user.full_name
 
     def test_get_patient_and_professional_info_with_patient(self, app_context, confirmed_user, sample_patient):

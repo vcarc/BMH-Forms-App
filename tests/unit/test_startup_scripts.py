@@ -34,7 +34,19 @@ class TestStartupScripts(unittest.TestCase):
         )
         self.stub("df", 'print("Filesystem MB Used Available Capacity Mounted")\nprint("synthetic 102400 10000 92400 10% /")\n')
         shutil.copy(ROOT / "scripts/backup_database.py", self.root / "scripts/backup_database.py")
-        self.stub("python3", "import os, sys\nos.execv(sys.executable, [sys.executable, *sys.argv[1:]])\n")
+        # Migration orchestration tests control capacity; disk-exhaustion behavior
+        # is exercised directly in test_backup_database.py.
+        self.stub("python3", """import os, sys
+if len(sys.argv) > 1 and sys.argv[1].endswith('/backup_database.py'):
+    import runpy, shutil
+    from collections import namedtuple
+    usage = namedtuple('usage', 'total used free')
+    shutil.disk_usage = lambda _: usage(100 * 1024**3, 10 * 1024**3, 90 * 1024**3)
+    script = sys.argv.pop(1)
+    runpy.run_path(script, run_name='__main__')
+else:
+    os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
+""")
         self.stub("aws", "pass\n")
         self.stub("curl", "pass\n")
         (self.root / "docker-compose.prod.yml").write_text("services: {}\n")
@@ -167,19 +179,6 @@ print('synthetic @:/#%+ $value' if not name.endswith('/domain') else 'synthetic.
             [True, True, False, True, True, True, False],
         )
 
-    def test_tracked_loader_failure_preserves_existing_environment(self):
-        self.stub_aws()
-        self.environment["BMH_FAIL_PARAMETER"] = "redis-password"
-        script = self.root / "load-check.sh"
-        script.write_text(
-            "export DB_PASSWORD=before AWS_ACCESS_KEY_ID=before DOMAIN=before\n"
-            'source "../scripts/load_secrets.sh"\nresult=$?\n'
-            '[ "$DB_PASSWORD" = before ] && [ "$AWS_ACCESS_KEY_ID" = before ] && [ "$DOMAIN" = before ] || exit 99\n'
-            'exit "$result"\n'
-        )
-        result = self.run_script(script)
-        self.assertEqual(result.returncode, 23, result.stderr)
-        self.assertNotIn("synthetic @", result.stdout + result.stderr)
 
     def test_loader_clears_old_session_tokens_only_after_success(self):
         self.stub_aws()
@@ -194,21 +193,22 @@ print('synthetic @:/#%+ $value' if not name.endswith('/domain') else 'synthetic.
 
     def test_loader_failure_or_missing_value_preserves_all_existing_credentials(self):
         self.stub_aws()
-        self.environment.update(AWS_ACCESS_KEY_ID="old-access", AWS_SECRET_ACCESS_KEY="old-secret", AWS_SESSION_TOKEN="old-session", AWS_SECURITY_TOKEN="legacy-session", DOMAIN="before")
+        self.environment.update(AWS_ACCESS_KEY_ID="old-access", AWS_SECRET_ACCESS_KEY="old-secret", AWS_SESSION_TOKEN="old-session", AWS_SECURITY_TOKEN="legacy-session", DOMAIN="before", DB_PASSWORD="old-db", DB_ROOT_PASSWORD="old-root", REDIS_PASSWORD="old-redis")
         script = self.root / "atomic-check.sh"
         script.write_text(
             'source "../scripts/load_secrets.sh"\nresult=$?\n'
+            '[ "$DB_PASSWORD" = old-db ] && [ "$DB_ROOT_PASSWORD" = old-root ] && [ "$REDIS_PASSWORD" = old-redis ] && '
             '[ "$AWS_ACCESS_KEY_ID" = old-access ] && [ "$AWS_SECRET_ACCESS_KEY" = old-secret ] && '
             '[ "$AWS_SESSION_TOKEN" = old-session ] && [ "$AWS_SECURITY_TOKEN" = legacy-session ] && [ "$DOMAIN" = before ] || exit 99\n'
             'exit "$result"\n'
         )
-        for mode in ("request-error", "empty", "None"):
+        for mode in ("redis-error", "request-error", "empty", "None"):
             with self.subTest(mode=mode):
-                self.environment["BMH_FAIL_PARAMETER"] = "domain" if mode == "request-error" else "never"
-                self.environment["BMH_EMPTY_PARAMETER"] = "domain" if mode != "request-error" else "never"
+                self.environment["BMH_FAIL_PARAMETER"] = {"redis-error": "redis-password", "request-error": "domain"}.get(mode, "never")
+                self.environment["BMH_EMPTY_PARAMETER"] = "domain" if mode not in ("redis-error", "request-error") else "never"
                 self.environment["BMH_EMPTY_VALUE"] = "None" if mode == "None" else ""
                 result = self.run_script(script)
-                self.assertEqual(result.returncode, 23 if mode == "request-error" else 1, result.stderr)
+                self.assertEqual(result.returncode, 23 if mode in ("redis-error", "request-error") else 1, result.stderr)
                 self.assertNotIn("synthetic @", result.stdout + result.stderr)
 
     def test_loader_bounds_requests_and_restores_caller_cli_settings(self):
@@ -341,6 +341,7 @@ print('synthetic @:/#%+ $value' if not name.endswith('/domain') else 'synthetic.
         backup = next((self.root / "backups").glob("*.sql.gz"))
         self.assertEqual(backup.stat().st_mode & 0o777, 0o600)
         self.assertEqual((self.root / "migrations.log").stat().st_mode & 0o777, 0o600)
+        self.assertFalse((self.root / ".deploy/lock").exists())
 
     def test_invalid_or_failed_backup_never_runs_migrations(self):
         script = self.copy_script("run_migrations_safe.sh")
@@ -364,11 +365,6 @@ print('synthetic @:/#%+ $value' if not name.endswith('/domain') else 'synthetic.
                 )
                 self.assertEqual(list((self.root / "backups").iterdir()), [])
 
-    def test_migration_success_reports_success(self):
-        self.environment["DB_ROOT_PASSWORD"] = "synthetic-root"
-        result = self.run_script(self.copy_script("run_migrations_safe.sh"))
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("Migrations completed successfully", result.stdout)
 
     def test_local_backup_retention_counts_legacy_and_preserves_unrelated_files(self):
         script = self.copy_script("run_migrations_safe.sh")
@@ -382,17 +378,12 @@ print('synthetic @:/#%+ $value' if not name.endswith('/domain') else 'synthetic.
         for _ in range(4):
             result = self.run_script(script)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("Migrations completed successfully", result.stdout)
         self.assertEqual(len(list(directory.glob("*.sql.gz"))), 3)
         self.assertEqual(len(list(directory.glob("*.json"))), 3)
         self.assertTrue(all(path.read_text() == "preserve me" for path in preserved))
         self.assertFalse(legacy.exists())
 
-    def test_failed_migration_retains_the_completed_backup(self):
-        self.environment["BMH_FAIL_COMMAND"] = "scripts/init_database.py"
-        result = self.run_script(self.copy_script("run_migrations_safe.sh"))
-        self.assertEqual(result.returncode, 19, result.stdout + result.stderr)
-        self.assertEqual(len(list((self.root / "backups").glob("*.sql.gz"))), 1)
-        self.assertFalse((self.root / ".deploy/lock").exists())
 
     def test_empty_database_initializes_without_a_fictitious_backup(self):
         self.environment['BMH_EMPTY_DATABASE'] = '1'

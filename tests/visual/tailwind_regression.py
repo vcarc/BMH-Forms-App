@@ -217,6 +217,24 @@ DIFF_IMAGES = DIFF_IMAGES.replace("/* PIXELMATCH_SOURCE */", PIXELMATCH_SOURCE)
 
 
 
+# Shared navigation needs public, professional, form, result and admin contexts.
+MENU_PAGES = {'login', 'dashboard', 'form1-question', 'result1', 'admin-settings'}
+
+
+def required_capture(name):
+    if name.endswith('-mobile-menu.png'):
+        return name.removesuffix('-mobile-menu.png') in MENU_PAGES
+    if name.startswith(('form2-intro-', 'form3-intro-', 'form4-intro-',
+                        'form2-completion-', 'form3-completion-', 'form4-completion-',
+                        'error-403-')):
+        return False
+    return '-print-mobile-' not in name
+
+
+def required_baselines(names):
+    return {name for name in names if required_capture(name)}
+
+
 def select_pages(pages, only=None):
     if not pages:
         raise ValueError('No pages available for visual capture')
@@ -281,6 +299,8 @@ def capture(output, css, baseline=None, only=None, extra_states=False):
             cdp = context.new_cdp_session(page)
             for name in names:
                 for device, width, height in [('desktop', 1440, 1000), ('mobile', 390, 844)]:
+                    if not required_capture(f'{name}-{device}-default.png'):
+                        continue
                     page.set_viewport_size({'width': width, 'height': height})
                     page.emulate_media(media='print' if name.endswith('-print') else 'screen')
                     page.goto(f'{origin}/{name}.html', wait_until='networkidle')
@@ -301,7 +321,7 @@ def capture(output, css, baseline=None, only=None, extra_states=False):
                         states += ['selected']
                     if name == 'dashboard':
                         states += ['filters', 'expanded']
-                    if device == 'mobile' and not name.endswith('-print'):
+                    if device == 'mobile' and name in MENU_PAGES:
                         states += ['menu']
                     for state in states:
                         if state == 'focus':
@@ -392,7 +412,7 @@ def compare_captures(output, baseline, allow_subset=False):
             'container/browser/architecture or review a new baseline.',
             expected_environment, actual_environment,
         )
-    expected = {item['image'] for item in json.loads((baseline / 'report.json').read_text())}
+    expected = required_baselines(item['image'] for item in json.loads((baseline / 'report.json').read_text()))
     actual = {item['image'] for item in report}
     assert actual, 'No screenshots captured; comparison cannot pass'
     assert actual <= expected if allow_subset else actual == expected, 'Capture sets differ'

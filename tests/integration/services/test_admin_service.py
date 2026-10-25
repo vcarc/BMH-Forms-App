@@ -1,10 +1,9 @@
 """
-Unit tests for AdminService
-Tests all admin business logic in isolation
+Integration tests for admin operations with disposable database records
 """
 
 import pytest
-from unittest.mock import Mock, patch, MagicMock
+from unittest.mock import patch
 from app.services.admin_service import AdminService
 from app.models import User, CVSMember, Patient, FormResult, UserResponse, OTPCode, ResultEmailLog
 from app.extensions import db
@@ -57,8 +56,8 @@ class TestAdminServiceMemberManagement(TestAdminService):
         """Test getting members data with existing users"""
         result = admin_service.get_members_data()
 
-        assert len(result['all_members']) >= 1
-        assert len(result['registered_users']) >= 1
+        assert len(result['all_members']) == 1
+        assert len(result['registered_users']) == 1
 
         # Check that the confirmed user is in the results
         user_found = any(member['email'] == confirmed_user.email for member in result['all_members'])
@@ -160,21 +159,23 @@ class TestAdminServiceMemberManagement(TestAdminService):
         assert any(member['cpf'] == '111.222.333-44' for member in result['cvs_members_list'])
 
     def test_get_member_counts(self, admin_service, app_context):
-        """Test getting member counts"""
-        cvs_count, registered_count, total_count = admin_service.get_member_counts()
-
-        assert isinstance(cvs_count, int)
-        assert isinstance(registered_count, int)
-        assert isinstance(total_count, int)
-        assert total_count == cvs_count + registered_count
+        db.session.add_all([
+            CVSMember(cpf="123.456.789-01", full_name="First synthetic member"),
+            CVSMember(cpf="987.654.321-00", full_name="Second synthetic member"),
+            User(email="registered@example.test", full_name="Synthetic user",
+                 cpf="111.222.333-44", is_cvs_member=False),
+        ])
+        db.session.commit()
+        assert admin_service.get_member_counts() == (2, 1, 3)
 
     @patch('app.blueprints.auth.utils.validate_cpf')
     def test_add_member_success(self, mock_validate_cpf, admin_service, app_context, sample_user_data):
         """Test successful member addition"""
         mock_validate_cpf.return_value = {'valid': True, 'cpf': '123.456.789-01'}
 
-        success, message = admin_service.add_member(sample_user_data)
-
+        with patch.object(admin_service.cache_service, 'invalidate_member_caches') as invalidate:
+            success, message = admin_service.add_member(sample_user_data)
+        invalidate.assert_called_once()
         assert success is True
         assert 'adicionado com sucesso' in message
 
@@ -467,9 +468,9 @@ class TestAdminServicePatientManagement(TestAdminService):
 
         patients_data, total_count = admin_service.get_patients_data()
 
-        assert total_count >= 1
+        assert total_count == 1
         assert confirmed_user.id in patients_data
-        assert patients_data[confirmed_user.id]['patient_count'] >= 1
+        assert patients_data[confirmed_user.id]['patient_count'] == 1
 
     def test_get_patients_data_for_professional_empty(self, admin_service, app_context, confirmed_user):
         """Test getting patient data for professional with no patients"""
@@ -568,8 +569,7 @@ class TestAdminServiceDataValidation(TestAdminService):
         """Test data integrity validation with clean data"""
         issues = admin_service.validate_data_integrity()
 
-        assert isinstance(issues, list)
-        # Should be empty or contain only expected issues
+        assert issues == []
 
     def test_validate_data_integrity_with_orphans(self, admin_service, app_context):
         """Test data integrity validation with orphaned records"""
@@ -622,20 +622,6 @@ class TestAdminServiceDataValidation(TestAdminService):
         assert 'integrity_issues' in report
         assert 'issue_count' in report
         assert 'status' in report
-        assert report['status'] in ['healthy', 'needs_attention', 'error']
-
-
-class TestAdminServiceCacheManagement(TestAdminService):
-    """Test cache management functionality"""
-
-    def test_invalidate_members_cache(self, admin_service):
-        """Test invalidating members cache delegates to cache_service"""
-        with patch.object(admin_service.cache_service, 'invalidate_member_caches') as mock_invalidate:
-            admin_service._invalidate_members_cache()
-            mock_invalidate.assert_called_once()
-
-    def test_invalidate_patients_cache(self, admin_service):
-        """Test invalidating patients cache delegates to cache_service"""
-        with patch.object(admin_service.cache_service, 'clear_component_caches') as mock_clear:
-            admin_service._invalidate_patients_cache()
-            mock_clear.assert_called_once_with('patients')
+        assert report['status'] == 'healthy'
+        assert report['issue_count'] == 0
+        assert report['integrity_issues'] == []

@@ -1,310 +1,90 @@
-"""
-Test form completion endpoint integration functionality.
-Tests the /complete endpoint validation, error handling, and integration components.
-"""
+"""Completion HTTP boundaries not covered by successful form journeys."""
+from uuid import uuid4
 
 import pytest
-from datetime import datetime
-from flask import url_for, session
-from app import db
-from app.models import Patient, FormResult, UserResponse, User
-from app.services.form_status_service import FormStatusService
+
+from app.extensions import db
+from app.models import FormResult, UserResponse
 
 
-class TestFormCompletionEndpoint:
-    """Test form completion endpoint integration functionality."""
+@pytest.fixture
+def pending_result(sample_patient):
+    result = FormResult(form_name='form1', user_identifier=sample_patient.email,
+                        professional_id=str(sample_patient.professional_id), patient_id=sample_patient.id,
+                        form_token=uuid4().hex, submission_status='pending')
+    db.session.add(result)
+    db.session.commit()
+    return result
 
-    def test_completion_endpoint_missing_token(self, app, client, app_context):
-        """Test that completion endpoint returns error for missing token."""
-        with app.app_context():
-            # Create professional
-            professional = User(
-                email='test_prof@test-com.example.test',
-                cpf='11111111111',
-                full_name='Dr. Test Professional',
-                is_admin=False
-            )
-            db.session.add(professional)
-            db.session.commit()
 
-            # Test completion without token
-            response = client.post(
-                url_for('form1.complete_form', prof=professional.id),
-                headers={'Content-Type': 'application/json'},
-                follow_redirects=False
-            )
+def complete_url(result):
+    return f'/form1/complete?token={result.form_token}&prof={result.professional_id}'
 
-            # App returns 400 with Portuguese message for invalid/missing params
-            assert response.status_code == 400
-            data = response.get_json() or {}
-            assert data.get('success') is False
-            msg = data.get('flash_message', data.get('error', '')) or ''
-            assert 'expirado' in msg.lower() or 'inválido' in msg.lower() or 'token' in msg.lower()
 
-    def test_completion_endpoint_missing_professional_id(self, app, client, app_context):
-        """Test that completion endpoint returns error for missing professional ID."""
-        with app.app_context():
-            response = client.post(
-                url_for('form1.complete_form', token='test_token_123'),
-                headers={'Content-Type': 'application/json'},
-                follow_redirects=False
-            )
-            assert response.status_code == 400
-            data = response.get_json() or {}
-            assert data.get('success') is False
-            msg = data.get('flash_message', data.get('error', '')) or ''
-            assert 'expirado' in msg.lower() or 'inválido' in msg.lower() or 'token' in msg.lower()
+def assert_unchanged(result):
+    db.session.refresh(result)
+    assert result.submission_status == 'pending'
+    assert UserResponse.query.filter_by(form_token=result.form_token).count() == 0
 
-    def test_completion_endpoint_invalid_token(self, app, client, app_context):
-        """Test that completion endpoint returns error for invalid token."""
-        with app.app_context():
-            # Create professional
-            professional = User(
-                email='test_prof@test-com.example.test',
-                cpf='11111111111',
-                full_name='Dr. Test Professional',
-                is_admin=False
-            )
-            db.session.add(professional)
-            db.session.commit()
 
-            # Test completion with invalid token
-            response = client.post(
-                url_for('form1.complete_form', token='invalid_token', prof=professional.id),
-                headers={'Content-Type': 'application/json'},
-                follow_redirects=False
-            )
+@pytest.mark.parametrize('invalid', ['missing-token', 'missing-professional', 'unknown-token'])
+def test_invalid_completion_link_cannot_write_answers(client, pending_result, invalid):
+    query = {'token': pending_result.form_token, 'prof': pending_result.professional_id}
+    if invalid == 'missing-token':
+        query.pop('token')
+    elif invalid == 'missing-professional':
+        query.pop('prof')
+    else:
+        query['token'] = uuid4().hex
+    response = client.post('/form1/complete', query_string=query, json={})
+    assert response.status_code == 400
+    assert response.json['success'] is False
+    assert 'Link expirado ou inválido' in response.json['flash_message']
+    assert_unchanged(pending_result)
 
-            # Should return JSON error response
-            assert response.status_code == 400
-            assert response.headers['Content-Type'] == 'application/json'
 
-            data = response.get_json()
-            assert data['success'] is False
-            assert 'Link expirado ou inválido' in data['flash_message']
+@pytest.mark.parametrize('mismatched', [False, True], ids=['missing-session', 'wrong-session-token'])
+def test_completion_requires_matching_browser_session(client, pending_result, mismatched):
+    if mismatched:
+        response = client.get(f'/form1/intro?token={pending_result.form_token}&prof={pending_result.professional_id}&show_intro=true')
+        assert response.status_code == 200
+        with client.session_transaction() as session:
+            draft = session['form_sessions']['form1']
+            assert draft['token'] == pending_result.form_token
+            draft['token'] = uuid4().hex
+            session.modified = True
+    response = client.post(complete_url(pending_result), json={})
+    assert response.status_code == (400 if mismatched else 500)
+    assert response.json['success'] is False
+    expected = 'Sessão expirada' if mismatched else 'Sessão não encontrada'
+    assert expected in response.json['flash_message']
+    if mismatched:
+        with client.session_transaction() as session:
+            assert 'form1' not in session.get('form_sessions', {})
+    assert_unchanged(pending_result)
 
-    def test_completion_endpoint_no_session(self, app, client, app_context):
-        """Test that completion endpoint returns error when no session exists."""
-        with app.app_context():
-            # Create professional
-            professional = User(
-                email='test_prof@test-com.example.test',
-                cpf='11111111111',
-                full_name='Dr. Test Professional',
-                is_admin=False
-            )
-            db.session.add(professional)
-            db.session.commit()
 
-            # Create patient and form result
-            patient = Patient(
-                name='Test Patient',
-                email='test_patient@test-com.example.test',
-                professional_id=professional.id,
-                form_token='test_token_123'
-            )
-            db.session.add(patient)
-            db.session.commit()
+def test_professional_cannot_complete_patient_questionnaire(client, pending_result):
+    with client.session_transaction() as session:
+        session['user_id'] = int(pending_result.professional_id)
+    response = client.post(complete_url(pending_result), json={})
+    assert response.status_code == 403
+    assert response.json['success'] is False
+    assert_unchanged(pending_result)
 
-            form_result = FormResult(
-                form_name='form1',
-                user_identifier=patient.email,
-                professional_id=str(professional.id),
-                form_token='test_token_123',
-                submission_status='pending',
-                patient_id=patient.id
-            )
-            db.session.add(form_result)
-            db.session.commit()
 
-            # Test completion without session
-            response = client.post(
-                url_for('form1.complete_form', token='test_token_123', prof=professional.id),
-                headers={'Content-Type': 'application/json'},
-                follow_redirects=False
-            )
-
-            # Should return JSON error response
-            assert response.status_code == 500
-            assert response.headers['Content-Type'] == 'application/json'
-
-            data = response.get_json()
-            assert data['success'] is False
-            assert 'Sessão não encontrada' in data['flash_message']
-
-    def test_completion_endpoint_invalid_session_token(self, app, client, app_context):
-        """Test that completion endpoint validates session token correctly."""
-        with app.app_context():
-            # Create professional
-            professional = User(
-                email='test_prof@test-com.example.test',
-                cpf='11111111111',
-                full_name='Dr. Test Professional',
-                is_admin=False
-            )
-            db.session.add(professional)
-            db.session.commit()
-
-            # Create patient and form result
-            patient = Patient(
-                name='Test Patient',
-                email='test_patient@test-com.example.test',
-                professional_id=professional.id,
-                form_token='test_token_123'
-            )
-            db.session.add(patient)
-            db.session.commit()
-
-            form_result = FormResult(
-                form_name='form1',
-                user_identifier=patient.email,
-                professional_id=str(professional.id),
-                form_token='test_token_123',
-                submission_status='pending',
-                patient_id=patient.id
-            )
-            db.session.add(form_result)
-            db.session.commit()
-
-            # Create session with different token
-            from app.blueprints.forms.session_service import FormSessionService
-            FormSessionService.create_session(
-                token='different_token',  # Different from form token
-                professional_id=professional.id,
-                form_name='form1',
-                patient_id=patient.id,
-                user_email=patient.email
-            )
-
-            # Test completion with mismatched session token
-            response = client.post(
-                url_for('form1.complete_form', token='test_token_123', prof=professional.id),
-                headers={'Content-Type': 'application/json'},
-                follow_redirects=False
-            )
-
-            # Should return JSON error response
-            assert response.status_code == 500
-            assert response.headers['Content-Type'] == 'application/json'
-
-            data = response.get_json()
-            assert data['success'] is False
-            assert 'Sessão não encontrada' in data['flash_message']
-
-    def test_completion_endpoint_professional_self_answer(self, app, client, app_context):
-        """Test that completion endpoint prevents professional self-answering."""
-        with app.app_context():
-            # Create professional
-            professional = User(
-                email='test_prof@test-com.example.test',
-                cpf='11111111111',
-                full_name='Dr. Test Professional',
-                is_admin=False
-            )
-            db.session.add(professional)
-            db.session.commit()
-
-            # Create patient and form result
-            patient = Patient(
-                name='Test Patient',
-                email='test_patient@test-com.example.test',
-                professional_id=professional.id,
-                form_token='test_token_123'
-            )
-            db.session.add(patient)
-            db.session.commit()
-
-            form_result = FormResult(
-                form_name='form1',
-                user_identifier=patient.email,
-                professional_id=str(professional.id),
-                form_token='test_token_123',
-                submission_status='pending',
-                patient_id=patient.id
-            )
-            db.session.add(form_result)
-            db.session.commit()
-
-            # Create session
-            from app.blueprints.forms.session_service import FormSessionService
-            FormSessionService.create_session(
-                token='test_token_123',
-                professional_id=professional.id,
-                form_name='form1',
-                patient_id=patient.id,
-                user_email=patient.email
-            )
-
-            # Simulate professional logged in session
-            with client.session_transaction() as sess:
-                sess['user_id'] = professional.id
-
-            # Test completion with professional trying to answer their own form
-            response = client.post(
-                url_for('form1.complete_form', token='test_token_123', prof=professional.id),
-                headers={'Content-Type': 'application/json'},
-                follow_redirects=False
-            )
-
-            # App returns 403 with Portuguese message
-            assert response.status_code == 403
-            data = response.get_json() or {}
-            assert data.get('success') is False
-            msg = data.get('flash_message', '')
-            assert 'não pode' in msg.lower() or 'você mesmo' in msg.lower() or 'enviou' in msg.lower()
-
-    def test_completion_endpoint_already_completed_form(self, app, client, app_context):
-        """Test that completion endpoint handles already completed forms."""
-        with app.app_context():
-            # Create professional
-            professional = User(
-                email='test_prof@test-com.example.test',
-                cpf='11111111111',
-                full_name='Dr. Test Professional',
-                is_admin=False
-            )
-            db.session.add(professional)
-            db.session.commit()
-
-            # Create patient and form result (already completed)
-            patient = Patient(
-                name='Test Patient',
-                email='test_patient@test-com.example.test',
-                professional_id=professional.id,
-                form_token='test_token_123'
-            )
-            db.session.add(patient)
-            db.session.commit()
-
-            form_result = FormResult(
-                form_name='form1',
-                user_identifier=patient.email,
-                professional_id=str(professional.id),
-                form_token='test_token_123',
-                submission_status='completed',  # Already completed
-                patient_id=patient.id
-            )
-            db.session.add(form_result)
-            db.session.commit()
-
-            # Create session
-            from app.blueprints.forms.session_service import FormSessionService
-            FormSessionService.create_session(
-                token='test_token_123',
-                professional_id=professional.id,
-                form_name='form1',
-                patient_id=patient.id,
-                user_email=patient.email
-            )
-
-            # Test completion of already completed form
-            response = client.post(
-                url_for('form1.complete_form', token='test_token_123', prof=professional.id),
-                headers={'Content-Type': 'application/json'},
-                follow_redirects=False
-            )
-
-            assert response.status_code == 200
-            data = response.get_json()
-            assert data['success'] is True
-            assert data['redirect_url']
+def test_repeated_completion_preserves_saved_result(client, pending_result):
+    pending_result.submission_status = 'completed'
+    pending_result.result_data = '{"total":9}'
+    db.session.add(UserResponse(user_identifier=pending_result.user_identifier,
+        professional_id=pending_result.professional_id, form_name='form1',
+        form_token=pending_result.form_token, question_id=1, answer='3'))
+    db.session.commit()
+    response = client.post(complete_url(pending_result), json={})
+    assert response.status_code == 200
+    assert response.json['success'] is True
+    assert response.json['redirect_url']
+    db.session.refresh(pending_result)
+    assert pending_result.submission_status == 'completed'
+    assert pending_result.result_data == '{"total":9}'
+    assert UserResponse.query.filter_by(form_token=pending_result.form_token).one().answer == '3'

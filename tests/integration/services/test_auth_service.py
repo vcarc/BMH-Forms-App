@@ -1,14 +1,13 @@
 """
-Unit tests for AuthService (focused on logic that can be tested in isolation).
+Integration tests for AuthService (focused on logic that can be tested in isolation).
 Import AuthService inside fixture (after app is created) to avoid circular import
 when collecting tests.
 """
 
 import pytest
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 from app.models import User
 from app.extensions import db
-from werkzeug.security import generate_password_hash
 
 
 @pytest.mark.services
@@ -50,25 +49,13 @@ class TestAuthService:
         assert result["user"].id == confirmed_user.id
 
     def test_authenticate_user_wrong_password(self, service, app_context, confirmed_user):
-        with patch("app.services.auth_service.get_login_attempts_db") as mock_attempts:
-            mock_attempts.return_value = {
-                "attempts_count": 0,
-                "is_in_cooldown": False,
-                "remaining_minutes": 0,
-                "remaining_seconds": 0,
-                "free_attempts": 4,
-                "requires_captcha": False,
-            }
-            with patch("app.services.auth_service.record_login_attempt_db"):
-                with patch("app.services.auth_service.check_rate_limit_cooldown", return_value=(False, None, 0, 0)):
-                    result = service.authenticate_user(confirmed_user.email, "WrongPassword")
+        from app.blueprints.auth.utils import get_login_attempts_db
+
+        result = service.authenticate_user(confirmed_user.email, "WrongPassword")
         assert result["success"] is False
         assert result["user"] is None
         assert result["error_type"] == "invalid_credentials"
-
-    def test_get_login_page_context_empty(self, service):
-        ctx = service.get_login_page_context()
-        assert ctx["prefill_email"] == ""
+        assert get_login_attempts_db(confirmed_user.email)["attempts_count"] == 1
 
     def test_register_user_password_mismatch(self, service, app_context):
         with patch("app.services.auth_service.validate_email_format", return_value={"valid": True, "email": "a@b-com.example.test"}):
@@ -94,3 +81,5 @@ class TestAuthService:
             result = service.verify_email("valid-token")
         assert result["success"] is True
         assert result["user"] is not None
+        db.session.expire_all()
+        assert db.session.get(User, unconfirmed_user.id).is_confirmed is True

@@ -56,15 +56,25 @@ class TestCompareAPI:
         assert r.status_code == 400
         assert r.get_json().get('error') == 'Invalid form_name'
 
-    def test_api_valid_returns_forms(self, authenticated_client, two_form1_results):
+    def test_api_valid_returns_forms(self, authenticated_client, two_form1_results, confirmed_user, sample_user):
         """Valid form_name returns JSON with forms and count."""
+        excluded = [
+            FormResult(form_name='form1', user_identifier=confirmed_user.email,
+                       professional_id=str(confirmed_user.id), submission_status='pending'),
+            FormResult(form_name='form2', user_identifier=confirmed_user.email,
+                       professional_id=str(confirmed_user.id), submission_status='completed'),
+            FormResult(form_name='form1', user_identifier=sample_user.email,
+                       professional_id=str(sample_user.id), submission_status='completed'),
+        ]
+        db.session.add_all(excluded)
+        db.session.commit()
         response = authenticated_client.get('/comparativo/api/comparable-forms?form_name=form1')
         assert response.status_code == 200
         data = response.get_json()
         assert 'forms' in data
         assert 'count' in data
         assert data['count'] == 2
-        assert len(data['forms']) == 2
+        assert {row['id'] for row in data['forms']} == set(two_form1_results)
 
 
 class TestCompareCreateValidation:
@@ -83,7 +93,9 @@ class TestCompareCreateValidation:
             follow_redirects=False,
         )
         assert response.status_code == 302
-        assert 'login' in response.location.lower()
+        assert response.location == '/login'
+        with client.session_transaction() as session:
+            assert not session.get('comparisons')
 
     def test_create_empty_form_ids_redirects(self, authenticated_client):
         """POST with no form_ids selected redirects back to selection with error."""
@@ -94,11 +106,12 @@ class TestCompareCreateValidation:
                 'selected_form_type': 'form1',
                 'is_self_evaluation': 'true',
             },
-            follow_redirects=True,
+            follow_redirects=False,
         )
-        assert response.status_code == 200
-        content = response.get_data(as_text=True)
-        assert 'comparat' in content.lower() or 'comparar' in content.lower()
+        assert response.status_code == 302
+        assert '/comparativo/' in response.location
+        with authenticated_client.session_transaction() as session:
+            assert not session.get('comparisons')
 
     def test_create_single_form_id_redirects(self, authenticated_client, two_form1_results):
         """POST with only one form_id redirects back (need at least 2)."""
@@ -109,8 +122,9 @@ class TestCompareCreateValidation:
                 'selected_form_type': 'form1',
                 'is_self_evaluation': 'true',
             },
-            follow_redirects=True,
+            follow_redirects=False,
         )
-        assert response.status_code == 200
-        content = response.get_data(as_text=True)
-        assert 'comparat' in content.lower() or 'comparar' in content.lower()
+        assert response.status_code == 302
+        assert '/comparativo/' in response.location
+        with authenticated_client.session_transaction() as session:
+            assert not session.get('comparisons')

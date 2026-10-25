@@ -14,15 +14,13 @@ from app.commands import (
     list_cvs_members_command,
     make_admin_command,
     list_admins_command,
-    cleanup_duplicate_forms_command,
     expire_forms_command,
     cleanup_tokens_command,
     cleanup_security_attempts_command,
     list_scheduler_jobs_command,
     run_scheduler_job_command,
-    migrate_patient_ids_command
 )
-from app.models import CVSMember, User, FormResult, EmailVerificationToken, PasswordResetToken, SecurityAttempt, Patient
+from app.models import CVSMember, User
 from app.extensions import db
 
 
@@ -176,6 +174,9 @@ class TestCLICommands:
 
     def test_list_cvs_members_success(self, app_context):
         """Test listing CVS members."""
+        initial = self.runner.invoke(list_cvs_members_command)
+        assert initial.exit_code == 0
+        assert 'No CVS members found' in initial.output
         # Create test members
         members = [
             CVSMember(cpf="111.111.111-11", full_name="Member One", id_dav="DAV001"),
@@ -196,12 +197,6 @@ class TestCLICommands:
         assert "Member Two" in result.output
         assert "Member Three" not in result.output
 
-    def test_list_cvs_members_empty(self, app_context):
-        """Test listing CVS members when none exist."""
-        result = self.runner.invoke(list_cvs_members_command)
-
-        assert result.exit_code == 0
-        assert "No CVS members found" in result.output
 
     def test_make_admin_success(self, app_context, confirmed_user):
         """Test making a user admin."""
@@ -224,13 +219,15 @@ class TestCLICommands:
 
     def test_list_admins_success(self, app_context):
         """Test listing admin users."""
+        initial = self.runner.invoke(list_admins_command)
+        assert initial.exit_code == 0
+        assert 'No admin users found' in initial.output
         # Create admin users
         admin1 = User(
             email="admin1@example.com",
             cpf="111.111.111-11",
             full_name="Admin One"
         )
-        admin1.set_password("AdminPass123!")
         admin1.is_admin = True
 
         admin2 = User(
@@ -238,7 +235,6 @@ class TestCLICommands:
             cpf="222.222.222-22",
             full_name="Admin Two"
         )
-        admin2.set_password("AdminPass123!")
         admin2.is_admin = True
 
         # Create regular user
@@ -247,7 +243,6 @@ class TestCLICommands:
             cpf="333.333.333-33",
             full_name="Regular User"
         )
-        regular_user.set_password("RegularPass123!")
 
         db.session.add_all([admin1, admin2, regular_user])
         db.session.commit()
@@ -261,55 +256,8 @@ class TestCLICommands:
         assert "admin2@example.com (Admin Two)" in result.output
         assert "regular@example.com" not in result.output
 
-    def test_list_admins_empty(self, app_context):
-        """Test listing admins when none exist."""
-        result = self.runner.invoke(list_admins_command)
 
-        assert result.exit_code == 0
-        assert "No admin users found" in result.output
 
-    def test_cleanup_duplicate_forms_success(self, app_context, confirmed_user):
-        """Test cleanup of duplicate forms."""
-        # Create duplicate forms
-        form1 = FormResult(
-            form_name="form1",
-            user_identifier="test@example.com",
-            professional_id=str(confirmed_user.id),
-            submission_status="completed",
-            created_at=db.func.now()
-        )
-
-        form2 = FormResult(
-            form_name="form1",
-            user_identifier="test@example.com",
-            professional_id=str(confirmed_user.id),
-            submission_status="pending",
-            created_at=db.func.now()
-        )
-
-        db.session.add_all([form1, form2])
-        db.session.commit()
-
-        # Run command
-        result = self.runner.invoke(cleanup_duplicate_forms_command)
-
-        assert result.exit_code == 0
-        assert "Total duplicates removed: 1" in result.output
-
-        # Verify one form was removed
-        remaining_forms = FormResult.query.filter_by(
-            user_identifier="test@example.com",
-            form_name="form1",
-            professional_id=str(confirmed_user.id)
-        ).all()
-        assert len(remaining_forms) == 1
-
-    def test_cleanup_duplicate_forms_no_duplicates(self, app_context):
-        """Test cleanup when no duplicates exist."""
-        result = self.runner.invoke(cleanup_duplicate_forms_command)
-
-        assert result.exit_code == 0
-        assert "No duplicate forms found" in result.output
 
     def test_expire_forms_success(self, app_context):
         """Test expiring old forms."""
@@ -442,76 +390,8 @@ class TestCLICommands:
             assert result.exit_code != 0
             assert "Error running job 'test_job': Job error" in result.output
 
-    def test_migrate_patient_ids_success(self, app_context, confirmed_user):
-        """Test migrating patient IDs."""
-        # Create patient
-        patient = Patient(
-            name="Test Patient",
-            email="patient@example.com",
-            professional_id=confirmed_user.id
-        )
-        db.session.add(patient)
-        db.session.commit()
 
-        # Create form result without patient_id
-        form_result = FormResult(
-            form_name="form1",
-            user_identifier="patient@example.com",
-            professional_id=str(confirmed_user.id),
-            patient_id=None
-        )
-        db.session.add(form_result)
-        db.session.commit()
 
-        # Run command
-        result = self.runner.invoke(migrate_patient_ids_command)
-
-        assert result.exit_code == 0
-        assert "Migration complete: 1 migrated, 0 errors" in result.output
-
-        # Verify form result was updated
-        db.session.refresh(form_result)
-        assert form_result.patient_id == patient.id
-
-    def test_migrate_patient_ids_no_patient_found(self, app_context, confirmed_user):
-        """Test migrating patient IDs when no patient found."""
-        # Create form result without patient_id
-        form_result = FormResult(
-            form_name="form1",
-            user_identifier="nonexistent@example.com",
-            professional_id=str(confirmed_user.id),
-            patient_id=None
-        )
-        db.session.add(form_result)
-        db.session.commit()
-
-        # Run command
-        result = self.runner.invoke(migrate_patient_ids_command)
-
-        assert result.exit_code != 0
-        assert "Migration complete: 0 migrated, 1 errors" in result.output
-        assert "No patient found for email nonexistent@example.com" in result.output
-
-    def test_migrate_patient_ids_error(self, app_context, confirmed_user):
-        """Test migrating patient IDs with error."""
-        # Create form result without patient_id
-        form_result = FormResult(
-            form_name="form1",
-            user_identifier="patient@example.com",
-            professional_id=str(confirmed_user.id),
-            patient_id=None
-        )
-        db.session.add(form_result)
-        db.session.commit()
-
-        # Mock database error
-        with patch('app.models.FormResult.query') as mock_query:
-            mock_query.filter_by.side_effect = Exception("Database error")
-
-            result = self.runner.invoke(migrate_patient_ids_command)
-
-            assert result.exit_code == 1  # Should exit with error code when exception occurs
-            assert "Database error" in str(result.exception)
 
     def test_import_cvs_members_database_error(self, app_context):
         """Test import with database error."""

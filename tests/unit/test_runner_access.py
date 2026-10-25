@@ -66,10 +66,21 @@ class TestRunnerAccess(unittest.TestCase):
 
     def test_https_and_command_failure_still_remove_only_added_access(self):
         self.args.https = True
-        with self.assertRaisesRegex(RuntimeError, 'synthetic command failed'):
-            with runner.access(self.args):
-                raise RuntimeError('synthetic command failed')
-        self.assertEqual([c['port_info']['fromPort'] for c in self.operations('close-instance-public-ports')], [443,22])
+        for existing_ssh in (False, True):
+            with self.subTest(existing_ssh=existing_ssh):
+                self.aws.reset_mock()
+                self.states = ([dict(state='open', protocol='tcp', fromPort=22,
+                                     toPort=22, cidrs=['203.0.113.0/24'])]
+                               if existing_ssh else [])
+                with self.assertRaisesRegex(RuntimeError, 'synthetic command failed'):
+                    with runner.access(self.args):
+                        raise RuntimeError('synthetic command failed')
+                opened = [c['port_info']['fromPort'] for c in
+                          self.operations('open-instance-public-ports')]
+                closed = [c['port_info']['fromPort'] for c in
+                          self.operations('close-instance-public-ports')]
+                self.assertEqual(opened, [443] if existing_ssh else [22, 443])
+                self.assertEqual(closed, list(reversed(opened)))
 
     def test_wrong_environment_is_rejected_before_keys_or_firewall_changes(self):
         self.args.environment = 'prod'
@@ -103,12 +114,18 @@ class TestRunnerAccess(unittest.TestCase):
             with runner.access(self.args): pass
 
     def test_timeout_stops_the_child_process_group(self):
-        process = Mock(pid=12345)
-        process.wait.side_effect = [subprocess.TimeoutExpired('synthetic-command', 1), 0]
-        with patch.object(runner.subprocess, 'Popen', return_value=process), patch.object(runner.os, 'killpg') as kill:
-            with self.assertRaises(subprocess.TimeoutExpired):
-                runner.run_command(['synthetic-command'], {}, 1)
-        kill.assert_called_once_with(12345, signal.SIGTERM)
+        for ignores_term in (False, True):
+            with self.subTest(ignores_term=ignores_term):
+                process = Mock(pid=12345)
+                timeout = subprocess.TimeoutExpired('synthetic-command', 1)
+                process.wait.side_effect = ([timeout, timeout, 0] if ignores_term
+                                            else [timeout, 0])
+                with patch.object(runner.subprocess, 'Popen', return_value=process), patch.object(runner.os, 'killpg') as kill:
+                    with self.assertRaises(subprocess.TimeoutExpired):
+                        runner.run_command(['synthetic-command'], {}, 1)
+                self.assertEqual([item.args for item in kill.call_args_list],
+                                 [(12345, signal.SIGTERM), (12345, signal.SIGKILL)]
+                                 if ignores_term else [(12345, signal.SIGTERM)])
 
     def test_arguments_and_cidr_cannot_expand_access(self):
         for value in ['203.0.113.0/24', '0.0.0.0', '127.0.0.1', 'not-an-ip']:

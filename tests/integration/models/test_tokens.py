@@ -1,11 +1,10 @@
 """
-Unit tests for token models (EmailVerificationToken, PasswordResetToken, OTPCode).
-Tests all token model functionality including expiration, validation, and cleanup.
+Token expiry, single-use persistence, cleanup and account isolation.
 """
 
 import pytest
-from datetime import datetime, timedelta
-from werkzeug.security import generate_password_hash
+from datetime import datetime, timedelta, timezone
+from sqlalchemy.exc import IntegrityError
 from unittest.mock import patch
 from app.models import EmailVerificationToken, PasswordResetToken, OTPCode, User, FormResult
 from app.extensions import db
@@ -13,26 +12,6 @@ from app.extensions import db
 
 class TestEmailVerificationToken:
     """Test cases for EmailVerificationToken model."""
-
-    def test_email_verification_token_creation(self, app_context, unconfirmed_user):
-        """Test basic email verification token creation."""
-        expires_at = datetime.utcnow() + timedelta(hours=24)
-        token = EmailVerificationToken(
-            user_id=unconfirmed_user.id,
-            token="test-token-123",
-            expires_at=expires_at
-        )
-
-        db.session.add(token)
-        db.session.commit()
-
-        assert token.id is not None
-        assert token.user_id == unconfirmed_user.id
-        assert token.token == "test-token-123"
-        assert token.expires_at == expires_at
-        assert token.is_used == False
-        assert token.used_at is None
-        assert token.created_at is not None
 
     def test_email_verification_token_required_fields(self, app_context, unconfirmed_user):
         """Test required field validation."""
@@ -78,17 +57,17 @@ class TestEmailVerificationToken:
         )
         db.session.add(token2)
 
-        with pytest.raises(Exception):  # Should raise integrity error
+        with pytest.raises(IntegrityError):
             db.session.commit()
 
     def test_email_verification_token_is_valid(self, app_context, unconfirmed_user):
         """Test token validation logic."""
-        # Mock TimeService to return timezone-naive datetime
+        # Use the same timezone-aware UTC clock as the application.
         with patch('app.services.time_service.TimeService.get_current_utc') as mock_get_current_utc:
-            current_time = datetime.utcnow()
+            current_time = datetime(2026, 1, 15, 12, tzinfo=timezone.utc)
             mock_get_current_utc.return_value = current_time
 
-            # Test valid token - use timezone-naive datetime to match model storage
+            # Commit and reload against the application UTC clock.
             valid_expires_at = current_time + timedelta(hours=1)
             valid_token = EmailVerificationToken(
                 user_id=unconfirmed_user.id,
@@ -98,9 +77,17 @@ class TestEmailVerificationToken:
             db.session.add(valid_token)
             db.session.commit()
 
-            assert valid_token.is_valid() == True
+            assert valid_token.is_valid() is True
+            for current, expected in [
+                (valid_expires_at - timedelta(microseconds=1), True),
+                (valid_expires_at, False),
+                (valid_expires_at + timedelta(microseconds=1), False),
+            ]:
+                mock_get_current_utc.return_value = current
+                assert valid_token.is_valid() is expected
+            mock_get_current_utc.return_value = current_time
 
-            # Test expired token - use timezone-naive datetime to match model storage
+            # Expired tokens must be rejected.
             expired_expires_at = current_time - timedelta(hours=1)
             expired_token = EmailVerificationToken(
                 user_id=unconfirmed_user.id,
@@ -136,6 +123,10 @@ class TestEmailVerificationToken:
         db.session.add(token)
         db.session.commit()
 
+        db.session.expire_all()
+        assert token.user.id == unconfirmed_user.id
+        assert token in unconfirmed_user.email_verification_tokens
+        assert token.created_at is not None
         # Initially not used
         assert token.is_used == False
         assert token.used_at is None
@@ -148,7 +139,9 @@ class TestEmailVerificationToken:
         # Verify token is marked as used
         assert token.is_used == True
         assert token.used_at is not None
+        db.session.expire_all()
         assert before_mark <= token.used_at <= after_mark
+        assert token.is_valid() is False
 
     def test_email_verification_token_cleanup_expired(self, app_context, unconfirmed_user):
         """Test cleanup of expired tokens."""
@@ -195,7 +188,8 @@ class TestEmailVerificationToken:
         cleaned_count = EmailVerificationToken.cleanup_expired_tokens()
 
         # Should clean up expired, used, and old tokens
-        assert cleaned_count >= 3
+        assert cleaned_count == 4
+        assert EmailVerificationToken.query.count() == 1
 
         # Valid token should still exist
         remaining_token = EmailVerificationToken.query.filter_by(token="valid-token").first()
@@ -219,6 +213,14 @@ class TestEmailVerificationToken:
         db.session.add_all([token1, token2])
         db.session.commit()
 
+        other = User(email='other-token-owner@example.test', cpf='11122233344', full_name='Synthetic owner')
+        db.session.add(other)
+        db.session.flush()
+        foreign = EmailVerificationToken(user_id=other.id, token='foreign-token',
+                                      expires_at=datetime.now(timezone.utc) + timedelta(hours=1))
+        db.session.add(foreign)
+        db.session.commit()
+
         # Invalidate all tokens for user
         invalidated_count = EmailVerificationToken.invalidate_user_tokens(unconfirmed_user.id)
 
@@ -227,54 +229,22 @@ class TestEmailVerificationToken:
         # Verify tokens are marked as used
         assert token1.is_used == True
         assert token2.is_used == True
+        db.session.expire_all()
+        assert token1.is_used is True and token2.is_used is True
+        assert foreign.is_used is False
+        assert foreign.used_at is None
 
-    def test_email_verification_token_relationship_with_user(self, app_context, unconfirmed_user):
-        """Test relationship with User model."""
-        token = EmailVerificationToken(
-            user_id=unconfirmed_user.id,
-            token="relationship-token",
-            expires_at=datetime.utcnow() + timedelta(hours=1)
-        )
-
-        db.session.add(token)
-        db.session.commit()
-
-        # Test relationship
-        assert token.user == unconfirmed_user
-        assert token in unconfirmed_user.email_verification_tokens
 
 
 class TestPasswordResetToken:
     """Test cases for PasswordResetToken model."""
-
-    def test_password_reset_token_creation(self, app_context, confirmed_user):
-        """Test basic password reset token creation."""
-        token_hash = generate_password_hash("reset-token-123")
-        expires_at = datetime.utcnow() + timedelta(hours=1)
-
-        token = PasswordResetToken(
-            user_id=confirmed_user.id,
-            token_hash=token_hash,
-            expires_at=expires_at
-        )
-
-        db.session.add(token)
-        db.session.commit()
-
-        assert token.id is not None
-        assert token.user_id == confirmed_user.id
-        assert token.token_hash == token_hash
-        assert token.expires_at == expires_at
-        assert token.is_used == False
-        assert token.used_at is None
-        assert token.created_at is not None
 
     def test_password_reset_token_required_fields(self, app_context, confirmed_user):
         """Test required field validation."""
         # Test missing user_id - this will fail at __init__ level
         with pytest.raises(TypeError):  # user_id is required in __init__
             token = PasswordResetToken(
-                token_hash=generate_password_hash("test-token"),
+                token_hash="test-token",
                 expires_at=datetime.utcnow() + timedelta(hours=1)
             )
 
@@ -289,12 +259,12 @@ class TestPasswordResetToken:
         with pytest.raises(TypeError):  # expires_at is required in __init__
             token = PasswordResetToken(
                 user_id=confirmed_user.id,
-                token_hash=generate_password_hash("test-token")
+                token_hash="test-token"
             )
 
     def test_password_reset_token_hash_uniqueness(self, app_context, confirmed_user):
         """Test token hash uniqueness constraint."""
-        token_hash = generate_password_hash("unique-token")
+        token_hash = "unique-token"
         expires_at = datetime.utcnow() + timedelta(hours=1)
 
         # Create first token
@@ -314,33 +284,41 @@ class TestPasswordResetToken:
         )
         db.session.add(token2)
 
-        with pytest.raises(Exception):  # Should raise integrity error
+        with pytest.raises(IntegrityError):
             db.session.commit()
 
     def test_password_reset_token_is_valid(self, app_context, confirmed_user):
         """Test token validation logic."""
-        # Mock TimeService to return timezone-naive datetime
+        # Use the same timezone-aware UTC clock as the application.
         with patch('app.services.time_service.TimeService.get_current_utc') as mock_get_current_utc:
-            current_time = datetime.utcnow()
+            current_time = datetime(2026, 1, 15, 12, tzinfo=timezone.utc)
             mock_get_current_utc.return_value = current_time
 
             # Test valid token
             valid_expires_at = current_time + timedelta(hours=1)
             valid_token = PasswordResetToken(
                 user_id=confirmed_user.id,
-                token_hash=generate_password_hash("valid-token"),
+                token_hash="valid-token",
                 expires_at=valid_expires_at
             )
             db.session.add(valid_token)
             db.session.commit()
 
-            assert valid_token.is_valid() == True
+            assert valid_token.is_valid() is True
+            for current, expected in [
+                (valid_expires_at - timedelta(microseconds=1), True),
+                (valid_expires_at, False),
+                (valid_expires_at + timedelta(microseconds=1), False),
+            ]:
+                mock_get_current_utc.return_value = current
+                assert valid_token.is_valid() is expected
+            mock_get_current_utc.return_value = current_time
 
             # Test expired token
             expired_expires_at = current_time - timedelta(hours=1)
             expired_token = PasswordResetToken(
                 user_id=confirmed_user.id,
-                token_hash=generate_password_hash("expired-token"),
+                token_hash="expired-token",
                 expires_at=expired_expires_at
             )
             db.session.add(expired_token)
@@ -351,7 +329,7 @@ class TestPasswordResetToken:
             # Test used token
             used_token = PasswordResetToken(
                 user_id=confirmed_user.id,
-                token_hash=generate_password_hash("used-token"),
+                token_hash="used-token",
                 expires_at=valid_expires_at
             )
             used_token.is_used = True  # Set after creation
@@ -365,13 +343,17 @@ class TestPasswordResetToken:
         expires_at = datetime.utcnow() + timedelta(hours=1)
         token = PasswordResetToken(
             user_id=confirmed_user.id,
-            token_hash=generate_password_hash("mark-used-token"),
+            token_hash="mark-used-token",
             expires_at=expires_at
         )
 
         db.session.add(token)
         db.session.commit()
 
+        db.session.expire_all()
+        assert token.user.id == confirmed_user.id
+        assert token in confirmed_user.password_reset_tokens
+        assert token.created_at is not None
         # Initially not used
         assert token.is_used == False
         assert token.used_at is None
@@ -384,21 +366,23 @@ class TestPasswordResetToken:
         # Verify token is marked as used
         assert token.is_used == True
         assert token.used_at is not None
+        db.session.expire_all()
         assert before_mark <= token.used_at <= after_mark
+        assert token.is_valid() is False
 
     def test_password_reset_token_cleanup_expired(self, app_context, confirmed_user):
         """Test cleanup of expired tokens."""
         # Create expired token
         expired_token = PasswordResetToken(
             user_id=confirmed_user.id,
-            token_hash=generate_password_hash("expired-token"),
+            token_hash="expired-token",
             expires_at=datetime.utcnow() - timedelta(hours=1)
         )
 
         # Create valid token
         valid_token = PasswordResetToken(
             user_id=confirmed_user.id,
-            token_hash=generate_password_hash("valid-token"),
+            token_hash="valid-token",
             expires_at=datetime.utcnow() + timedelta(hours=1)
         )
 
@@ -410,6 +394,8 @@ class TestPasswordResetToken:
 
         # Should clean up expired token
         assert cleaned_count == 1
+        assert PasswordResetToken.query.count() == 1
+        assert PasswordResetToken.query.filter_by(token_hash='expired-token').first() is None
 
         # Valid token should still exist
         remaining_token = PasswordResetToken.query.filter_by(token_hash=valid_token.token_hash).first()
@@ -420,17 +406,25 @@ class TestPasswordResetToken:
         # Create multiple tokens for the same user
         token1 = PasswordResetToken(
             user_id=confirmed_user.id,
-            token_hash=generate_password_hash("token-1"),
+            token_hash="token-1",
             expires_at=datetime.utcnow() + timedelta(hours=1)
         )
 
         token2 = PasswordResetToken(
             user_id=confirmed_user.id,
-            token_hash=generate_password_hash("token-2"),
+            token_hash="token-2",
             expires_at=datetime.utcnow() + timedelta(hours=1)
         )
 
         db.session.add_all([token1, token2])
+        db.session.commit()
+
+        other = User(email='other-token-owner@example.test', cpf='11122233344', full_name='Synthetic owner')
+        db.session.add(other)
+        db.session.flush()
+        foreign = PasswordResetToken(user_id=other.id, token_hash='foreign-token',
+                                      expires_at=datetime.now(timezone.utc) + timedelta(hours=1))
+        db.session.add(foreign)
         db.session.commit()
 
         # Invalidate all tokens for user
@@ -441,21 +435,11 @@ class TestPasswordResetToken:
         # Verify tokens are marked as used
         assert token1.is_used == True
         assert token2.is_used == True
+        db.session.expire_all()
+        assert token1.is_used is True and token2.is_used is True
+        assert foreign.is_used is False
+        assert foreign.used_at is None
 
-    def test_password_reset_token_relationship_with_user(self, app_context, confirmed_user):
-        """Test relationship with User model."""
-        token = PasswordResetToken(
-            user_id=confirmed_user.id,
-            token_hash=generate_password_hash("relationship-token"),
-            expires_at=datetime.utcnow() + timedelta(hours=1)
-        )
-
-        db.session.add(token)
-        db.session.commit()
-
-        # Test relationship
-        assert token.user == confirmed_user
-        assert token in confirmed_user.password_reset_tokens
 
 
 class TestOTPCode:
@@ -514,7 +498,7 @@ class TestOTPCode:
         )
         db.session.add(otp)
 
-        with pytest.raises(Exception):  # code is required
+        with pytest.raises(IntegrityError):
             db.session.commit()
 
         db.session.rollback()
@@ -527,7 +511,7 @@ class TestOTPCode:
         )
         db.session.add(otp)
 
-        with pytest.raises(Exception):  # email is required
+        with pytest.raises(IntegrityError):
             db.session.commit()
 
         db.session.rollback()
@@ -540,166 +524,41 @@ class TestOTPCode:
         )
         db.session.add(otp)
 
-        with pytest.raises(Exception):  # expires_at is required
+        with pytest.raises(IntegrityError):
             db.session.commit()
 
-    def test_otp_code_is_valid(self, app_context, confirmed_user):
-        """Test OTP validation logic."""
-        # Create form result first
-        form_result = FormResult(
-            form_name="form1",
-            user_identifier="test@example.com",
-            professional_id=str(confirmed_user.id),
-            submission_status="completed"
-        )
-        form_result.generate_share_id()
-        db.session.add(form_result)
-        db.session.commit()
+    def test_otp_validator_checks_expiry_identity_and_used_state(self, app_context, confirmed_user):
+        from app.blueprints.shared_results.utils import validate_otp
 
-        # Mock TimeService to return timezone-naive datetime
-        with patch('app.services.time_service.TimeService.get_current_utc') as mock_get_current_utc:
-            current_time = datetime.utcnow()
-            mock_get_current_utc.return_value = current_time
-
-            # Test valid OTP
-            valid_expires_at = current_time + timedelta(minutes=5)
-            valid_otp = OTPCode(
-                share_id=form_result.share_id,
-                code="123456",
-                email="test@example.com",
-                expires_at=valid_expires_at
-            )
-            db.session.add(valid_otp)
-            db.session.commit()
-
-            assert valid_otp.is_valid() == True
-
-            # Test expired OTP
-            expired_expires_at = current_time - timedelta(minutes=1)
-            expired_otp = OTPCode(
-                share_id=form_result.share_id,
-                code="654321",
-                email="test@example.com",
-                expires_at=expired_expires_at
-            )
-            db.session.add(expired_otp)
-            db.session.commit()
-
-            assert expired_otp.is_valid() == False
-
-            # Test used OTP
-            used_otp = OTPCode(
-                share_id=form_result.share_id,
-                code="111111",
-                email="test@example.com",
-                expires_at=valid_expires_at
-            )
-            used_otp.is_used = True  # Set after creation
-            db.session.add(used_otp)
-            db.session.commit()
-
-            assert used_otp.is_valid() == False
-
-    def test_otp_code_mark_as_used(self, app_context, confirmed_user):
-        """Test marking OTP as used."""
-        # Create form result first
-        form_result = FormResult(
-            form_name="form1",
-            user_identifier="test@example.com",
-            professional_id=str(confirmed_user.id),
-            submission_status="completed"
-        )
-        form_result.generate_share_id()
-        db.session.add(form_result)
-        db.session.commit()
-
-        expires_at = datetime.utcnow() + timedelta(minutes=10)
-        otp = OTPCode(
-            share_id=form_result.share_id,
-            code="123456",
-            email="test@example.com",
-            expires_at=expires_at
-        )
-
+        now = datetime(2026, 1, 15, 12, tzinfo=timezone.utc)
+        result = FormResult(form_name='form1', user_identifier='patient@example.test',
+                            professional_id=str(confirmed_user.id), share_id='synthetic-otp-share')
+        db.session.add(result)
+        db.session.flush()
+        otp = OTPCode(share_id=result.share_id, code='123456', email='recipient@example.test',
+                      expires_at=now + timedelta(minutes=10))
         db.session.add(otp)
         db.session.commit()
-
-        # Initially not used
-        assert otp.is_used == False
-
-        # Mark as used
-        otp.mark_as_used()
-
-        # Verify OTP is marked as used
-        assert otp.is_used == True
-
-    def test_otp_code_relationship_with_form_result(self, app_context, confirmed_user):
-        """Test relationship with FormResult model."""
-        # Create form result first
-        form_result = FormResult(
-            form_name="form1",
-            user_identifier="test@example.com",
-            professional_id=str(confirmed_user.id),
-            submission_status="completed"
-        )
-        form_result.generate_share_id()
-        db.session.add(form_result)
-        db.session.commit()
-
-        otp = OTPCode(
-            share_id=form_result.share_id,
-            code="123456",
-            email="test@example.com",
-            expires_at=datetime.utcnow() + timedelta(minutes=10)
-        )
-
-        db.session.add(otp)
-        db.session.commit()
-
-        # Test relationship
-        assert otp.share_id == form_result.share_id
-
-    def test_otp_code_query_methods(self, app_context, confirmed_user):
-        """Test OTP code query methods."""
-        # Create form result first
-        form_result = FormResult(
-            form_name="form1",
-            user_identifier="test@example.com",
-            professional_id=str(confirmed_user.id),
-            submission_status="completed"
-        )
-        form_result.generate_share_id()
-        db.session.add(form_result)
-        db.session.commit()
-
-        # Create OTP codes
-        otp1 = OTPCode(
-            share_id=form_result.share_id,
-            code="111111",
-            email="test1@example.com",
-            expires_at=datetime.utcnow() + timedelta(minutes=10)
-        )
-
-        otp2 = OTPCode(
-            share_id=form_result.share_id,
-            code="222222",
-            email="test2@example.com",
-            expires_at=datetime.utcnow() + timedelta(minutes=10)
-        )
-
-        db.session.add_all([otp1, otp2])
-        db.session.commit()
-
-        # Test querying by share_id
-        share_otps = OTPCode.query.filter_by(share_id=form_result.share_id).all()
-        assert len(share_otps) == 2
-        assert otp1 in share_otps
-        assert otp2 in share_otps
-
-        # Test querying by email
-        email_otp = OTPCode.query.filter_by(email="test1@example.com").first()
-        assert email_otp == otp1
-
-        # Test querying by code
-        code_otp = OTPCode.query.filter_by(code="222222").first()
-        assert code_otp == otp2
+        db.session.expire_all()
+        expires = now + timedelta(minutes=10)
+        with patch('app.services.time_service.TimeService.get_current_utc') as clock:
+            for current, expected in [
+                (expires - timedelta(microseconds=1), True),
+                (expires, True),
+                (expires + timedelta(microseconds=1), False),
+            ]:
+                clock.return_value = current
+                valid, detail = validate_otp(result.share_id, otp.email, otp.code)
+                assert valid is expected
+                if expected:
+                    assert detail.id == otp.id
+            clock.return_value = now
+            for share, email, code in [
+                ('other-share', otp.email, otp.code),
+                (result.share_id, 'other@example.test', otp.code),
+                (result.share_id, otp.email, '654321'),
+            ]:
+                assert validate_otp(share, email, code)[0] is False
+            otp.mark_as_used()
+            db.session.expire_all()
+            assert validate_otp(result.share_id, otp.email, otp.code)[0] is False

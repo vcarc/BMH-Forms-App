@@ -1,4 +1,7 @@
 """Form-instance state is derived from FormResult rows, not legacy Patient CSV fields."""
+from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
+
 import pytest
 from app.extensions import db
 from app.models import FormResult, Patient
@@ -68,10 +71,28 @@ def test_wrong_professional_cannot_access_instance(patient, confirmed_user):
     assert not valid and error and context is None
 
 
-def test_cancelled_instance_is_not_accessible(patient):
-    add_form(patient, 'form1', 'cancelled-instance', 'cancelled')
-    valid, error, context = FormStatusService().validate_form_instance_access('cancelled-instance')
-    assert not valid and error and context is None
+def test_invalid_status_and_expired_instances_are_not_accessible(patient, app_context, monkeypatch):
+    monkeypatch.setitem(app_context.config, 'FORM_LINK_EXPIRATION_HOURS', 24)
+    now = datetime(2026, 1, 15, 12, tzinfo=timezone.utc)
+    cutoff = now.replace(tzinfo=None) - timedelta(hours=24)
+    cases = [
+        ('cancelled', now.replace(tzinfo=None), False),
+        ('expired', now.replace(tzinfo=None), False),
+        ('pending', cutoff - timedelta(microseconds=1), False),
+        ('pending', cutoff, True),
+    ]
+    for index, (status, created_at, expected) in enumerate(cases):
+        token = f'access-instance-{index}'
+        form = add_form(patient, 'form1', token, status)
+        form.created_at = created_at
+        db.session.commit()
+        with patch('app.services.form_status_service.TimeService.get_current_utc', return_value=now):
+            valid, error, context = FormStatusService().validate_form_instance_access(token)
+        assert valid is expected, (status, created_at)
+        if not expected:
+            assert error and context is None
+            if status == 'pending':
+                assert db.session.get(FormResult, form.id).submission_status == 'cancelled'
 
 
 def test_next_form_tracks_pending_instances(patient):

@@ -316,6 +316,9 @@ def reset_password(token):
     
     if request.method == 'POST':
         password_raw = request.form.get('password', '')
+        if password_raw != request.form.get('confirm_password', ''):
+            flash('As senhas não coincidem.', 'error')
+            return render_template('auth/reset_password.html', token=clean_token)
         password = sanitize_input(password_raw, max_length=128, allow_html=True)
         
         # Reset password using service
