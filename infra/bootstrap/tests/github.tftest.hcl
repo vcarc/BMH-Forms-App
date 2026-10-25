@@ -1,0 +1,137 @@
+mock_provider "aws" {
+  override_during = plan
+  mock_resource "aws_s3_bucket" { defaults = { arn = "arn:aws:s3:::synthetic-state" } }
+  mock_resource "aws_iam_openid_connect_provider" {
+    defaults = { arn = "arn:aws:iam::000000000000:oidc-provider/token.actions.githubusercontent.com" }
+  }
+}
+variables {
+  # Test defaults override ignored operator inputs in local checkouts.
+  operator_user_arn           = null
+  enable_credential_setup     = false
+  create_github_oidc_provider = false
+  github_environments         = ["staging"]
+  github_owner_id             = null
+  github_repository_id        = null
+  github_repository           = null
+  provisioning                = {}
+  aws_region                  = "us-east-1"
+  ssm_region                  = "sa-east-1"
+  aws_account_id              = "000000000000"
+  state_bucket_name           = "synthetic-state"
+}
+run "github_access_disabled_by_default" {
+  command = plan
+  assert {
+    condition     = length(aws_iam_role.github) == 0 && length(aws_iam_openid_connect_provider.github) == 0 && length(aws_iam_policy.infrastructure) == 0 && length(aws_iam_policy.runtime_boundary) == 0 && length(aws_lightsail_static_ip.environment) == 0
+    error_message = "Bootstrap must not enable GitHub access without a repository."
+  }
+}
+run "staging_trust_and_permissions" {
+  command = plan
+  variables { github_repository = "synthetic-owner/synthetic-repo" }
+  assert {
+    condition     = length(aws_iam_role.github) == 1 && length(aws_iam_openid_connect_provider.github) == 0 && aws_iam_role.github["staging"].max_session_duration == 3600
+    error_message = "Default GitHub access must reuse the provider and enable staging only."
+  }
+  assert {
+    condition = tomap(jsondecode(aws_iam_role.github["staging"].assume_role_policy).Statement[0].Condition.StringEquals) == tomap({
+      "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
+      "token.actions.githubusercontent.com:sub" = "repo:synthetic-owner/synthetic-repo:ref:refs/heads/main"
+    })
+    error_message = "Trust must match the exact main-branch subject and STS audience."
+  }
+  assert {
+    condition     = jsondecode(aws_iam_role_policy.github["staging"].policy).Statement[0].Resource == "arn:aws:s3:::synthetic-state/bmh/staging/terraform.tfstate" && jsondecode(aws_iam_role_policy.github["staging"].policy).Statement[3].Condition.StringEquals["aws:ResourceTag/Environment"] == "staging"
+    error_message = "Staging must not receive production state or server access."
+  }
+}
+run "immutable_github_subject" {
+  command = plan
+  variables {
+    github_repository           = "synthetic-owner/synthetic-repo"
+    github_owner_id             = "123"
+    github_repository_id        = "456"
+    create_github_oidc_provider = true
+  }
+  assert {
+    condition     = length(aws_iam_openid_connect_provider.github) == 1 && jsondecode(aws_iam_role.github["staging"].assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"] == "repo:synthetic-owner@123/synthetic-repo@456:ref:refs/heads/main"
+    error_message = "Immutable subject IDs must be included in the exact trust match."
+  }
+}
+run "reject_partial_subject_ids" {
+  command = plan
+  variables {
+    github_repository = "synthetic-owner/synthetic-repo"
+    github_owner_id   = "123"
+  }
+  expect_failures = [aws_iam_role.github["staging"]]
+}
+run "production_is_separate" {
+  command = plan
+  variables {
+    github_repository   = "synthetic-owner/synthetic-repo"
+    github_environments = ["staging", "prod"]
+  }
+  assert {
+    condition     = length(aws_iam_role.github) == 2 && jsondecode(aws_iam_role_policy.github["prod"].policy).Statement[0].Resource == "arn:aws:s3:::synthetic-state/bmh/production/terraform.tfstate" && jsondecode(aws_iam_role_policy.github["prod"].policy).Statement[3].Condition.StringEquals["aws:ResourceTag/Environment"] == "prod"
+    error_message = "Production access must use a separate role, state path and server tag."
+  }
+}
+run "reject_repository_wildcards" {
+  command = plan
+  variables { github_repository = "synthetic-owner/*" }
+  expect_failures = [var.github_repository]
+}
+
+run "credential_setup_is_scoped" {
+  command = plan
+  variables {
+    github_repository       = "synthetic-owner/synthetic-repo"
+    github_environments     = ["staging", "prod"]
+    enable_credential_setup = true
+    provisioning = {
+      staging = {
+        static_ip_name      = "synthetic-staging"
+        host_policy_name    = "BMH-Staging-App"
+        backup_policy_name  = "BMH-Staging-Backup"
+        restore_policy_name = "BMH-Staging-Restore"
+        backup_bucket_name  = "synthetic-staging-backups"
+        sns_topic_name      = "synthetic-staging-alerts"
+        alarm_name_prefix   = "synthetic-staging-backup"
+      }
+      prod = {
+        static_ip_name      = "synthetic-prod"
+        host_policy_name    = "BMH-Prod-App"
+        backup_policy_name  = "BMH-Prod-Backup"
+        restore_policy_name = "BMH-Prod-Restore"
+        backup_bucket_name  = "synthetic-prod-backups"
+        sns_topic_name      = "synthetic-prod-alerts"
+        alarm_name_prefix   = "synthetic-prod-backup"
+      }
+    }
+  }
+  assert {
+    condition = length(jsondecode(aws_iam_role_policy.credentials["prod"].policy).Statement) == 2 && alltrue([
+      for statement in jsondecode(aws_iam_role_policy.credentials["prod"].policy).Statement : alltrue([
+        for action in statement.Action : contains(["ssm:GetParameter", "iam:ListAccessKeys"], action)
+      ])
+    ])
+    error_message = "Production commissioning must not create, replace or delete credentials."
+  }
+  assert {
+    condition = jsondecode(aws_iam_role_policy.credentials["staging"].policy).Statement[3].Condition.StringEquals["ssm:Overwrite"] == "false" && alltrue([
+      for arn in jsondecode(aws_iam_role_policy.credentials["staging"].policy).Statement[2].Resource : endswith(arn, "-staging")
+    ])
+    error_message = "Key creation must be restricted to staging users and parameter writes must forbid overwrite."
+  }
+}
+
+run "credential_setup_requires_bounded_foundation" {
+  command = plan
+  variables {
+    github_repository       = "synthetic-owner/synthetic-repo"
+    enable_credential_setup = true
+  }
+  expect_failures = [var.enable_credential_setup]
+}

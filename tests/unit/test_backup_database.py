@@ -340,7 +340,7 @@ else:
         self.assertTrue(output['backup_key'].startswith('mysql/daily/'))
         self.assertNotIn('syntheticBackupSecret', result.stdout + result.stderr)
         self.assertEqual(unit['Service']['User'], '%i')
-        self.assertNotIn('EnvironmentFile', unit['Service'])
+        self.assertEqual(unit['Service']['EnvironmentFile'], '-/opt/bmh-forms-app/.deploy/environment')
         self.assert_cleanup()
 
     def test_daily_success_status_requires_both_confirmed_s3_objects(self):
@@ -440,6 +440,34 @@ class TestBackupLimits(unittest.TestCase):
                 else:
                     self.assertEqual(command[command.index('--region') + 1], region)
                 self.assertEqual(os.environ['AWS_REGION'], 'us-east-1')
+
+    def test_staging_backup_uses_persisted_prefix_profile_and_ssm_region(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {}, clear=True):
+            state = Path(directory)
+            (state / 'environment').write_text('BMH_ENVIRONMENT=staging\nBMH_BACKUP_PARAMETER_REGION=sa-east-1\n')
+            args = self.backup.arguments(['--state-dir', str(state)])
+            self.assertEqual(args.environment, 'staging')
+            self.assertEqual(args.parameter_prefix, '/bmh/backup/staging')
+            self.assertEqual(args.parameter_profile, 'bmh-app-staging')
+            self.assertEqual(args.parameter_region, 'sa-east-1')
+            for argv in (['--parameter-prefix', '/bmh/backup/prod'], ['--parameter-profile', 'bmh-app-prod']):
+                with self.subTest(argv=argv), patch.object(sys, 'stderr'), self.assertRaises(SystemExit):
+                    self.backup.arguments(['--state-dir', str(state), *argv])
+
+    def test_host_settings_reject_symlinks_and_secret_keys(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            path = state / 'environment'
+            path.write_text('AWS_SECRET_ACCESS_KEY=synthetic\n')
+            with self.assertRaisesRegex(ValueError, 'Invalid non-secret'):
+                self.backup.deployment_settings(state)
+            path.unlink()
+            target = state / 'other'
+            target.write_text('BMH_ENVIRONMENT=staging\n')
+            path.symlink_to(target)
+            with self.assertRaisesRegex(ValueError, 'regular file'):
+                self.backup.deployment_settings(state)
 
 
 if __name__ == '__main__':

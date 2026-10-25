@@ -1,0 +1,81 @@
+---
+- name: Read the installed agent version
+  ansible.builtin.command: /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent --version
+  register: bmh_agent_version
+  failed_when: false
+  changed_when: false
+  check_mode: false
+- name: Download the pinned CloudWatch agent
+  ansible.builtin.get_url:
+    url: "https://amazoncloudwatch-agent.s3.amazonaws.com/ubuntu/{{ 'amd64' if ansible_facts.architecture == 'x86_64' else 'arm64' }}/{{ bmh_cloudwatch_version }}/amazon-cloudwatch-agent.deb"
+    dest: /var/tmp/bmh-cloudwatch-agent.deb
+    mode: '0600'
+  when: bmh_cloudwatch_version not in (bmh_agent_version.stdout | default(''))
+- name: Install the CloudWatch agent
+  ansible.builtin.apt:
+    deb: /var/tmp/bmh-cloudwatch-agent.deb
+  when: bmh_cloudwatch_version not in (bmh_agent_version.stdout | default(''))
+- name: Remove the agent package after installation
+  ansible.builtin.file:
+    path: /var/tmp/bmh-cloudwatch-agent.deb
+    state: absent
+- name: Prepare collector and journald configuration directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: '0755'
+  loop: [/etc/bmh, /etc/systemd/journald.conf.d, /etc/systemd/system/amazon-cloudwatch-agent.service.d]
+- name: Limit local journal storage
+  ansible.builtin.copy:
+    dest: /etc/systemd/journald.conf.d/bmh.conf
+    mode: '0644'
+    content: |
+      [Journal]
+      Storage=persistent
+      SystemMaxUse=100M
+      RuntimeMaxUse=50M
+      MaxRetentionSec=7day
+  notify: Restart system journal
+- name: Configure the agent credential profile
+  ansible.builtin.template:
+    src: cloudwatch-common.toml.j2
+    dest: /opt/aws/amazon-cloudwatch-agent/etc/common-config.toml
+    owner: root
+    mode: '0600'
+  notify: Load CloudWatch configuration
+- name: Configure journal collection
+  ansible.builtin.template:
+    src: cloudwatch.json.j2
+    dest: /etc/bmh/cloudwatch.json
+    owner: root
+    mode: '0600'
+    validate: /usr/bin/python3 -m json.tool %s
+  notify: Load CloudWatch configuration
+- name: Bound the collector's resource usage
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/amazon-cloudwatch-agent.service.d/bmh.conf
+    mode: '0644'
+    content: |
+      [Service]
+      MemoryMax=192M
+      CPUQuota=10%
+      Environment=AWS_EC2_METADATA_DISABLED=true
+  register: bmh_agent_limits
+  notify: Load CloudWatch configuration
+- name: Reload service definitions
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: bmh_agent_limits.changed
+- name: Configure container logging for the next deployment
+  ansible.builtin.template:
+    src: compose.logging.yml.j2
+    dest: "{{ bmh_root }}/.deploy/compose.logging.yml"
+    owner: "{{ bmh_user }}"
+    mode: '0644'
+- name: Apply changed collector configuration before starting
+  ansible.builtin.meta: flush_handlers
+- name: Enable the log collector
+  ansible.builtin.systemd_service:
+    name: amazon-cloudwatch-agent
+    enabled: true
+    state: started

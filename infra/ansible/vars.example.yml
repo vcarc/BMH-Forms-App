@@ -1,0 +1,16 @@
+# Copy outside Git or pass nonsecret values from Terraform outputs.
+bmh_environment: staging
+bmh_account_id: "000000000000"
+bmh_region: us-east-1
+bmh_ssm_region: sa-east-1
+bmh_server: bmh-staging
+# Commit checked out by the runner and digest of the tested image.
+bmh_commit: REPLACE_WITH_FULL_COMMIT_SHA
+bmh_image: ghcr.io/example/bmh-app@sha256:REPLACE_WITH_IMAGE_DIGEST
+# Use the feature settings from Terraform host_configuration.
+bmh_enable_backups: false
+bmh_enable_backup_monitoring: false
+bmh_enable_logging: true
+# Backward-compatible schema changes require an explicit reviewed choice.
+bmh_migration_mode: maintenance
+# GHCR_USERNAME and GHCR_TOKEN arrive through the runner environment, not here.

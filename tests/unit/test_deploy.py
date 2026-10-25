@@ -26,7 +26,7 @@ class DeployHarness(unittest.TestCase):
         self.bin = self.root / 'bin'
         self.bin.mkdir()
         (self.root / 'scripts/lib').mkdir(parents=True)
-        for name in ('deploy.sh', 'bootstrap_host.sh', 'lib/production.sh', 'lib/compose.sh'):
+        for name in ('deploy.sh', 'bootstrap_host.sh', 'lib/production.sh', 'lib/compose.sh', 'lib/environment.sh'):
             shutil.copy(ROOT / 'scripts' / name, self.root / 'scripts' / name)
         (self.root / 'docker-compose.prod.yml').write_text('services: {}\n')
         (self.root / 'load_secrets.sh').write_text('export DOMAIN=synthetic.example.test\n')

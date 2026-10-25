@@ -23,7 +23,7 @@ class TestBackupSetup(unittest.TestCase):
         self.log = self.root / 'commands.jsonl'
         self.installed = self.root / 'units'
         self.installed.mkdir()
-        for name in ('setup_backups.sh', 'lib/production.sh', 'lib/compose.sh'):
+        for name in ('setup_backups.sh', 'lib/production.sh', 'lib/compose.sh', 'lib/environment.sh'):
             shutil.copy(ROOT / 'scripts' / name, self.root / 'scripts' / name)
         # Substitute only the real installation path/PATH in the copied fixture.
         helper = self.root / 'scripts/lib/production.sh'
@@ -111,6 +111,22 @@ if name == 'systemctl':
         self.assertLess(publication, enable)
         self.assertTrue((self.root / '.deploy/backup-setup-complete').exists())
         self.assertFalse(any(c[0] in ('build', 'compose', 'exec') for c in self.commands('docker')))
+
+    def test_staging_setup_persists_non_secret_selection_for_all_scheduled_units(self):
+        self.env.update(BMH_ENVIRONMENT='staging', AWS_REGION='sa-east-1')
+        result = self.run_setup()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        path = self.root / '.deploy/environment'
+        settings = dict(line.split('=', 1) for line in path.read_text().splitlines())
+        self.assertEqual(settings['BMH_ENVIRONMENT'], 'staging')
+        self.assertEqual(settings['SSM_PARAMETER_PREFIX'], '/bmh/staging')
+        self.assertEqual(settings['BMH_BACKUP_PARAMETER_PROFILE'], 'bmh-app-staging')
+        self.assertEqual(settings['BMH_BACKUP_PARAMETER_PREFIX'], '/bmh/backup/staging')
+        self.assertEqual(settings['BMH_BACKUP_SERVER'], 'bmh-staging')
+        self.assertNotIn('AWS_SECRET_ACCESS_KEY', settings)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        for unit in (self.root / 'deploy/systemd').glob('bmh-backup*.service'):
+            self.assertIn('EnvironmentFile=-/opt/bmh-forms-app/.deploy/environment', unit.read_text())
 
     def test_repeat_preserves_paused_timers_and_skips_commissioning(self):
         self.assertEqual(self.run_setup().returncode, 0)

@@ -115,3 +115,12 @@ marketing/
 *.session
 cookies.txt
 *.cert
+
+# Infrastructure configuration and local Terraform inputs never enter images.
+infra/
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+*.tfvars.json

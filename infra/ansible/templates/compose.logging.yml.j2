@@ -1,0 +1,13 @@
+# Applied only by the production Compose wrapper on commissioned hosts.
+services:
+{% for service in ['web', 'scheduler', 'nginx'] %}
+  {{ service }}:
+    logging:
+      driver: journald
+      options: !override
+        tag: {{ 'bmh-nginx' if service == 'nginx' else 'bmh-app' }}
+        mode: non-blocking
+        max-buffer-size: 1m
+        cache-max-size: 10m
+        cache-max-file: "3"
+{% endfor %}

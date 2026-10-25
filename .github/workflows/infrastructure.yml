@@ -1,0 +1,124 @@
+name: Staging infrastructure
+
+on:
+  schedule:
+    - cron: "17 */3 * * *"
+  workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        options: [plan, plan-cleanup, apply, cleanup]
+        default: plan
+        description: Plan creates/renews staging; cleanup removes its temporary server and DNS.
+      hours:
+        type: choice
+        options: ['4', '8', '24']
+        default: '24'
+        description: Staging lifetime from plan creation, in hours.
+      plan_run:
+        type: string
+        description: Successful plan run ID, required for apply.
+        default: ''
+
+permissions:
+  contents: read
+  id-token: write
+  actions: read
+
+# Deployment uses the same lock; never cancel an infrastructure change midway.
+concurrency:
+  group: bmh-staging
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  infrastructure:
+    if: ${{ github.ref == 'refs/heads/main' && (github.event_name != 'schedule' || vars.STAGING_AWS_ROLE != '') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      TF_IN_AUTOMATION: 'true'
+      TF_INPUT: 'false'
+      STAGING_TFVARS: ${{ vars.STAGING_TFVARS }}
+      TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+      AWS_ROLE: ${{ vars.STAGING_AWS_ROLE }}
+      OPERATION: ${{ inputs.operation || 'expire' }}
+      STAGING_HOURS: ${{ inputs.hours || '24' }}
+      PLAN_RUN: ${{ inputs.plan_run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate staging configuration
+        run: python3 infra/pipeline.py configure
+
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ vars.STAGING_AWS_ROLE }}
+          aws-region: us-east-1
+          role-session-name: bmh-staging-${{ github.run_id }}
+
+      - name: Check the staging deadline
+        id: expiry
+        if: ${{ github.event_name == 'schedule' }}
+        run: python3 infra/pipeline.py check-expiry
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        if: ${{ github.event_name != 'schedule' || steps.expiry.outputs.cleanup_due == 'true' }}
+        with:
+          terraform_version: 1.17.0
+          terraform_wrapper: false
+
+      - name: Initialize staging state
+        if: ${{ github.event_name != 'schedule' || steps.expiry.outputs.cleanup_due == 'true' }}
+        run: terraform -chdir=infra/environments/staging init -input=false -lockfile=readonly -backend-config=backend.hcl
+
+      - name: Create the review plan
+        if: ${{ inputs.operation == 'plan' || inputs.operation == 'plan-cleanup' }}
+        run: |
+          mkdir -p test-artifacts/staging-plan
+          terraform -chdir=infra/environments/staging plan -input=false -out="$GITHUB_WORKSPACE/test-artifacts/staging-plan/staging.tfplan"
+          if [ "$OPERATION" = plan-cleanup ]; then
+            python3 -c 'import runpy; runpy.run_path("infra/pipeline.py")["validate_cleanup_plan"]()'
+          fi
+          python3 infra/pipeline.py record-plan
+          terraform -chdir=infra/environments/staging show -no-color "$GITHUB_WORKSPACE/test-artifacts/staging-plan/staging.tfplan" > test-artifacts/staging-plan/plan.txt
+          printf 'Review the **staging-plan** artifact. Apply its run ID from this same commit.\n' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save the plan for review
+        if: ${{ inputs.operation == 'plan' || inputs.operation == 'plan-cleanup' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: staging-plan
+          path: test-artifacts/staging-plan/
+          retention-days: 3
+          if-no-files-found: error
+
+      - name: Verify the selected plan run
+        if: ${{ inputs.operation == 'apply' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 infra/pipeline.py check-plan-run
+
+      - name: Download the reviewed plan
+        if: ${{ inputs.operation == 'apply' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: staging-plan
+          path: test-artifacts/staging-plan/
+          run-id: ${{ inputs.plan_run }}
+          github-token: ${{ github.token }}
+
+      - name: Apply the saved staging plan
+        if: ${{ inputs.operation == 'apply' }}
+        run: |
+          python3 infra/pipeline.py check-plan
+          terraform -chdir=infra/environments/staging apply -input=false "$GITHUB_WORKSPACE/test-artifacts/staging-plan/staging.tfplan"
+
+      - name: Remove temporary staging resources
+        if: ${{ inputs.operation == 'cleanup' || (github.event_name == 'schedule' && steps.expiry.outputs.cleanup_due == 'true') }}
+        run: python3 infra/pipeline.py cleanup

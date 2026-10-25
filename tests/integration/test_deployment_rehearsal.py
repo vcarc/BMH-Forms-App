@@ -58,7 +58,12 @@ class TestDeploymentRehearsal(unittest.TestCase):
         self.run_command(['openssl', 'req', '-x509', '-nodes', '-newkey', 'rsa:2048',
             '-days', '1', '-keyout', str(self.work / 'nginx/ssl/key.pem'),
             '-out', str(self.work / 'nginx/ssl/cert.pem'), '-subj', '/CN=synthetic.example.test'])
-        base = os.getenv('BMH_REHEARSAL_WEB_IMAGE', 'bmh-verify-web:test')
+        candidate = os.getenv('BMH_REHEARSAL_WEB_IMAGE', 'bmh-verify-web:test')
+        # Use a fixture-owned local name when deriving releases, including when
+        # the candidate has a private GHCR reference. No registry login is needed.
+        base = 'bmh-rehearsal-base:' + self.project.rsplit('-', 1)[1]
+        self.docker('image', 'tag', candidate, base)
+        self.images.append(base)
         self.base = base
         for release, image in zip(('release-a',), self.images):
             recipe = self.work / 'Dockerfile.rehearsal'

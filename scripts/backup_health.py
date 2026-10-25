@@ -15,12 +15,10 @@ import sys
 
 from backup_database import (
     ROOT, REGION_PATTERN, DEFAULT_PARAMETER_PROFILE, BackupError, checked_run,
-    profile_environment,
+    profile_environment, deployment_settings,
 )
 
 NAMESPACE = 'BMH/Backups'
-DIMENSIONS = [{'Name': 'Environment', 'Value': 'prod'},
-              {'Name': 'Server', 'Value': 'bmh-forms-app'}]
 DEFAULT_REGION = 'us-east-1'  # CloudWatch, independently of the SSM profile region.
 
 
@@ -37,7 +35,7 @@ def read_success(directory):
     return json.loads(data)
 
 
-def evaluate(success, active_state, now, max_age):
+def evaluate(success, active_state, now, max_age, environment="prod"):
     if active_state == 'failed':
         return 'failed'
     if success is None:
@@ -45,6 +43,7 @@ def evaluate(success, active_state, now, max_age):
     try:
         completed = datetime.fromisoformat(success['completed_at'])
         if (completed.tzinfo is None or success['kind'] != 'daily'
+                or success.get('environment', 'prod') != environment
                 or not isinstance(success['bucket'], str) or not success['bucket']
                 or not re.fullmatch(r'mysql/daily/\d{8}T\d{6}Z-[a-f0-9]{32}\.json', success['manifest_key'])
                 or completed > now + timedelta(minutes=5)):
@@ -67,9 +66,11 @@ def check(args, now=None):
         success = read_success(args.state_dir)
     except (ValueError, OSError, UnicodeError):
         success = {}  # An unreadable record is unhealthy, never a fresh success.
-    status = evaluate(success, active_state, now, args.max_age_hours)
+    status = evaluate(success, active_state, now, args.max_age_hours, args.environment)
     values = {'BackupHealthy': int(status == 'healthy'), 'Heartbeat': 1}
-    data = [dict(MetricName=name, Dimensions=DIMENSIONS, Value=value,
+    dimensions = [{'Name': 'Environment', 'Value': args.environment},
+                  {'Name': 'Server', 'Value': args.server}]
+    data = [dict(MetricName=name, Dimensions=dimensions, Value=value,
                  Unit='Count', StorageResolution=60, Timestamp=now.isoformat())
             for name, value in values.items()]
     environment = profile_environment(args.profile)
@@ -85,11 +86,22 @@ def check(args, now=None):
 def arguments(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--state-dir', type=Path, default=ROOT / '.deploy')
-    parser.add_argument('--profile', default=DEFAULT_PARAMETER_PROFILE)
-    parser.add_argument('--region', default=DEFAULT_REGION, help='CloudWatch region, not SSM region')
+    parser.add_argument('--profile', help='Bootstrap AWS profile; defaults to the selected environment')
+    parser.add_argument('--region', help='CloudWatch region, not SSM region')
+    parser.add_argument('--server', help='CloudWatch Server dimension; defaults to the selected environment')
     parser.add_argument('--max-age-hours', type=float, default=30)
     args = parser.parse_args(argv)
-    if (not re.fullmatch(REGION_PATTERN, args.region) or not args.profile.strip()
+    try:
+        settings = deployment_settings(args.state_dir)
+    except (ValueError, OSError, UnicodeError) as error:
+        parser.error(str(error) if isinstance(error, ValueError) else 'Unable to read host environment')
+    args.environment = settings['BMH_ENVIRONMENT']
+    args.profile = args.profile or settings['BMH_BACKUP_PARAMETER_PROFILE']
+    args.region = args.region or settings.get('BMH_BACKUP_METRIC_REGION') or DEFAULT_REGION
+    args.server = args.server or settings.get('BMH_BACKUP_SERVER') or ('bmh-forms-app' if args.environment == 'prod' else 'bmh-staging')
+    if (args.environment == 'staging' and args.profile == DEFAULT_PARAMETER_PROFILE):
+        parser.error('Staging monitoring must not use the production AWS profile')
+    if (not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,254}', args.server) or not re.fullmatch(REGION_PATTERN, args.region) or not args.profile.strip()
             or not 0 < args.max_age_hours < 8760):
         parser.error('Invalid region, profile or monitoring interval')
     return args

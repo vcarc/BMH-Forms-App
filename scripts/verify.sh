@@ -1,12 +1,36 @@
 #!/usr/bin/env bash
 # Local release verification; only uniquely named disposable Docker resources.
 set -euo pipefail
-case "${1:-}" in
-    ""|--no-build) ;;
-    --help|-h) echo "Usage: $0 [--no-build]"; exit 0 ;;
-    *) echo "Usage: $0 [--no-build]" >&2; exit 2 ;;
-esac
-[ "$#" -le 1 ] || { echo "Usage: $0 [--no-build]" >&2; exit 2; }
+usage() { echo "Usage: $0 [--no-build] [--image IMAGE] [--visual-css-sha256 SHA256]"; }
+no_build=false
+app_image=bmh-verify-web:test
+visual_css_sha256=
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --help|-h) usage; exit 0 ;;
+        --no-build) no_build=true; shift ;;
+        --visual-css-sha256)
+            [ "$#" -ge 2 ] || { usage >&2; exit 2; }
+            visual_css_sha256=$2
+            [[ "$visual_css_sha256" =~ ^[0-9a-f]{64}$ ]] || { usage >&2; exit 2; }
+            shift 2 ;;
+        --image)
+            [ "$#" -ge 2 ] || { usage >&2; exit 2; }
+            app_image=$2
+            [[ "$app_image" =~ ^[a-z0-9][a-zA-Z0-9._/:@-]*$ ]] || { usage >&2; exit 2; }
+            shift 2 ;;
+        *) usage >&2; exit 2 ;;
+    esac
+done
+# Preserve options when the artifact helper re-executes this script under its lock.
+verify_options=(--image "$app_image")
+[ -z "$visual_css_sha256" ] || verify_options+=(--visual-css-sha256 "$visual_css_sha256")
+[ "$no_build" = false ] || verify_options+=(--no-build)
+if [ "$no_build" = false ] && [[ "$app_image" = *@* ]]; then
+    echo 'A digest reference requires --no-build; builds need a tag.' >&2
+    usage >&2
+    exit 2
+fi
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$root"
 # Desktop PATHs may contain an incompatible interpreter (e.g. Intel Python on
@@ -28,7 +52,7 @@ mkdir -p "$root/test-artifacts"
 # An inherited OS lock survives children and releases even after SIGKILL.
 artifact_lock="$root/test-artifacts/.verification-lock"
 if [[ "${BMH_VERIFICATION_LOCK_PID:-}" != "$$" ]]; then
-    exec "$verification_python" "$root/tests/support/artifacts.py" --lock "$artifact_lock" bash "$root/scripts/verify.sh" "$@"
+    exec "$verification_python" "$root/tests/support/artifacts.py" --lock "$artifact_lock" bash "$root/scripts/verify.sh" "${verify_options[@]}"
 fi
 trap '"$verification_python" "$root/tests/support/artifacts.py" --release-lock "$artifact_lock"' EXIT
 "$verification_python" "$root/tests/support/artifacts.py" --check-baseline
@@ -37,6 +61,12 @@ export BMH_VERIFICATION_ARTIFACTS="$artifacts"
 mkdir -p "$artifacts"
 exec > >(tee "$artifacts/verify.log") 2>&1
 "$verification_python" "$root/tests/support/artifacts.py" --baseline-state > "$artifacts/baseline-before.json"
+revision=$(git rev-parse HEAD)
+[[ "$revision" =~ ^[0-9a-f]{40}$ ]] || { echo 'Cannot determine the Git commit.' >&2; exit 1; }
+source_status=$(git status --porcelain --untracked-files=normal)
+source_clean=true
+[ -z "$source_status" ] || source_clean=false
+image_id=
 compose=(docker compose --env-file /dev/null --project-name "$project" -f docker-compose.test.yml)
 cleanup() {
     result=$?
@@ -56,6 +86,15 @@ cleanup() {
     fi
     "$verification_python" "$root/tests/support/artifacts.py" --release-lock "$artifact_lock"
     if [ "$result" -eq 0 ]; then
+        final_image=$(docker image inspect --format '{{.Id}}' "$app_image") || result=1
+        if [ "${final_image:-}" != "$image_id" ]; then
+            echo 'ERROR: the candidate image changed during verification.' >&2
+            result=1
+        fi
+    fi
+    if [ "$result" -eq 0 ]; then
+        printf '{"image":"%s","image_id":"%s","revision":"%s","source_clean":%s,"visual_css_sha256":"%s"}\n' \
+            "$app_image" "$image_id" "$revision" "$source_clean" "$visual_css_sha256" > "$artifacts/verified-image.json"
         printf '\nAll required checks passed. Artifacts: %s\n' "$artifacts"
     fi
     exit "$result"
@@ -64,11 +103,30 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-if [[ "${1:-}" != "--no-build" ]]; then
-    docker build -f Dockerfile.prod -t bmh-verify-web:test .
+if [ "$no_build" = false ]; then
+    docker build -f Dockerfile.prod --build-arg "BMH_VERSION=$revision" -t "$app_image" .
     docker build -f nginx/prod/Dockerfile -t bmh-verify-nginx:test .
     docker build -f Dockerfile -t bmh-verify-tools:test .
     docker build -f Dockerfile.prod --target css-builder -t bmh-verify-css:test .
+    docker build -f tests/support/ansible/Dockerfile -t bmh-ansible-check:test infra/ansible
+fi
+
+# Use the local content ID in every app container, even if a tag changes later.
+image_id=$(docker image inspect --format '{{.Id}}' "$app_image")
+[[ "$image_id" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo 'Invalid candidate image ID.' >&2; exit 1; }
+image_version=$(docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$image_id" | sed -n 's/^STATIC_FILE_VERSION=//p')
+image_revision=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image_id")
+if [ "$image_version" != "$revision" ] || [ "$image_revision" != "$revision" ]; then
+    echo 'Candidate image does not match this Git commit; rebuild it with BMH_VERSION set to the commit ID.' >&2
+    exit 1
+fi
+export BMH_TEST_APP_IMAGE="$image_id"
+if [ -n "$visual_css_sha256" ]; then
+    actual_css=$(docker run --rm --network none --entrypoint sha256sum "$image_id" /app/app/static/dist/css/output.css)
+    if [ "${actual_css%% *}" != "$visual_css_sha256" ]; then
+        echo 'Candidate CSS differs from the CSS that passed visual verification.' >&2
+        exit 1
+    fi
 fi
 
 printf '\nRunning isolated Python checks\n'
@@ -76,6 +134,7 @@ docker run --rm --network none \
     -e PYTHONDONTWRITEBYTECODE=1 -e COVERAGE_FILE=/artifacts/.coverage \
     -v "$root:/workspace:ro" -v "$artifacts:/artifacts" -w /workspace \
     bmh-verify-tools:test python -m pytest tests/unit tests/integration tests/frontend \
+    --ignore=tests/unit/test_ansible_host.py \
     --ignore=tests/integration/database/test_mysql_transactions.py \
     --ignore=tests/integration/database/test_initialization.py \
     --ignore=tests/integration/database/test_backup_restore.py \
@@ -88,18 +147,26 @@ docker run --rm --network none \
     --cov=app --cov-branch --cov-report=json:/artifacts/coverage.json \
     --junitxml=/artifacts/python.xml
 
+printf '\nChecking host configuration and release tasks\n'
+docker run --rm --network none --memory 768m --cpus 1 \
+    --tmpfs /var/tmp:rw,size=128m -e PYTHONDONTWRITEBYTECODE=1 \
+    -v "$root:/workspace:ro" bmh-ansible-check:test \
+    sh -c 'ansible-playbook -i infra/ansible/inventory.example.yml infra/ansible/host.yml --syntax-check && python -m unittest discover -s tests/unit -p test_ansible_host.py -v'
+
 printf '\nChecking PDF rendering/permissions and visual comparator\n'
 docker run --rm --network none -e BMH_TEST_PDF_RUNTIME=1 \
     -e BMH_PDF_ARTIFACTS=/artifacts/pdf \
     -v "$root:/workspace:ro" -v "$artifacts:/artifacts" -w /workspace bmh-verify-tools:test \
     python -m unittest tests.integration.test_pdf_runtime tests.visual.check_comparator -v
 
-printf '\nComparing UI with the reviewed Git design\n'
-docker run --rm --network none -e PYTHONPATH=/workspace \
-    -v "$root:/workspace:ro" -v "$artifacts:/artifacts" -w /workspace \
-    bmh-verify-tools:test python tests/visual/tailwind_regression.py \
-    --output /artifacts/visual --css /app/app/static/dist/css/output.css \
-    --baseline tests/visual/baseline --extra-states
+if [ -z "$visual_css_sha256" ]; then
+    printf '\nComparing UI with the reviewed Git design\n'
+    docker run --rm --network none -e PYTHONPATH=/workspace \
+        -v "$root:/workspace:ro" -v "$artifacts:/artifacts" -w /workspace \
+        bmh-verify-tools:test python tests/visual/tailwind_regression.py \
+        --output /artifacts/visual --css /app/app/static/dist/css/output.css \
+        --baseline tests/visual/baseline --extra-states
+fi
 
 printf '\nRunning frontend checks on Node 24\n'
 docker run --rm --network none -v "$root/tests/frontend:/build/tests/frontend:ro" bmh-verify-css:test npm run test:css
@@ -136,7 +203,7 @@ done
 
 printf '\nChecking proxy/certificate reload and shutdown\n'
 BMH_TEST_COMPOSE_CONFIG=1 "$verification_python" -m unittest tests.integration.test_compose_startup -v
-BMH_TEST_CONTAINER_RUNTIME=1 BMH_RUNTIME_WEB_IMAGE=bmh-verify-web:test \
+BMH_TEST_CONTAINER_RUNTIME=1 BMH_RUNTIME_WEB_IMAGE="$image_id" \
     BMH_RUNTIME_NGINX_IMAGE=bmh-verify-nginx:test \
     "$verification_python" -m unittest tests.integration.test_container_runtime -v
 # Free the main test stack before the restore check starts its own MySQL.
@@ -149,6 +216,6 @@ BMH_TEST_BACKUP_RESTORE=1 "$verification_python" -m unittest tests.integration.d
 # Explicit opt-in: exercise the real deploy script with isolated production
 # services and a test-only secret provider. No staging/AWS acceptance is implied.
 if [ "${BMH_TEST_DEPLOYMENT_REHEARSAL:-}" = 1 ]; then
-    BMH_REHEARSAL_WEB_IMAGE=bmh-verify-web:test BMH_REHEARSAL_NGINX_IMAGE=bmh-verify-nginx:test \
+    BMH_REHEARSAL_WEB_IMAGE="$app_image" BMH_REHEARSAL_NGINX_IMAGE=bmh-verify-nginx:test \
         "$verification_python" -m unittest tests.integration.test_deployment_rehearsal -v
 fi

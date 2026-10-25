@@ -1,0 +1,10 @@
+BMH_ENVIRONMENT={{ bmh_environment }}
+SSM_PARAMETER_PREFIX=/bmh/{{ bmh_environment }}
+AWS_REGION={{ bmh_ssm_region }}
+AWS_PROFILE=bmh-app-{{ bmh_environment }}
+BMH_BACKUP_PARAMETER_PREFIX=/bmh/backup/{{ bmh_environment }}
+BMH_BACKUP_PARAMETER_PROFILE=bmh-app-{{ bmh_environment }}
+BMH_BACKUP_PARAMETER_REGION={{ bmh_ssm_region }}
+BMH_BACKUP_SERVER={{ bmh_server }}
+BMH_BACKUP_METRIC_REGION={{ bmh_region }}
+BMH_BACKUP_EXPECTED_BUCKET_OWNER={{ bmh_account_id }}

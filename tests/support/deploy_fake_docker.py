@@ -7,6 +7,7 @@ appended to BMH_COMMAND_LOG. BMH_FAIL is a substring that makes a call exit 19.
 import json
 import os
 import sys
+from pathlib import Path
 
 APP_SERVICES = ('web', 'scheduler')
 ALL_SERVICES = ('db', 'redis', 'web', 'scheduler', 'nginx', 'certbot', 'phpmyadmin')
@@ -47,6 +48,11 @@ def create(state, service):
     state['containers'].append({'id': ident, 'service': service, 'image': image, 'running': True})
 
 
+if 'bmh-certificates' in sys.argv:
+    import subprocess
+    args = sys.argv[sys.argv.index('-ec') + 1:]
+    args[2] = str(Path.cwd() / 'nginx/ssl')
+    sys.exit(subprocess.run(['sh', '-ec', *args]).returncode)
 def compose(state, args):
     if args[:1] == ['version']:
         return 0

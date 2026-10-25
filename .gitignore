@@ -75,3 +75,19 @@ cookies.txt
 Thumbs.db
 
 # Keep dependency inputs/locks, .env.example, source CSS and visual baselines tracked.
+
+# Terraform local state, inputs and saved plans (commit .terraform.lock.hcl)
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfplan.*
+*.tfvars
+*.tfvars.json
+*.auto.tfvars
+*.auto.tfvars.json
+/infra/**/backend.hcl
+/infra/bootstrap/backend.tf
+crash.log
+crash.*.log
+.terraform.tfstate.lock.info

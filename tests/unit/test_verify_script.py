@@ -39,14 +39,34 @@ if args and args[0].endswith('/artifacts.py'):
     sys.exit(0)
 tool = os.path.basename(sys.argv[0])
 with open(os.environ['BMH_VERIFY_LOG'], 'a') as log:
-    log.write(json.dumps({'tool': tool, 'args': args}) + '\\n')
+    log.write(json.dumps({'tool': tool, 'args': args, 'app_image': os.getenv('BMH_TEST_APP_IMAGE')}) + '\\n')
 if tool == 'git':
-    print(os.getenv('BMH_BASELINE_DIRTY', ''), end='')
+    if 'rev-parse' in args:
+        print('1' * 40)
+    else:
+        print(os.getenv('BMH_SOURCE_DIRTY' if '--untracked-files=normal' in args else 'BMH_BASELINE_DIRTY', ''), end='')
     sys.exit(0)
 if os.getenv('BMH_FAIL_VERIFY') and os.environ['BMH_FAIL_VERIFY'] in ' '.join(args):
     sys.exit(17)
 if os.getenv('BMH_FAIL_CLEANUP') and 'down' in args:
     sys.exit(19)
+if tool == 'docker' and args[:2] == ['image', 'inspect']:
+    from pathlib import Path
+    form = args[args.index('--format') + 1]
+    if form == '{{.Id}}':
+        changed = os.getenv('BMH_SWITCH_IMAGE') and Path('image-switched').exists()
+        print('sha256:' + ('b' if changed else 'a') * 64)
+    elif 'Config.Env' in form:
+        print('STATIC_FILE_VERSION=' + os.getenv('BMH_IMAGE_VERSION', '1' * 40))
+    else:
+        print(os.getenv('BMH_IMAGE_REVISION', '1' * 40))
+    sys.exit(0)
+if tool == 'docker' and '--entrypoint' in args and 'sha256sum' in args:
+    print(os.getenv('BMH_CSS_HASH', 'c' * 64) + '  /app/app/static/dist/css/output.css')
+    sys.exit(0)
+if os.getenv('BMH_SWITCH_IMAGE') and 'tests/unit' in args:
+    from pathlib import Path
+    Path('image-switched').touch()
 if os.getenv('BMH_MUTATE_BASELINE') and tool == 'docker':
     from pathlib import Path
     baseline = Path('tests/visual/baseline')
@@ -96,6 +116,69 @@ if 'ps' in args and '-q' in args:
                 projects.add(project)
         self.assertEqual(len(projects), 1)
         self.assertIn('All required checks passed', result.stdout)
+
+    def test_build_tags_the_candidate_with_commit_metadata_and_records_verified_content(self):
+        image = 'ghcr.io/example/app:sha-' + '1' * 40
+        result = self.run_script('--image', image)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        builds = [call['args'] for call in self.calls() if call['args'][:1] == ['build']]
+        app_build = next(args for args in builds if '-f' in args and args[args.index('-f') + 1] == 'Dockerfile.prod' and '--target' not in args)
+        self.assertEqual(app_build[app_build.index('-t') + 1], image)
+        self.assertIn('BMH_VERSION=' + '1' * 40, app_build)
+        self.assertEqual(len([args for args in builds if '--target' not in args and args[args.index('-f') + 1] == 'Dockerfile.prod']), 1)
+        selected = 'sha256:' + 'a' * 64
+        stack = next(call for call in self.calls() if 'compose' in call['args'] and 'up' in call['args'])
+        self.assertEqual(stack['app_image'], selected)
+        runtime = next(call for call in self.calls() if 'tests.integration.test_container_runtime' in call['args'])
+        self.assertEqual(runtime['app_image'], selected)
+        manifest = json.loads((self.root / 'test-artifacts/verification/verified-image.json').read_text())
+        self.assertEqual(manifest, dict(image=image, image_id=selected, revision='1' * 40, source_clean=True, visual_css_sha256=''))
+
+    def test_separate_visual_job_requires_identical_candidate_css(self):
+        result = self.run_script('--no-build', '--visual-css-sha256', 'c' * 64)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(any('tests/visual/tailwind_regression.py' in call['args'] for call in self.calls()))
+        self.assertTrue(any('bmh-ansible-check:test' in call['args'] for call in self.calls()))
+        manifest = json.loads((self.root / 'test-artifacts/verification/verified-image.json').read_text())
+        self.assertEqual(manifest['visual_css_sha256'], 'c' * 64)
+        self.environment['BMH_CSS_HASH'] = 'd' * 64
+        result = self.run_script('--no-build', '--visual-css-sha256', 'c' * 64)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Candidate CSS differs', result.stdout + result.stderr)
+        self.assertFalse((self.root / 'test-artifacts/verification/verified-image.json').exists())
+
+    def test_existing_digest_is_tested_without_rebuilding(self):
+        image = 'ghcr.io/example/app@sha256:' + 'a' * 64
+        result = self.run_script('--no-build', '--image', image)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(any('build' in call['args'] for call in self.calls()))
+        manifest = json.loads((self.root / 'test-artifacts/verification/verified-image.json').read_text())
+        self.assertEqual(manifest['image'], image)
+
+    def test_wrong_image_metadata_fails_before_tests_and_writes_no_success_manifest(self):
+        for name, value in [('BMH_IMAGE_VERSION', 'dev'), ('BMH_IMAGE_REVISION', '2' * 40)]:
+            with self.subTest(field=name):
+                self.environment[name] = value
+                result = self.run_script('--no-build')
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('does not match this Git commit', result.stdout + result.stderr)
+                self.assertFalse((self.root / 'test-artifacts/verification/verified-image.json').exists())
+                self.environment.pop(name)
+        self.assertFalse(any('tests/unit' in call['args'] for call in self.calls()))
+
+    def test_retagging_during_verification_prevents_a_success_manifest(self):
+        self.environment['BMH_SWITCH_IMAGE'] = '1'
+        result = self.run_script('--no-build')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('candidate image changed', result.stdout + result.stderr)
+        self.assertFalse((self.root / 'test-artifacts/verification/verified-image.json').exists())
+
+    def test_local_uncommitted_work_is_recorded_as_ineligible_for_release(self):
+        self.environment['BMH_SOURCE_DIRTY'] = ' M app/example.py\n'
+        result = self.run_script('--no-build')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        manifest = json.loads((self.root / 'test-artifacts/verification/verified-image.json').read_text())
+        self.assertFalse(manifest['source_clean'])
 
     def test_failure_stops_later_stages_preserves_status_and_cleans_up(self):
         for failure in ('build', 'tests/unit', 'tests.integration.database.test_backup_restore'):
@@ -214,7 +297,7 @@ if 'ps' in args and '-q' in args:
         self.assertFalse(any(c['tool'] == 'docker' for c in self.calls()))
 
     def test_invalid_options_do_not_start_docker(self):
-        for args, status in ((['--help'], 0), (['--typo'], 2), (['--no-build', 'extra'], 2)):
+        for args, status in ((['--help'], 0), (['--typo'], 2), (['--no-build', 'extra'], 2), (['--image'], 2), (['--image', 'bad ref'], 2), (['--image', 'app@sha256:abc'], 2)):
             with self.subTest(args=args):
                 result = self.run_script(*args)
                 self.assertEqual(result.returncode, status)
