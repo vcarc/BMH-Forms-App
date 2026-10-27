@@ -70,7 +70,7 @@
     compose_version=$(docker compose version --short | sed 's/^v//')
     test "$(printf '%s\n' 2.24.4 "$compose_version" | sort -V | head -1)" = 2.24.4
     docker buildx version
-    aws --no-sign-request --region us-east-1 s3api put-object --generate-cli-skeleton input |
+    aws --no-sign-request --region {{ bmh_region | quote }} s3api put-object --generate-cli-skeleton input |
       python3 -c 'import json,sys; v=json.load(sys.stdin); assert "IfNoneMatch" in v and "ChecksumSHA256" in v'
   args:
     executable: /bin/bash

@@ -9,8 +9,6 @@
     bmh_root: /opt/bmh-forms-app
     bmh_user: ubuntu
     bmh_home: /home/ubuntu
-    bmh_ssm_region: sa-east-1
-    bmh_region: us-east-1
     bmh_enable_backups: false
     bmh_enable_backup_monitoring: false
     bmh_enable_logging: false

@@ -75,7 +75,7 @@ class DevelopmentConfig(BaseConfig):
         )
         self.AWS_ACCESS_KEY = os.getenv("AWS_ACCESS_KEY")
         self.AWS_SECRET_KEY = os.getenv("AWS_SECRET_KEY")
-        self.AWS_REGION = os.getenv("AWS_REGION", "sa-east-1")
+        self.AWS_REGION = os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION")
         self.MAIL_SERVER = os.getenv("MAIL_SERVER")
         self.MAIL_PORT = int(os.getenv("MAIL_PORT", 587))
         self.MAIL_USE_TLS = os.getenv("MAIL_USE_TLS", "True").lower() in (
@@ -164,7 +164,7 @@ class ProductionConfig(BaseConfig):
     def __init__(self):
         self.USE_HTTPS = os.getenv("USE_HTTPS", "true").lower() == "true"
         self.SESSION_COOKIE_SECURE = self.USE_HTTPS
-        self.AWS_REGION = os.getenv("AWS_REGION", "sa-east-1")
+        self.AWS_REGION = os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION")
         self.LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
         self.LOG_MAX_BYTES = int(os.getenv("LOG_MAX_BYTES", "10485760"))
         self.LOG_BACKUP_COUNT = int(os.getenv("LOG_BACKUP_COUNT", "10"))

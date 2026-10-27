@@ -38,12 +38,21 @@ variable "create_github_oidc_provider" {
   type        = bool
   default     = false
 }
+variable "github_environment_subjects" {
+  description = "Roles using a GitHub Environment subject; restrict each environment to main in GitHub."
+  type        = set(string)
+  default     = []
+  validation {
+    condition     = alltrue([for name in var.github_environment_subjects : contains(var.github_environments, name)])
+    error_message = "Environment subjects must belong to configured GitHub roles."
+  }
+}
 locals {
   github_enabled      = var.github_repository != null
   github_repository   = coalesce(var.github_repository, "unused/unused")
   github_owner        = split("/", local.github_repository)[0]
   github_name         = split("/", local.github_repository)[1]
-  github_subject      = var.github_owner_id != null && var.github_repository_id != null ? "repo:${local.github_owner}@${var.github_owner_id}/${local.github_name}@${var.github_repository_id}:ref:refs/heads/main" : "repo:${local.github_repository}:ref:refs/heads/main"
+  github_subject_base = var.github_owner_id != null && var.github_repository_id != null ? "repo:${local.github_owner}@${var.github_owner_id}/${local.github_name}@${var.github_repository_id}" : "repo:${local.github_repository}"
   github_provider_arn = "arn:aws:iam::${var.aws_account_id}:oidc-provider/token.actions.githubusercontent.com"
   github_roles        = local.github_enabled ? var.github_environments : toset([])
 }
@@ -67,7 +76,7 @@ resource "aws_iam_role" "github" {
       Principal = { Federated = var.create_github_oidc_provider ? aws_iam_openid_connect_provider.github[0].arn : local.github_provider_arn }
       Condition = { StringEquals = {
         "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
-        "token.actions.githubusercontent.com:sub" = local.github_subject
+        "token.actions.githubusercontent.com:sub" = contains(var.github_environment_subjects, each.key) ? "${local.github_subject_base}:environment:${each.key}" : "${local.github_subject_base}:ref:refs/heads/main"
       } }
     }]
   })

@@ -5,6 +5,7 @@ mock_provider "aws" {
   mock_resource "aws_iam_policy" { defaults = { arn = "arn:aws:iam::000000000000:policy/synthetic-policy" } }
 }
 variables {
+  github_environment_subjects = []
   # Test defaults override ignored operator inputs in local checkouts.
   operator_user_arn           = null
   enable_credential_setup     = false

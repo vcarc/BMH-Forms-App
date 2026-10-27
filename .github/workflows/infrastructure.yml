@@ -24,7 +24,7 @@ name: Infrastructure and configuration
         - '4'
         - '8'
         - '24'
-        default: '24'
+        default: '4'
         description: Staging lifetime in hours.
       plan_run:
         type: string
@@ -90,6 +90,7 @@ jobs:
   # Save a creation or cleanup plan for a person to review; this job never applies it.
   plan:
     name: Plan staging changes for review
+    environment: staging
     if: ${{ !inputs.checks_only && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.operation == 'plan' || inputs.operation == 'plan-cleanup') }}
     needs: validate
     runs-on: ubuntu-24.04
@@ -105,12 +106,8 @@ jobs:
       TF_IN_AUTOMATION: 'true'
       TF_INPUT: 'false'
       TF_DIR: infra/environments/staging
-      STAGING_TFVARS: ${{ vars.STAGING_TFVARS }}
-      TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
-      TF_STATE_REGION: us-east-1
-      AWS_ROLE: ${{ vars.STAGING_AWS_ROLE }}
       OPERATION: ${{ inputs.operation || 'expire' }}
-      STAGING_HOURS: ${{ inputs.hours || '24' }}
+      STAGING_HOURS: ${{ inputs.hours || '4' }}
       PLAN_RUN: ${{ inputs.plan_run }}
     steps:
     - &staging_checkout
@@ -130,8 +127,8 @@ jobs:
       name: Sign in to AWS
       uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
       with:
-        role-to-assume: ${{ vars.STAGING_AWS_ROLE }}
-        aws-region: us-east-1
+        role-to-assume: ${{ env.AWS_ROLE }}
+        aws-region: ${{ env.AWS_REGION }}
         role-session-name: bmh-staging-${{ github.run_id }}
     - &staging_terraform
       name: Install Terraform
@@ -143,6 +140,23 @@ jobs:
       name: Initialize staging state
       run: |-
         terraform -chdir="$TF_DIR" init -input=false -lockfile=readonly -backend-config=backend.hcl
+    - &staging_parameter_tools
+      name: Install Parameter Store validation tools
+      if: ${{ inputs.operation == 'plan' || inputs.operation == 'apply' }}
+      run: |
+        python3 -m venv "$RUNNER_TEMP/bmh-parameters"
+        "$RUNNER_TEMP/bmh-parameters/bin/pip" install --require-hashes -r requirements/base.txt
+    - &staging_parameter_check
+      name: Check external parameters before provisioning
+      if: ${{ inputs.operation == 'plan' || inputs.operation == 'apply' }}
+      run: |
+        if [ "$OPERATION" = apply ] && ! jq -e '.variables.instance_enabled.value == true' "$RUNNER_TEMP/plan.json" > /dev/null; then
+          exit 0
+        fi
+        "$RUNNER_TEMP/bmh-parameters/bin/python" scripts/setup_credentials.py --check-only \
+          --environment staging --configuration "$RUNNER_TEMP/staging-inputs.json" \
+          --ssm-region "$(jq -r .ssm_region "$RUNNER_TEMP/staging-inputs.json")" \
+          --account-id "$(jq -r .aws_account_id "$RUNNER_TEMP/staging-inputs.json")"
     # Reject destructive changes outside the disposable staging resources before saving the plan.
     - name: Plan staging changes
       run: &staging_plan |
@@ -168,7 +182,8 @@ jobs:
         echo 'Review the staging-plan artifact before applying its run ID.' >> "$GITHUB_STEP_SUMMARY"
     - name: Check staging changes before applying them
       run: &staging_plan_guard |
-        jq -e --argjson expected "$STAGING_TFVARS" '
+        jq -e --slurpfile configurations "$RUNNER_TEMP/staging-inputs.json" '
+          $configurations[0] as $expected |
           .variables.instance_enabled.value as $enabled |
           ($enabled == true or $enabled == false) and
           all(.resource_changes[]?;
@@ -214,6 +229,7 @@ jobs:
   # The configure operation skips Terraform changes and credential provisioning.
   apply:
     name: Apply a reviewed plan or configure the staging host
+    environment: staging
     if: ${{ !inputs.checks_only && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.operation == 'apply' || inputs.operation == 'configure') }}
     needs: validate
     runs-on: ubuntu-24.04
@@ -264,6 +280,8 @@ jobs:
     - name: Check staging changes before applying them
       if: ${{ inputs.operation == 'apply' }}
       run: *staging_plan_guard
+    - *staging_parameter_tools
+    - *staging_parameter_check
     - name: Apply the saved staging plan
       if: ${{ inputs.operation == 'apply' }}
       run: |-
@@ -305,17 +323,15 @@ jobs:
     - name: Set up host credentials
       if: ${{ inputs.operation == 'apply' && steps.host.outputs.active == 'true' }}
       env:
-        STAGING_SECRETS: ${{ secrets.STAGING_SECRETS }}
         INSTANCE: ${{ steps.host.outputs.instance }}
         REGION: ${{ steps.host.outputs.region }}
       run: |
         options=()
         backup=$(jq -r '.backup_user_name.value // empty' "$RUNNER_TEMP/staging-outputs.json")
         if [ -n "$backup" ]; then options+=(--backup-user "$backup"); fi
-        if [ -z "$STAGING_SECRETS" ]; then STAGING_SECRETS='{}'; fi
-        printf '%s' "$STAGING_SECRETS" | python scripts/runner_access.py \
+        python scripts/runner_access.py \
           --environment staging --instance "$INSTANCE" --region "$REGION" --timeout 600 -- \
-          python scripts/setup_credentials.py --environment staging \
+          python scripts/setup_credentials.py --environment staging --existing-parameters-only \
           --ssm-region "$(jq -r .bmh_ssm_region "$RUNNER_TEMP/host.json")" \
           --account-id "$(jq -r .bmh_account_id "$RUNNER_TEMP/host.json")" \
           --host-user bmh-app-staging "${options[@]}"
@@ -333,7 +349,8 @@ jobs:
   # The deletion allowlist preserves the state, credentials, backups and other durable resources.
   expire:
     name: Remove requested or expired staging resources
-    if: ${{ always() && !inputs.checks_only && github.ref == 'refs/heads/main' && ((github.event_name == 'schedule' && vars.STAGING_AWS_ROLE != '') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'cleanup' && needs.validate.result == 'success')) }}
+    environment: staging
+    if: ${{ always() && !inputs.checks_only && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'cleanup' && needs.validate.result == 'success')) }}
     needs: validate
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -354,7 +371,7 @@ jobs:
       run: |
         umask 077
         state="$RUNNER_TEMP/staging-state.json"
-        if aws s3api get-object --bucket "$TF_STATE_BUCKET" --key bmh/staging/terraform.tfstate \
+        if aws s3api get-object --bucket "$TF_STATE_BUCKET" --key "$TF_STATE_KEY" \
           --region "$TF_STATE_REGION" "$state" 2> "$RUNNER_TEMP/state-error.log"; then
           due=$(jq -er '
             (.outputs.instance_enabled.value // false) as $active |

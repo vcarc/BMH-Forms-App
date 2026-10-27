@@ -5,22 +5,35 @@ set -euo pipefail
 umask 077
 
 prepare_terraform_backend() {
-    jq -e --arg role "$AWS_ROLE" '
+    local configuration="$TF_DIR/environment.tfvars.json" backend="$TF_DIR/backend.config.json"
+    jq -e '
       .manage_environment == true and (.aws_account_id | test("^[0-9]{12}$")) and
-      $role == ("arn:aws:iam::" + .aws_account_id + ":role/bmh-github-staging") and
+      (.aws_region | test("^[a-z]{2}(-[a-z]+)+-[0-9]+$")) and
+      (.ssm_region | test("^[a-z]{2}(-[a-z]+)+-[0-9]+$")) and
       .host_user_name == "bmh-app-staging" and
       (.secret_values // {} | length == 0) and (.secret_versions // {} | length == 0) and
       .dns_record.name != null and .dns_record.name == .app_parameters.domain
-    ' <<< "$STAGING_TFVARS" > /dev/null
-    [[ "$TF_STATE_BUCKET" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]]
-    printf '%s\n' "$STAGING_TFVARS" | jq -S . > "$RUNNER_TEMP/staging-inputs.json"
+    ' "$configuration" > /dev/null
+    jq -e '
+      (.bucket | test("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$")) and
+      (.region | test("^[a-z]{2}(-[a-z]+)+-[0-9]+$")) and
+      .key == "bmh/staging/terraform.tfstate" and
+      .encrypt == true and .use_lockfile == true and
+      ((keys - ["bucket", "region", "key", "encrypt", "use_lockfile"]) | length == 0)
+    ' "$backend" > /dev/null
+    jq -S . "$configuration" > "$RUNNER_TEMP/staging-inputs.json"
     cp "$RUNNER_TEMP/staging-inputs.json" "$TF_DIR/terraform.tfvars.json"
-    jq -nr --arg bucket "$TF_STATE_BUCKET" --arg region "$TF_STATE_REGION" \
-      --arg account "$(jq -r .aws_account_id <<< "$STAGING_TFVARS")" '
-      "bucket = " + ($bucket | tojson), "key = \"bmh/staging/terraform.tfstate\"",
-      "region = " + ($region | tojson), "encrypt = true", "use_lockfile = true",
+    jq -r --arg account "$(jq -r .aws_account_id "$configuration")" '
+      "bucket = " + (.bucket | tojson), "key = " + (.key | tojson),
+      "region = " + (.region | tojson), "encrypt = true", "use_lockfile = true",
       "allowed_account_ids = [" + ($account | tojson) + "]"
-    ' > "$TF_DIR/backend.hcl"
+    ' "$backend" > "$TF_DIR/backend.hcl"
+    chmod 600 "$RUNNER_TEMP/staging-inputs.json" "$TF_DIR/terraform.tfvars.json" "$TF_DIR/backend.hcl"
+    {
+        printf 'AWS_ROLE=arn:aws:iam::%s:role/bmh-github-staging\n' "$(jq -r .aws_account_id "$configuration")"
+        printf 'AWS_REGION=%s\n' "$(jq -r .aws_region "$configuration")"
+        jq -r '"TF_STATE_BUCKET=" + .bucket, "TF_STATE_REGION=" + .region, "TF_STATE_KEY=" + .key' "$backend"
+    } >> "$GITHUB_ENV"
 }
 
 validate_staging_instance() {
@@ -33,7 +46,8 @@ validate_staging_instance() {
       echo 'Staging is inactive.'
       exit 0
     fi
-    jq -e --argjson expected "$STAGING_TFVARS" '
+    jq -e --slurpfile configurations "$RUNNER_TEMP/staging-inputs.json" '
+      $configurations[0] as $expected |
       .host_configuration.value.bmh_environment == "staging" and
       .host_configuration.value.bmh_account_id == $expected.aws_account_id and
       .instance_name.value == $expected.instance_name and

@@ -5,6 +5,7 @@ aws_region = "us-east-1"
 # Configure after reviewing the repository's OIDC subject format.
 # github_repository = "YOUR_OWNER/YOUR_REPOSITORY"
 # github_environments = ["staging"]
+# github_environment_subjects = ["staging"] # GitHub Environment must allow main only.
 # create_github_oidc_provider = true # Only if the account has no GitHub provider.
 # github_owner_id = "000000"        # Both IDs are needed for immutable subjects.
 # github_repository_id = "000000"
