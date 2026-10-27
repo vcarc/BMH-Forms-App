@@ -1,0 +1,39 @@
+---
+# Ansible owns scheduling. The library keeps the locked commissioning procedure together.
+- name: Validate backup tools, database and Parameter Store settings
+  ansible.builtin.shell: |
+    set -euo pipefail
+    PROJECT_ROOT=$(pwd -P)
+    source "$PROJECT_ROOT/scripts/lib/deployment.sh"
+    source "$PROJECT_ROOT/scripts/lib/backups.sh"
+    validate_backup_configuration
+  args:
+    chdir: "{{ bmh_root }}"
+    executable: /bin/bash
+  become_user: "{{ bmh_user }}"
+  changed_when: false
+  when: bmh_enable_backups | bool
+- name: Configure backup units and timers while preserving existing schedules
+  ansible.builtin.shell: |
+    set -euo pipefail
+    PROJECT_ROOT=$(pwd -P)
+    source "$PROJECT_ROOT/scripts/lib/deployment.sh"
+    source "$PROJECT_ROOT/scripts/lib/backups.sh"
+    configure_backup_scheduling
+  args:
+    chdir: "{{ bmh_root }}"
+    executable: /bin/bash
+  become_user: "{{ bmh_user }}"
+  register: bmh_backup_configuration
+  changed_when: "'BMH_BACKUP_CHANGED=1' in bmh_backup_configuration.stdout_lines"
+  when: bmh_enable_backups | bool
+# Initial commissioning already checks health before enabling timers.
+- name: Publish health for an existing backup schedule
+  ansible.builtin.command: /usr/bin/python3 scripts/backup_health.py
+  args:
+    chdir: "{{ bmh_root }}"
+  become_user: "{{ bmh_user }}"
+  changed_when: false
+  when:
+    - bmh_enable_backups | bool
+    - "'BMH_BACKUP_COMMISSIONED=1' not in (bmh_backup_configuration.stdout_lines | default([]))"

@@ -1,124 +1,393 @@
-name: Staging infrastructure
-
-on:
+# On a PR, the application workflow calls this workflow to check the infrastructure files.
+# To change staging, run plan, review the saved plan, then run apply with that run ID.
+# Apply installs host credentials and runs Ansible; configure reruns only Ansible on an existing host.
+# Every three hours, check whether the temporary staging server has expired and remove it if due.
+name: Infrastructure and configuration
+'on':
   schedule:
-    - cron: "17 */3 * * *"
+  - cron: 17 */3 * * *
   workflow_dispatch:
     inputs:
       operation:
         type: choice
-        options: [plan, plan-cleanup, apply, cleanup]
+        options:
+        - plan
+        - plan-cleanup
+        - apply
+        - configure
+        - cleanup
         default: plan
-        description: Plan creates/renews staging; cleanup removes its temporary server and DNS.
+        description: Plan or apply staging changes, reconfigure the host, or remove temporary staging resources.
       hours:
         type: choice
-        options: ['4', '8', '24']
+        options:
+        - '4'
+        - '8'
+        - '24'
         default: '24'
-        description: Staging lifetime from plan creation, in hours.
+        description: Staging lifetime in hours.
       plan_run:
         type: string
-        description: Successful plan run ID, required for apply.
+        description: Successful infrastructure plan run to apply.
         default: ''
-
+  workflow_call:
+    inputs:
+      checks_only:
+        type: boolean
+        default: true
 permissions:
   contents: read
-  id-token: write
-  actions: read
-
-# Deployment uses the same lock; never cancel an infrastructure change midway.
-concurrency:
-  group: bmh-staging
-  cancel-in-progress: false
-
 defaults:
   run:
     shell: bash
-
 jobs:
-  infrastructure:
-    if: ${{ github.ref == 'refs/heads/main' && (github.event_name != 'schedule' || vars.STAGING_AWS_ROLE != '') }}
+  # Check Terraform and Ansible and test the server configuration without accessing AWS.
+  validate:
+    name: Validate Terraform and Ansible
+    if: ${{ github.event_name != 'schedule' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    env:
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+    - name: Check out source
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - name: Load runtime versions
+      run: |
+        grep -E '^[A-Z_]+=' versions.env >> "$GITHUB_ENV"
+    # Check workflow syntax, expressions and local action inputs before running Terraform.
+    - name: Check GitHub Actions workflows
+      run: |
+        go install github.com/rhysd/actionlint/cmd/actionlint@v"$ACTIONLINT_VERSION"
+        "$(go env GOPATH)/bin/actionlint" -shellcheck= -pyflakes= .github/workflows/*.yml
+    - name: Install Terraform
+      uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+      with:
+        terraform_version: ${{ env.TERRAFORM_VERSION }}
+        terraform_wrapper: false
+    - name: Validate and test Terraform without AWS
+      run: |
+        terraform fmt -check -recursive infra
+        for directory in infra/bootstrap infra/environments/staging infra/environments/production; do
+          terraform -chdir="$directory" init -backend=false -input=false -lockfile=readonly
+          terraform -chdir="$directory" validate
+          terraform -chdir="$directory" test
+        done
+        terraform -chdir=infra/modules/environment init -backend=false -input=false -lockfile=readonly
+        terraform -chdir=infra/modules/environment test
+    - name: Install Ansible validation tools
+      run: |
+        python3 -m venv "$RUNNER_TEMP/ansible"
+        "$RUNNER_TEMP/ansible/bin/pip" install --require-hashes -r infra/ansible/requirements.txt
+        printf '%s\n' "$RUNNER_TEMP/ansible/bin" >> "$GITHUB_PATH"
+    - name: Check host configuration and deployment behavior
+      run: |
+        ansible-playbook -i infra/ansible/inventory.example.yml infra/ansible/configure.yml --syntax-check
+        ansible-playbook -i infra/ansible/inventory.example.yml infra/ansible/deploy.yml --syntax-check
+        sudo -E "$RUNNER_TEMP/ansible/bin/python" -m unittest tests.unit.test_ansible_host tests.unit.test_infrastructure_workflow -v
+  # Save a creation or cleanup plan for a person to review; this job never applies it.
+  plan:
+    name: Plan staging changes for review
+    if: ${{ !inputs.checks_only && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.operation == 'plan' || inputs.operation == 'plan-cleanup') }}
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+      actions: read
+    concurrency: &staging_host
+      group: staging-host
+      cancel-in-progress: false
+    env: &staging_environment
       TF_IN_AUTOMATION: 'true'
       TF_INPUT: 'false'
+      TF_DIR: infra/environments/staging
       STAGING_TFVARS: ${{ vars.STAGING_TFVARS }}
       TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+      TF_STATE_REGION: us-east-1
       AWS_ROLE: ${{ vars.STAGING_AWS_ROLE }}
       OPERATION: ${{ inputs.operation || 'expire' }}
       STAGING_HOURS: ${{ inputs.hours || '24' }}
       PLAN_RUN: ${{ inputs.plan_run }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Validate staging configuration
-        run: python3 infra/pipeline.py configure
-
-      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
-        with:
-          role-to-assume: ${{ vars.STAGING_AWS_ROLE }}
-          aws-region: us-east-1
-          role-session-name: bmh-staging-${{ github.run_id }}
-
-      - name: Check the staging deadline
-        id: expiry
-        if: ${{ github.event_name == 'schedule' }}
-        run: python3 infra/pipeline.py check-expiry
-
-      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
-        if: ${{ github.event_name != 'schedule' || steps.expiry.outputs.cleanup_due == 'true' }}
-        with:
-          terraform_version: 1.17.0
-          terraform_wrapper: false
-
-      - name: Initialize staging state
-        if: ${{ github.event_name != 'schedule' || steps.expiry.outputs.cleanup_due == 'true' }}
-        run: terraform -chdir=infra/environments/staging init -input=false -lockfile=readonly -backend-config=backend.hcl
-
-      - name: Create the review plan
-        if: ${{ inputs.operation == 'plan' || inputs.operation == 'plan-cleanup' }}
-        run: |
-          mkdir -p test-artifacts/staging-plan
-          terraform -chdir=infra/environments/staging plan -input=false -out="$GITHUB_WORKSPACE/test-artifacts/staging-plan/staging.tfplan"
-          if [ "$OPERATION" = plan-cleanup ]; then
-            python3 -c 'import runpy; runpy.run_path("infra/pipeline.py")["validate_cleanup_plan"]()'
-          fi
-          python3 infra/pipeline.py record-plan
-          terraform -chdir=infra/environments/staging show -no-color "$GITHUB_WORKSPACE/test-artifacts/staging-plan/staging.tfplan" > test-artifacts/staging-plan/plan.txt
-          printf 'Review the **staging-plan** artifact. Apply its run ID from this same commit.\n' >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Save the plan for review
-        if: ${{ inputs.operation == 'plan' || inputs.operation == 'plan-cleanup' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: staging-plan
-          path: test-artifacts/staging-plan/
-          retention-days: 3
-          if-no-files-found: error
-
-      - name: Verify the selected plan run
-        if: ${{ inputs.operation == 'apply' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 infra/pipeline.py check-plan-run
-
-      - name: Download the reviewed plan
-        if: ${{ inputs.operation == 'apply' }}
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: staging-plan
-          path: test-artifacts/staging-plan/
-          run-id: ${{ inputs.plan_run }}
-          github-token: ${{ github.token }}
-
-      - name: Apply the saved staging plan
-        if: ${{ inputs.operation == 'apply' }}
-        run: |
-          python3 infra/pipeline.py check-plan
-          terraform -chdir=infra/environments/staging apply -input=false "$GITHUB_WORKSPACE/test-artifacts/staging-plan/staging.tfplan"
-
-      - name: Remove temporary staging resources
-        if: ${{ inputs.operation == 'cleanup' || (github.event_name == 'schedule' && steps.expiry.outputs.cleanup_due == 'true') }}
-        run: python3 infra/pipeline.py cleanup
+    - &staging_checkout
+      name: Check out infrastructure
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - &staging_versions
+      name: Load runtime versions
+      run: |
+        grep -E '^[A-Z_]+=' versions.env >> "$GITHUB_ENV"
+    - &staging_inputs
+      name: Prepare staging inputs and state backend
+      run: |
+        bash scripts/ci/staging.sh prepare_terraform_backend
+    - &staging_aws
+      name: Sign in to AWS
+      uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      with:
+        role-to-assume: ${{ vars.STAGING_AWS_ROLE }}
+        aws-region: us-east-1
+        role-session-name: bmh-staging-${{ github.run_id }}
+    - &staging_terraform
+      name: Install Terraform
+      uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+      with:
+        terraform_version: ${{ env.TERRAFORM_VERSION }}
+        terraform_wrapper: false
+    - &staging_init
+      name: Initialize staging state
+      run: |-
+        terraform -chdir="$TF_DIR" init -input=false -lockfile=readonly -backend-config=backend.hcl
+    # Reject destructive changes outside the disposable staging resources before saving the plan.
+    - name: Plan staging changes
+      run: &staging_plan |
+        umask 077
+        mkdir -p test-artifacts/staging-plan
+        if [ "$OPERATION" = plan ]; then
+          case "$STAGING_HOURS" in 4|8|24) ;; *) exit 1 ;; esac
+          expires=$(date -u -d "+$STAGING_HOURS hours" +%Y-%m-%dT%H:%M:%SZ)
+          jq --arg expires "$expires" '. + {instance_enabled: true, staging_expires_at: $expires}' \
+            "$RUNNER_TEMP/staging-inputs.json" > "$TF_DIR/terraform.tfvars.json"
+        else
+          jq '. + {instance_enabled: false, staging_expires_at: null}' \
+            "$RUNNER_TEMP/staging-inputs.json" > "$TF_DIR/terraform.tfvars.json"
+        fi
+        terraform -chdir="$TF_DIR" plan -input=false -out="$GITHUB_WORKSPACE/test-artifacts/staging-plan/staging.tfplan"
+        terraform -chdir="$TF_DIR" show -json "$GITHUB_WORKSPACE/test-artifacts/staging-plan/staging.tfplan" > "$RUNNER_TEMP/plan.json"
+        terraform -chdir="$TF_DIR" show -no-color "$GITHUB_WORKSPACE/test-artifacts/staging-plan/staging.tfplan" > test-artifacts/staging-plan/plan.txt
+        jq -n --arg revision "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" \
+          --arg configuration "$(cat "$RUNNER_TEMP/staging-inputs.json" "$TF_DIR/backend.hcl" | sha256sum | cut -d' ' -f1)" \
+          --arg sha256 "$(sha256sum test-artifacts/staging-plan/staging.tfplan | cut -d' ' -f1)" \
+          '{revision: $revision, run: $run, configuration: $configuration, sha256: $sha256}' \
+          > test-artifacts/staging-plan/metadata.json
+        echo 'Review the staging-plan artifact before applying its run ID.' >> "$GITHUB_STEP_SUMMARY"
+    - name: Check staging changes before applying them
+      run: &staging_plan_guard |
+        jq -e --argjson expected "$STAGING_TFVARS" '
+          .variables.instance_enabled.value as $enabled |
+          ($enabled == true or $enabled == false) and
+          all(.resource_changes[]?;
+            .change.actions == ["no-op"] or (.mode == "data" and .change.actions == ["read"]) or
+            ($enabled == true and (.change.actions == ["create"] or .change.actions == ["update"])) or
+            ((.change.actions == ["delete"] or
+              ($enabled == true and (.change.actions == ["delete", "create"] or .change.actions == ["create", "delete"]))) and
+              (.address | IN("module.environment[0].aws_lightsail_instance.staging[0]",
+                "module.environment[0].aws_lightsail_instance_public_ports.app[0]",
+                "module.environment[0].aws_route53_record.app[0]",
+                "module.environment[0].aws_cloudwatch_metric_alarm.backups[\"health\"]",
+                "module.environment[0].aws_cloudwatch_metric_alarm.backups[\"heartbeat\"]")) and
+              (if .type == "aws_lightsail_instance" then
+                .change.before.name == $expected.instance_name and
+                .change.before.tags_all.Project == "BMH" and .change.before.tags_all.Environment == "staging"
+              elif .type == "aws_route53_record" then
+                (.change.before.name | rtrimstr(".")) == ($expected.dns_record.name | rtrimstr(".")) and
+                .change.before.zone_id == $expected.dns_record.zone_id and .change.before.type == "A"
+              elif .type == "aws_lightsail_instance_public_ports" then
+                .change.before.instance_name == $expected.instance_name
+              elif .type == "aws_cloudwatch_metric_alarm" then
+                .change.before.namespace == "BMH/Backups" and .change.before.dimensions.Environment == "staging"
+              else false end)))
+        ' "$RUNNER_TEMP/plan.json" > /dev/null || {
+          echo 'Plan rejected: only the named disposable staging resources may be deleted or replaced; cleanup must contain deletions only.' >&2
+          exit 1
+        }
+    - name: Save the plan for review
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: staging-plan
+        path: test-artifacts/staging-plan/
+        retention-days: 3
+        if-no-files-found: error
+    - &staging_cleanup
+      name: Remove temporary state and configuration files
+      if: ${{ always() }}
+      run: |
+        rm -f "$RUNNER_TEMP/staging-state.json" "$RUNNER_TEMP/state-error.log" \
+          "$RUNNER_TEMP/staging-inputs.json" "$RUNNER_TEMP/staging-outputs.json" \
+          "$RUNNER_TEMP/host.json" "$RUNNER_TEMP/configuration.json" "$RUNNER_TEMP/plan.json"
+  # Apply exactly the reviewed plan, then prepare the host.
+  # The configure operation skips Terraform changes and credential provisioning.
+  apply:
+    name: Apply a reviewed plan or configure the staging host
+    if: ${{ !inputs.checks_only && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.operation == 'apply' || inputs.operation == 'configure') }}
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      id-token: write
+      actions: read
+    concurrency: *staging_host
+    env: *staging_environment
+    steps:
+    - *staging_checkout
+    - *staging_versions
+    - *staging_inputs
+    - *staging_aws
+    - *staging_terraform
+    - *staging_init
+    - name: Check the selected plan run
+      if: ${{ inputs.operation == 'apply' }}
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        [[ "$PLAN_RUN" =~ ^[0-9]+$ ]]
+        gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PLAN_RUN" | jq -e --arg revision "$GITHUB_SHA" '
+          .conclusion == "success" and .head_branch == "main" and .head_sha == $revision and
+          .event == "workflow_dispatch" and .path == ".github/workflows/infrastructure.yml"
+        ' > /dev/null
+    - name: Download the reviewed plan
+      if: ${{ inputs.operation == 'apply' }}
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: staging-plan
+        path: test-artifacts/staging-plan/
+        run-id: ${{ inputs.plan_run }}
+        github-token: ${{ github.token }}
+    - name: Verify the reviewed plan
+      if: ${{ inputs.operation == 'apply' }}
+      run: |
+        jq -e --arg revision "$GITHUB_SHA" --arg run "$PLAN_RUN" \
+          --arg configuration "$(cat "$RUNNER_TEMP/staging-inputs.json" "$TF_DIR/backend.hcl" | sha256sum | cut -d' ' -f1)" \
+          --arg sha256 "$(sha256sum test-artifacts/staging-plan/staging.tfplan | cut -d' ' -f1)" \
+          '. == {revision: $revision, run: $run, configuration: $configuration, sha256: $sha256}' \
+          test-artifacts/staging-plan/metadata.json > /dev/null
+        terraform -chdir="$TF_DIR" show -json "$GITHUB_WORKSPACE/test-artifacts/staging-plan/staging.tfplan" > "$RUNNER_TEMP/plan.json"
+        jq -e '.variables.instance_enabled.value as $enabled |
+          if $enabled == true then (.variables.staging_expires_at.value | fromdateiso8601) > now
+          else $enabled == false end' "$RUNNER_TEMP/plan.json" > /dev/null
+    - name: Check staging changes before applying them
+      if: ${{ inputs.operation == 'apply' }}
+      run: *staging_plan_guard
+    - name: Apply the saved staging plan
+      if: ${{ inputs.operation == 'apply' }}
+      run: |-
+        terraform -chdir="$TF_DIR" apply -input=false "$GITHUB_WORKSPACE/test-artifacts/staging-plan/staging.tfplan"
+    - name: Read the provisioned staging host
+      id: host
+      run: |
+        bash scripts/ci/staging.sh validate_staging_instance
+    - name: Require an active host for configure-only runs
+      if: ${{ inputs.operation == 'configure' }}
+      env:
+        HOST_ACTIVE: ${{ steps.host.outputs.active }}
+      run: |
+        test "$HOST_ACTIVE" = true || { echo 'Staging is inactive. Review and apply a creation plan first.' >&2; exit 1; }
+    - name: Install host configuration tools
+      if: ${{ steps.host.outputs.active == 'true' }}
+      run: |
+        python3 -m venv "$RUNNER_TEMP/bmh-configure"
+        "$RUNNER_TEMP/bmh-configure/bin/pip" install --require-hashes -r requirements/base.txt
+        "$RUNNER_TEMP/bmh-configure/bin/pip" install --require-hashes -r infra/ansible/requirements.txt
+        echo "$RUNNER_TEMP/bmh-configure/bin" >> "$GITHUB_PATH"
+    - name: Wait for staging startup
+      if: ${{ steps.host.outputs.active == 'true' }}
+      env:
+        INSTANCE: ${{ steps.host.outputs.instance }}
+        REGION: ${{ steps.host.outputs.region }}
+      run: |
+        python scripts/runner_access.py --environment staging --instance "$INSTANCE" --region "$REGION" --timeout 600 -- \
+          bash -ec '
+            for attempt in {1..6}; do
+              if ssh -F "$BMH_SSH_CONFIG" -o ConnectTimeout=15 bmh-target true; then
+                exec ssh -F "$BMH_SSH_CONFIG" bmh-target cloud-init status --wait
+              fi
+              sleep 5
+            done
+            exit 1
+          '
+    # Initial commissioning delivers credentials. Configure-only reuses those already installed.
+    - name: Set up host credentials
+      if: ${{ inputs.operation == 'apply' && steps.host.outputs.active == 'true' }}
+      env:
+        STAGING_SECRETS: ${{ secrets.STAGING_SECRETS }}
+        INSTANCE: ${{ steps.host.outputs.instance }}
+        REGION: ${{ steps.host.outputs.region }}
+      run: |
+        options=()
+        backup=$(jq -r '.backup_user_name.value // empty' "$RUNNER_TEMP/staging-outputs.json")
+        if [ -n "$backup" ]; then options+=(--backup-user "$backup"); fi
+        if [ -z "$STAGING_SECRETS" ]; then STAGING_SECRETS='{}'; fi
+        printf '%s' "$STAGING_SECRETS" | python scripts/runner_access.py \
+          --environment staging --instance "$INSTANCE" --region "$REGION" --timeout 600 -- \
+          python scripts/setup_credentials.py --environment staging \
+          --ssm-region "$(jq -r .bmh_ssm_region "$RUNNER_TEMP/host.json")" \
+          --account-id "$(jq -r .bmh_account_id "$RUNNER_TEMP/host.json")" \
+          --host-user bmh-app-staging "${options[@]}"
+    - name: Configure the staging host
+      if: ${{ steps.host.outputs.active == 'true' }}
+      env:
+        INSTANCE: ${{ steps.host.outputs.instance }}
+        REGION: ${{ steps.host.outputs.region }}
+      run: |
+        python scripts/runner_access.py --environment staging --instance "$INSTANCE" --region "$REGION" --timeout 1200 -- \
+          ansible-playbook -i infra/ansible/inventory.example.yml infra/ansible/configure.yml \
+          --extra-vars "@$RUNNER_TEMP/configuration.json"
+    - *staging_cleanup
+  # Remove temporary staging resources on request, or when their existing deadline has passed.
+  # The deletion allowlist preserves the state, credentials, backups and other durable resources.
+  expire:
+    name: Remove requested or expired staging resources
+    if: ${{ always() && !inputs.checks_only && github.ref == 'refs/heads/main' && ((github.event_name == 'schedule' && vars.STAGING_AWS_ROLE != '') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'cleanup' && needs.validate.result == 'success')) }}
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+      actions: read
+    concurrency: *staging_host
+    env: *staging_environment
+    steps:
+    - *staging_checkout
+    - *staging_versions
+    - *staging_inputs
+    - *staging_aws
+    - name: Check whether staging has expired
+      if: ${{ github.event_name == 'schedule' }}
+      id: expiry
+      run: |
+        umask 077
+        state="$RUNNER_TEMP/staging-state.json"
+        if aws s3api get-object --bucket "$TF_STATE_BUCKET" --key bmh/staging/terraform.tfstate \
+          --region "$TF_STATE_REGION" "$state" 2> "$RUNNER_TEMP/state-error.log"; then
+          due=$(jq -er '
+            (.outputs.instance_enabled.value // false) as $active |
+            if $active == false then false
+            elif $active == true then (.outputs.staging_expires_at.value | fromdateiso8601) <= now
+            else error("Invalid staging lifecycle output") end
+          ' "$state") || { status=$?; test "$status" = 1; }
+        elif grep -q '(NoSuchKey)' "$RUNNER_TEMP/state-error.log"; then
+          due=false
+        else
+          echo 'Unable to read staging state.' >&2
+          exit 1
+        fi
+        rm -f "$state" "$RUNNER_TEMP/state-error.log"
+        echo "cleanup_due=$due" >> "$GITHUB_OUTPUT"
+    - name: Install Terraform
+      if: ${{ github.event_name != 'schedule' || steps.expiry.outputs.cleanup_due == 'true' }}
+      uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+      with:
+        terraform_version: ${{ env.TERRAFORM_VERSION }}
+        terraform_wrapper: false
+    - name: Initialize staging state
+      if: ${{ github.event_name != 'schedule' || steps.expiry.outputs.cleanup_due == 'true' }}
+      run: |-
+        terraform -chdir="$TF_DIR" init -input=false -lockfile=readonly -backend-config=backend.hcl
+    - name: Plan staging changes
+      if: ${{ github.event_name != 'schedule' || steps.expiry.outputs.cleanup_due == 'true' }}
+      run: *staging_plan
+    - name: Check staging changes before applying them
+      if: ${{ github.event_name != 'schedule' || steps.expiry.outputs.cleanup_due == 'true' }}
+      run: *staging_plan_guard
+    - name: Apply the saved staging plan
+      if: ${{ github.event_name != 'schedule' || steps.expiry.outputs.cleanup_due == 'true' }}
+      run: |-
+        terraform -chdir="$TF_DIR" apply -input=false "$GITHUB_WORKSPACE/test-artifacts/staging-plan/staging.tfplan"
+    - *staging_cleanup

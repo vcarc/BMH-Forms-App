@@ -27,7 +27,7 @@ class TestStartupScripts(unittest.TestCase):
             BMH_COMMAND_LOG=str(self.log),
             BMH_BACKUP_MODE="local",
         )
-        for name in ("compose.sh", "production.sh", "environment.sh"):
+        for name in ("compose.sh", "deployment.sh", "environment.sh"):
             shutil.copy(ROOT / "scripts/lib" / name, self.root / "scripts/lib" / name)
         shutil.copy(
             ROOT / "scripts/load_secrets.sh", self.root / "scripts/load_secrets.sh"
@@ -97,6 +97,16 @@ if 'current' in sys.argv:
             capture_output=True,
             timeout=15,
         )
+
+    def certificate_task(self):
+        import textwrap
+        task = (ROOT / 'infra/ansible/tasks/https.yml').read_text()
+        program = textwrap.dedent(task.split('  ansible.builtin.shell: |\n', 1)[1].split('  args:', 1)[0])
+        # Production deployment already selects the image and has loaded credentials.
+        program = program.replace('load_secrets\n', '').replace('select_active_release\n', '')
+        script = self.root / 'certificate-task.sh'
+        script.write_text('cd "' + str(self.root) + '"\nDOMAIN=synthetic.example.test\n' + program)
+        return script
 
     def commands(self):
         return (
@@ -237,7 +247,7 @@ print('synthetic @:/#%+ $value' if not name.endswith('/domain') else 'synthetic.
         self.assertEqual(self.commands(), [])
 
     def test_development_certificate_has_localhost_subject_alternative_names(self):
-        script = self.copy_script("generate-ssl.sh")
+        script = self.copy_script("generate_dev_certificate.sh")
         result = self.run_script(script, "dev")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         certificate = self.root / "nginx/ssl/cert.pem"
@@ -259,7 +269,7 @@ print('synthetic @:/#%+ $value' if not name.endswith('/domain') else 'synthetic.
         self.assertEqual(self.commands(), [])
 
     def test_admin_command_preserves_arguments_and_failure(self):
-        script = self.copy_script("create_admin_safe.sh")
+        script = self.copy_script("create_admin.sh")
         args = (
             "admin@example.test",
             "Name with spaces",
@@ -302,7 +312,7 @@ print('synthetic @:/#%+ $value' if not name.endswith('/domain') else 'synthetic.
         )
 
     def test_admin_uses_active_image_and_does_not_start_dependencies(self):
-        script = self.copy_script("create_admin_safe.sh")
+        script = self.copy_script("create_admin.sh")
         (self.root / ".deploy").mkdir()
         (self.root / ".deploy/current-image").write_text("bmh-app:release1\n")
         self.environment["BMH_EXPECT_PASSWORD"] = "Synthetic $ stdin password"
@@ -316,13 +326,13 @@ print('synthetic @:/#%+ $value' if not name.endswith('/domain') else 'synthetic.
         self.assertIn("Admin user created successfully", result.stdout)
 
     def test_admin_missing_arguments_does_not_invoke_docker(self):
-        result = self.run_script(self.copy_script("create_admin_safe.sh"))
+        result = self.run_script(self.copy_script("create_admin.sh"))
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Usage:", result.stdout)
         self.assertEqual(self.commands(), [])
 
     def test_migration_backup_then_upgrade_and_failure_guidance(self):
-        script = self.copy_script("run_migrations_safe.sh")
+        script = self.copy_script("migrate_database.sh")
         self.environment.update(
             DB_ROOT_PASSWORD="synthetic-root",
             BMH_FAIL_COMMAND="scripts/init_database.py",
@@ -344,7 +354,7 @@ print('synthetic @:/#%+ $value' if not name.endswith('/domain') else 'synthetic.
         self.assertFalse((self.root / ".deploy/lock").exists())
 
     def test_invalid_or_failed_backup_never_runs_migrations(self):
-        script = self.copy_script("run_migrations_safe.sh")
+        script = self.copy_script("migrate_database.sh")
         self.environment["DB_ROOT_PASSWORD"] = "synthetic-root"
         for failure in ("failed", "empty", "invalid"):
             with self.subTest(failure=failure):
@@ -367,7 +377,7 @@ print('synthetic @:/#%+ $value' if not name.endswith('/domain') else 'synthetic.
 
 
     def test_local_backup_retention_counts_legacy_and_preserves_unrelated_files(self):
-        script = self.copy_script("run_migrations_safe.sh")
+        script = self.copy_script("migrate_database.sh")
         directory = self.root / "backups"
         directory.mkdir()
         legacy = directory / "backup_before_migration_20200101_000001.sql"
@@ -387,18 +397,18 @@ print('synthetic @:/#%+ $value' if not name.endswith('/domain') else 'synthetic.
 
     def test_empty_database_initializes_without_a_fictitious_backup(self):
         self.environment['BMH_EMPTY_DATABASE'] = '1'
-        result = self.run_script(self.copy_script('run_migrations_safe.sh'))
+        result = self.run_script(self.copy_script('migrate_database.sh'))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('empty-database', result.stdout)
         self.assertFalse(any('mysqldump' in c['args'] for c in self.commands()))
         self.assertTrue(any('scripts/init_database.py' in c['args'] for c in self.commands()))
 
     def test_s3_backup_failure_stops_migration_without_local_fallback(self):
-        self.stub('aws', (ROOT / 'tests/support/backup_fake_aws.py').read_text())
+        self.stub('aws', (ROOT / 'tests/support/fake_aws.py').read_text())
         self.environment.update(BMH_BACKUP_MODE='s3', BMH_BACKUP_PARAMETER_PREFIX='/bmh/backup/prod',
                                 BMH_BACKUP_PARAMETER_REGION='sa-east-1',
                                 BMH_FAKE_S3=str(self.root / 'fake-s3'))
-        script = self.copy_script('run_migrations_safe.sh')
+        script = self.copy_script('migrate_database.sh')
         for mode in ('fail', 'manifest-fail', 'corrupt'):
             with self.subTest(mode=mode):
                 self.environment['BMH_FAKE_AWS_MODE'] = mode
@@ -420,7 +430,7 @@ print('synthetic @:/#%+ $value' if not name.endswith('/domain') else 'synthetic.
         lock = self.root / '.deploy/lock'
         lock.mkdir(parents=True)
         (lock / 'pid').write_text('another-owner')
-        result = self.run_script(self.copy_script('run_migrations_safe.sh'))
+        result = self.run_script(self.copy_script('migrate_database.sh'))
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual((lock / 'pid').read_text(), 'another-owner')
         self.assertFalse(any('mysqldump' in c['args'] or 'scripts/init_database.py' in c['args']
@@ -428,13 +438,13 @@ print('synthetic @:/#%+ $value' if not name.endswith('/domain') else 'synthetic.
 
     def test_uncertain_dump_cleanup_retains_standalone_lock(self):
         self.environment['BMH_FAIL_COMMAND'] = 'backup-cleanup'
-        result = self.run_script(self.copy_script('run_migrations_safe.sh'))
+        result = self.run_script(self.copy_script('migrate_database.sh'))
         self.assertNotEqual(result.returncode, 0)
         self.assertTrue((self.root / '.deploy/lock/retain').exists())
         self.assertFalse(any('scripts/init_database.py' in c['args'] for c in self.commands()))
 
     def test_migration_selects_active_image_but_preserves_candidate_override(self):
-        script = self.copy_script("run_migrations_safe.sh")
+        script = self.copy_script("migrate_database.sh")
         self.environment["DB_ROOT_PASSWORD"] = "synthetic-root"
         (self.root / ".deploy").mkdir()
         (self.root / ".deploy/current-image").write_text("bmh-app:release1\n")
@@ -451,7 +461,7 @@ print('synthetic @:/#%+ $value' if not name.endswith('/domain') else 'synthetic.
                 self.assertFalse(list((self.root / "backups").glob("*.partial")))
 
     def test_certificate_bootstrap_and_existing_renewal_preserve_symlinks(self):
-        script = self.copy_script("generate-ssl.sh")
+        script = self.certificate_task()
         self.stub(
             "openssl",
             """import sys
@@ -507,14 +517,14 @@ if 'certonly' in sys.argv:
         self.assertEqual(len(checks), 2)
         self.assertEqual(len(reloads), 2)
         self.assertTrue(all(check < reload for check, reload in zip(checks, reloads)))
-        self.assertIn("curl --fail https://synthetic.example.test/login", result.stdout)
+        self.assertEqual(result.returncode, 0)
         self.assertNotIn("/health", result.stdout)
 
     def test_incomplete_managed_certificate_is_not_overwritten(self):
         target = self.root / "nginx/ssl/live/synthetic.example.test"
         target.mkdir(parents=True)
         (target / "fullchain.pem").write_text("preserve this certificate")
-        result = self.run_script(self.copy_script("generate-ssl.sh"), "synthetic.example.test")
+        result = self.run_script(self.certificate_task(), "synthetic.example.test")
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("Incomplete managed certificate", result.stderr)
         self.assertEqual((target / "fullchain.pem").read_text(), "preserve this certificate")
@@ -525,7 +535,7 @@ if 'certonly' in sys.argv:
         ssl.mkdir(parents=True)
         for name in ("cert.pem", "key.pem"):
             (ssl / name).write_text("existing bootstrap pair")
-        result = self.run_script(self.copy_script("generate-ssl.sh"), "synthetic.example.test")
+        result = self.run_script(self.certificate_task(), "synthetic.example.test")
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("Certbot returned without", result.stderr)
         self.assertFalse(any("reload" in call["args"] for call in self.commands()))
@@ -537,9 +547,9 @@ if 'certonly' in sys.argv:
         for link, name in (("cert.pem", "fullchain.pem"), ("key.pem", "privkey.pem")):
             (target / name).write_text("existing production certificate material")
             (ssl / link).symlink_to("live/synthetic.example.test/" + name)
-        result = self.run_script(self.copy_script("generate-ssl.sh"), "dev")
+        result = self.run_script(self.copy_script("generate_dev_certificate.sh"), "dev")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("separate development checkout", result.stdout)
+        self.assertIn("separate development checkout", result.stderr)
         for path in target.iterdir():
             self.assertEqual(path.read_text(), "existing production certificate material")
         self.assertTrue((ssl / "cert.pem").is_symlink())
@@ -553,7 +563,7 @@ if 'certonly' in sys.argv:
             (target / name).write_text("existing synthetic certificate")
         self.environment["BMH_FAIL_COMMAND"] = "exec -T nginx nginx -t"
         result = self.run_script(
-            self.copy_script("generate-ssl.sh"), "synthetic.example.test"
+            self.certificate_task(), "synthetic.example.test"
         )
         self.assertEqual(result.returncode, 19, result.stdout + result.stderr)
         self.assertFalse(any("reload" in item["args"] for item in self.commands()))
@@ -567,7 +577,7 @@ if 'certonly' in sys.argv:
             (ssl / name).write_text("synthetic existing certificate")
         self.environment["BMH_FAIL_COMMAND"] = "certonly"
         result = self.run_script(
-            self.copy_script("generate-ssl.sh"), "synthetic.example.test"
+            self.certificate_task(), "synthetic.example.test"
         )
         self.assertEqual(result.returncode, 19, result.stdout + result.stderr)
         self.assertFalse(any("restart" in item["args"] for item in self.commands()))
@@ -622,7 +632,7 @@ if 'certonly' in sys.argv:
 
     def run_helper(self, body):
         script = self.root / "helper-check.sh"
-        script.write_text(f'PROJECT_ROOT="{self.root}"\nsource "$PROJECT_ROOT/scripts/lib/production.sh"\n' + body)
+        script.write_text(f'PROJECT_ROOT="{self.root}"\nsource "$PROJECT_ROOT/scripts/lib/deployment.sh"\n' + body)
         return self.run_script(script)
 
     def test_invalid_current_image_record_does_not_override_selected_image(self):
@@ -650,14 +660,6 @@ if 'certonly' in sys.argv:
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertFalse(self.commands())
 
-    def test_builder_refresh_failure_stops_even_inside_a_conditional(self):
-        for failure in ('buildx stop', 'buildx rm'):
-            with self.subTest(failure=failure):
-                self.log.unlink(missing_ok=True)
-                self.environment['BMH_FAIL_COMMAND'] = failure
-                result = self.run_helper(f'if prepare_release_builder bmh-synthetic "{self.root / "state"}"; then exit 0; else exit $?; fi\n')
-                self.assertEqual(result.returncode, 19, result.stderr)
-                self.assertFalse(any('create' in call['args'] for call in self.commands()))
 
     def test_invalid_disk_output_and_failed_disk_query_are_rejected(self):
         for stub in ('print("Filesystem MB Used Available Capacity Mounted")\nprint("synthetic 100 1 invalid 1% /")\n', 'import sys\nsys.exit(7)\n'):
@@ -666,47 +668,28 @@ if 'certonly' in sys.argv:
             self.assertEqual(result.returncode, 1, result.stderr)
         self.assertFalse(self.commands())
 
-    def test_failed_cache_prune_still_stops_only_the_private_builder(self):
-        self.environment['BMH_FAIL_COMMAND'] = 'buildx prune'
-        result = self.run_helper('finish_release_build bmh-synthetic\n')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        calls = [call['args'] for call in self.commands()]
-        self.assertEqual(calls[-1], ['buildx', 'stop', 'bmh-synthetic'])
-        self.assertIn('WARNING: builder cache cleanup', result.stdout + result.stderr)
-        self.assertFalse(any('system' in args or 'volume' in args for args in calls))
 
     def test_low_memory_guard_preserves_live_workers(self):
         for available, expected in ((978 * 1024, 0), (600 * 1024, 1)):
             memory = self.root / "memory"
             memory.write_text(f"MemFree: 102400 kB\nMemAvailable: {available} kB\n")
             script = self.root / "memory-check.sh"
-            script.write_text(f'PROJECT_ROOT="{self.root}"\nsource scripts/lib/production.sh\nassert_release_memory "{memory}"\n')
+            script.write_text(f'PROJECT_ROOT="{self.root}"\nsource scripts/lib/deployment.sh\nassert_release_memory "{memory}"\n')
             result = subprocess.run(["bash", str(script)], cwd=self.root, env=self.environment, text=True, capture_output=True)
             self.assertEqual(result.returncode, expected, result.stderr)
             self.assertFalse(self.commands())
 
-    def test_builder_limits_and_sequential_steps_are_applied(self):
-        state = self.root / "state"
-        script = self.root / "builder-check.sh"
-        script.write_text(f'PROJECT_ROOT="{self.root}"\nsource scripts/lib/production.sh\nprepare_release_builder bmh-synthetic "{state}"\nfinish_release_build bmh-synthetic\n')
-        result = subprocess.run(["bash", str(script)], cwd=self.root, env=self.environment, text=True, capture_output=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        calls = [item["args"] for item in self.commands()]
-        create = next(a for a in calls if a[:2] == ["buildx", "create"])
-        self.assertIn("memory=512m,memory-swap=768m,cpu-period=100000,cpu-quota=50000", create)
-        self.assertIn("max-parallelism = 1", (state / "buildkitd.toml").read_text())
-        self.assertEqual(calls[-1], ["buildx", "stop", "bmh-synthetic"])
 
     def test_s3_migration_uses_backup_defaults_without_shell_overrides(self):
         self.stub('aws', "import sys\nif 'ssm' in sys.argv:\n"
                   "    assert sys.argv[sys.argv.index('--profile') + 1] == 'bmh-app-prod'\n"
                   "    assert '--region' not in sys.argv\n" +
-                  (ROOT / 'tests/support/backup_fake_aws.py').read_text())
+                  (ROOT / 'tests/support/fake_aws.py').read_text())
         self.environment.update(BMH_BACKUP_MODE='s3', BMH_FAKE_S3=str(self.root / 'fake-s3'))
         for name in ('BMH_BACKUP_PARAMETER_PREFIX', 'BMH_BACKUP_PARAMETER_PROFILE',
                      'BMH_BACKUP_PARAMETER_REGION', 'BMH_BACKUP_EXPECTED_BUCKET_OWNER'):
             self.environment.pop(name, None)
-        result = self.run_script(self.copy_script('run_migrations_safe.sh'))
+        result = self.run_script(self.copy_script('migrate_database.sh'))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertTrue(any('scripts/init_database.py' in c['args'] for c in self.commands()))
         self.assertFalse((self.root / 'backups').exists())
@@ -747,7 +730,7 @@ if 'certonly' in sys.argv:
         (self.root / 'load_secrets.sh').write_text('echo legacy-production-loader; return 99\n')
         self.environment['BMH_ENVIRONMENT'] = 'staging'
         script = self.root / 'staging-legacy.sh'
-        script.write_text(f'PROJECT_ROOT="{self.root}"\nsource "$PROJECT_ROOT/scripts/lib/production.sh"\nload_production_secrets\n')
+        script.write_text(f'PROJECT_ROOT="{self.root}"\nsource "$PROJECT_ROOT/scripts/lib/deployment.sh"\nload_secrets\n')
         result = self.run_script(script)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn('legacy-production-loader', result.stdout)
@@ -774,3 +757,49 @@ if 'certonly' in sys.argv:
         result = self.run_script(script)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.commands(), [])
+
+    def test_shell_and_python_readers_agree_on_environment_selection(self):
+        from scripts.backup_database import HOST_SETTING_NAMES, deployment_settings
+        from unittest.mock import patch
+        state = self.root / '.deploy'
+        state.mkdir()
+        config = state / 'environment'
+        shell = self.root / 'environment_contract.sh'
+        shell.write_text('source "' + str(self.root / 'scripts/lib/environment.sh') + '"\n'
+                         'configure_host_environment "' + str(self.root) + '" || exit $?\n'
+                         'printf "%s\n" "$BMH_ENVIRONMENT" "$SSM_PARAMETER_PREFIX" '
+                         '"$BMH_BACKUP_PARAMETER_PREFIX" "$BMH_BACKUP_PARAMETER_PROFILE"\n')
+        clean = {key: value for key, value in os.environ.items() if key not in HOST_SETTING_NAMES}
+        cases = [
+            ('BMH_ENVIRONMENT=staging\n', True),
+            ('BMH_ENVIRONMENT=prod\n', True),
+            ('SSM_PARAMETER_PREFIX=/bmh/staging\n', True),
+            ('BMH_ENVIRONMENT=staging\nAWS_PROFILE=bmh-app-prod\n', False),
+            ('BMH_ENVIRONMENT=staging\nSSM_PARAMETER_PREFIX=/bmh/prod\n', False),
+            ('UNSUPPORTED=value\n', False),
+            ('BMH_ENVIRONMENT=staging\nBMH_ENVIRONMENT=prod\n', False),
+            ('#' + 'x' * 16384 + '\n', False),
+        ]
+        for contents, valid in cases:
+            with self.subTest(contents=contents[:80]):
+                config.write_text(contents)
+                result = subprocess.run(['bash', str(shell)], env=clean, capture_output=True, text=True)
+                self.assertEqual(result.returncode == 0, valid, result.stderr)
+                with patch.dict(os.environ, clean, clear=True):
+                    if valid:
+                        values = deployment_settings(state)
+                        self.assertEqual(result.stdout.splitlines(), [values[key] for key in (
+                            'BMH_ENVIRONMENT', 'SSM_PARAMETER_PREFIX', 'BMH_BACKUP_PARAMETER_PREFIX',
+                            'BMH_BACKUP_PARAMETER_PROFILE')])
+                    else:
+                        with self.assertRaises(ValueError):
+                            deployment_settings(state)
+
+    def test_certificate_bootstrap_has_one_implementation(self):
+        helper = (ROOT / 'scripts/lib/deployment.sh').read_text()
+        for path in ('scripts/deploy.sh', 'infra/ansible/tasks/https.yml'):
+            program = (ROOT / path).read_text()
+            self.assertIn('prepare_bootstrap_certificate "$DOMAIN"', program)
+            self.assertNotIn('openssl req -x509', program)
+        self.assertIn('openssl req -x509 -nodes -days 1', helper)
+        self.assertNotIn('prepare_certificate_files', (ROOT / 'scripts/lib/compose.sh').read_text())

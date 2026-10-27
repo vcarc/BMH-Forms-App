@@ -4,10 +4,9 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-Usage: scripts/deploy.sh IMAGE|--build|--rollback [--compatible-migrations|--maintenance]
+Usage: scripts/deploy.sh IMAGE|--rollback [--compatible-migrations|--maintenance]
 
   IMAGE        Registry image to deploy (commit tag or @sha256 digest), e.g. from CI.
-  --build      Build the checked-out commit on this host (when CI is unavailable).
   --rollback   Redeploy the previously deployed image.
 
 Schema changes stop the deploy unless one of these is given:
@@ -25,7 +24,7 @@ while [ "$#" -gt 0 ]; do
         --compatible-migrations|--maintenance)
             [ -z "$migrations" ] || { usage >&2; exit 2; }
             migrations=$1 ;;
-        --build|--rollback) [ -z "$source_arg" ] || { usage >&2; exit 2; }; source_arg=$1 ;;
+        --rollback) [ -z "$source_arg" ] || { usage >&2; exit 2; }; source_arg=$1 ;;
         -*) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
         *) [ -z "$source_arg" ] || { usage >&2; exit 2; }; source_arg=$1 ;;
     esac
@@ -38,15 +37,13 @@ fi
 
 PROJECT_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$PROJECT_ROOT"
-source scripts/lib/production.sh
+source scripts/lib/deployment.sh
 STATE=$PROJECT_ROOT/.deploy
 dc() { compose -f docker-compose.prod.yml "$@"; }
 
 mkdir -p "$STATE/routing"
 chmod 755 "$STATE/routing"
-if [ -f "$STATE/lock/pid" ] && [ "$(cat "$STATE/lock/pid")" = "$$" ]; then
-    : # bootstrap_host.sh exec'd this script and keeps its lock
-elif ! mkdir "$STATE/lock" 2>/dev/null; then
+if ! mkdir "$STATE/lock" 2>/dev/null; then
     echo 'Another deployment or backup owns .deploy/lock; inspect it before retrying.' >&2
     exit 1
 fi
@@ -160,7 +157,7 @@ drain_nginx() {
     return 1
 }
 
-load_production_secrets
+load_secrets
 dc config --quiet
 
 previous_image= current_release= previous_release=
@@ -176,8 +173,6 @@ case "$source_arg" in
     --rollback)
         [ -n "$previous_image" ] || { echo 'No previous image is recorded; nothing to roll back to.' >&2; exit 1; }
         image=$previous_image ;;
-    --build)
-        image=$(build_release_image) ;;
     *)
         image=$source_arg ;;
 esac
@@ -186,6 +181,55 @@ if ! docker image inspect "$image" >/dev/null 2>&1; then
     docker pull "$image"
 fi
 release=$(image_release "$image")
+if [ -n "${BMH_NGINX_IMAGE:-}" ]; then
+    if [ "$source_arg" = --rollback ] && [ -f "$STATE/previous-nginx-image" ]; then
+        read -r BMH_NGINX_IMAGE < "$STATE/previous-nginx-image"
+        export BMH_NGINX_IMAGE
+    fi
+    docker image inspect "$BMH_NGINX_IMAGE" >/dev/null 2>&1 || docker pull "$BMH_NGINX_IMAGE"
+fi
+if [ ! -f "$STATE/current-image" ] || [ -f "$STATE/active" ]; then
+    engine=$(docker version -f '{{.Server.Version}}')
+    [ "${engine%%.*}" -ge 25 ] || { echo 'Docker Engine 25 or newer is required.' >&2; exit 1; }
+    mkdir -p logs backups nginx/ssl
+    if ! mkdir -p nginx/certbot/.well-known/acme-challenge 2>/dev/null; then
+        # Earlier certbot runs may have left root-owned directories.
+        sudo mkdir -p nginx/certbot/.well-known/acme-challenge
+        sudo chown -R "$(id -un):$(id -gn)" nginx/certbot
+    fi
+    chmod 755 logs backups nginx/ssl nginx/certbot nginx/certbot/.well-known nginx/certbot/.well-known/acme-challenge
+
+    # Inspect Certbot-owned files as root inside its container.
+    certificate_state=$(prepare_bootstrap_certificate "$DOMAIN")
+    temporary_certificate=false
+    if [ "$certificate_state" = temporary ]; then temporary_certificate=true; fi
+    mkdir -p "$STATE/assets"
+    chmod 755 "$STATE/assets"
+    # Keep the legacy proxy image and routing files available for recovery.
+    if [ -f "$STATE/active" ] && [ ! -f "$STATE/legacy-recovery/proxy-image" ]; then
+        legacy_proxy=$(dc ps -a -q nginx)
+        if [ -n "$legacy_proxy" ]; then
+            mkdir -p "$STATE/legacy-recovery"
+            docker image tag "$(docker inspect -f '{{.Image}}' "$legacy_proxy")" bmh-legacy-proxy:recovery
+            printf '%s\n' bmh-legacy-proxy:recovery > "$STATE/legacy-recovery/proxy-image"
+        fi
+    fi
+
+    # Planned downtime may stop legacy services, but never destroy their recovery
+    # resources before the replacement has passed its public smoke check.
+    if [ -f "$STATE/active" ]; then
+        echo 'Pausing the previous release layout; recovery images, records and assets are retained.'
+        for record in active previous; do
+            [ -f "$STATE/$record" ] || continue
+            read -r _ _ container < "$STATE/$record"
+            [ -z "${container:-}" ] || docker stop --time 150 "$container" >/dev/null
+        done
+        # Recreate only the proxy to attach the new asset mount. Keep legacy app
+        # containers/images and routing files for supervised recovery if cutover fails.
+        dc rm -s -f nginx
+    fi
+    if [ "$temporary_certificate" = true ]; then export BMH_SMOKE_INSECURE=1; fi
+fi
 echo "Deploying $image (release $release)"
 
 old_web=$(dc ps -q web)
@@ -225,7 +269,7 @@ elif [ -z "$migrations" ]; then
 else
     if [ "$migrations" = --maintenance ] && [ -n "$old_web" ]; then dc stop web; fi
     migration_started=true
-    BMH_APP_IMAGE=$image BMH_DEPLOY_LOCK_PID=$$ bash scripts/run_migrations_safe.sh
+    BMH_APP_IMAGE=$image BMH_DEPLOY_LOCK_PID=$$ bash scripts/migrate_database.sh
     migration_finished=true
 fi
 
@@ -257,6 +301,10 @@ else
 fi
 
 if [ "$image" != "$current_image" ]; then
+    # Keep the previous app and proxy paired even if the final public check fails.
+    if [ -n "${BMH_NGINX_IMAGE:-}" ] && [ -f "$STATE/current-nginx-image" ]; then
+        cp "$STATE/current-nginx-image" "$STATE/previous-nginx-image"
+    fi
     if [ -n "$current_image" ]; then
         previous_image=$current_image
         printf '%s\n' "$previous_image" > "$STATE/previous-image.new"
@@ -284,6 +332,15 @@ else
     BMH_APP_IMAGE=$image dc up -d --no-recreate
 fi
 
+if [ -n "${BMH_NGINX_IMAGE:-}" ]; then
+    proxy=$(dc ps -q nginx)
+    actual=$(docker inspect -f '{{.Config.Image}}' "$proxy")
+    if [ "$actual" != "$BMH_NGINX_IMAGE" ]; then
+        dc up -d --no-build --no-deps nginx
+        wait_healthy "$(dc ps -q nginx)"
+    fi
+fi
+
 smoke_options=(--fail --silent --show-error --connect-timeout 3 --max-time 10)
 [ "${BMH_SMOKE_INSECURE:-}" != 1 ] || smoke_options+=(--insecure)
 smoke_ok=false
@@ -303,6 +360,10 @@ if [ "$smoke_ok" != true ]; then
     exit 1
 fi
 
+if [ -n "${BMH_NGINX_IMAGE:-}" ]; then
+    printf '%s\n' "$BMH_NGINX_IMAGE" > "$STATE/current-nginx-image"
+fi
+
 # Keep only the current and previous application images.
 keep=$(for ref in "$image" "$previous_image"; do [ -z "$ref" ] || docker image inspect -f '{{.Id}}' "$ref" 2>/dev/null || true; done)
 for id in $(docker image ls -q --no-trunc --filter label=io.bmh.app=true | sort -u); do
@@ -320,7 +381,4 @@ if [ -f "$STATE/active" ]; then
     done
 fi
 
-if ! refresh_installed_backup_units; then
-    echo 'WARNING: release succeeded, but backup unit refresh needs attention. Run ./scripts/setup_backups.sh.' >&2
-fi
 echo "Deployed release $release ($image). Previous: ${previous_image:-none}."

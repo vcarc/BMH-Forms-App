@@ -1,0 +1,106 @@
+# Share build arguments and image checks between PR, release and screenshot jobs.
+name: Build application images
+description: Build application and Nginx images, development tools, or both.
+inputs:
+  arch:
+    description: 'Native runner architecture: amd64 or arm64.'
+    default: amd64
+    required: false
+  mode:
+    description: full builds all images; runtime builds application and Nginx; tools builds only development tools.
+    default: full
+    required: false
+outputs:
+  image:
+    description: Application image tag.
+    value: ${{ steps.candidate.outputs.image }}
+  image_id:
+    description: Exact application image tested by this job.
+    value: ${{ steps.candidate.outputs.image_id }}
+  nginx_id:
+    description: Exact Nginx image tested by this job.
+    value: ${{ steps.candidate.outputs.nginx_id }}
+  css_sha256:
+    description: CSS fingerprint from the production application.
+    value: ${{ steps.candidate.outputs.css_sha256 }}
+runs:
+  using: composite
+  steps:
+  - name: Check the build options
+    shell: bash
+    env:
+      BUILD_ARCH: ${{ inputs.arch }}
+      BUILD_MODE: ${{ inputs.mode }}
+    run: |
+      case "$BUILD_ARCH:$RUNNER_ARCH" in amd64:X64|arm64:ARM64) ;; *) echo 'Build on a matching native runner.' >&2; exit 1 ;; esac
+      case "$BUILD_MODE" in full|runtime|tools) ;; *) echo 'Use full, runtime or tools build mode.' >&2; exit 1 ;; esac
+  - name: Load runtime versions
+    run: |
+      grep -E '^[A-Z_]+=' versions.env >> "$GITHUB_ENV"
+    shell: bash
+  - name: Prepare image names and test reports
+    id: prepare
+    run: |
+      mkdir -p test-artifacts/verification
+      repository=$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')
+      printf 'image=ghcr.io/%s:sha-%s\n' "$repository" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+      python3 tests/support/artifacts.py --check-baseline
+    shell: bash
+  - name: Set up Docker builds
+    uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+  - name: Build production application
+    uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+    with:
+      context: .
+      file: Dockerfile
+      load: true
+      tags: ${{ steps.prepare.outputs.image }}
+      cache-from: type=gha,scope=app-${{ inputs.arch }}
+      cache-to: type=gha,mode=max,scope=app-${{ inputs.arch }}
+      provenance: false
+      build-args: |-
+        PYTHON_VERSION=${{ env.PYTHON_VERSION }}
+        NODE_VERSION=${{ env.NODE_VERSION }}
+        BMH_VERSION=${{ github.sha }}
+      target: prod
+    if: ${{ inputs.mode != 'tools' }}
+  - name: Build production Nginx
+    uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+    with:
+      context: .
+      file: nginx/prod/Dockerfile
+      load: true
+      tags: bmh-verify-nginx:test
+      cache-from: type=gha,scope=nginx-${{ inputs.arch }}
+      cache-to: type=gha,mode=max,scope=nginx-${{ inputs.arch }}
+      provenance: false
+      build-args: NGINX_VERSION=${{ env.NGINX_VERSION }}
+    if: ${{ inputs.mode != 'tools' }}
+  - name: Build development and browser tools
+    if: ${{ inputs.mode != 'runtime' }}
+    uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+    with:
+      context: .
+      file: Dockerfile
+      load: true
+      tags: bmh-verify-tools:test
+      cache-from: type=gha,scope=dev-${{ inputs.arch }}
+      cache-to: type=gha,mode=max,scope=dev-${{ inputs.arch }}
+      provenance: false
+      build-args: |-
+        PYTHON_VERSION=${{ env.PYTHON_VERSION }}
+        NODE_VERSION=${{ env.NODE_VERSION }}
+      target: dev
+  - name: Select the exact images to test
+    id: candidate
+    env:
+      APP_IMAGE: ${{ steps.prepare.outputs.image }}
+    run: |
+      app=$(docker image inspect --format '{{.Id}}' "$APP_IMAGE")
+      proxy=$(docker image inspect --format '{{.Id}}' bmh-verify-nginx:test)
+      test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$app")" = "$GITHUB_SHA"
+      css=$(docker run --rm --network none --entrypoint sha256sum "$app" /app/app/static/dist/css/output.css)
+      printf 'css_sha256=%s\n' "${css%% *}" >> "$GITHUB_OUTPUT"
+      printf 'image=%s\nimage_id=%s\nnginx_id=%s\n' "$APP_IMAGE" "$app" "$proxy" >> "$GITHUB_OUTPUT"
+    shell: bash
+    if: ${{ inputs.mode != 'tools' }}

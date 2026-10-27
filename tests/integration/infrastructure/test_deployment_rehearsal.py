@@ -20,6 +20,13 @@ import urllib.request
 import urllib.error
 from uuid import uuid4
 
+# Keep direct unittest execution available on hosts without pytest.
+try:
+    import pytest
+    pytestmark = pytest.mark.needs_docker
+except ImportError:
+    pass
+
 ROOT = Path(__file__).resolve().parents[3]
 
 
@@ -53,6 +60,8 @@ class TestDeploymentRehearsal(unittest.TestCase):
         shutil.copytree(ROOT / 'scripts', self.work / 'scripts')
         shutil.copytree(ROOT / 'tests/stack', self.work / 'support')
         shutil.copy(ROOT / 'docker-compose.prod.yml', self.work)
+        for name in ('docker-compose.base.yml', 'versions.env'):
+            shutil.copy(ROOT / name, self.work)
         (self.work / 'support/sitecustomize.py').write_text(
             'from application import configure_test_secrets\nconfigure_test_secrets()\n')
         self.run_command(['openssl', 'req', '-x509', '-nodes', '-newkey', 'rsa:2048',
@@ -79,6 +88,8 @@ class TestDeploymentRehearsal(unittest.TestCase):
             BMH_APP_IMAGE=self.images[0], BMH_NGINX_IMAGE=os.getenv('BMH_REHEARSAL_NGINX_IMAGE', 'bmh-verify-nginx:test'),
             BMH_SMOKE_INSECURE='1', PYTHONDONTWRITEBYTECODE='1',
             GUNICORN_WORKERS='1', GUNICORN_THREADS='2', BMH_MIN_AVAILABLE_MB='1')
+        self.environment.update(line.split('=', 1) for line in (ROOT / 'versions.env').read_text().splitlines()
+                                if line and not line.startswith('#'))
         # No shell-sourced live host credentials and no production bind mounts.
         (self.work / 'load_secrets.sh').write_text(': # isolated credentials supplied by fixture\n')
         override = self.work / 'rehearsal.yml'
@@ -96,7 +107,6 @@ class TestDeploymentRehearsal(unittest.TestCase):
       PYTHONPATH: /test-support:/app
     volumes:
       - ./support:/test-support:ro
-      - ./support/sitecustomize.py:/usr/local/lib/python3.12/site-packages/sitecustomize.py:ro
   scheduler:
     <<: *test-app
   nginx:
@@ -119,11 +129,12 @@ networks:
         # Override only fixture Compose selection; the real deployment/migration,
         # backup, readiness, asset copy, cutover and cleanup code remains unchanged.
         (self.work / 'scripts/lib/compose.sh').write_text(
+            (ROOT / 'scripts/lib/compose.sh').read_text() + '\n' +
             'compose() {\n  [ "${1:-}" != -f ] || shift 2\n  '
             f'"{self.engine}" compose --project-name "{self.project}" --env-file /dev/null '
             f'-f "{self.work}/docker-compose.prod.yml" -f "{override}" "$@"\n}}\n')
         (self.work / 'bin/python3').symlink_to(sys.executable)
-        self.stub('aws', (ROOT / 'tests/support/backup_fake_aws.py').read_text())
+        self.stub('aws', (ROOT / 'tests/support/fake_aws.py').read_text())
         # Constrain image pruning to this fixture's namespace. Every container,
         # network, volume and image operation otherwise reaches the real engine.
         self.stub('docker', f"""import json, os, subprocess, sys, time

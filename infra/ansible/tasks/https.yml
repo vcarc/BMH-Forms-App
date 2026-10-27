@@ -1,0 +1,49 @@
+---
+- name: Issue or refresh the application HTTPS certificate
+  ansible.builtin.shell: |
+    set -euo pipefail
+    PROJECT_ROOT=$(pwd -P)
+    source "$PROJECT_ROOT/scripts/lib/deployment.sh"
+    load_secrets
+    select_active_release
+    mkdir -p ./nginx/certbot/.well-known/acme-challenge
+    prepare_bootstrap_certificate "$DOMAIN" >/dev/null
+
+    # Ensure nginx is running so HTTP-01 challenges can be served
+    if ! compose -f docker-compose.prod.yml ps nginx 2>/dev/null | grep -q "Up"; then
+        if [ -f "$PROJECT_ROOT/.deploy/current-image" ]; then
+            # deploy.sh owns the web containers and their image; starting
+            # dependencies here could replace them with a default image.
+            compose -f docker-compose.prod.yml up -d --no-deps phpmyadmin nginx
+        else
+            compose -f docker-compose.prod.yml up -d phpmyadmin nginx
+        fi
+    fi
+
+    # Override the /bin/sh -c entrypoint set in docker-compose.prod.yml so that
+    # certbot certonly arguments are passed directly to the certbot binary.
+    compose -f docker-compose.prod.yml run --rm \
+        --entrypoint certbot certbot \
+        certonly \
+        --webroot \
+        --webroot-path=/var/www/certbot \
+        --domains "$DOMAIN" \
+        --email "admin@$DOMAIN" \
+        --agree-tos \
+        --no-eff-email \
+        --keep-until-expiring
+
+    # Validate and link the issued pair without traversing root-owned host paths.
+    prepare_certificate_files "$DOMAIN" managed >/dev/null
+
+
+    compose -f docker-compose.prod.yml exec -T nginx nginx -t
+    compose -f docker-compose.prod.yml exec -T nginx nginx -s reload
+  args:
+    chdir: "{{ bmh_root }}"
+    executable: /bin/bash
+  environment:
+    BMH_NGINX_IMAGE: "{{ bmh_nginx_image }}"
+  become_user: "{{ bmh_user }}"
+  no_log: true
+  changed_when: false

@@ -1,19 +1,19 @@
-# Nginx Dockerfile for BMH Forms App (production)
-# Pure proxy: static files come from the application image.
-
-FROM nginx:1.30-alpine
+# Build the web server for staging and production HTTPS.
+# Deployment supplies the static files from the application image.
+ARG NGINX_VERSION
+FROM nginx:${NGINX_VERSION}
 
 # Install certbot, openssl, and gettext (for envsubst)
 RUN apk add --no-cache certbot openssl gettext
 
-# Bake production config as the active nginx.conf (start script must not swap confs)
+# Copy the server configuration used after deployment.
 COPY nginx/prod/nginx.conf /etc/nginx/nginx.conf
 COPY nginx/prod/default-upstream.conf /etc/nginx/default-upstream.conf
 
 # Create directories for SSL certificates and certbot
 RUN mkdir -p /etc/nginx/ssl /var/www/certbot
 
-# Create startup script
+# Copy the script that prepares HTTPS and starts Nginx.
 COPY nginx/start-nginx.sh /start-nginx.sh
 RUN chmod +x /start-nginx.sh
 

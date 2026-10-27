@@ -17,6 +17,13 @@ from app.extensions import db
 from app.models import FormResult, User
 from config import ProductionConfig
 
+# Keep direct unittest execution available on hosts without pytest.
+try:
+    import pytest
+    pytestmark = pytest.mark.needs_mysql
+except ImportError:
+    pass
+
 
 @unittest.skipUnless(os.getenv('BMH_TEST_MYSQL_PORT'), 'Requires disposable MySQL test port')
 class TestMySQLTransactions(unittest.TestCase):

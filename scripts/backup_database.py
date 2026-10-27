@@ -54,6 +54,8 @@ def deployment_settings(state_dir):
             name, separator, value = line.partition('=')
             if name not in HOST_SETTING_NAMES or not separator or not re.fullmatch(r'[A-Za-z0-9_./:@+\-]+', value):
                 raise ValueError('Invalid non-secret host environment entry')
+            if name in settings:
+                raise ValueError('Duplicate host environment entry')
             settings[name] = value
     settings.update({name: os.environ[name] for name in HOST_SETTING_NAMES if name in os.environ})
     prefix = settings.get('SSM_PARAMETER_PREFIX') or ''

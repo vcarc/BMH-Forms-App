@@ -1,0 +1,3 @@
+# Match shared Python packages to the application lock.
+-c ../../requirements/base.txt
+ansible-core==2.19.3

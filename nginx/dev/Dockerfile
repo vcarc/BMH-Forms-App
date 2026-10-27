@@ -1,16 +1,17 @@
-# Nginx Dockerfile for BMH Forms App - Development
-FROM nginx:1.30-alpine
+# Build the local web server for development HTTPS.
+ARG NGINX_VERSION
+FROM nginx:${NGINX_VERSION}
 
 # Install certbot and openssl for SSL certificate management
 RUN apk add --no-cache certbot openssl
 
-# Bake development config as the active nginx.conf (start script must not swap confs)
+# Copy the local server configuration.
 COPY dev/nginx.conf /etc/nginx/nginx.conf
 
 # Create directories for SSL certificates and certbot
 RUN mkdir -p /etc/nginx/ssl /var/www/certbot
 
-# Create startup script
+# Copy the script that prepares HTTPS and starts Nginx.
 COPY start-nginx.sh /start-nginx.sh
 RUN chmod +x /start-nginx.sh
 
