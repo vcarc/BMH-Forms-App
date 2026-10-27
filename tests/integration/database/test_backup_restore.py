@@ -28,10 +28,14 @@ ROOT = Path(__file__).resolve().parents[3]
 @unittest.skipUnless(os.getenv("BMH_TEST_BACKUP_RESTORE") == "1", "Requires explicit disposable Docker check")
 class TestBackupRestore(unittest.TestCase):
     def docker(self, *args, input=None, check=True, binary=False):
-        return subprocess.run(
+        result = subprocess.run(
             ["docker", *args], input=input, capture_output=True, text=not (binary or isinstance(input, bytes)),
-            check=check, timeout=90,
+            check=False, timeout=90,
         )
+        if check and result.returncode:
+            stderr = result.stderr.decode(errors="replace") if isinstance(result.stderr, bytes) else result.stderr
+            self.fail(f"Docker command failed (exit {result.returncode}):\n{stderr}")
+        return result
 
     def sql(self, schema, sql):
         return self.docker("exec", "-i", self.container, "mysql", "-uroot",
@@ -88,10 +92,13 @@ Migrate(app, db, directory=MIGRATIONS)
 initialize_database(app)
 print("MIGRATION_HEADS=" + json.dumps(sorted(ScriptDirectory(MIGRATIONS).get_heads())))
 '''
+        # Recovery CI builds runtime images only and supplies the app image ID.
+        # Keep the tools image as the fallback for standalone development runs.
+        app_image = os.getenv("BMH_TEST_APP_IMAGE", "bmh-verify-tools:test")
         initialized = self.docker("run", "--rm", "--network", "container:" + self.container,
                     "-e", "PYTHONDONTWRITEBYTECODE=1", "-e", "PYTHONPATH=/workspace",
                     "-v", str(ROOT) + ":/workspace:ro", "-w", "/workspace",
-                    "bmh-verify-tools:test", "python", "-c", initialize)
+                    app_image, "python", "-c", initialize)
         expected_heads = json.loads(next(line.removeprefix("MIGRATION_HEADS=")
             for line in initialized.stdout.splitlines() if line.startswith("MIGRATION_HEADS=")))
         self.sql("bmh_db", """
