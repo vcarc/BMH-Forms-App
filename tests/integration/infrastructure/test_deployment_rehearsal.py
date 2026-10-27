@@ -83,7 +83,7 @@ class TestDeploymentRehearsal(unittest.TestCase):
         self.environment = dict(os.environ, PATH=str(self.work / 'bin') + os.pathsep + os.environ['PATH'],
             COMPOSE_PROJECT_NAME=self.project, DOMAIN='synthetic.example.test',
             DB_USER='bmh_test', DB_PASSWORD='synthetic-test-user', DB_ROOT_PASSWORD='synthetic-test-root',
-            REDIS_PASSWORD='synthetic-test-redis', AWS_ACCESS_KEY_ID='synthetic',
+            REDIS_PASSWORD='synthetic-test-redis', AWS_REGION='eu-west-1', AWS_ACCESS_KEY_ID='synthetic',
             AWS_SECRET_ACCESS_KEY='synthetic', BMH_FAKE_S3=str(self.work / 's3'),
             BMH_APP_IMAGE=self.images[0], BMH_NGINX_IMAGE=os.getenv('BMH_REHEARSAL_NGINX_IMAGE', 'bmh-verify-nginx:test'),
             BMH_SMOKE_INSECURE='1', PYTHONDONTWRITEBYTECODE='1',
