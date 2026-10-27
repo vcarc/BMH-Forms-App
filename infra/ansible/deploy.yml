@@ -10,8 +10,6 @@
     bmh_user: ubuntu
     bmh_home: /home/ubuntu
     bmh_source: "{{ playbook_dir }}/../.."
-    bmh_ssm_region: sa-east-1
-    bmh_region: us-east-1
     bmh_enable_backups: false
     bmh_enable_backup_monitoring: false
   pre_tasks:

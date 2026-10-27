@@ -83,13 +83,21 @@ class TestInfrastructureWorkflow(unittest.TestCase):
         directory = self.folder / 'terraform'
         directory.mkdir(exist_ok=True)
         config = dict(aws_account_id='000000000000', manage_environment=True,
+                      aws_region='eu-west-1', ssm_region='eu-central-1',
                       host_user_name='bmh-app-staging', instance_name='synthetic-staging',
                       dns_record=dict(zone_id='ZSYNTHETIC', name='staging.example.test'),
                       app_parameters=dict(domain='staging.example.test'))
-        env = dict(os.environ, STAGING_TFVARS=json.dumps(config),
+        (directory / 'environment.tfvars.json').write_text(json.dumps(config))
+        (directory / 'backend.config.json').write_text(json.dumps(dict(
+            bucket='synthetic-state', key='bmh/staging/terraform.tfstate', region='us-east-1',
+            encrypt=True, use_lockfile=True)))
+        (self.folder / 'staging-inputs.json').write_text(json.dumps(config))
+        env = dict(os.environ,
                    TF_DIR=str(directory), TF_STATE_BUCKET='synthetic-state', TF_STATE_REGION='us-east-1',
+                   TF_STATE_KEY='bmh/staging/terraform.tfstate',
                    AWS_ROLE='arn:aws:iam::000000000000:role/bmh-github-staging',
                    RUNNER_TEMP=str(self.folder), GITHUB_OUTPUT=str(self.folder / 'output'),
+                   GITHUB_ENV=str(self.folder / 'github-environment'),
                    GITHUB_SHA='a' * 40, PLAN_RUN='123')
         return config, env
 
@@ -108,12 +116,30 @@ class TestInfrastructureWorkflow(unittest.TestCase):
         self.assertIn('use_lockfile = true', backend)
         self.assertIn('allowed_account_ids = ["000000000000"]', backend)
         self.assertEqual((self.folder / 'staging-inputs.json').stat().st_mode & 0o777, 0o600)
+        exported = Path(env['GITHUB_ENV']).read_text()
+        self.assertIn('AWS_ROLE=arn:aws:iam::000000000000:role/bmh-github-staging\n', exported)
+        self.assertIn('AWS_REGION=eu-west-1\n', exported)
+        self.assertIn('TF_STATE_REGION=us-east-1\n', exported)
+        source = Path(env['TF_DIR']) / 'environment.tfvars.json'
         for change in [dict(manage_environment=False), dict(host_user_name='bmh-app-prod'),
                        dict(secret_values={'password': 'synthetic'}), dict(secret_versions={'password': 1}),
-                       dict(app_parameters={'domain': 'production.example.test'})]:
+                       dict(app_parameters={'domain': 'production.example.test'}), dict(aws_region=''),
+                       dict(ssm_region='')]:
             with self.subTest(change=change):
-                self.execute(code, dict(env, STAGING_TFVARS=json.dumps(dict(config, **change))), False)
-        self.execute(code, dict(env, AWS_ROLE='arn:aws:iam::000000000000:role/admin'), False)
+                source.write_text(json.dumps(dict(config, **change)))
+                self.execute(code, env, False)
+        source.write_text(json.dumps(config))
+        # Obsolete GitHub variables cannot override the versioned configuration.
+        self.execute(code, dict(env, STAGING_TFVARS='invalid', AWS_ROLE='invalid',
+                               TF_STATE_BUCKET='invalid', TF_STATE_REGION='invalid'))
+        backend_source = Path(env['TF_DIR']) / 'backend.config.json'
+        original_backend = json.loads(backend_source.read_text())
+        for change in [dict(region=''), dict(bucket='invalid bucket'),
+                       dict(key='bmh/production/terraform.tfstate'), dict(encrypt=False),
+                       dict(use_lockfile=False), dict(access_key='private-value')]:
+            with self.subTest(backend_change=change):
+                backend_source.write_text(json.dumps(dict(original_backend, **change)))
+                self.execute(code, env, False)
         application = self.workflow_step('Prepare staging inputs and state backend', 'application.yml')
         self.assertIn('bash scripts/ci/staging.sh prepare_terraform_backend', application)
         self.assertIn('bash scripts/ci/staging.sh prepare_terraform_backend',
@@ -192,8 +218,31 @@ class TestInfrastructureWorkflow(unittest.TestCase):
         expire = jobs['expire']
         self.assertNotIn('id-token', jobs['validate']['permissions'])
         for job in (plan, apply, expire):
+            self.assertEqual(job['environment'], 'staging')
             self.assertEqual(job['concurrency'], {'group': 'staging-host', 'cancel-in-progress': False})
             self.assertIn('refs/heads/main', job['if'])
+        self.assertNotIn('vars.STAGING_AWS_ROLE', expire['if'])
+        application = yaml.safe_load((ROOT / '.github/workflows/application.yml').read_text())['jobs']
+        self.assertEqual(application['staging']['environment'], 'staging')
+        self.assertNotIn('environment', application['release_current'])
+        self.assertIn('vars.STAGING_DEPLOYMENT_ENABLED', application['release_current']['if'])
+        for job, before in ((plan, 'Plan staging changes'), (apply, 'Apply the saved staging plan')):
+            names = [step.get('name') for step in job['steps']]
+            self.assertLess(names.index('Check external parameters before provisioning'), names.index(before))
+            check = next(step for step in job['steps'] if step.get('name') == 'Check external parameters before provisioning')
+            self.assertIn("inputs.operation == 'plan'", check['if'])
+            self.assertIn("inputs.operation == 'apply'", check['if'])
+        credentials = next(step for step in apply['steps'] if step.get('name') == 'Set up host credentials')
+        self.assertNotIn('STAGING_SECRETS', str(credentials))
+        self.assertIn('--existing-parameters-only', credentials['run'])
+        for job in (plan, apply, expire, application['staging']):
+            for variable in ('STAGING_TFVARS', 'TF_STATE_REGION', 'TF_STATE_BUCKET', 'AWS_ROLE'):
+                self.assertNotIn(variable, job['env'])
+            login = next(step for step in job['steps'] if step.get('name') == 'Sign in to AWS')
+            self.assertEqual(login['with']['aws-region'], '${{ env.AWS_REGION }}')
+            self.assertEqual(login['with']['role-to-assume'], '${{ env.AWS_ROLE }}')
+            names = [step.get('name') for step in job['steps']]
+            self.assertLess(names.index('Prepare staging inputs and state backend'), names.index('Sign in to AWS'))
         self.assertFalse(any(step.get('name') == 'Apply the saved staging plan' for step in plan['steps']))
         for job in (plan, apply, expire):
             guard = next(step for step in job['steps'] if step.get('name') == 'Check staging changes before applying them')

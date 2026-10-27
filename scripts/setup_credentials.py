@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Commission environment secrets and deliver host credentials over verified SSH.
 
-External parameter values arrive as a JSON object on stdin, never CLI arguments.
-Run through runner_access.py; AWS authentication comes from the caller's chain.
+External values are preseeded in SSM for CI. Legacy operator input can arrive as
+JSON on stdin, never CLI arguments. Run commissioning through runner_access.py;
+--check-only is a read-only preflight that requires no host connection.
 """
 import argparse
 import json
@@ -10,10 +11,43 @@ import os
 import secrets
 import subprocess
 import sys
+from pathlib import Path
+
+
+GENERATED_PARAMETERS = {'secret-key', 'db-password', 'db-root-password', 'redis-password'}
+PARAMETER_KINDS = {name: 'SecureString' for name in [
+    'secret-key', 'db-password', 'db-root-password', 'redis-password',
+    'mail-username', 'mail-password', 'recaptcha-secret-key']}
+PARAMETER_KINDS.update({name: 'String' for name in [
+    'db-user', 'domain', 'mail-server', 'mail-sender', 'recaptcha-site-key']})
 
 
 class SetupError(RuntimeError):
     pass
+
+
+def check_external_parameters(ssm, environment, planned=None):
+    """Read-only preflight; Terraform may create planned nonsecret parameters."""
+    if planned is None:
+        planned = {}
+    if not isinstance(planned, dict) or any(
+        PARAMETER_KINDS.get(name) != 'String' or not isinstance(value, str) or not value.strip()
+        for name, value in planned.items()
+    ):
+        raise SetupError('Only nonempty nonsecret application parameters may be planned')
+    missing = []
+    for name, kind in PARAMETER_KINDS.items():
+        if name in GENERATED_PARAMETERS or name in planned:
+            continue
+        path = '/bmh/' + environment + '/' + name
+        try:
+            value = read_parameter(ssm, path, kind)
+        except SetupError:
+            raise SetupError('Cannot validate external parameter (check access, type and value): ' + path) from None
+        if value is None:
+            missing.append(path)
+    if missing:
+        raise SetupError('Create missing external parameters in Parameter Store before provisioning: ' + ', '.join(missing))
 
 
 def read_parameter(ssm, name, kind):
@@ -125,17 +159,13 @@ def deliver(pair, environment):
 
 def commission(iam, ssm, environment, values, host_user, backup_user=None):
     prefix = '/bmh/' + environment
-    kinds = {name: 'SecureString' for name in [
-        'secret-key', 'db-password', 'db-root-password', 'redis-password',
-        'mail-username', 'mail-password', 'recaptcha-secret-key']}
-    kinds.update({name: 'String' for name in [
-        'db-user', 'domain', 'mail-server', 'mail-sender', 'recaptcha-site-key']})
+    kinds = PARAMETER_KINDS
     if not isinstance(values, dict) or set(values) - set(kinds):
         raise SetupError('Input must contain only supported application parameter names')
     if any(not isinstance(value, str) or not value.strip() for value in values.values()):
         raise SetupError('Input parameter values must be nonempty strings')
     existing = {name: read_parameter(ssm, prefix + '/' + name, kind) for name, kind in kinds.items()}
-    generated = {'secret-key', 'db-password', 'db-root-password', 'redis-password'}
+    generated = GENERATED_PARAMETERS
     missing = [name for name in kinds if existing[name] is None and name not in values and name not in generated]
     if missing:
         raise SetupError('Supply missing external application parameters through stdin: ' + ', '.join(missing))
@@ -163,11 +193,14 @@ def main(argv=None):
     parser.add_argument('--environment', required=True, choices=['staging', 'prod'])
     parser.add_argument('--ssm-region', required=True)
     parser.add_argument('--account-id', required=True)
-    parser.add_argument('--host-user', required=True)
+    parser.add_argument('--host-user')
     parser.add_argument('--backup-user', help='Backup IAM user; omit when backups are disabled')
+    parser.add_argument('--check-only', action='store_true', help='Validate external parameters without writing or connecting to a host')
+    parser.add_argument('--configuration', type=Path, help='Terraform inputs containing planned nonsecret app_parameters')
+    parser.add_argument('--existing-parameters-only', action='store_true', help='Read external parameters from SSM instead of stdin')
     args = parser.parse_args(argv)
     try:
-        if (not os.environ.get('BMH_SSH_CONFIG') or os.environ.get('BMH_SSH_HOST') != 'bmh-target'
+        if not args.check_only and (not os.environ.get('BMH_SSH_CONFIG') or os.environ.get('BMH_SSH_HOST') != 'bmh-target'
                 or os.environ.get('BMH_SSH_ENVIRONMENT') != args.environment):
             raise SetupError('Run credential setup through runner_access.py')
         import boto3
@@ -176,12 +209,23 @@ def main(argv=None):
         config = Config(connect_timeout=5, read_timeout=15, retries={'mode': 'standard', 'total_max_attempts': 1})
         if session.client('sts', config=config).get_caller_identity()['Account'] != args.account_id:
             raise SetupError('AWS account does not match the selected environment')
+        ssm = session.client('ssm', region_name=args.ssm_region, config=config)
+        if args.check_only:
+            planned = {}
+            if args.configuration:
+                configuration = json.loads(args.configuration.read_text())
+                if configuration.get('aws_account_id') != args.account_id or configuration.get('ssm_region') != args.ssm_region:
+                    raise SetupError('Configuration account and Parameter Store region must match preflight arguments')
+                planned = configuration.get('app_parameters', {})
+            check_external_parameters(ssm, args.environment, planned)
+            print('External application parameters validated; no values logged and no resources changed.')
+            return 0
         if (args.host_user != 'bmh-app-' + args.environment
                 or (args.backup_user is not None and args.backup_user != 'bmh-backup-' + args.environment)):
             raise SetupError('IAM users must match the selected environment')
-        values = json.load(sys.stdin)
+        values = {} if args.existing_parameters_only else json.load(sys.stdin)
         commission(session.client('iam', config=config),
-                   session.client('ssm', region_name=args.ssm_region, config=config),
+                   ssm,
                    args.environment, values, args.host_user, args.backup_user)
         print('Environment credentials configured; existing secrets preserved.')
         return 0

@@ -165,12 +165,14 @@ class TestConfiguration(unittest.TestCase):
                 else:
                     load.assert_not_called()
 
-    def test_production_defaults_match_pre_refactor_snapshot(self):
+    def test_production_defaults_match_snapshot_except_external_aws_region(self):
         fixture = (
             Path(__file__).resolve().parents[1]
             / "fixtures/config/production_defaults.json"
         )
         expected = json.loads(fixture.read_text())
+        # Region now comes from deployment/profile configuration, not an app default.
+        expected["AWS_REGION"] = None
         with patch.dict(os.environ, {}, clear=True), patch(
             "boto3.client", return_value=self.ssm_client("synthetic-test-value")
         ):
