@@ -1,3 +1,5 @@
+# Run published application and Nginx images on the server.
+# Deployment supplies image versions, settings and secrets. Keep database data between releases.
 x-default-logging: &default-logging
   driver: json-file
   options:
@@ -5,11 +7,9 @@ x-default-logging: &default-logging
     max-file: "5"
 
 services:
+  # Send public requests to the active application version.
   nginx:
     image: ${BMH_NGINX_IMAGE:-bmh-production-nginx:local}
-    build:
-      context: .
-      dockerfile: nginx/prod/Dockerfile
     ports:
       - "80:80"
       - "443:443"
@@ -30,17 +30,11 @@ services:
       - bmh-network
     logging: *default-logging
 
-  # Rolling updates run two copies briefly: no container_name or host ports here.
+  # Run the app, allowing old and new copies to overlap during deployment.
   web:
+    extends: {file: docker-compose.base.yml, service: web}
     image: ${BMH_APP_IMAGE:-bmh-production-app:local}
     stop_grace_period: 150s
-    build:
-      context: .
-      dockerfile: Dockerfile.prod
-      args:
-        BMH_VERSION: ${BMH_VERSION:-dev}
-    expose:
-      - "5000"  # Internal only, nginx proxies to this
     # AWS credentials are loaded from Parameter Store on host via load_secrets.sh
     # Container uses these credentials to fetch all other secrets from Parameter Store
     environment:
@@ -81,14 +75,10 @@ services:
       - bmh-network
     logging: *default-logging
 
+  # Run scheduled tasks separately from web requests.
   scheduler:
     image: ${BMH_APP_IMAGE:-bmh-production-app:local}
     stop_grace_period: 150s
-    build:
-      context: .
-      dockerfile: Dockerfile.prod
-      args:
-        BMH_VERSION: ${BMH_VERSION:-dev}
     # Same env as web so app can connect to DB/Redis and load config; scheduler runs here only
     environment:
       - APP_ENV=production
@@ -123,13 +113,13 @@ services:
       - bmh-network
     logging: *default-logging
 
+  # Store application data in MySQL.
   db:
-    image: mysql:8.0
+    extends: {file: docker-compose.base.yml, service: db}
     environment:
       # These must be set as environment variables on the host
       # Load using scripts/load_secrets.sh with the selected host environment.
       MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?Load DB_ROOT_PASSWORD before starting production}
-      MYSQL_DATABASE: bmh_db
       MYSQL_USER: ${DB_USER:-bmh_user}
       MYSQL_PASSWORD: ${DB_PASSWORD:?Load DB_PASSWORD before starting production}
     # Port 3306 not exposed externally for security
@@ -158,8 +148,9 @@ services:
       --long-query-time=2
     logging: *default-logging
 
+  # Rotate MySQL slow-query logs and remove old copies.
   mysql-slowlog-rotator:
-    image: alpine:3.20
+    image: alpine:${ALPINE_VERSION:?Load versions.env}
     depends_on:
       db:
         condition: service_healthy
@@ -186,8 +177,9 @@ services:
       - bmh-network
     logging: *default-logging
 
+  # Run the shared cache and rate-limit counters.
   redis:
-    image: redis:7-alpine
+    extends: {file: docker-compose.base.yml, service: redis}
     # Port 6379 not exposed externally for security
     # Services communicate via internal network
     environment:
@@ -230,8 +222,9 @@ services:
       - bmh-network
     logging: *default-logging
 
+  # Provide database administration behind the Nginx login.
   phpmyadmin:
-    image: phpmyadmin/phpmyadmin:5.2
+    image: phpmyadmin/phpmyadmin:${PHPMYADMIN_VERSION:?Load versions.env}
     environment:
       PMA_HOST: db
       PMA_PORT: 3306
@@ -252,8 +245,9 @@ services:
       - bmh-network
     logging: *default-logging
 
+  # Check for certificate renewal every twelve hours.
   certbot:
-    image: certbot/certbot:v5.8.0
+    image: certbot/certbot:${CERTBOT_VERSION:?Load versions.env}
     container_name: bmh-certbot
     # Use exec-form command to avoid YAML/Compose token-splitting of multi-line shell loops.
     entrypoint: []
@@ -278,8 +272,6 @@ services:
       - bmh-network
     logging: *default-logging
 
-  # Note: Simple setup for single AWS Lightsail instance
-  # SSL can be handled by Lightsail's built-in SSL or Let's Encrypt
 
 volumes:
   db_data:

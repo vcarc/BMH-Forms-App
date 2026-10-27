@@ -28,7 +28,7 @@ def create_app(test_config=None):
     app.response_class = Response
     
     # Release identifier for cache busting and the X-BMH-Release header.
-    # Production images bake it in at build time (Dockerfile.prod BMH_VERSION).
+    # Production images bake it in at build time (Dockerfile prod target, BMH_VERSION).
     app.config['STATIC_FILE_VERSION'] = os.getenv('STATIC_FILE_VERSION') or '1.0.0'
     
     # Make static file version available to templates

@@ -11,6 +11,13 @@ import subprocess
 import tempfile
 import unittest
 
+# Keep direct unittest execution available on hosts without pytest.
+try:
+    import pytest
+    pytestmark = pytest.mark.needs_host
+except ImportError:
+    pass
+
 ROOT = Path(__file__).resolve().parents[3]
 
 
@@ -22,11 +29,12 @@ class TestComposeStartup(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory(prefix="bmh-compose-config-")
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
-        for name in ("docker-compose.yml", "docker-compose.prod.yml"):
+        for name in ("docker-compose.yml", "docker-compose.prod.yml", "docker-compose.base.yml", "versions.env"):
             shutil.copy(ROOT / name, self.root / name)
         shutil.copy(ROOT / ".env.example", self.root / ".env")
         (self.root / "empty.env").write_text("")
         self.environment = dict(os.environ)
+        self.environment.update(line.split('=', 1) for line in (ROOT / 'versions.env').read_text().splitlines() if line and not line.startswith('#'))
         for name in (
             "DOMAIN",
             "DB_ROOT_PASSWORD",
@@ -91,7 +99,7 @@ class TestComposeStartup(unittest.TestCase):
             self.assertEqual(environment["FLASK_SKIP_DOTENV"], "1")
             self.assertEqual(environment["USE_HTTPS"], "true")
             self.assertNotIn("DB_ROOT_PASSWORD", environment)
-            self.assertEqual(services[name]["build"]["dockerfile"], "Dockerfile.prod")
+            self.assertNotIn("build", services[name])
         self.assertEqual(services["web"]["environment"]["SCHEDULER_ENABLED"], "false")
         self.assertEqual(
             services["scheduler"]["environment"]["SCHEDULER_ENABLED"], "true"

@@ -23,15 +23,29 @@ class TestBackupSetup(unittest.TestCase):
         self.log = self.root / 'commands.jsonl'
         self.installed = self.root / 'units'
         self.installed.mkdir()
-        for name in ('setup_backups.sh', 'lib/production.sh', 'lib/compose.sh', 'lib/environment.sh'):
+        for name in ('lib/deployment.sh', 'lib/compose.sh', 'lib/environment.sh', 'lib/backups.sh'):
             shutil.copy(ROOT / 'scripts' / name, self.root / 'scripts' / name)
-        # Substitute only the real installation path/PATH in the copied fixture.
-        helper = self.root / 'scripts/lib/production.sh'
-        helper.write_text(helper.read_text().replace('/opt/bmh-forms-app', str(self.root))
-                          .replace('/usr/bin/python3', str(self.bin / 'python3'))
-                          .replace('/etc/systemd/system/', str(self.installed) + '/')
-                          .replace('export PATH=/usr/local/bin:/usr/bin:/bin',
-                                   'export PATH="' + str(self.bin) + ':$PATH"'))
+        program = """set -euo pipefail
+PROJECT_ROOT=$(pwd -P)
+source "$PROJECT_ROOT/scripts/lib/deployment.sh"
+source "$PROJECT_ROOT/scripts/lib/backups.sh"
+validate_backup_configuration
+result=$(configure_backup_scheduling)
+printf '%s\\n' "$result"
+if ! grep -qx 'BMH_BACKUP_COMMISSIONED=1' <<< "$result"; then
+    /usr/bin/python3 "$PROJECT_ROOT/scripts/backup_health.py"
+fi
+"""
+        program = program.replace('/usr/bin/python3', str(self.bin / 'python3'))
+        (self.root / 'scripts/backup-setup-fixture.sh').write_text(program)
+        # Substitute only the real installation path/PATH in the copied libraries.
+        for name in ('deployment.sh', 'backups.sh'):
+            helper = self.root / 'scripts/lib' / name
+            helper.write_text(helper.read_text().replace('/opt/bmh-forms-app', str(self.root))
+                              .replace('/usr/bin/python3', str(self.bin / 'python3'))
+                              .replace('/etc/systemd/system/', str(self.installed) + '/')
+                              .replace('export PATH=/usr/local/bin:/usr/bin:/bin',
+                                       'export PATH="' + str(self.bin) + ':$PATH"'))
         shutil.copytree(ROOT / 'deploy', self.root / 'deploy')
         (self.root / '.deploy').mkdir()
         self.env = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ['PATH'],
@@ -88,7 +102,20 @@ if name == 'systemctl':
             path.chmod(0o755)
 
     def run_setup(self, *extra):
-        result = subprocess.run(['bash', str(self.root / 'scripts/setup_backups.sh'), *extra], env=self.env,
+        # Represent the environment file delivered by Ansible before scheduling setup.
+        settings = self.root / '.deploy/environment'
+        if not settings.exists():
+            environment = self.env.get('BMH_ENVIRONMENT', 'prod')
+            settings.write_text('\n'.join([
+                'BMH_ENVIRONMENT=' + environment,
+                'SSM_PARAMETER_PREFIX=/bmh/' + environment,
+                'AWS_REGION=sa-east-1',
+                'BMH_BACKUP_PARAMETER_PREFIX=/bmh/backup/' + environment,
+                'BMH_BACKUP_PARAMETER_PROFILE=bmh-app-' + environment,
+                'BMH_BACKUP_SERVER=' + ('bmh-staging' if environment == 'staging' else 'bmh-forms-app'),
+            ]) + '\n')
+            settings.chmod(0o600)
+        result = subprocess.run(['bash', str(self.root / 'scripts/backup-setup-fixture.sh'), *extra], env=self.env, cwd=self.root,
                                 capture_output=True, text=True, timeout=20)
         return result
 
@@ -103,6 +130,8 @@ if name == 'systemctl':
         result = self.run_setup()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn('RELEASE_DISPATCH', result.stdout)
+        self.assertIn('BMH_BACKUP_CHANGED=1', result.stdout)
+        self.assertIn('BMH_BACKUP_COMMISSIONED=1', result.stdout)
         commands = list(map(json.loads, self.log.read_text().splitlines()))
         backup = commands.index(['systemctl', 'start', 'bmh-backup@synthetic-user.service'])
         publication = next(i for i, c in enumerate(commands) if any(a.endswith('/backup_health.py') for a in c))
@@ -112,11 +141,11 @@ if name == 'systemctl':
         self.assertTrue((self.root / '.deploy/backup-setup-complete').exists())
         self.assertFalse(any(c[0] in ('build', 'compose', 'exec') for c in self.commands('docker')))
 
-    def test_staging_setup_persists_non_secret_selection_for_all_scheduled_units(self):
+    def test_staging_setup_preserves_configured_selection_for_scheduled_units(self):
         self.env.update(BMH_ENVIRONMENT='staging', AWS_REGION='sa-east-1')
+        path = self.root / '.deploy/environment'
         result = self.run_setup()
         self.assertEqual(result.returncode, 0, result.stderr)
-        path = self.root / '.deploy/environment'
         settings = dict(line.split('=', 1) for line in path.read_text().splitlines())
         self.assertEqual(settings['BMH_ENVIRONMENT'], 'staging')
         self.assertEqual(settings['SSM_PARAMETER_PREFIX'], '/bmh/staging')
@@ -135,7 +164,9 @@ if name == 'systemctl':
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(any(c[0] in ('enable', 'disable', 'start', 'stop') for c in self.commands('systemctl')))
         self.assertTrue(any(a.endswith('/backup_health.py') for c in self.commands('python3') for a in c))
-        self.assertTrue(self.commands('install'))
+        self.assertFalse(self.commands('install'))
+        self.assertNotIn('BMH_BACKUP_CHANGED=1', result.stdout)
+        self.assertNotIn('BMH_BACKUP_COMMISSIONED=1', result.stdout)
 
     def test_parameter_failure_does_not_install_or_enable(self):
         self.env['FAIL_PREFLIGHT'] = '1'
@@ -180,9 +211,6 @@ if name == 'systemctl':
         self.assertFalse(self.commands('install'))
         self.assert_not_enabled()
 
-    def test_extra_arguments_are_rejected_before_commands(self):
-        self.assertEqual(self.run_setup('--unexpected').returncode, 2)
-        self.assertFalse(self.log.exists())
 
     def test_concurrent_setup_lock_prevents_installation(self):
         with (self.root / '.deploy/backup-setup.lock').open('w') as lock:
@@ -198,7 +226,7 @@ if name == 'systemctl':
 
     def run_refresh(self):
         return subprocess.run(['bash', '-c',
-            'PROJECT_ROOT=$1; source "$PROJECT_ROOT/scripts/lib/production.sh"; '
+            'PROJECT_ROOT=$1; source "$PROJECT_ROOT/scripts/lib/deployment.sh"; source "$PROJECT_ROOT/scripts/lib/backups.sh"; '
             'if ! refresh_installed_backup_units; then exit 7; fi', '--', str(self.root)],
             env=self.env, capture_output=True, text=True, timeout=20)
 
@@ -303,3 +331,16 @@ if name == 'systemctl':
                 self.assertIn('shell-only AWS file overrides', result.stderr)
                 self.assertFalse(self.commands('install'))
                 del self.env[variable]
+
+    def test_ansible_owns_backup_updates_and_environment_configuration(self):
+        deployment = (ROOT / 'scripts/deploy.sh').read_text()
+        setup = (ROOT / 'infra/ansible/tasks/backups.yml').read_text()
+        self.assertNotIn('refresh_installed_backup_units', deployment)
+        self.assertIn('configure_backup_scheduling', setup)
+        self.assertIn('refresh_installed_backup_units', (ROOT / 'scripts/lib/backups.sh').read_text())
+        self.assertIn("'BMH_BACKUP_CHANGED=1'", setup)
+        self.assertIn('register: bmh_backup_configuration', setup)
+        self.assertIn('Publish health for an existing backup schedule', setup)
+        self.assertNotIn('no_log: true', setup)
+        self.assertIn("<<'PYCODE' 2>/dev/null", (ROOT / 'scripts/lib/backups.sh').read_text())
+        self.assertNotIn('mv "$temporary" "$settings"', setup)

@@ -1,31 +1,9 @@
 ---
-- name: Check managed paths before writing
-  ansible.builtin.stat:
-    path: "{{ item }}"
-    follow: false
-  loop:
-    - "{{ bmh_root }}"
-    - "{{ bmh_root }}/.deploy"
-    - "{{ bmh_root }}/nginx/ssl"
-    - "{{ bmh_root }}/nginx"
-    - "{{ bmh_root }}/.git"
-    - "{{ bmh_home }}/.docker"
-  register: bmh_paths
-- name: Reject symlinked installation paths
-  ansible.builtin.assert:
-    that:
-      - not (item.stat.islnk | default(false))
-      - not (item.stat.exists | default(false)) or (item.stat.isdir | default(false))
-  loop: "{{ bmh_paths.results }}"
-  loop_control:
-    label: "{{ item.item }}"
-- name: Create the application directory
-  ansible.builtin.file:
-    path: "{{ bmh_root }}"
-    state: directory
-    owner: "{{ bmh_user }}"
-    group: "{{ bmh_user }}"
-    mode: '0755'
+# Deliver the selected commit without changing the commissioned environment.
+- name: Validate the existing installation before deployment
+  ansible.builtin.import_tasks: validate_installation.yml
+  vars:
+    bmh_require_existing_configuration: true
 - name: Transfer the runner checkout without GitHub credentials
   block:
     - name: Allocate a private bundle path on the runner
@@ -41,9 +19,10 @@
       delegate_to: localhost
       become: false
       changed_when: false
+      when: lookup('ansible.builtin.env', 'BMH_SOURCE_BUNDLE') | length == 0
     - name: Copy the bundle to the host
       ansible.builtin.copy:
-        src: "{{ bmh_bundle.path }}"
+        src: "{{ lookup('ansible.builtin.env', 'BMH_SOURCE_BUNDLE') or bmh_bundle.path }}"
         dest: /var/tmp/bmh-source.bundle
         owner: "{{ bmh_user }}"
         mode: '0600'
@@ -89,47 +68,6 @@
       delegate_to: localhost
       become: false
       when: bmh_bundle.path is defined
-- name: Create operational directories without changing their contents
-  ansible.builtin.file:
-    path: "{{ bmh_root }}/{{ item }}"
-    state: directory
-    owner: "{{ bmh_user }}"
-    group: "{{ bmh_user }}"
-    mode: '0755'
-  loop: [.deploy, logs, backups, nginx/ssl, nginx/certbot]
-- name: Inspect existing environment selection
-  ansible.builtin.stat:
-    path: "{{ bmh_root }}/.deploy/environment"
-    follow: false
-  register: bmh_existing_environment
-- name: Refuse symlinked environment selection
-  ansible.builtin.assert:
-    that:
-      - not (bmh_existing_environment.stat.islnk | default(false))
-- name: Read existing environment selection
-  ansible.builtin.slurp:
-    src: "{{ bmh_root }}/.deploy/environment"
-  when: bmh_existing_environment.stat.exists
-  register: bmh_environment_file
-- name: Prevent changing a commissioned host to another environment
-  ansible.builtin.assert:
-    that:
-      - "('BMH_ENVIRONMENT=' ~ bmh_environment) in (bmh_environment_file.content | b64decode).splitlines()"
-  when: bmh_existing_environment.stat.exists
-- name: Write environment selection
-  ansible.builtin.template:
-    src: environment.j2
-    dest: "{{ bmh_root }}/.deploy/environment"
-    owner: "{{ bmh_user }}"
-    group: "{{ bmh_user }}"
-    mode: '0600'
-- name: Verify the selected AWS profile and account
-  ansible.builtin.command:
-    argv: [aws, --profile, "bmh-app-{{ bmh_environment }}", --region, "{{ bmh_ssm_region }}", sts, get-caller-identity, --query, Account, --output, text]
-  become_user: "{{ bmh_user }}"
-  register: bmh_identity
-  changed_when: false
-  failed_when: bmh_identity.stdout | trim != bmh_account_id
 - name: Sign in to the private container registry
   ansible.builtin.command:
     argv: [docker, login, ghcr.io, --username, "{{ lookup('ansible.builtin.env', 'GHCR_USERNAME') }}", --password-stdin]

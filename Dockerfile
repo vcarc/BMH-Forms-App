@@ -1,29 +1,27 @@
-# Build stage for Tailwind CSS
-FROM node:24-alpine AS css-builder
-
+# Build CSS, then build the development or production app image.
+# Load the Python and Node versions from versions.env.
+ARG PYTHON_VERSION
+ARG NODE_VERSION
+# Compile the CSS copied into both app images.
+FROM node:${NODE_VERSION} AS css-builder
 WORKDIR /build
 COPY package*.json ./
 RUN npm ci
-
 COPY app/static/src/css ./app/static/src/css
 COPY app/static/js ./app/static/js
 COPY app/templates ./app/templates
-RUN mkdir -p ./app/static/dist/css
-RUN npm run build:css
+RUN mkdir -p app/static/dist/css && npm run build:css
 
-# Main Python stage
-FROM python:3.12-slim-bookworm
-
-# Set the working directory inside the container
+# Install Python dependencies and Chromium for PDF generation.
+FROM python:${PYTHON_VERSION} AS base
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 FLASK_DEBUG=0 \
+    FLASK_APP=app:create_app FLASK_SKIP_DOTENV=1 PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 WORKDIR /app
-
-# Install system dependencies for Playwright
 RUN apt-get update && apt-get install -y \
     build-essential \
     libffi-dev \
     shared-mime-info \
     fonts-liberation \
-    # Additional dependencies for healthcheck
     wget \
     unzip \
     curl \
@@ -47,37 +45,47 @@ RUN apt-get update && apt-get install -y \
     libatspi2.0-0 \
     libxshmfence1 \
     fonts-noto-color-emoji \
+    # Cleanup
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
-# Set Playwright browsers path BEFORE installation
-ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
-
-# Install application dependencies plus test/development tools.
 COPY requirements/ ./requirements/
+RUN pip install --no-cache-dir --require-hashes -r requirements/prod.txt \
+    && playwright install chromium
 
-# Install Python dependencies and Playwright browsers
-RUN pip install --no-cache-dir --require-hashes -r requirements/dev.txt && \
-    playwright install chromium && \
-    playwright install-deps chromium
-
-# Create directory for temporary files
-RUN mkdir -p /app/app/static/tmp && chmod 777 /app/app/static/tmp
-
-# Copy the rest of the application code into the container
+# Add tools for local development and automated tests.
+FROM base AS dev
+# Keep the browser fonts used by the approved screenshots.
+RUN playwright install-deps chromium
+RUN python -m compileall -q /usr/local/lib
+RUN pip install --no-cache-dir --require-hashes -r requirements/dev.txt
+# Copy Node and npm to run JavaScript and CSS tests.
+COPY --from=css-builder /usr/local/bin/node /usr/local/bin/node
+COPY --from=css-builder /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm
+COPY --from=css-builder /build/node_modules ./node_modules
 COPY . .
-
-# Copy generated CSS last so local build artifacts cannot overwrite it.
 COPY --from=css-builder /build/app/static/dist/css ./app/static/dist/css
-
-# Expose port 5000 to allow access to the Flask app
-EXPOSE 5000
-
-# Set environment variables for Flask
 ENV APP_ENV=development
-ENV FLASK_APP=app:create_app
-ENV FLASK_SKIP_DOTENV=1
-ENV FLASK_DEBUG=0
-
-# Run the Flask app
+EXPOSE 5000
 CMD ["flask", "run", "--host=0.0.0.0"]
+
+# Package the app for deployment and run it without root privileges.
+FROM base AS prod
+RUN groupadd -r appuser && useradd -r -g appuser appuser \
+    && mkdir -p logs app/static/tmp \
+    && chown -R appuser:appuser /app /ms-playwright \
+    && chmod -R 750 /ms-playwright
+COPY --chown=appuser:appuser app/ ./app/
+COPY --chown=appuser:appuser config.py gunicorn.conf.py run_scheduler.py ./
+COPY --chown=appuser:appuser scripts/init_database.py ./scripts/init_database.py
+COPY --chown=appuser:appuser migrations/ ./migrations/
+COPY --from=css-builder --chown=appuser:appuser /build/app/static/dist/css ./app/static/dist/css
+ARG BMH_VERSION=dev
+ENV APP_ENV=production STATIC_FILE_VERSION=${BMH_VERSION} BMH_VERSIONED_ASSETS=true
+LABEL io.bmh.app="true" org.opencontainers.image.revision="${BMH_VERSION}"
+USER appuser
+EXPOSE 5000
+HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
+    CMD curl -f http://localhost:5000/health || exit 1
+CMD ["gunicorn", "--config", "gunicorn.conf.py", "app:create_app()"]

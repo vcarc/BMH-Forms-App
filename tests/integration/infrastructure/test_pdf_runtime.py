@@ -11,6 +11,13 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+# Keep direct unittest execution available on hosts without pytest.
+try:
+    import pytest
+    pytestmark = pytest.mark.needs_browser
+except ImportError:
+    pass
+
 
 @unittest.skipUnless(os.getenv('BMH_TEST_PDF_RUNTIME') == '1', 'Requires packaged Chromium')
 class TestPDFRuntime(unittest.TestCase):

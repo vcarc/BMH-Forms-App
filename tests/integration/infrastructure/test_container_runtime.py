@@ -11,6 +11,13 @@ import unittest
 from pathlib import Path
 from uuid import uuid4
 
+# Keep direct unittest execution available on hosts without pytest.
+try:
+    import pytest
+    pytestmark = pytest.mark.needs_docker
+except ImportError:
+    pass
+
 
 def docker(*args):
     return subprocess.check_output(['docker', *args], text=True, stderr=subprocess.STDOUT).strip()
@@ -134,6 +141,30 @@ def create_app():
         challenge = docker('exec', self.nginx, 'wget', '-qO-',
                            'http://127.0.0.1/.well-known/acme-challenge/probe')
         self.assertEqual(challenge, 'synthetic-acme-probe')
+
+    def test_production_rate_limit_rejects_excess_requests(self):
+        # A concurrent burst exceeds the configured allowance even on a slow runner.
+        probe = r"""import concurrent.futures, json, ssl, sys, urllib.request, urllib.error
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, request, fp, code, message, headers, newurl):
+        return None
+opener = urllib.request.build_opener(NoRedirect, urllib.request.HTTPSHandler(context=ssl._create_unverified_context()))
+def request(_):
+    try:
+        with opener.open(sys.argv[1], timeout=3) as response:
+            return response.status
+    except urllib.error.HTTPError as error:
+        return error.code
+with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
+    statuses = list(pool.map(request, range(80)))
+# The production error_page rule serves rejected requests with status 302.
+print(json.dumps(dict(accepted=statuses.count(200), rejected=statuses.count(302))))
+"""
+        result = json.loads(docker('run', '--rm', '--network', self.network, '--entrypoint', 'python',
+                                  self.web_image, '-c', probe, 'https://' + self.nginx + '/login'))
+        self.assertGreater(result['accepted'], 0, result)
+        self.assertGreater(result['rejected'], 0, result)
+        self.assertIn('by zone "general"', docker('logs', self.nginx))
 
     def test_replaced_certificate_triggers_automatic_reload(self):
         # Allow the watcher to record the first certificate, then replace it.

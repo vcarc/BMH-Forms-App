@@ -17,7 +17,7 @@ from tests.support.artifacts import reset_artifacts
 def isolated_network():
     # The Compose network is internal; no access to AWS or external providers.
     if os.getenv("BMH_TEST_BROWSER") != "1":
-        pytest.skip("Run with scripts/verify.sh in the disposable stack")
+        pytest.skip("Requires the disposable CI stack")
 
 
 @pytest.hookimpl(hookwrapper=True)
@@ -46,9 +46,6 @@ def browser(browser_artifacts):
 def context_factory(browser, request):
     contexts = []
     errors = []
-    # Respect the production edge's 100 requests/minute instead of disabling it.
-    next_request = [0.0]
-
     def make():
         context = browser.new_context(
             base_url="https://nginx",
@@ -59,17 +56,10 @@ def context_factory(browser, request):
         context.set_default_timeout(10000)
         context.tracing.start(screenshots=True, snapshots=True, sources=True)
 
-        def network(route):
-            url = urlsplit(route.request.url)
-            if url.hostname != "nginx":
-                route.abort()
-                return
-            if not url.path.startswith("/static/"):
-                time.sleep(max(0, next_request[0] - time.monotonic()))
-                next_request[0] = time.monotonic() + 0.65
-            route.continue_()
-
-        context.route("**/*", network)
+        # The internal Compose network prevents egress. Report unexpected requests too.
+        context.on('request', lambda request: errors.append('Unexpected browser host: ' + request.url)
+                   if urlsplit(request.url).scheme in ('http', 'https')
+                   and urlsplit(request.url).hostname != 'nginx' else None)
         context.on(
             "page",
             lambda page: page.on("pageerror", lambda error: errors.append(str(error))),

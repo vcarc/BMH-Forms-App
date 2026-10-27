@@ -1,3 +1,5 @@
+# Run the app locally with MySQL, Redis and an email inbox.
+# Mount source files so changes appear during development.
 x-default-logging: &default-logging
   driver: json-file
   options:
@@ -5,7 +7,12 @@ x-default-logging: &default-logging
     max-file: "5"
 
 x-development-app: &development-app
-  build: .
+  build:
+    context: .
+    target: dev
+    args:
+      PYTHON_VERSION: ${PYTHON_VERSION:?Load versions.env}
+      NODE_VERSION: ${NODE_VERSION:?Load versions.env}
   volumes:
     - .:/app  # Mount the current directory into the container
     - /app/node_modules  # Don't override node_modules
@@ -22,10 +29,13 @@ x-development-app: &development-app
     - PLAYWRIGHT_BROWSERS_PATH=/ms-playwright  # Path for Playwright browsers
 
 services:
+  # Serve the local app over HTTP and HTTPS.
   nginx:
     build:
       context: ./nginx
       dockerfile: dev/Dockerfile
+      args:
+        NGINX_VERSION: ${NGINX_VERSION:?Load versions.env}
     ports:
       - "127.0.0.1:80:80"
       - "127.0.0.1:443:443"
@@ -42,6 +52,7 @@ services:
     restart: unless-stopped
     logging: *default-logging
 
+  # Create database tables and sample data before starting the app.
   init:
     <<: *development-app
     command: [sh, -ec, 'python scripts/init_database.py && flask seed-dev']
@@ -50,6 +61,7 @@ services:
       redis: {condition: service_healthy}
     restart: "no"
 
+  # Run Flask and reload it when application files change.
   web:
     <<: *development-app
     expose: ["5000"]
@@ -65,8 +77,9 @@ services:
       start_period: 15s
     logging: *default-logging
 
+  # Capture outgoing emails in the local inbox on port 8025.
   mailpit:
-    image: axllent/mailpit:v1.20
+    image: axllent/mailpit:${MAILPIT_VERSION:?Load versions.env}
     environment:
       MP_SMTP_AUTH_ACCEPT_ANY: 'true'
       MP_SMTP_AUTH_ALLOW_INSECURE: 'true'
@@ -74,8 +87,9 @@ services:
       - "127.0.0.1:8025:8025"
     logging: *default-logging
 
+  # Rebuild CSS when templates, JavaScript or styles change.
   css:
-    image: node:24-alpine
+    image: node:${NODE_VERSION:?Load versions.env}
     volumes:
       - .:/app
       - /app/node_modules
@@ -89,8 +103,9 @@ services:
       start_period: 10s
     logging: *default-logging
     
+  # Keep the local database between restarts.
   db:
-    image: mysql:8.0  # Use the official MySQL image
+    image: mysql:${DB_VERSION:?Load versions.env}  # Use the official MySQL image
     environment:
       MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}  # Root password for MySQL
       MYSQL_DATABASE: bmh_db  # Name of the database
@@ -108,8 +123,9 @@ services:
       retries: 30
     logging: *default-logging
       
+  # Provide local database administration on port 8080.
   phpmyadmin:
-    image: phpmyadmin/phpmyadmin:5.2
+    image: phpmyadmin/phpmyadmin:${PHPMYADMIN_VERSION:?Load versions.env}
     environment:
       PMA_HOST: db
       PMA_PORT: 3306
@@ -120,8 +136,9 @@ services:
       - db
     logging: *default-logging
 
+  # Run the local cache.
   redis:
-    image: redis:7-alpine
+    image: redis:${REDIS_VERSION:?Load versions.env}
     # Remove port mapping for security - only accessible via Docker network
     expose:
       - "6379"

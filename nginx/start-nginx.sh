@@ -27,7 +27,7 @@ if [ "$SSL_MODE" = "production" ]; then
     else
         log "SSL certificate paths missing or broken: $CERT_FLAT and $KEY_FLAT"
         log "For existing Let's Encrypt certificates, run the deployment script on the host to create cert.pem/key.pem symlinks."
-        log "On the HOST run: ./scripts/generate-ssl.sh $DOMAIN"
+        log "Run the HTTPS configuration in infra/ansible/deploy.yml on this host."
         log "Or place cert.pem and key.pem in nginx/ssl/ then restart nginx."
         exit 1
     fi

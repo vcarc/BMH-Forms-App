@@ -1,0 +1,26 @@
+---
+# Reconfiguration preserves the running release, certificates and backups.
+- name: Validate installation paths and environment
+  ansible.builtin.import_tasks: validate_installation.yml
+- name: Create the application directory
+  ansible.builtin.file:
+    path: "{{ bmh_root }}"
+    state: directory
+    owner: "{{ bmh_user }}"
+    group: "{{ bmh_user }}"
+    mode: '0755'
+- name: Create operational directories without changing their contents
+  ansible.builtin.file:
+    path: "{{ bmh_root }}/{{ item }}"
+    state: directory
+    owner: "{{ bmh_user }}"
+    group: "{{ bmh_user }}"
+    mode: '0755'
+  loop: [.deploy, logs, backups, nginx/ssl, nginx/certbot]
+- name: Write environment selection
+  ansible.builtin.template:
+    src: environment.j2
+    dest: "{{ bmh_root }}/.deploy/environment"
+    owner: "{{ bmh_user }}"
+    group: "{{ bmh_user }}"
+    mode: '0600'

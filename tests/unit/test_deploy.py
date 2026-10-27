@@ -1,4 +1,4 @@
-"""deploy.sh and bootstrap_host.sh against a stateful fake docker, never a real host."""
+"""The single deploy.sh path against a stateful fake docker, never a real host."""
 
 import json
 import os
@@ -26,11 +26,11 @@ class DeployHarness(unittest.TestCase):
         self.bin = self.root / 'bin'
         self.bin.mkdir()
         (self.root / 'scripts/lib').mkdir(parents=True)
-        for name in ('deploy.sh', 'bootstrap_host.sh', 'lib/production.sh', 'lib/compose.sh', 'lib/environment.sh'):
+        for name in ('deploy.sh', 'lib/deployment.sh', 'lib/compose.sh', 'lib/environment.sh'):
             shutil.copy(ROOT / 'scripts' / name, self.root / 'scripts' / name)
         (self.root / 'docker-compose.prod.yml').write_text('services: {}\n')
         (self.root / 'load_secrets.sh').write_text('export DOMAIN=synthetic.example.test\n')
-        (self.root / 'scripts/run_migrations_safe.sh').write_text(
+        (self.root / 'scripts/migrate_database.sh').write_text(
             'echo "MIGRATE $BMH_APP_IMAGE $BMH_DEPLOY_LOCK_PID $(cat .deploy/lock/pid)" >> "$BMH_MIGRATION_LOG"\n'
             '[ -z "${BMH_FAIL_MIGRATION:-}" ] || exit 21\n'
             f'"{sys.executable}" -c "import json,os; p=os.environ[\'BMH_FAKE_STATE\']; s=json.load(open(p)); '
@@ -39,8 +39,9 @@ class DeployHarness(unittest.TestCase):
         self.state_file = self.root / 'state.json'
         self.log = self.root / 'commands.jsonl'
         self.migrations = self.root / 'migrations.log'
-        self.stub('docker', (ROOT / 'tests/support/deploy_fake_docker.py').read_text())
+        self.stub('docker', (ROOT / 'tests/support/fake_docker.py').read_text())
         self.stub('sleep', 'pass\n')
+        self.stub('openssl', "import sys\nfrom pathlib import Path\nfor flag in ('-keyout', '-out'):\n    Path(sys.argv[sys.argv.index(flag) + 1]).write_text('synthetic certificate')\n")
         self.stub('df', 'print("Filesystem MB Used Available Capacity Mounted")\n'
                         'print("synthetic 102400 10000 92400 10% /")\n')
         self.stub('curl', """import json, os, sys
@@ -105,6 +106,45 @@ open(sys.argv[sys.argv.index('-D') + 1], 'w').write(f'HTTP/2 200\\r\\nx-bmh-rele
 
 
 class TestDeploy(DeployHarness):
+    def test_rollback_keeps_the_proxy_paired_with_the_previous_application(self):
+        self.live(R1)
+        proxy = 'ghcr.io/bmh/proxy@sha256:' + 'a' * 64
+        older_proxy = 'ghcr.io/bmh/proxy@sha256:' + 'b' * 64
+        self.env['BMH_NGINX_IMAGE'] = proxy
+        self.state['images'][proxy] = image('proxy', labels=[])
+        self.state['images'][older_proxy] = image('older-proxy', labels=[])
+        self.state['registry'][R2] = image('r2')
+        self.running('nginx')[0]['image'] = proxy
+        (self.root / '.deploy/current-nginx-image').write_text(proxy + '\n')
+        (self.root / '.deploy/previous-nginx-image').write_text(older_proxy + '\n')
+        result = self.deploy(R2)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.record('previous-nginx-image'), proxy)
+        result = self.deploy('--rollback')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.running('web')[0]['image'], R1)
+        self.assertEqual(self.running('nginx')[0]['image'], proxy)
+
+    def test_failed_public_check_preserves_the_previous_app_and_proxy_for_rollback(self):
+        self.live(R1)
+        previous = 'ghcr.io/bmh/proxy@sha256:' + 'a' * 64
+        candidate = 'ghcr.io/bmh/proxy@sha256:' + 'b' * 64
+        self.env.update(BMH_NGINX_IMAGE=candidate, BMH_SMOKE_DOWN='1')
+        for proxy in (previous, candidate):
+            self.state['images'][proxy] = image('proxy', labels=[])
+        self.state['registry'][R2] = image('r2')
+        self.running('nginx')[0]['image'] = previous
+        (self.root / '.deploy/current-nginx-image').write_text(previous + '\n')
+        result = self.deploy(R2)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.record('previous-image'), R1)
+        self.assertEqual(self.record('previous-nginx-image'), previous)
+        self.env.pop('BMH_SMOKE_DOWN')
+        result = self.deploy('--rollback')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.running('web')[0]['image'], R1)
+        self.assertEqual(self.running('nginx')[0]['image'], previous)
+
     def test_rolling_deploy_swaps_web_without_stopping_the_proxy(self):
         self.live(R1)
         self.state['registry'][R2] = image('r2')
@@ -325,97 +365,69 @@ class TestDeploy(DeployHarness):
         self.assertEqual(self.calls(), [])
 
 
-class TestBootstrap(DeployHarness):
+class TestFirstDeployment(DeployHarness):
     def setUp(self):
         super().setUp()
-        for name in ('aws', 'git'):
-            self.stub(name, 'pass\n')
-        self.stub('openssl', "import sys\nfrom pathlib import Path\n"
-                             "for flag in ('-keyout', '-out'):\n"
-                             "    Path(sys.argv[sys.argv.index(flag) + 1]).write_text('self-signed')\n")
-        (self.root / 'scripts/deploy.sh').write_text(
-            'echo "DEPLOY $* pid=$$ owner=$(cat .deploy/lock/pid) insecure=${BMH_SMOKE_INSECURE:-}"\n')
+        self.stub('openssl', "import sys\nfrom pathlib import Path\nfor flag in ('-keyout', '-out'):\n    Path(sys.argv[sys.argv.index(flag) + 1]).write_text('synthetic certificate')\n")
 
-    def test_legacy_recovery_is_preserved_and_deploy_inherits_the_lock(self):
-        self.state['registry'][R2] = image('r2')
-        self.state['images']['bmh-app:legacy'] = {'id': 'sha256:legacy', 'labels': ['io.bmh.release.project']}
-        self.state['containers'] = [
-            {'id': 'app-a', 'name': 'app-a', 'service': 'release', 'image': 'bmh-app:legacy', 'running': True},
-            {'id': 'nginx-old', 'service': 'nginx', 'image': 'nginx', 'running': True},
-            {'id': 'db-old', 'service': 'db', 'image': 'db', 'running': True}]
-        deploy_state = self.root / '.deploy'
-        (deploy_state / 'routing').mkdir(parents=True)
-        (deploy_state / 'active').write_text('a bmh-app:legacy app-a\n')
-        result = self.deploy(R2, script='bootstrap_host.sh')
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        line = next(l for l in result.stdout.splitlines() if l.startswith('DEPLOY'))
-        words = dict(w.split('=', 1) for w in line.split()[3:])
-        self.assertEqual(line.split()[1:3], [R2, '--maintenance'])
-        self.assertEqual(words['pid'], words['owner'])
-        self.assertEqual(words['insecure'], '1')
-        self.assertEqual([c['id'] for c in self.state['containers']], ['app-a', 'db-old'])
-        self.assertFalse(self.state['containers'][0]['running'])
-        self.assertIn('bmh-app:legacy', self.state['images'])
-        self.assertTrue((deploy_state / 'active').exists() and (deploy_state / 'routing').exists())
-        self.assertEqual((self.root / 'nginx/ssl/cert.pem').read_text(), 'self-signed')
-        self.assertIn('generate-ssl.sh synthetic.example.test', result.stdout)
-
-    def test_invalid_image_is_rejected_before_legacy_services_are_stopped(self):
-        self.state['registry'][R2] = image('dev')
-        (self.root / '.deploy').mkdir()
-        (self.root / '.deploy/active').write_text('legacy old-image old-container\n')
-        result = self.deploy(R2, script='bootstrap_host.sh')
-        self.assertNotEqual(result.returncode, 0)
-        self.assertFalse(any(a[0] in ('stop', 'rm') or ('compose' in a and 'rm' in a) for a in self.calls()))
-        self.assertTrue((self.root / '.deploy/active').exists())
-        self.assert_unlocked()
-
-    def test_failed_handoff_keeps_legacy_image_container_records_and_assets(self):
+    def test_legacy_cutover_preserves_recovery_containers_and_assets(self):
         self.state['registry'][R2] = image('r2')
         self.state['images']['legacy-image'] = image('legacy')
-        self.state['containers'] = [{'id': 'legacy-web', 'service': 'release',
-            'image': 'legacy-image', 'running': True}]
+        self.state['containers'] = [{'id': 'legacy-web', 'service': 'release', 'image': 'legacy-image', 'running': True}]
         state = self.root / '.deploy'
         (state / 'assets/legacy').mkdir(parents=True)
         (state / 'assets/legacy/cold.js').write_text('legacy asset')
         (state / 'active').write_text('legacy legacy-image legacy-web\n')
-        (self.root / 'scripts/deploy.sh').write_text('exit 19\n')
-        result = self.deploy(R2, script='bootstrap_host.sh')
-        self.assertEqual(result.returncode, 19)
+        result = self.deploy(R2, '--maintenance')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        legacy = next(c for c in self.state['containers'] if c['id'] == 'legacy-web')
+        self.assertFalse(legacy['running'])
         self.assertIn('legacy-image', self.state['images'])
-        self.assertEqual(self.state['containers'][0]['id'], 'legacy-web')
+        self.assertEqual((state / 'assets/legacy/cold.js').read_text(), 'legacy asset')
+        self.assertTrue((state / 'legacy-recovery/active').exists())
+        self.assertEqual(self.record('current-image'), R2)
+        self.assert_unlocked()
+
+    def test_invalid_candidate_never_stops_legacy_services(self):
+        self.state['registry'][R2] = image('dev')
+        (self.root / '.deploy').mkdir()
+        (self.root / '.deploy/active').write_text('legacy old-image old-container\n')
+        result = self.deploy(R2, '--maintenance')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(any(a[0] in ('stop', 'rm') for a in self.calls()))
+        self.assertTrue((self.root / '.deploy/active').exists())
+        self.assert_unlocked()
+
+    def test_failed_cutover_keeps_legacy_recovery_material(self):
+        self.state['registry'][R2] = image('r2')
+        self.state['images']['legacy-image'] = image('legacy')
+        self.state['containers'] = [{'id': 'legacy-web', 'service': 'release', 'image': 'legacy-image', 'running': True}]
+        state = self.root / '.deploy'
+        (state / 'assets/legacy').mkdir(parents=True)
+        (state / 'assets/legacy/cold.js').write_text('legacy asset')
+        (state / 'active').write_text('legacy legacy-image legacy-web\n')
+        self.env['BMH_FAIL_MIGRATION'] = '1'
+        result = self.deploy(R2, '--maintenance')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('legacy-image', self.state['images'])
+        self.assertTrue(any(c['id'] == 'legacy-web' for c in self.state['containers']))
         self.assertEqual((state / 'assets/legacy/cold.js').read_text(), 'legacy asset')
         self.assertTrue((state / 'active').exists())
 
-    def test_existing_certificate_is_kept_and_smoke_stays_strict(self):
+    def test_existing_managed_certificate_is_preserved(self):
         self.state['registry'][R2] = image('r2')
         live = self.root / 'nginx/ssl/live/synthetic.example.test'
         live.mkdir(parents=True)
         for name in ('fullchain.pem', 'privkey.pem'):
             (live / name).write_text('issued')
-        result = self.deploy(R2, script='bootstrap_host.sh')
+        result = self.deploy(R2, '--maintenance')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertTrue(result.stdout.rstrip().endswith('insecure='))
-        self.assertEqual(os.readlink(self.root / 'nginx/ssl/cert.pem'), 'live/synthetic.example.test/fullchain.pem')
+        self.assertEqual((live / 'privkey.pem').read_text(), 'issued')
+        self.assertEqual((self.root / 'nginx/ssl/key.pem').stat().st_mode & 0o777, 0o600)
+        self.assertFalse(any('--insecure' in a for a in self.calls()))
 
-    def test_old_docker_or_missing_image_stops_before_downtime(self):
-        (self.root / '.deploy').mkdir()
-        (self.root / '.deploy/active').write_text('a bmh-app:legacy app-a\n')
-        self.state['engine'] = '24.0.7'
-        result = self.deploy(R2, script='bootstrap_host.sh')
-        self.assertEqual(result.returncode, 1)
-        self.assertIn('25 or newer', result.stderr)
-        self.state['engine'] = '27.3.1'
-        result = self.deploy(R2, script='bootstrap_host.sh')
-        self.assertNotEqual(result.returncode, 0)
-        self.assertFalse(any(a[:2] == ['compose', '-f'] and 'rm' in a for a in self.calls()))
-        self.assertTrue((self.root / '.deploy/active').exists())
-        self.assert_unlocked()
-
-    def test_deploy_options_are_not_accepted(self):
-        for args in ((), ('--rollback',), ('--maintenance',), (R1, '--maintenance')):
-            with self.subTest(args=args):
-                self.assertEqual(self.deploy(*args, script='bootstrap_host.sh').returncode, 2)
+    def test_build_option_is_rejected(self):
+        self.assertEqual(self.deploy('--build').returncode, 2)
         self.assertEqual(self.calls(), [])
 
 

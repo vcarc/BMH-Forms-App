@@ -1,0 +1,32 @@
+---
+# The SSH wrapper selects the environment. Refuse a different target before writing files.
+- name: Validate the commissioned host
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.distribution == 'Ubuntu'
+      - ansible_facts.distribution_version in ['22.04', '24.04']
+      - ansible_facts.architecture in ['x86_64', 'aarch64']
+      - bmh_environment in ['staging', 'prod']
+      - bmh_account_id is match('^[0-9]{12}$')
+      - bmh_server is match('^[A-Za-z0-9_-]+$')
+      - bmh_user == ansible_user
+      - bmh_user == 'ubuntu'
+      - bmh_home == '/home/ubuntu'
+      - bmh_root == '/opt/bmh-forms-app'
+      - bmh_region is match('^[a-z]{2}(-[a-z]+)+-[0-9]+$')
+      - bmh_ssm_region is match('^[a-z]{2}(-[a-z]+)+-[0-9]+$')
+      - lookup('ansible.builtin.env', 'BMH_SSH_ENVIRONMENT') == bmh_environment
+    fail_msg: Use the commissioned Ubuntu account and environment.
+- name: Read the host credential file metadata
+  ansible.builtin.stat:
+    path: "{{ bmh_home }}/.aws/credentials"
+    follow: false
+  register: bmh_credentials
+- name: Require commissioned host credentials
+  ansible.builtin.assert:
+    that:
+      - bmh_credentials.stat.isreg | default(false)
+      - not (bmh_credentials.stat.islnk | default(false))
+      - bmh_credentials.stat.pw_name | default('') == bmh_user
+      - bmh_credentials.stat.mode | default('') == '0600'
+    fail_msg: Run setup_credentials.py through runner_access.py first.
