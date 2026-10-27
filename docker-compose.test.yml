@@ -1,4 +1,5 @@
-# Independent disposable stack. No .env, AWS credentials, host ports or prod volumes.
+# Run integration and browser tests using temporary services and synthetic data.
+# No AWS access or host ports. The pipeline removes these containers and volumes afterwards.
 x-app: &app
   image: ${BMH_TEST_APP_IMAGE:-bmh-verify-web:test}
   environment:
@@ -19,8 +20,9 @@ x-app: &app
   networks: [verification]
 
 services:
+  # Start a fresh database containing only test data.
   db:
-    image: mysql:8.0
+    extends: {file: docker-compose.base.yml, service: db}
     environment:
       MYSQL_ROOT_PASSWORD: synthetic-test-root
       MYSQL_DATABASE: bmh_db
@@ -33,8 +35,9 @@ services:
       timeout: 3s
       retries: 60
     networks: [verification]
+  # Start Redis with a test password and no saved data.
   redis:
-    image: redis:7-alpine
+    extends: {file: docker-compose.base.yml, service: redis}
     command: [redis-server, --requirepass, synthetic-test-redis, --save, '', --appendonly, 'no']
     healthcheck:
       test: [CMD, redis-cli, -a, synthetic-test-redis, ping]
@@ -42,15 +45,17 @@ services:
       timeout: 2s
       retries: 20
     networks: [verification]
+  # Create a test certificate for the web and email servers.
   certificates:
-    image: bmh-verify-nginx:test
+    image: ${BMH_TEST_NGINX_IMAGE:-bmh-verify-nginx:test}
     entrypoint: [sh, -ec]
     command:
       - 'openssl req -x509 -nodes -newkey rsa:2048 -days 1 -keyout /certs/key.pem -out /certs/cert.pem -subj /CN=nginx -addext subjectAltName=DNS:nginx,DNS:mail; chmod 644 /certs/*'
     volumes: [certificates:/certs]
     networks: [verification]
+  # Capture test emails and links used by browser tests.
   mail:
-    image: axllent/mailpit:v1.20
+    image: axllent/mailpit:${MAILPIT_VERSION:?Load versions.env}
     environment:
       MP_SMTP_AUTH_ACCEPT_ANY: 'true'
       MP_SMTP_TLS_CERT: /certs/cert.pem
@@ -59,13 +64,16 @@ services:
     depends_on:
       certificates: {condition: service_completed_successfully}
     networks: [verification]
+  # Create the tables and synthetic users needed by tests.
   seed:
     <<: *app
     command: [python, /test-support/seed.py]
     depends_on:
       db: {condition: service_healthy}
       redis: {condition: service_healthy}
+  # Run the production application image with test settings.
   web:
+    extends: {file: docker-compose.base.yml, service: web}
     <<: *app
     tmpfs: ['/tmp:rw,exec,size=256m']
     command: [gunicorn, --config, gunicorn.conf.py, 'application:create_stack_app()']
@@ -77,6 +85,7 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
+  # Copy app static files for Nginx to serve.
   assets:
     image: ${BMH_TEST_APP_IMAGE:-bmh-verify-web:test}
     user: root
@@ -85,8 +94,15 @@ services:
       - 'mkdir -p "/release-assets/$$STATIC_FILE_VERSION"; cp -a /app/app/static/. "/release-assets/$$STATIC_FILE_VERSION/"; chmod -R a+rX /release-assets'
     volumes: [assets:/release-assets]
     networks: [verification]
+  # Serve the test app over HTTPS with request limits in dry-run mode.
   nginx:
-    image: bmh-verify-nginx:test
+    image: ${BMH_TEST_NGINX_IMAGE:-bmh-verify-nginx:test}
+    entrypoint: [sh, -ec]
+    command:
+      - |
+        awk '{print} /^http[[:space:]]*\{/ {print "    limit_req_dry_run on;"}' /etc/nginx/nginx.conf > /tmp/test-nginx.conf
+        mv /tmp/test-nginx.conf /etc/nginx/nginx.conf
+        exec /start-nginx.sh
     environment: {DOMAIN: nginx, SSL_MODE: production}
     volumes: [certificates:/etc/nginx/ssl:ro, assets:/srv/bmh-releases:ro]
     depends_on:
@@ -100,6 +116,7 @@ services:
       interval: 2s
       timeout: 3s
       retries: 20
+  # Run all functional browser journeys against the temporary app.
   browser:
     image: bmh-verify-tools:test
     tmpfs: ['/tmp:rw,exec,size=512m']

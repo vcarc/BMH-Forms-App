@@ -33,7 +33,7 @@ class TestRestoreDatabase(unittest.TestCase):
         self.environment = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ['PATH'],
                                 BMH_RESTORE_FIXTURE=str(self.root), BMH_FAKE_S3=str(self.root / 's3'),
                                 PYTHONDONTWRITEBYTECODE='1')
-        self.stub('aws', (ROOT / 'tests/support/backup_fake_aws.py').read_text())
+        self.stub('aws', (ROOT / 'tests/support/fake_aws.py').read_text())
         self.stub('docker', '''import json, os, sys, time
 from pathlib import Path
 root = Path(os.environ['BMH_RESTORE_FIXTURE'])

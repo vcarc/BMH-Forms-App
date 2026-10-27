@@ -14,6 +14,13 @@ from flask_limiter.util import get_remote_address
 from redis import Redis
 from redis.exceptions import AuthenticationError
 
+# Keep direct unittest execution available on hosts without pytest.
+try:
+    import pytest
+    pytestmark = pytest.mark.needs_redis
+except ImportError:
+    pass
+
 
 @unittest.skipUnless(os.getenv('BMH_TEST_REDIS_PORT'), 'Requires disposable Redis test service')
 class TestRedisBackend(unittest.TestCase):

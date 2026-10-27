@@ -1,0 +1,67 @@
+---
+# Run after Terraform and host credential setup. No application release is needed.
+- name: Configure the BMH server
+  hosts: all
+  become: true
+  gather_facts: false
+  serial: 1
+  vars:
+    bmh_root: /opt/bmh-forms-app
+    bmh_user: ubuntu
+    bmh_home: /home/ubuntu
+    bmh_ssm_region: sa-east-1
+    bmh_region: us-east-1
+    bmh_enable_backups: false
+    bmh_enable_backup_monitoring: false
+    bmh_enable_logging: false
+    bmh_awscli_version: 2.31.0
+    bmh_cloudwatch_version: "1.300074.0b1920"
+  pre_tasks:
+    - name: Wait for SSH to become available
+      ansible.builtin.wait_for_connection:
+        timeout: 270
+    - name: Read host facts
+      ansible.builtin.setup:
+    - name: Wait for first-boot setup to finish
+      ansible.builtin.command: cloud-init status --wait
+      changed_when: false
+      timeout: 300
+    - name: Check the target identity and host credentials
+      ansible.builtin.import_tasks: tasks/validate.yml
+    - name: Validate backup commissioning settings
+      ansible.builtin.assert:
+        that:
+          - bmh_enable_backups is boolean
+          - bmh_enable_backup_monitoring is boolean
+          - bmh_enable_backups == bmh_enable_backup_monitoring
+        fail_msg: Enable scheduled backups and backup monitoring together.
+  tasks:
+    - name: Install host dependencies
+      ansible.builtin.import_tasks: tasks/packages.yml
+    - name: Configure directories and environment settings
+      ansible.builtin.import_tasks: tasks/configuration.yml
+    - name: Configure log collection
+      ansible.builtin.import_tasks: tasks/logging.yml
+      when: bmh_enable_logging | bool
+    - name: Restore staging certificates when a cache is configured
+      ansible.builtin.include_tasks: tasks/certificates.yml
+      vars:
+        bmh_certificate_operation: restore
+      when: bmh_environment == 'staging' and bmh_certificate_bucket is defined
+  handlers:
+    - name: Load CloudWatch configuration
+      ansible.builtin.command:
+        argv:
+          - /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl
+          - -a
+          - fetch-config
+          - -m
+          - onPremise
+          - -s
+          - -c
+          - file:/etc/bmh/cloudwatch.json
+      changed_when: true
+    - name: Restart system journal
+      ansible.builtin.systemd_service:
+        name: systemd-journald
+        state: restarted

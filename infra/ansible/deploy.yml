@@ -1,0 +1,54 @@
+---
+# Run against a configured host using the commit and image that passed CI.
+- name: Deploy the BMH application
+  hosts: all
+  become: true
+  gather_facts: true
+  serial: 1
+  vars:
+    bmh_root: /opt/bmh-forms-app
+    bmh_user: ubuntu
+    bmh_home: /home/ubuntu
+    bmh_source: "{{ playbook_dir }}/../.."
+    bmh_ssm_region: sa-east-1
+    bmh_region: us-east-1
+    bmh_enable_backups: false
+    bmh_enable_backup_monitoring: false
+  pre_tasks:
+    - name: Check the target identity and host credentials
+      ansible.builtin.import_tasks: tasks/validate.yml
+    - name: Validate the selected release
+      ansible.builtin.assert:
+        that:
+          - bmh_commit is match('^[0-9a-f]{40}$')
+          - bmh_image is match('^ghcr\.io/[a-z0-9_./-]+@sha256:[0-9a-f]{64}$')
+          - bmh_nginx_image is match('^ghcr\.io/[a-z0-9_./-]+@sha256:[0-9a-f]{64}$')
+          - bmh_migration_mode in ['maintenance', 'compatible-migrations']
+        fail_msg: Use the selected commit, tested image digest and explicit migration mode.
+    - name: Require registry credentials
+      ansible.builtin.assert:
+        that:
+          - lookup('ansible.builtin.env', 'GHCR_USERNAME') | length > 0
+          - lookup('ansible.builtin.env', 'GHCR_TOKEN') | length > 0
+      no_log: true
+    - name: Verify the runner checkout matches the selected commit
+      ansible.builtin.command:
+        argv: [git, -C, "{{ bmh_source }}", rev-parse, HEAD]
+      delegate_to: localhost
+      become: false
+      changed_when: false
+      register: bmh_runner_commit
+      failed_when: bmh_runner_commit.stdout != bmh_commit
+  tasks:
+    - name: Copy the release files and sign in to GHCR
+      ansible.builtin.import_tasks: tasks/source.yml
+    - name: Deploy and verify the application
+      block:
+        - name: Run the release procedure
+          ansible.builtin.import_tasks: tasks/release.yml
+      always:
+        - name: Preserve staging certificates when a cache is configured
+          ansible.builtin.include_tasks: tasks/certificates.yml
+          vars:
+            bmh_certificate_operation: save
+          when: bmh_environment == 'staging' and bmh_certificate_bucket is defined

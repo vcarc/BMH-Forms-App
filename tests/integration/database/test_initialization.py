@@ -16,6 +16,8 @@ from app import database
 from app.extensions import db
 from config import configure_app
 
+pytestmark = pytest.mark.needs_mysql
+
 
 @pytest.fixture
 def migration_app():

@@ -18,7 +18,11 @@ def assert_pointer_focus_without_outline_flash(page, selector):
     assert box is not None
     page.mouse.move(box['x'] + box['width'] / 2, box['y'] + box['height'] / 2)
     # Preserve the original hover transition, then isolate the click/focus effect.
-    page.wait_for_timeout(250)
+    control.evaluate("""async el => {
+        await Promise.all(el.getAnimations().filter(a =>
+            a.effect.getTiming().iterations !== Infinity).map(a => a.finished));
+        await new Promise(requestAnimationFrame);
+    }""")
     background = control.evaluate('el => getComputedStyle(el).backgroundColor')
     is_button = control.evaluate("el => el.tagName === 'BUTTON'")
     page.mouse.down()
@@ -53,7 +57,11 @@ def assert_keyboard_focus_ring(page, selector):
     control = page.locator(selector)
     page.keyboard.press('Tab')
     control.focus()
-    page.wait_for_timeout(250)
+    control.evaluate("""async el => {
+        await Promise.all(el.getAnimations().filter(a =>
+            a.effect.getTiming().iterations !== Infinity).map(a => a.finished));
+        await new Promise(requestAnimationFrame);
+    }""")
     state = control.evaluate("""el => {
         const style = getComputedStyle(el);
         return {visible: el.matches(':focus-visible'),
@@ -67,7 +75,11 @@ def navigate_without_button_color_flash(page, selector, question):
     """Sample an actual AJAX navigation, including the frame after the response."""
     control = page.locator(selector)
     control.hover()
-    page.wait_for_timeout(250)
+    control.evaluate("""async el => {
+        await Promise.all(el.getAnimations().filter(a =>
+            a.effect.getTiming().iterations !== Infinity).map(a => a.finished));
+        await new Promise(requestAnimationFrame);
+    }""")
     page.evaluate("""selector => {
         const button = document.querySelector(selector);
         window.__navigationCheck = {button, background: getComputedStyle(button).backgroundColor,
@@ -87,7 +99,11 @@ def navigate_without_button_color_flash(page, selector, question):
         control.click()
         page.wait_for_function("question => document.querySelector('#current-question')?.value === question",
                                arg=str(question))
-        page.wait_for_timeout(250)
+        control.evaluate("""async el => {
+        await Promise.all(el.getAnimations().filter(a =>
+            a.effect.getTiming().iterations !== Infinity).map(a => a.finished));
+        await new Promise(requestAnimationFrame);
+    }""")
         result = page.evaluate("""() => ({background: window.__navigationCheck.background,
                                          frames: window.__navigationCheck.frames})""")
         assert result['frames'], 'No navigation frames captured'

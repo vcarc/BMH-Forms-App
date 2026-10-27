@@ -15,6 +15,13 @@ import time
 import unittest
 import uuid
 
+# Keep direct unittest execution available on hosts without pytest.
+try:
+    import pytest
+    pytestmark = pytest.mark.needs_docker
+except ImportError:
+    pass
+
 ROOT = Path(__file__).resolve().parents[3]
 
 
@@ -32,13 +39,14 @@ class TestBackupRestore(unittest.TestCase):
                            input=sql).stdout
 
     def test_dump_restores_schema_data_sessions_and_database_objects(self):
+        versions = dict(line.split('=', 1) for line in (ROOT / 'versions.env').read_text().splitlines() if line and not line.startswith('#'))
         self.container = "bmh-restore-test-" + uuid.uuid4().hex[:12]
         self.docker("run", "-d", "--name", self.container, "--network", "none",
                     "--label", "com.docker.compose.project=" + self.container,
                     "--label", "com.docker.compose.service=db",
                     "--tmpfs", "/var/lib/mysql", "-e", "MYSQL_ROOT_PASSWORD=synthetic-test-root",
                     "-e", "MYSQL_DATABASE=bmh_db", "-e", "MYSQL_USER=bmh_test",
-                    "-e", "MYSQL_PASSWORD=synthetic-test-user", "mysql:8.0")
+                    "-e", "MYSQL_PASSWORD=synthetic-test-user", "mysql:" + versions["DB_VERSION"])
         self.addCleanup(self.docker, "rm", "-f", self.container)
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
@@ -115,7 +123,7 @@ DO INSERT INTO restore_audit VALUES ('event-fired');
             bin_dir.mkdir()
             aws = bin_dir / "aws"
             aws.write_text(f"#!{sys.executable}\n" +
-                           (ROOT / "tests/support/backup_fake_aws.py").read_text())
+                           (ROOT / "tests/support/fake_aws.py").read_text())
             aws.chmod(0o755)
             remote = work / "s3"
             environment = dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.environ["PATH"],

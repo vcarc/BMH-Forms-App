@@ -19,12 +19,16 @@ class TestLockRequirements(unittest.TestCase):
         self.root = Path(self.temporary.name)
         (self.root / "scripts").mkdir()
         (self.root / "requirements").mkdir()
+        (self.root / 'infra/ansible').mkdir(parents=True)
+        (self.root / 'infra/ansible/requirements.in').write_text('-c ../../requirements/base.txt\nansible-core==2.19.3\n')
+        (self.root / 'infra/ansible/requirements.txt').write_text('original-ansible')
         self.bin = self.root / "bin"
         self.bin.mkdir()
         shutil.copy(ROOT / "scripts/lock_requirements.sh", self.root / "scripts")
         for target in ("base", "dev", "prod"):
             (self.root / "requirements" / (target + ".in")).write_text("synthetic-input\n")
             (self.root / "requirements" / (target + ".txt")).write_text("original-" + target)
+        shutil.copy(ROOT / "versions.env", self.root / "versions.env")
         self.log = self.root / "commands.jsonl"
         self.environment = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ["PATH"],
                                 BMH_LOCK_LOG=str(self.log), TMPDIR=str(self.root))
@@ -34,6 +38,9 @@ from pathlib import Path
 with open(os.environ['BMH_LOCK_LOG'], 'a') as log:
     log.write(json.dumps(sys.argv[1:]) + '\\n')
 output = sys.argv[sys.argv.index('-o') + 1]
+if output == 'requirements.txt':
+    assert '-c ../../requirements/base.txt' in Path('requirements.in').read_text()
+    assert Path('../../requirements/base.txt').read_text() == 'generated-base.txt'
 Path(output).write_text('generated-' + output)
 if os.getenv('BMH_FAIL_LOCK') == output:
     sys.exit(17)
@@ -66,7 +73,7 @@ sys.exit(subprocess.run(args[args.index('sh'):], cwd=directory, env=environment)
         result = self.run_script()
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = [json.loads(line) for line in self.log.read_text().splitlines()]
-        self.assertEqual(len(calls), 3)
+        self.assertEqual(len(calls), 4)
         for i, target in enumerate(("base", "dev", "prod")):
             self.assertNotIn("--upgrade", calls[i])
             self.assertIn("--generate-hashes", calls[i])
@@ -74,22 +81,24 @@ sys.exit(subprocess.run(args[args.index('sh'):], cwd=directory, env=environment)
                 self.assertEqual(calls[i][calls[i].index('-c') + 1], 'base.txt')
             self.assertEqual((self.root / "requirements" / (target + ".txt")).read_text(), "generated-" + target + ".txt")
             self.assertEqual((self.root / "requirements" / (target + ".in")).read_text(), "synthetic-input\n")
+        self.assertEqual((self.root / 'infra/ansible/requirements.txt').read_text(), 'generated-requirements.txt')
         self.assertEqual(list(self.root.glob("bmh-locks.*")), [])
 
-    def test_upgrade_is_explicit_for_all_three_locks(self):
+    def test_upgrade_is_explicit_for_all_four_locks(self):
         result = self.run_script("--upgrade")
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = [json.loads(line) for line in self.log.read_text().splitlines()]
         self.assertTrue(all("--upgrade" in args for args in calls))
 
     def test_resolution_failure_preserves_all_original_locks_and_cleans_staging(self):
-        for target in ("base", "dev", "prod"):
+        for target in ("base", "dev", "prod", "requirements"):
             with self.subTest(target=target):
                 self.environment["BMH_FAIL_LOCK"] = target + ".txt"
                 result = self.run_script()
                 self.assertEqual(result.returncode, 17, result.stderr)
                 for name in ("base", "dev", "prod"):
                     self.assertEqual((self.root / "requirements" / (name + ".txt")).read_text(), "original-" + name)
+                self.assertEqual((self.root / 'infra/ansible/requirements.txt').read_text(), 'original-ansible')
                 self.assertEqual(list(self.root.glob("bmh-locks.*")), [])
 
     def test_help_and_invalid_arguments_do_not_generate_locks(self):

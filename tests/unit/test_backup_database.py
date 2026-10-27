@@ -27,7 +27,7 @@ class TestBackupDatabase(unittest.TestCase):
         self.remote = self.root / 's3'
         self.environment = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ['PATH'],
                                 BMH_FAKE_S3=str(self.remote), PYTHONDONTWRITEBYTECODE='1')
-        self.stub('aws', (ROOT / 'tests/support/backup_fake_aws.py').read_text())
+        self.stub('aws', (ROOT / 'tests/support/fake_aws.py').read_text())
         self.stub('docker', '''import os, sys, time
 args = sys.argv[1:]
 assert os.getenv('AWS_SECRET_ACCESS_KEY') != 'syntheticBackupSecret'
@@ -51,6 +51,9 @@ elif 'mysqldump' in args:
     assert all(flag in args for flag in ('--routines', '--triggers', '--events', '--hex-blob'))
     assert not any(arg.startswith('-p') for arg in args)
     if os.getenv('BMH_FAKE_DUMP') == 'timeout':
+        if os.getenv('BMH_DUMP_STARTED'):
+            from pathlib import Path
+            Path(os.environ['BMH_DUMP_STARTED']).touch()
         time.sleep(5)
     if os.getenv('BMH_FAKE_DUMP') == 'marker':
         print('-- MySQL dump header only')
@@ -158,12 +161,16 @@ else:
 
     def test_interrupt_releases_lock_and_next_run_succeeds(self):
         self.environment['BMH_FAKE_DUMP'] = 'timeout'
+        started = self.root / 'dump-started'
+        self.environment['BMH_DUMP_STARTED'] = str(started)
         process = subprocess.Popen(self.command(), env=self.environment, stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, text=True)
         try:
             deadline = time.monotonic() + 3
-            while not (self.state / 'lock/pid').exists() and time.monotonic() < deadline:
+            # Interrupt an active dump, after its temporary-directory context is established.
+            while not started.exists() and time.monotonic() < deadline:
                 time.sleep(0.02)
+            self.assertTrue(started.exists(), 'The dump process did not start')
             self.assertTrue((self.state / 'lock/pid').exists())
             process.send_signal(signal.SIGTERM)
             process.communicate(timeout=8)

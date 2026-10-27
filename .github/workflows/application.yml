@@ -1,0 +1,704 @@
+# When a PR is opened or updated, run the tests below before allowing it to merge.
+# After merge, build the release, check it starts and works, then publish it.
+# Deploy that release to staging only when staging deployment is enabled.
+# A manual run can run the tests or propose updated screenshots for review.
+# Production deployment is not enabled.
+name: Application
+'on':
+  pull_request:
+    branches:
+    - main
+  push:
+    branches:
+    - main
+  workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        options:
+        - verify
+        - update-screenshots
+        default: verify
+        description: Run all checks, or propose refreshed screenshot references.
+permissions:
+  contents: read
+concurrency:
+  group: application-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+defaults:
+  run:
+    shell: bash
+jobs:
+  # Check the infrastructure and server setup files without changing AWS.
+  infrastructure:
+    name: Validate infrastructure and host configuration
+    if: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'verify')
+      }}
+    uses: ./.github/workflows/infrastructure.yml
+    with:
+      checks_only: true
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+  # Run the source tests and frontend checks without starting application services.
+  unit:
+    name: Test Python, Flask, CSS and JavaScript
+    if: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'verify') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      BMH_VERIFICATION_ARTIFACTS: ${{ github.workspace }}/test-artifacts/verification
+    steps:
+    - name: Check out source
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - name: Build the test tools
+      id: candidate
+      uses: ./.github/actions/build-images
+      with:
+        arch: amd64
+        mode: tools
+    - name: Check Python and shell syntax
+      run: |
+        git diff --check
+        for script in scripts/*.sh scripts/lib/*.sh scripts/ci/*.sh; do bash -n "$script"; done
+        docker run --rm --network none -v "$PWD:/workspace:ro" -w /workspace bmh-verify-tools:test python -c '
+        import ast
+        from pathlib import Path
+        for directory in ("app", "scripts", "tests"):
+            for path in Path(directory).rglob("*.py"):
+                ast.parse(path.read_text(), filename=str(path))
+        ast.parse(Path("config.py").read_text(), filename="config.py")
+        '
+    - name: Run Python unit and Flask tests
+      run: |
+        docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 -e COVERAGE_FILE=/artifacts/.coverage \
+          -v "$PWD:/workspace:ro" -v "$PWD/test-artifacts/verification:/artifacts" -w /workspace \
+          bmh-verify-tools:test python -m coverage run --branch --source=app -m pytest tests/unit tests/integration tests/frontend \
+          -m "not (needs_mysql or needs_redis or needs_docker or needs_host or needs_browser)" \
+          --no-cov -p no:cacheprovider -p tests.support.verification_plugin --junitxml=/artifacts/python.xml
+        docker run --rm --network none -e COVERAGE_FILE=/artifacts/.coverage -v "$PWD:/workspace:ro" \
+          -v "$PWD/test-artifacts/verification:/artifacts" -w /workspace bmh-verify-tools:test \
+          python -m coverage json -o /artifacts/coverage.json
+    - name: Test CSS rebuilds and JavaScript
+      run: |
+        docker run --rm --network none -v "$PWD/tests/frontend:/app/tests/frontend:ro" bmh-verify-tools:test npm run test:css
+        docker run --rm --network none -v "$PWD/tests/frontend:/app/tests/frontend:ro" bmh-verify-tools:test npm run test:js
+    - name: Upload test reports and failure traces
+      if: ${{ always() }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: application-${{ github.job }}-${{ github.run_attempt }}
+        path: test-artifacts/verification/
+        retention-days: 7
+        if-no-files-found: warn
+  # Check the built app against real MySQL, Redis and SMTP, then complete all browser journeys.
+  integration:
+    name: Test integrations and every browser journey
+    if: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'verify') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      css_sha256: ${{ steps.candidate.outputs.css_sha256 }}
+    env:
+      COMPOSE_PROJECT_NAME: bmh-ci-${{ github.run_id }}-${{ github.run_attempt }}
+      COMPOSE_FILE: docker-compose.test.yml
+      COMPOSE_ENV_FILES: versions.env
+      BMH_VERIFICATION_ARTIFACTS: ${{ github.workspace }}/test-artifacts/verification
+    steps:
+    - name: Check out source
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - name: Build the application, Nginx and test tools
+      id: candidate
+      uses: ./.github/actions/build-images
+      with:
+        arch: amd64
+    - name: Check packaged PDF rendering and screenshot comparator
+      run: |
+        docker run --rm --network none -e BMH_TEST_PDF_RUNTIME=1 -e BMH_PDF_ARTIFACTS=/artifacts/pdf \
+          -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/workspace:ro" -v "$PWD/test-artifacts/verification:/artifacts" \
+          -w /workspace bmh-verify-tools:test python -m unittest \
+          tests.integration.infrastructure.test_pdf_runtime tests.visual.check_comparator -v
+    - name: Start disposable application, MySQL, Redis and SMTP
+      env:
+        BMH_TEST_APP_IMAGE: ${{ steps.candidate.outputs.image_id }}
+        BMH_TEST_NGINX_IMAGE: ${{ steps.candidate.outputs.nginx_id }}
+      run: |
+        docker compose up -d --wait --wait-timeout 180 db redis mail web nginx
+        test "$(docker network inspect --format '{{.Internal}}' "$COMPOSE_PROJECT_NAME"_verification)" = true
+    - name: Check real MySQL migrations, transactions and Redis
+      env:
+        BMH_TEST_APP_IMAGE: ${{ steps.candidate.outputs.image_id }}
+        BMH_TEST_NGINX_IMAGE: ${{ steps.candidate.outputs.nginx_id }}
+      run: |
+        docker compose exec -T db mysql -uroot -psynthetic-test-root -e "CREATE DATABASE bmh_transaction_test; GRANT ALL ON bmh_transaction_test.* TO 'bmh_test'@'%'; CREATE DATABASE bmh_migration_test; GRANT ALL ON bmh_migration_test.* TO 'bmh_test'@'%';"
+        db=$(docker compose ps -q db)
+        redis=$(docker compose ps -q redis)
+        docker run --rm --network "container:$db" -e BMH_TEST_MYSQL_PORT=3306 -e PYTHONDONTWRITEBYTECODE=1 \
+          -v "$PWD:/workspace:ro" -w /workspace bmh-verify-tools:test python -m pytest \
+          tests/integration -m needs_mysql \
+          -p no:cacheprovider -p tests.support.verification_plugin
+        docker run --rm --network "container:$redis" -e BMH_TEST_REDIS_PORT=6379 -e PYTHONDONTWRITEBYTECODE=1 \
+          -v "$PWD:/workspace:ro" -w /workspace bmh-verify-tools:test python -m pytest \
+          tests/integration -m needs_redis -p no:cacheprovider -p tests.support.verification_plugin
+    - name: Check SMTP delivery, certificate rejection and timeout
+      env:
+        BMH_TEST_APP_IMAGE: ${{ steps.candidate.outputs.image_id }}
+        BMH_TEST_NGINX_IMAGE: ${{ steps.candidate.outputs.nginx_id }}
+      run: |
+        docker compose exec -T web python /test-support/assert_smtp_transport.py
+    - name: Run every functional browser journey
+      env:
+        BMH_TEST_APP_IMAGE: ${{ steps.candidate.outputs.image_id }}
+        BMH_TEST_NGINX_IMAGE: ${{ steps.candidate.outputs.nginx_id }}
+      run: |
+        docker compose run --rm --no-deps browser
+    - name: Check dependency outage and recovery
+      env:
+        BMH_TEST_APP_IMAGE: ${{ steps.candidate.outputs.image_id }}
+        BMH_TEST_NGINX_IMAGE: ${{ steps.candidate.outputs.nginx_id }}
+      run: |
+        for service in redis db; do
+          docker compose pause "$service"
+          docker compose exec -T web python /test-support/assert_health.py 503
+          docker compose unpause "$service"
+          docker compose exec -T web python /test-support/assert_health.py 200
+        done
+    - name: Collect disposable-stack logs
+      env:
+        BMH_TEST_APP_IMAGE: ${{ steps.candidate.outputs.image_id }}
+        BMH_TEST_NGINX_IMAGE: ${{ steps.candidate.outputs.nginx_id }}
+      if: ${{ always() }}
+      run: |
+        docker compose unpause db redis || true
+        docker compose logs --no-color > test-artifacts/verification/stack.log || true
+    - name: Remove disposable containers and volumes
+      env:
+        BMH_TEST_APP_IMAGE: ${{ steps.candidate.outputs.image_id }}
+        BMH_TEST_NGINX_IMAGE: ${{ steps.candidate.outputs.nginx_id }}
+      if: ${{ always() }}
+      run: |
+        docker compose down --volumes --remove-orphans
+    - name: Check approved screenshots were not modified
+      run: |
+        python3 tests/support/artifacts.py --check-baseline
+    - name: Upload test reports and failure traces
+      if: ${{ always() }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: application-${{ github.job }}-${{ github.run_attempt }}
+        path: test-artifacts/verification/
+        retention-days: 7
+        if-no-files-found: warn
+  # Check the real deployment and recovery procedures on their own disposable containers.
+  recovery:
+    name: Test deployment, certificates and backup recovery
+    if: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'verify') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      BMH_VERIFICATION_ARTIFACTS: ${{ github.workspace }}/test-artifacts/verification
+    steps:
+    - name: Check out source
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - name: Build the application and Nginx
+      id: candidate
+      uses: ./.github/actions/build-images
+      with:
+        arch: amd64
+        mode: runtime
+    - name: Check proxy reload, graceful shutdown and Compose configuration
+      env:
+        BMH_TEST_APP_IMAGE: ${{ steps.candidate.outputs.image_id }}
+        BMH_TEST_NGINX_IMAGE: ${{ steps.candidate.outputs.nginx_id }}
+      run: |
+        BMH_TEST_COMPOSE_CONFIG=1 python3 -m unittest tests.integration.infrastructure.test_compose_startup -v
+        BMH_TEST_CONTAINER_RUNTIME=1 BMH_RUNTIME_WEB_IMAGE="$BMH_TEST_APP_IMAGE" BMH_RUNTIME_NGINX_IMAGE="$BMH_TEST_NGINX_IMAGE" \
+          python3 -m unittest tests.integration.infrastructure.test_container_runtime -v
+    - name: Restore a backup into disposable MySQL
+      env:
+        BMH_TEST_APP_IMAGE: ${{ steps.candidate.outputs.image_id }}
+        BMH_TEST_NGINX_IMAGE: ${{ steps.candidate.outputs.nginx_id }}
+      run: |
+        BMH_TEST_BACKUP_RESTORE=1 python3 -m unittest tests.integration.database.test_backup_restore -v
+    - name: Rehearse deployment and offline rollback
+      env:
+        BMH_TEST_APP_IMAGE: ${{ steps.candidate.outputs.image_id }}
+        BMH_TEST_NGINX_IMAGE: ${{ steps.candidate.outputs.nginx_id }}
+      run: |
+        BMH_TEST_DEPLOYMENT_REHEARSAL=1 BMH_REHEARSAL_WEB_IMAGE="$BMH_TEST_APP_IMAGE" \
+          BMH_REHEARSAL_NGINX_IMAGE="$BMH_TEST_NGINX_IMAGE" python3 -m unittest \
+          tests.integration.infrastructure.test_deployment_rehearsal -v
+    - name: Upload test reports and failure traces
+      if: ${{ always() }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: application-${{ github.job }}-${{ github.run_attempt }}
+        path: test-artifacts/verification/
+        retention-days: 7
+        if-no-files-found: warn
+  # Take screenshots and compare them with the approved images in the repository.
+  visual:
+    name: Compare screenshots
+    if: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'verify')
+      }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    outputs:
+      css_sha256: ${{ steps.visual.outputs.css_sha256 }}
+    steps:
+    - name: Check out source
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    # Use the same browser and fonts as the approved screenshots.
+    - name: Build the screenshot tools
+      uses: ./.github/actions/build-images
+      with:
+        arch: arm64
+        mode: tools
+    - name: Compare all approved screenshots
+      id: visual
+      run: |
+        mkdir -p test-artifacts
+        python3 tests/support/artifacts.py --check-baseline
+        docker run --rm --network none -e PYTHONPATH=/workspace -e PYTHONDONTWRITEBYTECODE=1 \
+          -v "$PWD:/workspace:ro" -v "$PWD/test-artifacts:/artifacts" -w /workspace bmh-verify-tools:test \
+          python tests/visual/tailwind_regression.py --output /artifacts/visual \
+          --css /app/app/static/dist/css/output.css --baseline tests/visual/baseline --extra-states
+        css=$(docker run --rm --network none --entrypoint sha256sum bmh-verify-tools:test /app/app/static/dist/css/output.css)
+        printf 'css_sha256=%s\n' "${css%% *}" >> "$GITHUB_OUTPUT"
+        python3 tests/support/artifacts.py --check-baseline
+    - name: Upload screenshot comparisons
+      if: ${{ always() }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: visual-${{ github.run_attempt }}
+        path: test-artifacts/visual/
+        retention-days: 7
+  # Allow the PR to merge only when application, infrastructure and screenshot checks pass.
+  checks:
+    name: Application checks
+    if: ${{ always() && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.operation
+      == 'verify')) }}
+    needs:
+    - unit
+    - integration
+    - recovery
+    - visual
+    - infrastructure
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Require application, infrastructure and screenshot checks
+      env:
+        CHECK_RESULTS: ${{ toJSON(needs) }}
+      run: |
+        python3 - <<'PYCODE'
+        import json, os, re
+        jobs = json.loads(os.environ['CHECK_RESULTS'])
+        if set(jobs) != {'unit', 'integration', 'recovery', 'visual', 'infrastructure'} or any(job.get('result') != 'success' for job in jobs.values()):
+            raise SystemExit('All required checks must succeed; failed, skipped and cancelled jobs block merging.')
+        css = jobs['integration']['outputs'].get('css_sha256', '')
+        if not re.fullmatch(r'[0-9a-f]{64}', css) or css != jobs['visual']['outputs'].get('css_sha256'):
+            raise SystemExit('The screenshot CSS differs from the production image.')
+        print('Application checks passed.')
+        PYCODE
+  # On main, build the application and Nginx images and run a small set of release tests.
+  # Publish those same images and save the files needed to deploy this version.
+  release:
+    name: Build, test and publish the release
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.publish.outputs.image }}
+      nginx_image: ${{ steps.publish.outputs.nginx_image }}
+      revision: ${{ steps.publish.outputs.revision }}
+    env:
+      COMPOSE_PROJECT_NAME: bmh-ci-${{ github.run_id }}-${{ github.run_attempt }}
+      COMPOSE_FILE: docker-compose.test.yml
+      COMPOSE_ENV_FILES: versions.env
+      BMH_VERIFICATION_ARTIFACTS: ${{ github.workspace }}/test-artifacts/verification
+    steps:
+    - name: Check out source
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+        fetch-depth: 0
+    # Build once here; the following steps use these exact images.
+    - name: Build the application, Nginx and test tools
+      id: candidate
+      uses: ./.github/actions/build-images
+      with:
+        arch: amd64
+    # Start a temporary copy of the app with its database, cache and email server.
+    - name: Start disposable application, MySQL, Redis and SMTP
+      env:
+        BMH_TEST_APP_IMAGE: ${{ steps.candidate.outputs.image_id }}
+        BMH_TEST_NGINX_IMAGE: ${{ steps.candidate.outputs.nginx_id }}
+      run: |
+        docker compose up -d --wait --wait-timeout 180 db redis mail web nginx
+        test "$(docker network inspect --format '{{.Internal}}' "$COMPOSE_PROJECT_NAME"_verification)" = true
+    - name: Check fresh database startup
+      env:
+        BMH_TEST_APP_IMAGE: ${{ steps.candidate.outputs.image_id }}
+        BMH_TEST_NGINX_IMAGE: ${{ steps.candidate.outputs.nginx_id }}
+      run: |
+        docker compose exec -T web \
+          python -c 'from application import configure_test_secrets; configure_test_secrets(); from app.database import main; raise SystemExit(main(["--validate-only"]))'
+    - name: Check SMTP delivery, certificate rejection and timeout
+      env:
+        BMH_TEST_APP_IMAGE: ${{ steps.candidate.outputs.image_id }}
+        BMH_TEST_NGINX_IMAGE: ${{ steps.candidate.outputs.nginx_id }}
+      run: |
+        docker compose exec -T web python /test-support/assert_smtp_transport.py
+    - name: Smoke-test login, PDF/email sharing and CSRF/AJAX
+      env:
+        BMH_TEST_APP_IMAGE: ${{ steps.candidate.outputs.image_id }}
+        BMH_TEST_NGINX_IMAGE: ${{ steps.candidate.outputs.nginx_id }}
+      run: |
+        docker compose run --rm --no-deps browser python -m pytest \
+          tests/browser/test_journeys.py::test_login_dashboard_secure_cookie_and_logout \
+          tests/browser/test_journeys.py::test_report_download_and_email_otp_sharing \
+          tests/browser/test_journeys.py::test_missing_csrf_is_rejected_but_browser_ajax_works \
+          -q -p no:cacheprovider -p tests.support.verification_plugin --junitxml=/artifacts/browser.xml --timeout=180
+    # Save the service logs and remove the temporary services, even if a test failed.
+    - name: Collect disposable-stack logs
+      env:
+        BMH_TEST_APP_IMAGE: ${{ steps.candidate.outputs.image_id }}
+        BMH_TEST_NGINX_IMAGE: ${{ steps.candidate.outputs.nginx_id }}
+      if: ${{ always() }}
+      run: |
+        docker compose unpause db redis || true
+        docker compose logs --no-color > test-artifacts/verification/stack.log || true
+    - name: Remove disposable containers and volumes
+      env:
+        BMH_TEST_APP_IMAGE: ${{ steps.candidate.outputs.image_id }}
+        BMH_TEST_NGINX_IMAGE: ${{ steps.candidate.outputs.nginx_id }}
+      if: ${{ always() }}
+      run: |
+        docker compose down --volumes --remove-orphans
+    - name: Sign in to GHCR
+      env:
+        GHCR_TOKEN: ${{ github.token }}
+        GHCR_USER: ${{ github.actor }}
+      run: |
+        printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GHCR_USER" --password-stdin
+    # Upload the images that passed the release tests and record their registry IDs.
+    - name: Publish the tested application and Nginx images
+      id: publish
+      env:
+        APP_IMAGE: ${{ steps.candidate.outputs.image }}
+        BMH_TEST_APP_IMAGE: ${{ steps.candidate.outputs.image_id }}
+        BMH_TEST_NGINX_IMAGE: ${{ steps.candidate.outputs.nginx_id }}
+      run: |
+        python3 - <<'PYCODE'
+        import json, os, re, subprocess
+        from pathlib import Path
+
+        def command(*args):
+            return subprocess.check_output(args, text=True).strip()
+
+        if command('git', 'rev-parse', 'HEAD') != os.environ['GITHUB_SHA'] or command('git', 'status', '--porcelain', '--untracked-files=normal'):
+            raise SystemExit('Publish only the tested commit from a clean checkout.')
+        image = os.environ['APP_IMAGE']
+        nginx = image.rsplit(':', 1)[0] + '-nginx:sha-' + os.environ['GITHUB_SHA']
+        references = [(image, os.environ['BMH_TEST_APP_IMAGE']), (nginx, os.environ['BMH_TEST_NGINX_IMAGE'])]
+        if command('docker', 'image', 'inspect', '--format', '{{.Id}}', image) != references[0][1]:
+            raise SystemExit('The tested application tag changed.')
+        command('docker', 'tag', references[1][1], nginx)
+        pinned = []
+        for reference, identity in references:
+            output = command('docker', 'push', reference)
+            print(output)
+            match = re.search(r'digest: (sha256:[0-9a-f]{64})', output)
+            if not match:
+                raise SystemExit('The registry did not return an image digest.')
+            digest = reference.rsplit(':', 1)[0] + '@' + match[1]
+            command('docker', 'pull', '--platform', 'linux/amd64', digest)
+            if command('docker', 'image', 'inspect', '--format', '{{.Id}}', digest) != identity:
+                raise SystemExit('The published image differs from the tested image.')
+            pinned.append(digest)
+        release = dict(image=pinned[0], nginx_image=pinned[1], revision=os.environ['GITHUB_SHA'])
+        Path('test-artifacts/verification/release.json').write_text(json.dumps(release, indent=2) + '\n')
+        with open(os.environ['GITHUB_OUTPUT'], 'a') as stream:
+            for key, value in release.items():
+                stream.write(key + '=' + value + '\n')
+        PYCODE
+    - name: Package matching deployment files
+      run: |
+        mkdir -p test-artifacts/release
+        cp test-artifacts/verification/release.json test-artifacts/release/
+        git bundle create test-artifacts/release/source.bundle HEAD
+    - name: Save the release bundle
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: release-${{ github.sha }}
+        path: test-artifacts/release/
+        retention-days: 30
+        if-no-files-found: error
+    - name: Sign out of GHCR
+      if: ${{ always() }}
+      run: |
+        docker logout ghcr.io
+    - name: Upload test reports and failure traces
+      if: ${{ always() }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: application-${{ github.job }}-${{ github.run_attempt }}
+        path: test-artifacts/verification/
+        retention-days: 7
+        if-no-files-found: warn
+  # Skip superseded releases before starting the staging deployment job.
+  release_current:
+    name: Check whether staging should receive this release
+    if: ${{ github.ref == 'refs/heads/main' && vars.STAGING_DEPLOYMENT_ENABLED == 'true' }}
+    needs: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      deploy: ${{ steps.current.outputs.deploy }}
+    env:
+      APP_REVISION: ${{ needs.release.outputs.revision }}
+    steps:
+    - name: Check whether the release is current
+      id: current
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        test "$APP_REVISION" = "$GITHUB_SHA"
+        current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+        [[ "$current" =~ ^[0-9a-f]{40}$ ]] || { echo 'Unable to verify the current main revision.' >&2; exit 1; }
+        if [ "$current" != "$APP_REVISION" ]; then
+          echo '::notice::A newer release has reached main; skipping this staging deployment.'
+          echo 'deploy=false' >> "$GITHUB_OUTPUT"
+        else
+          echo 'deploy=true' >> "$GITHUB_OUTPUT"
+        fi
+  # Download the release above and deploy it to the existing staging server.
+  # Then check HTTPS, page assets and the version the server is actually running.
+  staging:
+    name: Deploy to staging and check the release
+    if: ${{ needs.release_current.outputs.deploy == 'true' }}
+    needs: [release, release_current]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    permissions:
+      contents: read
+      packages: read
+      id-token: write
+      actions: read
+    concurrency:
+      group: staging-host
+      cancel-in-progress: false
+    env:
+      TF_IN_AUTOMATION: 'true'
+      TF_INPUT: 'false'
+      TF_DIR: infra/environments/staging
+      TF_STATE_REGION: us-east-1
+      STAGING_TFVARS: ${{ vars.STAGING_TFVARS }}
+      TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+      AWS_ROLE: ${{ vars.STAGING_AWS_ROLE }}
+      APP_IMAGE: ${{ needs.release.outputs.image }}
+      APP_REVISION: ${{ needs.release.outputs.revision }}
+      NGINX_IMAGE: ${{ needs.release.outputs.nginx_image }}
+    steps:
+    - name: Check out the release source
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+        fetch-depth: 0
+    - name: Load runtime versions
+      run: |
+        grep -E '^[A-Z_]+=' versions.env >> "$GITHUB_ENV"
+    # Download the exact images and deployment files recorded by the release job.
+    - name: Download the tested release bundle
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: release-${{ github.sha }}
+        path: test-artifacts/release/
+    # Check that the image references and deployment files belong to the same commit.
+    - name: Verify the release bundle
+      run: |
+        git bundle verify test-artifacts/release/source.bundle
+        jq -e --arg image "$APP_IMAGE" --arg nginx "$NGINX_IMAGE" --arg revision "$APP_REVISION" \
+          '. == {image: $image, nginx_image: $nginx, revision: $revision}' test-artifacts/release/release.json > /dev/null
+        test "$(git bundle list-heads test-artifacts/release/source.bundle HEAD | cut -d' ' -f1)" = "$APP_REVISION"
+    # Use the configured staging account and Terraform state.
+    - name: Prepare staging inputs and state backend
+      run: |
+        bash scripts/ci/staging.sh prepare_terraform_backend
+    - name: Install Terraform to read the staging server details
+      uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+      with:
+        terraform_version: ${{ env.TERRAFORM_VERSION }}
+        terraform_wrapper: false
+    - name: Sign in to AWS
+      uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      with:
+        role-to-assume: ${{ vars.STAGING_AWS_ROLE }}
+        aws-region: us-east-1
+        role-session-name: bmh-staging-${{ github.run_id }}
+    # Find the existing staging server; this workflow does not create one.
+    - name: Read the commissioned staging instance
+      id: host
+      run: |
+        terraform -chdir="$TF_DIR" init -input=false -lockfile=readonly -backend-config=backend.hcl
+        bash scripts/ci/staging.sh validate_staging_instance
+    - name: Install runner deployment tools
+      if: ${{ steps.host.outputs.active == 'true' }}
+      run: |
+        python3 -m venv "$RUNNER_TEMP/bmh-deploy"
+        "$RUNNER_TEMP/bmh-deploy/bin/pip" install --require-hashes -r requirements/base.txt
+        "$RUNNER_TEMP/bmh-deploy/bin/pip" install --require-hashes -r infra/ansible/requirements.txt
+        "$RUNNER_TEMP/bmh-deploy/bin/playwright" install --with-deps chromium
+        printf '%s\n' "$RUNNER_TEMP/bmh-deploy/bin" >> "$GITHUB_PATH"
+    - name: Prepare the selected release
+      if: ${{ steps.host.outputs.active == 'true' }}
+      run: |
+        test "$APP_REVISION" = "$GITHUB_SHA"
+        repository=$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')
+        test "${APP_IMAGE%@*}" = "ghcr.io/$repository"
+        [[ "${APP_IMAGE##*@}" =~ ^sha256:[0-9a-f]{64}$ ]]
+        test "${NGINX_IMAGE%@*}" = "ghcr.io/$repository-nginx"
+        [[ "${NGINX_IMAGE##*@}" =~ ^sha256:[0-9a-f]{64}$ ]]
+        jq --arg nginx "$NGINX_IMAGE" --arg revision "$APP_REVISION" --arg image "$APP_IMAGE" \
+          '. + {bmh_commit: $revision, bmh_image: $image, bmh_nginx_image: $nginx, bmh_migration_mode: "maintenance"}' \
+          "$RUNNER_TEMP/configuration.json" > "$RUNNER_TEMP/release.json"
+        chmod 600 "$RUNNER_TEMP/release.json"
+    # Check main again just before granting temporary server access.
+    - name: Check the release before deployment
+      id: deploy_ready
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        test "$APP_REVISION" = "$GITHUB_SHA"
+        current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+        [[ "$current" =~ ^[0-9a-f]{40}$ ]] || { echo 'Unable to verify the current main revision.' >&2; exit 1; }
+        if [ "$current" != "$APP_REVISION" ]; then
+          echo '::notice::A newer release has reached main; skipping this staging deployment.'
+          echo 'deploy=false' >> "$GITHUB_OUTPUT"
+        else
+          echo 'deploy=true' >> "$GITHUB_OUTPUT"
+        fi
+      if: ${{ steps.host.outputs.active == 'true' }}
+    # Run Ansible to deploy the selected application and Nginx images.
+    - name: Deploy the staging release
+      if: ${{ steps.host.outputs.active == 'true' && steps.deploy_ready.outputs.deploy == 'true' }}
+      env:
+        GHCR_USERNAME: ${{ github.actor }}
+        GHCR_TOKEN: ${{ github.token }}
+        INSTANCE: ${{ steps.host.outputs.instance }}
+        REGION: ${{ steps.host.outputs.region }}
+        BMH_SOURCE_BUNDLE: ${{ github.workspace }}/test-artifacts/release/source.bundle
+      run: |
+        python scripts/runner_access.py --environment staging --instance "$INSTANCE" \
+          --region "$REGION" --https --timeout 2700 -- \
+          ansible-playbook -i infra/ansible/inventory.example.yml infra/ansible/deploy.yml \
+          --extra-vars "@$RUNNER_TEMP/release.json"
+    # Check the release through the public staging URL.
+    - name: Check staging HTTPS, assets and deployed version
+      if: ${{ steps.host.outputs.active == 'true' && steps.deploy_ready.outputs.deploy == 'true' }}
+      env:
+        INSTANCE: ${{ steps.host.outputs.instance }}
+        REGION: ${{ steps.host.outputs.region }}
+      run: |
+        python scripts/runner_access.py --environment staging --instance "$INSTANCE" \
+          --region "$REGION" --https --timeout 300 -- \
+          python tests/staging/acceptance.py --url "https://$(jq -r .bmh_domain "$RUNNER_TEMP/configuration.json")" \
+          --revision "$APP_REVISION"
+    # Remove private temporary files even if deployment fails.
+    - name: Remove temporary deployment inputs
+      if: ${{ always() }}
+      run: |
+        rm -f "$RUNNER_TEMP/staging-inputs.json" "$RUNNER_TEMP/staging-outputs.json" \
+          "$RUNNER_TEMP/host.json" "$RUNNER_TEMP/configuration.json" "$RUNNER_TEMP/release.json"
+    - name: Upload staging acceptance results
+      if: ${{ always() }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: staging-${{ github.run_attempt }}
+        path: test-artifacts/staging/
+        retention-days: 7
+        if-no-files-found: warn
+  # When requested manually, take new screenshots and open a PR to review the changes.
+  references:
+    name: Propose screenshot references
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.operation == 'update-screenshots' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+    - name: Check out source
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: true
+        fetch-depth: 0
+    # Use the same browser and fonts as the approved screenshots.
+    - name: Build the screenshot tools
+      uses: ./.github/actions/build-images
+      with:
+        arch: arm64
+        mode: tools
+    - name: Generate screenshot references and comparison report
+      run: |
+        mkdir -p test-artifacts
+        docker run --rm --network none -e PYTHONPATH=/workspace -v "$PWD:/workspace:ro" \
+          -v "$PWD/test-artifacts:/artifacts" -w /workspace bmh-verify-tools:test \
+          python tests/visual/tailwind_regression.py --output /artifacts/visual \
+          --css /app/app/static/dist/css/output.css --extra-states
+        docker run --rm --network none -e PYTHONPATH=/workspace -v "$PWD:/workspace:ro" \
+          -v "$PWD/test-artifacts:/artifacts" -w /workspace bmh-verify-tools:test \
+          python tests/visual/tailwind_regression.py --compare-only --output /artifacts/visual --baseline tests/visual/baseline || test "$?" = 1
+        find tests/visual/baseline -maxdepth 1 -name '*.png' -delete
+        python3 - <<'PYREF'
+        import json
+        import shutil
+        from pathlib import Path
+        captured = Path('test-artifacts/visual')
+        baseline = Path('tests/visual/baseline')
+        for item in json.loads((captured / 'report.json').read_text()):
+            shutil.copy2(captured / item['image'], baseline / item['image'])
+        for name in ('environment.json', 'report.json'):
+            shutil.copy2(captured / name, baseline / name)
+        PYREF
+    - name: Save visual review artifacts
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: proposed-screenshots-${{ github.run_id }}
+        path: test-artifacts/visual/
+        retention-days: 7
+    - name: Open a PR with the proposed references
+      env:
+        GH_TOKEN: ${{ github.token }}
+        BASE_BRANCH: ${{ github.ref_name }}
+      run: |
+        if test -z "$(git status --porcelain -- tests/visual/baseline)"; then
+          echo 'Screenshot references are unchanged.'
+          exit 0
+        fi
+        branch="ci/visual-references-$GITHUB_RUN_ID"
+        git switch -c "$branch"
+        git config user.name 'github-actions[bot]'
+        git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+        git add tests/visual/baseline
+        git commit -m 'Update reviewed screenshot references'
+        git push origin "$branch"
+        gh pr create --base "$BASE_BRANCH" --head "$branch" --title 'Review updated screenshot references' \
+          --body "Generated in the pinned ARM64 rendering environment. Review the visual artifacts from workflow run $GITHUB_RUN_ID before merging."
+        gh workflow run application.yml --ref "$branch" --field operation=verify

@@ -1,0 +1,64 @@
+---
+# Run after installing AWS CLI, before configuring or replacing release files.
+- name: Check managed paths before writing
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+  loop:
+    - "{{ bmh_root }}"
+    - "{{ bmh_root }}/.deploy"
+    - "{{ bmh_root }}/nginx/ssl"
+    - "{{ bmh_root }}/nginx"
+    - "{{ bmh_root }}/.git"
+    - "{{ bmh_home }}/.docker"
+  register: bmh_paths
+- name: Reject symlinked installation paths
+  ansible.builtin.assert:
+    that:
+      - not (item.stat.islnk | default(false))
+      - not (item.stat.exists | default(false)) or (item.stat.isdir | default(false))
+  loop: "{{ bmh_paths.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+- name: Inspect existing environment selection
+  ansible.builtin.stat:
+    path: "{{ bmh_root }}/.deploy/environment"
+    follow: false
+  register: bmh_existing_environment
+- name: Require an existing installation for deployment
+  ansible.builtin.assert:
+    that:
+      - bmh_existing_environment.stat.isreg | default(false)
+      - not (bmh_existing_environment.stat.islnk | default(false))
+  when: bmh_require_existing_configuration | default(false) | bool
+- name: Reject unsafe existing environment files
+  ansible.builtin.assert:
+    that:
+      - bmh_existing_environment.stat.isreg | default(false)
+      - not (bmh_existing_environment.stat.islnk | default(false))
+  when: bmh_existing_environment.stat.exists
+- name: Read existing environment selection
+  ansible.builtin.slurp:
+    src: "{{ bmh_root }}/.deploy/environment"
+  when: bmh_existing_environment.stat.exists
+  register: bmh_environment_file
+- name: Prevent changing an installation to another environment
+  ansible.builtin.assert:
+    that:
+      - "('BMH_ENVIRONMENT=' ~ bmh_environment) in (bmh_environment_file.content | b64decode).splitlines()"
+  when: bmh_existing_environment.stat.exists
+- name: Check the host environment, regions and AWS account
+  ansible.builtin.assert:
+    that:
+      - "('BMH_ENVIRONMENT=' ~ bmh_environment) in (bmh_environment_file.content | b64decode).splitlines()"
+      - "('AWS_REGION=' ~ bmh_ssm_region) in (bmh_environment_file.content | b64decode).splitlines()"
+      - "('BMH_BACKUP_METRIC_REGION=' ~ bmh_region) in (bmh_environment_file.content | b64decode).splitlines()"
+      - "('BMH_BACKUP_EXPECTED_BUCKET_OWNER=' ~ bmh_account_id) in (bmh_environment_file.content | b64decode).splitlines()"
+  when: bmh_existing_environment.stat.exists and (bmh_require_existing_configuration | default(false) | bool)
+- name: Verify the selected AWS profile and account
+  ansible.builtin.command:
+    argv: [aws, --profile, "bmh-app-{{ bmh_environment }}", --region, "{{ bmh_ssm_region }}", sts, get-caller-identity, --query, Account, --output, text]
+  become_user: "{{ bmh_user }}"
+  register: bmh_identity
+  changed_when: false
+  failed_when: bmh_identity.stdout | trim != bmh_account_id

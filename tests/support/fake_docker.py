@@ -1,4 +1,4 @@
-"""Stateful stand-in for the docker CLI used by deploy.sh and bootstrap_host.sh.
+"""Stateful stand-in for the docker CLI used by deploy.sh.
 
 State (JSON at BMH_FAKE_STATE): images by reference, a pullable registry,
 containers per Compose service, and the database schema version. Every call is
@@ -39,7 +39,7 @@ def service_containers(state, service, running_only=True):
 
 
 def create(state, service):
-    image = os.environ.get('BMH_APP_IMAGE', '') if service in APP_SERVICES else service
+    image = os.environ.get('BMH_APP_IMAGE', '') if service in APP_SERVICES else (os.environ.get('BMH_NGINX_IMAGE', service) if service == 'nginx' else service)
     if service in APP_SERVICES and not find_image(state, image):
         print(f'image {image} not found', file=sys.stderr)
         sys.exit(18)
@@ -84,7 +84,7 @@ def compose(state, args):
         else:
             for service in services or ALL_SERVICES:
                 existing = service_containers(state, service, running_only=False)
-                if '--force-recreate' in flags or not existing:
+                if '--force-recreate' in flags or not existing or (service == 'nginx' and os.getenv('BMH_NGINX_IMAGE') and existing[0]['image'] != os.environ['BMH_NGINX_IMAGE']):
                     state['containers'] = [c for c in state['containers'] if c not in existing]
                     create(state, service)
                 else:
@@ -138,7 +138,7 @@ def run(state, args):
         if '.Name' in fmt:
             print('/' + c.get('name', c['id']))
         elif 'Health' in fmt:
-            healthy = find_image(state, c['image']).get('healthy', True)
+            healthy = (find_image(state, c['image']) or {}).get('healthy', True)
             print(('healthy' if healthy else 'unhealthy') if c['running'] else 'exited')
         else:
             print(c['image'])

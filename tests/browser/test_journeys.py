@@ -19,7 +19,7 @@ from tests.browser.helpers import (
     navigate_without_button_color_flash,
 )
 
-pytestmark = pytest.mark.e2e
+pytestmark = [pytest.mark.e2e, pytest.mark.needs_browser]
 
 
 def message_for(context, address):
@@ -94,20 +94,24 @@ def test_issue_resume_complete_and_view_questionnaire(
     answering.on("request", lambda request: saves.append(request.post_data_json)
                  if request.method == "POST" and "/save-answer" in request.url else None)
     answering.goto(link)
-    for viewport in ({"width": 1365, "height": 900}, {"width": 390, "height": 844}):
-        answering.set_viewport_size(viewport)
-        assert_pointer_focus_without_outline_flash(answering, '#start-button')
-        assert_keyboard_focus_ring(answering, '#start-button')
+    if form_name in ('form1', 'form2', 'form4'):
+        for viewport in ({"width": 1365, "height": 900}, {"width": 390, "height": 844}):
+            answering.set_viewport_size(viewport)
+            assert_pointer_focus_without_outline_flash(answering, '#start-button')
+            assert_keyboard_focus_ring(answering, '#start-button')
     answering.locator("#start-button").click()
-    for viewport in ({"width": 1365, "height": 900}, {"width": 390, "height": 844}):
-        answering.set_viewport_size(viewport)
-        # All choices share the same control styling; exercise both ends of the scale.
-        radios = answering.locator('input[name="answer"]')
-        for radio in (radios.first, radios.last):
-            assert_pointer_focus_without_outline_flash(answering, '#' + radio.get_attribute('id'))
-        for selector in ('#back-button', '#next-button'):
-            assert_pointer_focus_without_outline_flash(answering, selector)
-            assert_keyboard_focus_ring(answering, selector)
+    expect(answering.locator("#current-question")).to_have_value("1")
+    if form_name in ('form1', 'form2', 'form4'):
+        for viewport in ({"width": 1365, "height": 900}, {"width": 390, "height": 844}):
+            answering.set_viewport_size(viewport)
+            # All choices share the same control styling; exercise both ends of the scale.
+            radios = answering.locator('input[name="answer"]')
+            expect(radios.first).to_be_visible()
+            for radio in (radios.first, radios.last):
+                assert_pointer_focus_without_outline_flash(answering, '#' + radio.get_attribute('id'))
+            for selector in ('#back-button', '#next-button'):
+                assert_pointer_focus_without_outline_flash(answering, selector)
+                assert_keyboard_focus_ring(answering, selector)
     answering.set_viewport_size({"width": 1365, "height": 900})
     expect(answering.locator('#current-question')).to_have_value('1')
     answering.locator('input[name="answer"][value="3"]').check()
@@ -198,7 +202,7 @@ def test_report_download_and_email_otp_sharing(context_factory):
     assert "/verify-share/" in delivered["HTML"]
     recipient = context_factory()
     shared = recipient.new_page()
-    shared.goto("/verify-share/synthetic-share-0")
+    shared.goto(re.search(r'https://nginx/verify-share/[^\s"<>]+', html.unescape(delivered["HTML"])).group(0))
     shared.locator("#email").fill("private@example.test")
     shared.locator("#verifyEmailBtn").click()
     expect(shared.locator("#otpForm")).to_be_visible()

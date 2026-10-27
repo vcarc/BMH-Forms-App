@@ -7,21 +7,21 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class TestRuntimeDependencies(unittest.TestCase):
-    def test_python_version_matches_images(self):
-        self.assertEqual((ROOT / '.python-version').read_text().strip(), '3.12')
-        for name in ('Dockerfile', 'Dockerfile.prod'):
-            self.assertIn('FROM python:3.12-slim-bookworm', (ROOT / name).read_text())
-
-    def test_node_version_matches_all_css_builds(self):
-        self.assertEqual((ROOT / '.nvmrc').read_text().strip(), '24')
-        for name in ('Dockerfile', 'Dockerfile.prod'):
-            text = (ROOT / name).read_text()
-            self.assertIn('FROM node:24-alpine', text)
-            self.assertIn('RUN npm ci', text)
-            self.assertNotIn('RUN npm install', text)
-        # The production proxy serves no static files, so it must not build CSS.
-        self.assertNotIn('node:', (ROOT / 'nginx/prod/Dockerfile').read_text())
-        self.assertIn('image: node:24-alpine', (ROOT / 'docker-compose.yml').read_text())
+    def test_runtime_versions_have_one_owner(self):
+        versions = dict(line.split('=', 1) for line in (ROOT / 'versions.env').read_text().splitlines()
+                        if line and not line.startswith('#'))
+        dockerfile = (ROOT / 'Dockerfile').read_text()
+        self.assertIn('FROM python:${PYTHON_VERSION} AS base', dockerfile)
+        self.assertIn('FROM node:${NODE_VERSION} AS css-builder', dockerfile)
+        self.assertIn('FROM base AS dev', dockerfile)
+        self.assertIn('FROM base AS prod', dockerfile)
+        self.assertFalse((ROOT / 'Dockerfile.prod').exists())
+        for key in ('PYTHON_VERSION', 'NODE_VERSION', 'DB_VERSION', 'NGINX_VERSION'):
+            self.assertTrue(versions[key])
+        production = dockerfile.split('FROM base AS prod', 1)[1]
+        self.assertNotIn('requirements/dev.txt', production)
+        self.assertIn('USER appuser', production)
+        self.assertIn('COPY --chown=appuser:appuser scripts/init_database.py', production)
 
     def test_shared_packages_have_same_version_in_every_lock(self):
         def pins(name):
@@ -37,11 +37,16 @@ class TestRuntimeDependencies(unittest.TestCase):
         self.assertIn('pytest', pins('dev'))
         self.assertNotIn('pytest', pins('prod'))
         self.assertIn('gunicorn', pins('prod'))
+        controller = dict(re.findall(r'^([a-zA-Z0-9_.-]+)==([^\s\\]+)',
+                                     (ROOT / 'infra/ansible/requirements.txt').read_text(), re.M))
+        for package in base.keys() & controller.keys():
+            self.assertEqual(controller[package], base[package], package + ' differs in the Ansible lock')
 
     def test_generated_css_is_copied_after_source(self):
-        for name, source in (('Dockerfile', 'COPY . .'), ('Dockerfile.prod', 'COPY app/ ./app/')):
-            dockerfile = (ROOT / name).read_text()
-            self.assertLess(dockerfile.index(source), dockerfile.index('COPY --from=css-builder'))
+        dockerfile = (ROOT / 'Dockerfile').read_text()
+        for stage, source in [('dev', 'COPY . .'), ('prod', 'COPY --chown=appuser:appuser app/')]:
+            section = dockerfile.split('FROM base AS ' + stage, 1)[1].split('FROM base AS ', 1)[0]
+            self.assertLess(section.index(source), section.rindex('COPY --from=css-builder'))
 
 
 if __name__ == '__main__':

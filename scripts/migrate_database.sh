@@ -12,7 +12,7 @@ LOG_FILE="${PROJECT_ROOT}/migrations.log"
 BACKUP_DIR="${PROJECT_ROOT}/backups"
 
 cd "$PROJECT_ROOT"
-source "$SCRIPT_DIR/lib/production.sh"
+source "$SCRIPT_DIR/lib/deployment.sh"
 
 # deploy.sh passes the new image. Standalone maintenance uses the deployed one.
 if [ -z "${BMH_APP_IMAGE:-}" ]; then
