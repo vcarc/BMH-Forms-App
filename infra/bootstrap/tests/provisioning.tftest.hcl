@@ -6,6 +6,7 @@ mock_provider "aws" {
   mock_resource "aws_lightsail_static_ip" { defaults = { arn = "arn:aws:lightsail:us-east-1:000000000000:StaticIp/synthetic-staging-id" } }
 }
 variables {
+  github_environment_subjects = []
   # Test defaults override ignored operator inputs in local checkouts.
   operator_user_arn           = null
   enable_credential_setup     = false

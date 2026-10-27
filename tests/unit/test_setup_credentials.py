@@ -69,6 +69,59 @@ class TestCredentialSetup(unittest.TestCase):
         self.iam.create_access_key.assert_not_called()
         self.ssm.put_parameter.assert_not_called()
 
+    def test_preflight_reads_external_values_and_skips_generated_or_terraform_owned_values(self):
+        def get(*, Name, WithDecryption):
+            suffix = Name.rsplit('/', 1)[-1]
+            return {'Parameter': {'Type': setup.PARAMETER_KINDS[suffix], 'Value': 'synthetic'}}
+        self.ssm.get_parameter.side_effect = get
+        setup.check_external_parameters(self.ssm, 'staging', {'domain': 'staging.example.test', 'db-user': 'synthetic-user'})
+        names = {call.kwargs['Name'] for call in self.ssm.get_parameter.call_args_list}
+        self.assertEqual(names, {'/bmh/staging/' + name for name in [
+            'mail-server', 'mail-sender', 'mail-username', 'mail-password',
+            'recaptcha-site-key', 'recaptcha-secret-key']})
+        self.ssm.put_parameter.assert_not_called()
+        self.iam.create_access_key.assert_not_called()
+
+    def test_preflight_lists_missing_external_paths_without_creating_resources(self):
+        with self.assertRaises(setup.SetupError) as caught:
+            setup.check_external_parameters(self.ssm, 'staging', {'domain': 'staging.example.test', 'db-user': 'synthetic-user'})
+        self.assertIn('/bmh/staging/mail-server', str(caught.exception))
+        self.assertIn('/bmh/staging/recaptcha-secret-key', str(caught.exception))
+        self.assertNotIn('/bmh/staging/db-password', str(caught.exception))
+        self.ssm.put_parameter.assert_not_called()
+        self.iam.create_access_key.assert_not_called()
+
+    def test_preflight_refuses_wrong_parameter_types_without_exposing_values(self):
+        self.ssm.get_parameter.side_effect = None
+        self.ssm.get_parameter.return_value = {'Parameter': {'Type': 'String', 'Value': 'private-value'}}
+        with self.assertRaises(setup.SetupError) as caught:
+            setup.check_external_parameters(self.ssm, 'staging', {'domain': 'staging.example.test', 'db-user': 'synthetic-user'})
+        self.assertIn('/bmh/staging/mail-username', str(caught.exception))
+        self.assertNotIn('private-value', str(caught.exception))
+
+    def test_preflight_refuses_planned_secrets_instead_of_bypassing_checks(self):
+        with self.assertRaises(setup.SetupError):
+            setup.check_external_parameters(self.ssm, 'staging', {'mail-password': 'private-value'})
+        self.ssm.get_parameter.assert_not_called()
+
+    def test_preflight_cli_checks_account_and_does_not_require_ssh_or_stdin(self):
+        import sys
+        session = Mock()
+        sts = Mock()
+        sts.get_caller_identity.return_value = {'Account': '000000000000'}
+        session.client.side_effect = lambda service, **kwargs: {'sts': sts, 'ssm': self.ssm}[service]
+        argv = ['setup_credentials.py', '--check-only', '--environment', 'staging',
+                '--ssm-region', 'eu-west-1', '--account-id', '000000000000']
+        with patch.object(sys, 'argv', argv), patch.dict('os.environ', {}, clear=True), \
+             patch('boto3.Session', return_value=session), \
+             patch.object(setup, 'check_external_parameters') as check, \
+             patch.object(setup, 'deliver') as deliver, patch.object(sys, 'stdin') as stdin:
+            self.assertEqual(setup.main(), 0)
+            check.assert_called_once_with(self.ssm, 'staging', {})
+            stdin.read.assert_not_called()
+            deliver.assert_not_called()
+        self.assertEqual({call.args[0] for call in session.client.call_args_list}, {'sts', 'ssm'})
+
     def test_delivery_requires_matching_environment(self):
         with patch.dict('os.environ', {'BMH_SSH_CONFIG': '/synthetic/config', 'BMH_SSH_HOST': 'bmh-target', 'BMH_SSH_ENVIRONMENT': 'prod'}):
             with self.assertRaises(setup.SetupError): setup.deliver(['id', 'secret'], 'staging')

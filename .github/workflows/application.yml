@@ -493,6 +493,7 @@ jobs:
   # Then check HTTPS, page assets and the version the server is actually running.
   staging:
     name: Deploy to staging and check the release
+    environment: staging
     if: ${{ needs.release_current.outputs.deploy == 'true' }}
     needs: [release, release_current]
     runs-on: ubuntu-24.04
@@ -509,10 +510,6 @@ jobs:
       TF_IN_AUTOMATION: 'true'
       TF_INPUT: 'false'
       TF_DIR: infra/environments/staging
-      TF_STATE_REGION: us-east-1
-      STAGING_TFVARS: ${{ vars.STAGING_TFVARS }}
-      TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
-      AWS_ROLE: ${{ vars.STAGING_AWS_ROLE }}
       APP_IMAGE: ${{ needs.release.outputs.image }}
       APP_REVISION: ${{ needs.release.outputs.revision }}
       NGINX_IMAGE: ${{ needs.release.outputs.nginx_image }}
@@ -550,8 +547,8 @@ jobs:
     - name: Sign in to AWS
       uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
       with:
-        role-to-assume: ${{ vars.STAGING_AWS_ROLE }}
-        aws-region: us-east-1
+        role-to-assume: ${{ env.AWS_ROLE }}
+        aws-region: ${{ env.AWS_REGION }}
         role-session-name: bmh-staging-${{ github.run_id }}
     # Find the existing staging server; this workflow does not create one.
     - name: Read the commissioned staging instance

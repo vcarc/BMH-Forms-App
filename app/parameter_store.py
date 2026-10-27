@@ -10,16 +10,11 @@ PARAMETERS = (
     ("RECAPTCHA_SECRET_KEY", "recaptcha-secret-key", True, None),
     ("AWS_ACCESS_KEY", "aws-access-key", True, None),
     ("AWS_SECRET_KEY", "aws-secret-key", True, None),
-    (
-        "MAIL_SERVER",
-        "mail-server",
-        False,
-        "email-smtp.sa-east-1.amazonaws.com",
-    ),
+    ("MAIL_SERVER", "mail-server", False, None),
     ("MAIL_USERNAME", "mail-username", True, None),
     ("MAIL_PASSWORD", "mail-password", True, None),
     ("MAIL_DEFAULT_SENDER", "mail-sender", False, None),
-    ("DB_USER", "db-user", False, "bmh_user"),
+    ("DB_USER", "db-user", False, None),
     ("DB_PASSWORD", "db-password", True, None),
     ("REDIS_PASSWORD", "redis-password", True, None),
 )
@@ -46,7 +41,7 @@ def load_secrets():
     try:
         client = boto3.client(
             "ssm",
-            region_name=os.getenv("AWS_REGION", "sa-east-1"),
+            region_name=os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION"),
             config=Config(
                 connect_timeout=2,
                 read_timeout=5,
@@ -69,12 +64,12 @@ def load_secrets():
                 value = default
             else:
                 raise RuntimeError(
-                    f"Unable to retrieve production parameter {name}"
+                    f"Unable to retrieve {environment} parameter {name}"
                 ) from None
         except Exception:
             # SDK error text may contain request/response details; do not expose it.
             raise RuntimeError(
-                f"Unable to retrieve production parameter {name}"
+                f"Unable to retrieve {environment} parameter {name}"
             ) from None
 
         if not isinstance(value, str) or not value.strip():
@@ -85,6 +80,6 @@ def load_secrets():
 
     if invalid:
         raise RuntimeError(
-            "Missing or empty production parameters: " + ", ".join(invalid)
+            f"Missing or empty {environment} parameters: " + ", ".join(invalid)
         )
     return values

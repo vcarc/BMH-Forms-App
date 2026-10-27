@@ -111,7 +111,7 @@ class TestComposeStartup(unittest.TestCase):
             self.assertFalse(services[name].get("ports"))
 
     def test_required_host_variables_fail_before_startup(self):
-        for name in ("DOMAIN", "DB_ROOT_PASSWORD", "DB_PASSWORD", "REDIS_PASSWORD"):
+        for name in ("DOMAIN", "DB_USER", "DB_ROOT_PASSWORD", "DB_PASSWORD", "REDIS_PASSWORD", "AWS_REGION"):
             saved = self.environment.pop(name)
             try:
                 with self.subTest(name=name):

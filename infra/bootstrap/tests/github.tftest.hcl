@@ -6,6 +6,7 @@ mock_provider "aws" {
   }
 }
 variables {
+  github_environment_subjects = []
   # Test defaults override ignored operator inputs in local checkouts.
   operator_user_arn           = null
   enable_credential_setup     = false
@@ -134,4 +135,30 @@ run "credential_setup_requires_bounded_foundation" {
     enable_credential_setup = true
   }
   expect_failures = [var.enable_credential_setup]
+}
+
+run "staging_environment_subject" {
+  command = plan
+  variables {
+    github_repository           = "synthetic-owner/synthetic-repo"
+    github_environments         = ["staging", "prod"]
+    github_environment_subjects = ["staging"]
+  }
+  assert {
+    condition     = jsondecode(aws_iam_role.github["staging"].assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"] == "repo:synthetic-owner/synthetic-repo:environment:staging" && jsondecode(aws_iam_role.github["prod"].assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"] == "repo:synthetic-owner/synthetic-repo:ref:refs/heads/main"
+    error_message = "Only opted-in roles may switch to an exact environment subject."
+  }
+}
+run "immutable_staging_environment_subject" {
+  command = plan
+  variables {
+    github_repository           = "synthetic-owner/synthetic-repo"
+    github_owner_id             = "123"
+    github_repository_id        = "456"
+    github_environment_subjects = ["staging"]
+  }
+  assert {
+    condition     = jsondecode(aws_iam_role.github["staging"].assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"] == "repo:synthetic-owner@123/synthetic-repo@456:environment:staging"
+    error_message = "Environment subjects must preserve immutable repository IDs."
+  }
 }

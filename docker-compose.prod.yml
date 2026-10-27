@@ -44,7 +44,7 @@ services:
       - FLASK_SKIP_DOTENV=1
       - FLASK_DEBUG=0
       - FLASK_APP=app:create_app
-      - AWS_REGION=${AWS_REGION:-${AWS_DEFAULT_REGION:-sa-east-1}}  # Required for Parameter Store access
+      - AWS_REGION=${AWS_REGION:?Load AWS_REGION from the host environment before starting production}  # Required for Parameter Store access
       - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}  # For Parameter Store access
       - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}  # For Parameter Store access
       - SCHEDULER_ENABLED=false  # Scheduler runs in dedicated scheduler service
@@ -86,7 +86,7 @@ services:
       - SSM_PARAMETER_PREFIX=${SSM_PARAMETER_PREFIX:-/bmh/${BMH_ENVIRONMENT:-prod}}
       - FLASK_SKIP_DOTENV=1
       - FLASK_DEBUG=0
-      - AWS_REGION=${AWS_REGION:-${AWS_DEFAULT_REGION:-sa-east-1}}
+      - AWS_REGION=${AWS_REGION:?Load AWS_REGION from the host environment before starting production}
       - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
       - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
       - SCHEDULER_ENABLED=true
@@ -120,7 +120,7 @@ services:
       # These must be set as environment variables on the host
       # Load using scripts/load_secrets.sh with the selected host environment.
       MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?Load DB_ROOT_PASSWORD before starting production}
-      MYSQL_USER: ${DB_USER:-bmh_user}
+      MYSQL_USER: ${DB_USER:?Load DB_USER from Parameter Store before starting production}
       MYSQL_PASSWORD: ${DB_PASSWORD:?Load DB_PASSWORD before starting production}
     # Port 3306 not exposed externally for security
     # Services communicate via internal network

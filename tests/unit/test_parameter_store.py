@@ -85,22 +85,35 @@ class TestParameterStore(unittest.TestCase):
         self.assertEqual(config.read_timeout, 5)
         self.assertEqual(config.retries, {"mode": "standard", "total_max_attempts": 3})
 
-    def test_default_region_is_preserved(self):
+    def test_no_region_override_uses_sdk_profile_configuration(self):
         with patch.dict(os.environ, {}, clear=True):
             load_secrets()
-        self.assertEqual(self.factory.call_args.kwargs["region_name"], "sa-east-1")
+        self.assertIsNone(self.factory.call_args.kwargs["region_name"])
 
-    def test_existing_optional_defaults_apply_only_when_parameters_are_missing(self):
+    def test_aws_default_region_is_used_without_an_aws_region_override(self):
+        with patch.dict(os.environ, {"AWS_DEFAULT_REGION": "ap-southeast-2"}, clear=True):
+            load_secrets()
+        self.assertEqual(self.factory.call_args.kwargs["region_name"], "ap-southeast-2")
+
+    def test_missing_staging_mail_server_does_not_fall_back_to_production(self):
+        self.values = {f"/bmh/staging/{name}": "synthetic-value" for name in NAMES}
+        del self.values["/bmh/staging/mail-server"]
+        with patch.dict(os.environ, {"BMH_ENVIRONMENT": "staging"}, clear=True):
+            with self.assertRaisesRegex(RuntimeError, "/bmh/staging/mail-server"):
+                load_secrets()
+        self.assertTrue(all(call.kwargs["Name"].startswith("/bmh/staging/")
+                            for call in self.client.get_parameter.call_args_list))
+
+    def test_missing_mail_server_and_database_user_never_use_embedded_defaults(self):
         del self.values["/bmh/prod/mail-server"]
         del self.values["/bmh/prod/db-user"]
-        values = load_secrets()
-        self.assertEqual(values["MAIL_SERVER"], "email-smtp.sa-east-1.amazonaws.com")
-        self.assertEqual(values["DB_USER"], "bmh_user")
+        with self.assertRaises(RuntimeError) as caught:
+            load_secrets()
+        self.assertIn("/bmh/prod/mail-server", str(caught.exception))
+        self.assertIn("/bmh/prod/db-user", str(caught.exception))
 
     def test_each_required_parameter_is_validated(self):
         for name in NAMES:
-            if name in ("mail-server", "db-user"):
-                continue
             path = f"/bmh/prod/{name}"
             with self.subTest(name=name):
                 saved = self.values.pop(path)
