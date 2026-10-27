@@ -303,6 +303,8 @@ jobs:
         python3 - <<'PYCODE'
         import json, os, re
         jobs = json.loads(os.environ['CHECK_RESULTS'])
+        for name in sorted(jobs):
+            print(f"{name}: {jobs[name].get('result', 'unknown')}", flush=True)
         if set(jobs) != {'unit', 'integration', 'recovery', 'visual', 'infrastructure'} or any(job.get('result') != 'success' for job in jobs.values()):
             raise SystemExit('All required checks must succeed; failed, skipped and cancelled jobs block merging.')
         css = jobs['integration']['outputs'].get('css_sha256', '')
