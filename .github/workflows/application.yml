@@ -1,7 +1,7 @@
 # When a PR is opened or updated, run the tests below before allowing it to merge.
 # After merge, build the release, check it starts and works, then publish it.
 # Deploy that release to staging only when staging deployment is enabled.
-# A manual run can run the tests or propose updated screenshots for review.
+# A manual run can verify, deploy the current main revision to staging, or propose updated screenshots.
 # Production deployment is not enabled.
 name: Application
 'on':
@@ -17,9 +17,10 @@ name: Application
         type: choice
         options:
         - verify
+        - 'Deploy current main to staging'
         - update-screenshots
         default: verify
-        description: Run all checks, or propose refreshed screenshot references.
+        description: Run all checks, deploy current main (main only; requires STAGING_DEPLOYMENT_ENABLED=true), or update screenshot references.
 permissions:
   contents: read
 concurrency:
@@ -390,7 +391,7 @@ jobs:
   release:
     name: Build, test and publish the release
     needs: changes
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changes.outputs.app_checks == 'true' }}
+    if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changes.outputs.app_checks == 'true') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.operation == 'Deploy current main to staging' && needs.changes.outputs.app_checks == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
