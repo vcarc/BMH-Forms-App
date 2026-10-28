@@ -66,32 +66,55 @@ def port_is_open(states, port, address):
 
 
 def credentials(details, instance, directory):
+    if not isinstance(details, dict):
+        raise AccessError('Lightsail returned malformed SSH access details')
     if details.get('instanceName') != instance or details.get('protocol') != 'ssh':
         raise AccessError('Lightsail returned access details for an unexpected target')
+    expires = details.get('expiresAt')
+    if isinstance(expires, bool) or not isinstance(expires, (int, float, str)):
+        raise AccessError('Lightsail SSH access details are missing a valid expiry timestamp')
     try:
-        expires = details['expiresAt']
         expires = (datetime.fromtimestamp(expires, timezone.utc) if isinstance(expires, (int, float))
                    else datetime.fromisoformat(expires.replace('Z', '+00:00')))
-        if expires.tzinfo is None or (expires - datetime.now(timezone.utc)).total_seconds() < 60:
-            raise ValueError()
+    except (OverflowError, OSError, TypeError, ValueError):
+        raise AccessError('Lightsail SSH access details contain an invalid expiry timestamp') from None
+    if expires.tzinfo is None:
+        raise AccessError('Lightsail SSH access details contain an expiry without a timezone')
+    if (expires - datetime.now(timezone.utc)).total_seconds() < 60:
+        raise AccessError('Lightsail SSH access details are expired or expire in under 60 seconds')
+
+    try:
         address = str(ipaddress.IPv4Address(details['ipAddress']))
-        username = details['username']
-        if not re.fullmatch(r'[a-z_][a-z0-9_-]*', username):
-            raise ValueError()
-        private_key, certificate = details['privateKey'], details['certKey']
-        if not private_key.startswith('-----BEGIN ') or 'PRIVATE KEY-----' not in private_key or not certificate.strip():
-            raise ValueError()
-        hosts = []
-        for host in details.get('hostKeys', []):
-            algorithm, key = host['algorithm'], host['publicKey']
-            if algorithm not in ('ssh-ed25519', 'ecdsa-sha2-nistp256', 'ssh-rsa'):
-                continue
-            base64.b64decode(key, validate=True)
-            hosts.append(f'{address} {algorithm} {key}')
-        if not hosts:
-            raise AccessError('Lightsail has no trusted SSH host keys; retry when the server is ready')
     except (KeyError, TypeError, ValueError):
-        raise AccessError('Lightsail returned invalid or expired SSH access details') from None
+        raise AccessError('Lightsail SSH access details contain an invalid instance IPv4 address') from None
+    username = details.get('username')
+    if not isinstance(username, str) or not re.fullmatch(r'[a-z_][a-z0-9_-]*', username):
+        raise AccessError('Lightsail SSH access details contain an invalid SSH username')
+    private_key, certificate = details.get('privateKey'), details.get('certKey')
+    if (not isinstance(private_key, str) or not private_key.startswith('-----BEGIN ')
+            or 'PRIVATE KEY-----' not in private_key):
+        raise AccessError('Lightsail SSH access details contain an invalid private-key format')
+    if not isinstance(certificate, str) or not certificate.strip():
+        raise AccessError('Lightsail SSH access details contain a missing SSH certificate')
+    host_keys = details.get('hostKeys')
+    if not isinstance(host_keys, list):
+        raise AccessError('Lightsail SSH access details contain no host-key list; retry when the server is ready')
+    hosts = []
+    for host in host_keys:
+        if not isinstance(host, dict):
+            continue
+        algorithm, key = host.get('algorithm'), host.get('publicKey')
+        if algorithm not in ('ssh-ed25519', 'ecdsa-sha2-nistp256', 'ssh-rsa'):
+            continue
+        if not isinstance(key, str):
+            continue
+        try:
+            base64.b64decode(key, validate=True)
+        except ValueError:
+            continue
+        hosts.append(f'{address} {algorithm} {key}')
+    if not hosts:
+        raise AccessError('Lightsail has no valid trusted SSH host keys; retry when the server is ready')
     for name, value in [('identity', private_key), ('identity-cert.pub', certificate),
                         ('known_hosts', '\n'.join(hosts) + '\n')]:
         path = directory / name
