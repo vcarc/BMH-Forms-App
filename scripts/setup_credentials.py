@@ -8,6 +8,7 @@ JSON on stdin, never CLI arguments. Run commissioning through runner_access.py;
 import argparse
 import json
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -128,6 +129,9 @@ if not config.has_section(profile):
     config.add_section(profile)
 config.set(profile, 'aws_access_key_id', value['access'])
 config.set(profile, 'aws_secret_access_key', value['secret'])
+if value.get('region'):
+    # CloudWatch Agent on-premise mode reads the Region from its named profile.
+    config.set(profile, 'region', value['region'])
 config.remove_option(profile, 'aws_session_token')
 fd, temporary = tempfile.mkstemp(dir=folder)
 try:
@@ -143,21 +147,23 @@ finally:
 """
 
 
-def deliver(pair, environment):
+def deliver(pair, environment, region=None):
     config = os.environ.get('BMH_SSH_CONFIG')
     if not config or os.environ.get('BMH_SSH_HOST') != 'bmh-target' or os.environ.get('BMH_SSH_ENVIRONMENT') != environment:
         raise SetupError('Run credential setup through runner_access.py')
     import shlex
+    payload = dict(profile='bmh-app-' + environment, access=pair[0], secret=pair[1])
+    if region is not None:
+        payload['region'] = region
     result = subprocess.run(['ssh', '-F', config, 'bmh-target',
                              'python3 -c ' + shlex.quote(INSTALL)],
-                            input=json.dumps(dict(profile='bmh-app-' + environment,
-                                                  access=pair[0], secret=pair[1])),
+                            input=json.dumps(payload),
                             text=True, capture_output=True, timeout=60)
     if result.returncode:
         raise SetupError('Host credential installation failed; SSM values were preserved for retry')
 
 
-def commission(iam, ssm, environment, values, host_user, backup_user=None):
+def commission(iam, ssm, environment, values, host_user, backup_user=None, aws_region=None):
     prefix = '/bmh/' + environment
     kinds = PARAMETER_KINDS
     if not isinstance(values, dict) or set(values) - set(kinds):
@@ -185,12 +191,16 @@ def commission(iam, ssm, environment, values, host_user, backup_user=None):
         if existing[name] is None:
             put_parameter(ssm, prefix + '/' + name,
                           values.get(name) or secrets.token_urlsafe(48), kind)
-    deliver(host, environment)
+    if aws_region is None:
+        deliver(host, environment)
+    else:
+        deliver(host, environment, aws_region)
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--environment', required=True, choices=['staging', 'prod'])
+    parser.add_argument('--aws-region', help='Region for the host credential profile')
     parser.add_argument('--ssm-region', required=True)
     parser.add_argument('--account-id', required=True)
     parser.add_argument('--host-user')
@@ -220,13 +230,15 @@ def main(argv=None):
             check_external_parameters(ssm, args.environment, planned)
             print('External application parameters validated; no values logged and no resources changed.')
             return 0
+        if not args.aws_region or not re.fullmatch(r'[a-z]{2}(?:-[a-z]+)+-[0-9]+', args.aws_region):
+            raise SetupError('Provide the environment AWS region for host credentials')
         if (args.host_user != 'bmh-app-' + args.environment
                 or (args.backup_user is not None and args.backup_user != 'bmh-backup-' + args.environment)):
             raise SetupError('IAM users must match the selected environment')
         values = {} if args.existing_parameters_only else json.load(sys.stdin)
         commission(session.client('iam', config=config),
                    ssm,
-                   args.environment, values, args.host_user, args.backup_user)
+                   args.environment, values, args.host_user, args.backup_user, args.aws_region)
         print('Environment credentials configured; existing secrets preserved.')
         return 0
     except SetupError as error:

@@ -335,6 +335,7 @@ jobs:
         python scripts/runner_access.py \
           --environment staging --instance "$INSTANCE" --region "$REGION" --timeout 600 -- \
           python scripts/setup_credentials.py --environment staging --existing-parameters-only \
+          --aws-region "$(jq -r .bmh_region "$RUNNER_TEMP/host.json")" \
           --ssm-region "$(jq -r .bmh_ssm_region "$RUNNER_TEMP/host.json")" \
           --account-id "$(jq -r .bmh_account_id "$RUNNER_TEMP/host.json")" \
           --host-user bmh-app-staging "${options[@]}"
