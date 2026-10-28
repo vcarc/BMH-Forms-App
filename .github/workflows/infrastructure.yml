@@ -1,6 +1,6 @@
 # On a PR, the application workflow calls this workflow to check the infrastructure files.
 # To change staging, run plan, review the saved plan, then run apply with that run ID.
-# Apply installs host credentials and runs Ansible; configure reruns only Ansible on an existing host.
+# Apply provisions infrastructure and commissions the host; configure retries host commissioning and Ansible.
 # Every three hours, check whether the temporary staging server has expired and remove it if due.
 name: Infrastructure and configuration
 'on':
@@ -229,7 +229,7 @@ jobs:
           "$RUNNER_TEMP/staging-inputs.json" "$RUNNER_TEMP/staging-outputs.json" \
           "$RUNNER_TEMP/host.json" "$RUNNER_TEMP/configuration.json" "$RUNNER_TEMP/plan.json"
   # Apply exactly the reviewed plan, then prepare the host.
-  # The configure operation skips Terraform changes and credential provisioning.
+  # Configure skips Terraform changes but can recover host commissioning after an interrupted apply.
   apply:
     name: Apply a reviewed plan or configure the staging host
     environment: staging
@@ -322,9 +322,9 @@ jobs:
             done
             exit 1
           '
-    # Initial commissioning delivers credentials. Configure-only reuses those already installed.
+    # Idempotent credential setup also lets configure recover an interrupted first commissioning.
     - name: Set up host credentials
-      if: ${{ inputs.operation == 'apply' && steps.host.outputs.active == 'true' }}
+      if: ${{ (inputs.operation == 'apply' || inputs.operation == 'configure') && steps.host.outputs.active == 'true' }}
       env:
         INSTANCE: ${{ steps.host.outputs.instance }}
         REGION: ${{ steps.host.outputs.region }}
