@@ -29,11 +29,70 @@ defaults:
   run:
     shell: bash
 jobs:
+  # Decide which checks are relevant while keeping this workflow present on every PR.
+  changes:
+    name: Select checks for changed files
+    if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      app_checks: ${{ steps.classify.outputs.app_checks }}
+      infra_checks: ${{ steps.classify.outputs.infra_checks }}
+    steps:
+    - name: Check out source and history
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Classify changed files
+      id: classify
+      env:
+        BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        EVENT_NAME: ${{ github.event_name }}
+      run: |
+        set -euo pipefail
+        if [ "$EVENT_NAME" = workflow_dispatch ]; then
+          echo 'app_checks=true' >> "$GITHUB_OUTPUT"
+          echo 'infra_checks=true' >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        if [ -z "$BASE_SHA" ] || [[ "$BASE_SHA" =~ ^0+$ ]]; then
+          echo 'app_checks=true' >> "$GITHUB_OUTPUT"
+          echo 'infra_checks=true' >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        if [ "$EVENT_NAME" = pull_request ]; then
+          changed=$(git diff --name-only "$BASE_SHA...$GITHUB_SHA")
+        else
+          changed=$(git diff --name-only "$BASE_SHA" "$GITHUB_SHA")
+        fi
+        app_checks=false
+        infra_checks=false
+        while IFS= read -r path; do
+          [ -n "$path" ] || continue
+          case "$path" in
+            infra/*|scripts/ci/*|.github/workflows/infrastructure.yml|tests/unit/test_infrastructure_workflow.py|tests/unit/test_ansible_host.py|versions.env|requirements/base.txt)
+              infra_checks=true
+              ;;
+            docs/*|README.md|CONTRIBUTING.md|CHANGELOG.md)
+              ;;
+            *)
+              app_checks=true
+              ;;
+          esac
+          case "$path" in
+            .github/workflows/*|.github/actions/*|scripts/ci/*|tests/unit/test_infrastructure_workflow.py|tests/unit/test_ansible_host.py|versions.env|requirements/base.txt)
+              infra_checks=true
+              ;;
+          esac
+        done <<< "$changed"
+        echo "app_checks=$app_checks" >> "$GITHUB_OUTPUT"
+        echo "infra_checks=$infra_checks" >> "$GITHUB_OUTPUT"
   # Check the infrastructure and server setup files without changing AWS.
   infrastructure:
     name: Validate infrastructure and host configuration
-    if: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'verify')
-      }}
+    needs: changes
+    if: ${{ needs.changes.outputs.infra_checks == 'true' && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'verify')) }}
     uses: ./.github/workflows/infrastructure.yml
     with:
       checks_only: true
@@ -44,7 +103,8 @@ jobs:
   # Run the source tests and frontend checks without starting application services.
   unit:
     name: Test Python, Flask, CSS and JavaScript
-    if: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'verify') }}
+    needs: changes
+    if: ${{ needs.changes.outputs.app_checks == 'true' && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'verify')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -97,7 +157,8 @@ jobs:
   # Check the built app against real MySQL, Redis and SMTP, then complete all browser journeys.
   integration:
     name: Test integrations and every browser journey
-    if: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'verify') }}
+    needs: changes
+    if: ${{ needs.changes.outputs.app_checks == 'true' && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'verify')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
@@ -197,7 +258,8 @@ jobs:
   # Check the real deployment and recovery procedures on their own disposable containers.
   recovery:
     name: Test deployment, certificates and backup recovery
-    if: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'verify') }}
+    needs: changes
+    if: ${{ needs.changes.outputs.app_checks == 'true' && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'verify')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -246,8 +308,8 @@ jobs:
   # Take screenshots and compare them with the approved images in the repository.
   visual:
     name: Compare screenshots
-    if: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'verify')
-      }}
+    needs: changes
+    if: ${{ needs.changes.outputs.app_checks == 'true' && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'verify')) }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     outputs:
@@ -282,12 +344,12 @@ jobs:
         name: visual-${{ github.run_attempt }}
         path: test-artifacts/visual/
         retention-days: 7
-  # Allow the PR to merge only when application, infrastructure and screenshot checks pass.
+  # Keep one required PR result and require exactly the check groups selected above.
   checks:
     name: Application checks
-    if: ${{ always() && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.operation
-      == 'verify')) }}
+    if: ${{ always() && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'verify')) }}
     needs:
+    - changes
     - unit
     - integration
     - recovery
@@ -299,24 +361,36 @@ jobs:
     - name: Require application, infrastructure and screenshot checks
       env:
         CHECK_RESULTS: ${{ toJSON(needs) }}
+        APP_CHECKS: ${{ needs.changes.outputs.app_checks }}
+        INFRA_CHECKS: ${{ needs.changes.outputs.infra_checks }}
       run: |
         python3 - <<'PYCODE'
         import json, os, re
         jobs = json.loads(os.environ['CHECK_RESULTS'])
         for name in sorted(jobs):
             print(f"{name}: {jobs[name].get('result', 'unknown')}", flush=True)
-        if set(jobs) != {'unit', 'integration', 'recovery', 'visual', 'infrastructure'} or any(job.get('result') != 'success' for job in jobs.values()):
-            raise SystemExit('All required checks must succeed; failed, skipped and cancelled jobs block merging.')
-        css = jobs['integration']['outputs'].get('css_sha256', '')
-        if not re.fullmatch(r'[0-9a-f]{64}', css) or css != jobs['visual']['outputs'].get('css_sha256'):
-            raise SystemExit('The screenshot CSS differs from the production image.')
+        if jobs.get('changes', {}).get('result') != 'success':
+            raise SystemExit('Change detection must succeed before checks can be selected.')
+        app_checks = os.environ['APP_CHECKS'] == 'true'
+        infra_checks = os.environ['INFRA_CHECKS'] == 'true'
+        selected = (['unit', 'integration', 'recovery', 'visual'] if app_checks else [])
+        if infra_checks:
+            selected.append('infrastructure')
+        failed = [name for name in selected if jobs.get(name, {}).get('result') != 'success']
+        if failed:
+            raise SystemExit('Selected checks must succeed: ' + ', '.join(failed))
+        if app_checks:
+            css = jobs['integration']['outputs'].get('css_sha256', '')
+            if not re.fullmatch(r'[0-9a-f]{64}', css) or css != jobs['visual']['outputs'].get('css_sha256'):
+                raise SystemExit('The screenshot CSS differs from the production image.')
         print('Application checks passed.')
         PYCODE
   # On main, build the application and Nginx images and run a small set of release tests.
   # Publish those same images and save the files needed to deploy this version.
   release:
     name: Build, test and publish the release
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    needs: changes
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changes.outputs.app_checks == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
