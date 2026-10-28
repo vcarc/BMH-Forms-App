@@ -61,11 +61,12 @@ resource "aws_lightsail_instance_public_ports" "app" {
   count         = var.instance_enabled ? 1 : 0
   instance_name = local.instance.name
   port_info {
-    protocol   = "tcp"
-    from_port  = 22
-    to_port    = 22
-    cidrs      = var.ssh_cidrs
-    ipv6_cidrs = var.ip_address_type == "dualstack" ? var.ssh_ipv6_cidrs : []
+    protocol          = "tcp"
+    from_port         = 22
+    to_port           = 22
+    cidrs             = var.ssh_cidrs
+    ipv6_cidrs        = var.ip_address_type == "dualstack" ? var.ssh_ipv6_cidrs : []
+    cidr_list_aliases = var.environment == "staging" ? ["lightsail-connect"] : []
   }
   # HTTP must remain reachable for redirects and ACME HTTP-01 challenges.
   port_info {
