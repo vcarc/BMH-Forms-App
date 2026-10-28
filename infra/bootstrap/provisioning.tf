@@ -189,6 +189,12 @@ resource "aws_iam_policy" "infrastructure" {
         [for name in ["db-user", "domain", "mail-server", "mail-sender", "recaptcha-site-key"] : "arn:aws:ssm:${var.ssm_region}:${var.aws_account_id}:parameter/bmh/${each.key}/${name}"],
         [for name in ["bucket", "region"] : "arn:aws:ssm:${var.ssm_region}:${var.aws_account_id}:parameter/bmh/backup/${each.key}/${name}"]
       )
+      }, {
+      Sid       = "InspectEnvironmentParameterMetadata"
+      Effect    = "Allow"
+      Action    = ["ssm:DescribeParameters"]
+      Resource  = "*"
+      Condition = { StringEquals = { "aws:RequestedRegion" = var.ssm_region } }
     }
     ], each.key == "prod" ? [{
       Sid      = "AttachEnvironmentAddress"
