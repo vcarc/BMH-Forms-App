@@ -14,10 +14,15 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 from urllib.request import urlopen
 
 
 class AccessError(RuntimeError):
+    pass
+
+
+class HostKeysNotReady(AccessError):
     pass
 
 
@@ -101,7 +106,7 @@ def credentials(details, instance, directory):
         raise AccessError('Lightsail SSH access details contain a missing SSH certificate')
     host_keys = details.get('hostKeys')
     if not isinstance(host_keys, list):
-        raise AccessError('Lightsail SSH access details contain no host-key list; retry when the server is ready')
+        raise HostKeysNotReady('Lightsail SSH host keys are not ready')
     hosts = []
     for host in host_keys:
         if not isinstance(host, dict):
@@ -117,7 +122,7 @@ def credentials(details, instance, directory):
             continue
         hosts.append(f'{address} {algorithm} {key}')
     if not hosts:
-        raise AccessError('Lightsail has no valid trusted SSH host keys; retry when the server is ready')
+        raise HostKeysNotReady('Lightsail SSH host keys are not ready')
     for name, value in [('identity', private_key), ('identity-cert.pub', certificate),
                         ('known_hosts', '\n'.join(hosts) + '\n')]:
         path = directory / name
@@ -143,6 +148,22 @@ def credentials(details, instance, directory):
     return config
 
 
+def access_credentials(region, instance, directory, timeout):
+    deadline = time.monotonic() + min(timeout, 600)
+    delay = 5
+    while True:
+        details = aws(region, 'get-instance-access-details', instance_name=instance,
+                      protocol='ssh')['accessDetails']
+        try:
+            return credentials(details, instance, directory)
+        except HostKeysNotReady:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise AccessError('Lightsail did not publish trusted SSH host keys before the startup timeout') from None
+            time.sleep(min(delay, remaining))
+            delay = min(delay * 2, 30)
+
+
 @contextmanager
 def access(args):
     instance = aws(args.region, 'get-instance', instance_name=args.instance)['instance']
@@ -151,13 +172,11 @@ def access(args):
         raise AccessError('Server tags do not match the requested BMH environment')
     address = runner_address(args.runner_ip)
     states = aws(args.region, 'get-instance-port-states', instance_name=args.instance)['portStates']
-    details = aws(args.region, 'get-instance-access-details', instance_name=args.instance,
-                  protocol='ssh')['accessDetails']
     # Credentials never enter the repository, logs, artifacts or Terraform state.
     with tempfile.TemporaryDirectory(prefix='bmh-ssh-', dir=os.getenv('RUNNER_TEMP')) as temporary:
         directory = Path(temporary)
         directory.chmod(0o700)
-        config = credentials(details, args.instance, directory)
+        config = access_credentials(args.region, args.instance, directory, args.timeout)
         added = []
         try:
             for port in ([22, 443] if args.https else [22]):
