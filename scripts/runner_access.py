@@ -70,18 +70,21 @@ def credentials(details, instance, directory):
         raise AccessError('Lightsail returned malformed SSH access details')
     if details.get('instanceName') != instance or details.get('protocol') != 'ssh':
         raise AccessError('Lightsail returned access details for an unexpected target')
+    # Lightsail marks expiresAt optional. When omitted, OpenSSH enforces the
+    # validity interval embedded in certKey during the actual SSH handshake.
     expires = details.get('expiresAt')
-    if isinstance(expires, bool) or not isinstance(expires, (int, float, str)):
-        raise AccessError('Lightsail SSH access details are missing a valid expiry timestamp')
-    try:
-        expires = (datetime.fromtimestamp(expires, timezone.utc) if isinstance(expires, (int, float))
-                   else datetime.fromisoformat(expires.replace('Z', '+00:00')))
-    except (OverflowError, OSError, TypeError, ValueError):
-        raise AccessError('Lightsail SSH access details contain an invalid expiry timestamp') from None
-    if expires.tzinfo is None:
-        raise AccessError('Lightsail SSH access details contain an expiry without a timezone')
-    if (expires - datetime.now(timezone.utc)).total_seconds() < 60:
-        raise AccessError('Lightsail SSH access details are expired or expire in under 60 seconds')
+    if expires is not None:
+        if isinstance(expires, bool) or not isinstance(expires, (int, float, str)):
+            raise AccessError('Lightsail SSH access details contain an invalid expiry timestamp')
+        try:
+            expires = (datetime.fromtimestamp(expires, timezone.utc) if isinstance(expires, (int, float))
+                       else datetime.fromisoformat(expires.replace('Z', '+00:00')))
+        except (OverflowError, OSError, TypeError, ValueError):
+            raise AccessError('Lightsail SSH access details contain an invalid expiry timestamp') from None
+        if expires.tzinfo is None:
+            raise AccessError('Lightsail SSH access details contain an expiry without a timezone')
+        if (expires - datetime.now(timezone.utc)).total_seconds() < 60:
+            raise AccessError('Lightsail SSH access details are expired or expire in under 60 seconds')
 
     try:
         address = str(ipaddress.IPv4Address(details['ipAddress']))
