@@ -28,7 +28,7 @@ name: Staging infrastructure and server setup
         description: Staging lifetime in hours when planning setup or renewal.
       plan_run:
         type: string
-        description: Terraform plan run ID to apply. Used only for Terraform: apply reviewed plan.
+        description: Terraform plan run ID to apply; only used by the reviewed-plan apply option.
         default: ''
   workflow_call:
     inputs:
@@ -89,9 +89,9 @@ jobs:
         sudo -E "$RUNNER_TEMP/ansible/bin/python" -m unittest tests.unit.test_ansible_host tests.unit.test_infrastructure_workflow -v
   # Save a creation or cleanup plan for a person to review; this job never applies it.
   plan:
-    name: ${{ inputs.operation == 'Terraform: plan removal' && 'Plan staging removal with Terraform' || 'Plan staging setup or renewal with Terraform' }}
+    name: "${{ inputs.operation == 'Terraform: plan removal' && 'Plan staging removal with Terraform' || 'Plan staging setup or renewal with Terraform' }}"
     environment: staging
-    if: ${{ !inputs.checks_only && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.operation == 'Terraform: plan staging' || inputs.operation == 'Terraform: plan removal') }}
+    if: "${{ !inputs.checks_only && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.operation == 'Terraform: plan staging' || inputs.operation == 'Terraform: plan removal') }}"
     needs: validate
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -106,7 +106,7 @@ jobs:
       TF_IN_AUTOMATION: 'true'
       TF_INPUT: 'false'
       TF_DIR: infra/environments/staging
-      OPERATION: ${{ inputs.operation == 'Terraform: plan staging' && 'plan' || inputs.operation == 'Terraform: plan removal' && 'plan-cleanup' || inputs.operation == 'Terraform: apply reviewed plan' && 'apply' || inputs.operation == 'Ansible: configure staging' && 'configure' || inputs.operation == 'Terraform: remove staging' && 'cleanup' || 'expire' }}
+      OPERATION: "${{ inputs.operation == 'Terraform: plan staging' && 'plan' || inputs.operation == 'Terraform: plan removal' && 'plan-cleanup' || inputs.operation == 'Terraform: apply reviewed plan' && 'apply' || inputs.operation == 'Ansible: configure staging' && 'configure' || inputs.operation == 'Terraform: remove staging' && 'cleanup' || 'expire' }}"
       STAGING_HOURS: ${{ inputs.hours || '4' }}
       PLAN_RUN: ${{ inputs.plan_run }}
     steps:
@@ -142,13 +142,13 @@ jobs:
         terraform -chdir="$TF_DIR" init -input=false -lockfile=readonly -backend-config=backend.hcl
     - &staging_parameter_tools
       name: Install Parameter Store validation tools
-      if: ${{ inputs.operation == 'Terraform: plan staging' || inputs.operation == 'Terraform: apply reviewed plan' }}
+      if: "${{ inputs.operation == 'Terraform: plan staging' || inputs.operation == 'Terraform: apply reviewed plan' }}"
       run: |
         python3 -m venv "$RUNNER_TEMP/bmh-parameters"
         "$RUNNER_TEMP/bmh-parameters/bin/pip" install --require-hashes -r requirements/base.txt
     - &staging_parameter_check
       name: Check external parameters before provisioning
-      if: ${{ inputs.operation == 'Terraform: plan staging' || inputs.operation == 'Terraform: apply reviewed plan' }}
+      if: "${{ inputs.operation == 'Terraform: plan staging' || inputs.operation == 'Terraform: apply reviewed plan' }}"
       run: |
         if [ "$OPERATION" = apply ] && ! jq -e '.variables.instance_enabled.value == true' "$RUNNER_TEMP/plan.json" > /dev/null; then
           exit 0
@@ -158,7 +158,7 @@ jobs:
           --ssm-region "$(jq -r .ssm_region "$RUNNER_TEMP/staging-inputs.json")" \
           --account-id "$(jq -r .aws_account_id "$RUNNER_TEMP/staging-inputs.json")"
     - name: Recover verified partial SSM parameter creations
-      if: ${{ inputs.operation == 'Terraform: plan staging' }}
+      if: "${{ inputs.operation == 'Terraform: plan staging' }}"
       run: bash scripts/ci/staging.sh recover_tainted_parameters
     # Reject destructive changes outside the disposable staging resources before saving the plan.
     - name: Plan staging changes
@@ -231,9 +231,9 @@ jobs:
   # Apply exactly the reviewed plan, then prepare the host.
   # Configure skips Terraform changes but can recover host commissioning after an interrupted apply.
   apply:
-    name: ${{ inputs.operation == 'Ansible: configure staging' && 'Configure staging server with Ansible' || 'Apply Terraform plan and configure with Ansible' }}
+    name: "${{ inputs.operation == 'Ansible: configure staging' && 'Configure staging server with Ansible' || 'Apply Terraform plan and configure with Ansible' }}"
     environment: staging
-    if: ${{ !inputs.checks_only && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.operation == 'Terraform: apply reviewed plan' || inputs.operation == 'Ansible: configure staging') }}
+    if: "${{ !inputs.checks_only && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.operation == 'Terraform: apply reviewed plan' || inputs.operation == 'Ansible: configure staging') }}"
     needs: validate
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -251,7 +251,7 @@ jobs:
     - *staging_terraform
     - *staging_init
     - name: Check the selected plan run
-      if: ${{ inputs.operation == 'Terraform: apply reviewed plan' }}
+      if: "${{ inputs.operation == 'Terraform: apply reviewed plan' }}"
       env:
         GH_TOKEN: ${{ github.token }}
       run: |
@@ -261,7 +261,7 @@ jobs:
           .event == "workflow_dispatch" and .path == ".github/workflows/infrastructure.yml"
         ' > /dev/null
     - name: Download the reviewed plan
-      if: ${{ inputs.operation == 'Terraform: apply reviewed plan' }}
+      if: "${{ inputs.operation == 'Terraform: apply reviewed plan' }}"
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
         name: staging-plan
@@ -269,7 +269,7 @@ jobs:
         run-id: ${{ inputs.plan_run }}
         github-token: ${{ github.token }}
     - name: Verify the reviewed plan
-      if: ${{ inputs.operation == 'Terraform: apply reviewed plan' }}
+      if: "${{ inputs.operation == 'Terraform: apply reviewed plan' }}"
       run: |
         jq -e --arg revision "$GITHUB_SHA" --arg run "$PLAN_RUN" \
           --arg configuration "$(cat "$RUNNER_TEMP/staging-inputs.json" "$TF_DIR/backend.hcl" | sha256sum | cut -d' ' -f1)" \
@@ -281,12 +281,12 @@ jobs:
           if $enabled == true then (.variables.staging_expires_at.value | fromdateiso8601) > now
           else $enabled == false end' "$RUNNER_TEMP/plan.json" > /dev/null
     - name: Check staging changes before applying them
-      if: ${{ inputs.operation == 'Terraform: apply reviewed plan' }}
+      if: "${{ inputs.operation == 'Terraform: apply reviewed plan' }}"
       run: *staging_plan_guard
     - *staging_parameter_tools
     - *staging_parameter_check
     - name: Apply the saved staging plan
-      if: ${{ inputs.operation == 'Terraform: apply reviewed plan' }}
+      if: "${{ inputs.operation == 'Terraform: apply reviewed plan' }}"
       run: |-
         terraform -chdir="$TF_DIR" apply -input=false "$GITHUB_WORKSPACE/test-artifacts/staging-plan/staging.tfplan"
     - name: Read the provisioned staging host
@@ -294,7 +294,7 @@ jobs:
       run: |
         bash scripts/ci/staging.sh validate_staging_instance
     - name: Require an active host for configure-only runs
-      if: ${{ inputs.operation == 'Ansible: configure staging' }}
+      if: "${{ inputs.operation == 'Ansible: configure staging' }}"
       env:
         HOST_ACTIVE: ${{ steps.host.outputs.active }}
       run: |
@@ -324,7 +324,7 @@ jobs:
           '
     # Idempotent credential setup also lets configure recover an interrupted first commissioning.
     - name: Set up host credentials
-      if: ${{ (inputs.operation == 'Terraform: apply reviewed plan' || inputs.operation == 'Ansible: configure staging') && steps.host.outputs.active == 'true' }}
+      if: "${{ (inputs.operation == 'Terraform: apply reviewed plan' || inputs.operation == 'Ansible: configure staging') && steps.host.outputs.active == 'true' }}"
       env:
         INSTANCE: ${{ steps.host.outputs.instance }}
         REGION: ${{ steps.host.outputs.region }}
@@ -354,7 +354,7 @@ jobs:
   expire:
     name: ${{ github.event_name == 'schedule' && 'Remove expired staging resources with Terraform' || 'Remove staging resources with Terraform' }}
     environment: staging
-    if: ${{ always() && !inputs.checks_only && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'Terraform: remove staging' && needs.validate.result == 'success')) }}
+    if: "${{ always() && !inputs.checks_only && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'Terraform: remove staging' && needs.validate.result == 'success')) }}"
     needs: validate
     runs-on: ubuntu-24.04
     timeout-minutes: 20
