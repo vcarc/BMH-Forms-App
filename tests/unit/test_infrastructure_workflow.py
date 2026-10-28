@@ -230,8 +230,8 @@ class TestInfrastructureWorkflow(unittest.TestCase):
             names = [step.get('name') for step in job['steps']]
             self.assertLess(names.index('Check external parameters before provisioning'), names.index(before))
             check = next(step for step in job['steps'] if step.get('name') == 'Check external parameters before provisioning')
-            self.assertIn("inputs.operation == 'plan'", check['if'])
-            self.assertIn("inputs.operation == 'apply'", check['if'])
+            self.assertIn("inputs.operation == 'Terraform: plan staging'", check['if'])
+            self.assertIn("inputs.operation == 'Terraform: apply reviewed plan'", check['if'])
         credentials = next(step for step in apply['steps'] if step.get('name') == 'Set up host credentials')
         self.assertNotIn('STAGING_SECRETS', str(credentials))
         self.assertIn('--existing-parameters-only', credentials['run'])
@@ -253,11 +253,11 @@ class TestInfrastructureWorkflow(unittest.TestCase):
         for name in ('Check the selected plan run', 'Download the reviewed plan', 'Verify the reviewed plan',
                      'Check staging changes before applying them', 'Apply the saved staging plan', 'Set up host credentials'):
             step = next(step for step in apply['steps'] if step.get('name') == name)
-            self.assertIn("inputs.operation == 'apply'", step['if'])
+            self.assertIn("inputs.operation == 'Terraform: apply reviewed plan'", step['if'])
         self.assertFalse(any(step.get('name') == 'Plan staging changes' for step in apply['steps']))
-        self.assertIn("inputs.operation == 'configure'", apply['if'])
+        self.assertIn("inputs.operation == 'Ansible: configure staging'", apply['if'])
         require_host = next(step for step in apply['steps'] if step.get('name') == 'Require an active host for configure-only runs')
-        self.assertIn("inputs.operation == 'configure'", require_host['if'])
+        self.assertIn("inputs.operation == 'Ansible: configure staging'", require_host['if'])
         for name in ('Install Terraform', 'Initialize staging state', 'Plan staging changes',
                      'Check staging changes before applying them', 'Apply the saved staging plan'):
             step = next(step for step in expire['steps'] if step.get('name') == name)
