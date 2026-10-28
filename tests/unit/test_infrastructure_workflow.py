@@ -443,7 +443,7 @@ class TestInfrastructureWorkflow(unittest.TestCase):
 
         application = yaml.safe_load((ROOT / '.github/workflows/application.yml').read_text())['jobs']
         infrastructure = yaml.safe_load((ROOT / '.github/workflows/infrastructure.yml').read_text())['jobs']
-        required = set(application['checks']['needs'])
+        required = set(application['checks']['needs']) - {'changes'}
         self.assertEqual(required, {'unit', 'integration', 'recovery', 'visual', 'infrastructure'})
         parser = configparser.ConfigParser()
         parser.read(ROOT / 'pytest.ini')
