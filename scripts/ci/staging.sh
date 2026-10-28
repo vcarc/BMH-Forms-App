@@ -68,19 +68,34 @@ validate_staging_instance() {
 }
 
 recover_tainted_parameters() {
-    local name address addresses state_json expected parameter_json ssm_region
+    local address addresses name state_json tainted_parameters expected parameter_json ssm_region
+    tainted_parameters=''
     ssm_region=$(jq -r '.ssm_region' "$RUNNER_TEMP/staging-inputs.json")
     addresses=$(terraform -chdir="$TF_DIR" state list)
-    for name in db-user domain; do
-        address="module.environment[0].aws_ssm_parameter.app[\"$name\"]"
-        if ! grep -Fqx -- "$address" <<< "$addresses"; then
-            continue
-        fi
+
+    # Never clear taint outside the two metadata parameters whose partial
+    # creation has a deterministic, read-only recovery check below.
+    while IFS= read -r address; do
+        [ -n "$address" ] || continue
         state_json=$(terraform -chdir="$TF_DIR" state show -json "$address")
         if ! jq -e '.resource.tainted == true' <<< "$state_json" > /dev/null; then
             continue
         fi
+        case "$address" in
+            'module.environment[0].aws_ssm_parameter.app["db-user"]') tainted_parameters+='db-user ' ;;
+            'module.environment[0].aws_ssm_parameter.app["domain"]') tainted_parameters+='domain ' ;;
+            *)
+                echo "Refusing automatic recovery: unexpected tainted Terraform resource $address." >&2
+                return 1
+                ;;
+        esac
+    done <<< "$addresses"
 
+    for name in db-user domain; do
+        if [[ " $tainted_parameters " != *" $name "* ]]; then
+            continue
+        fi
+        address="module.environment[0].aws_ssm_parameter.app[\"$name\"]"
         expected=$(jq -er --arg name "$name" '.app_parameters[$name] | strings' \
           "$RUNNER_TEMP/staging-inputs.json")
         if ! parameter_json=$(aws ssm get-parameter --region "$ssm_region" \
