@@ -316,7 +316,8 @@ class TestHostConfiguration(unittest.TestCase):
         workflow = yaml.safe_load((ROOT / '.github/workflows/application.yml').read_text())
         step = workflow['jobs']['checks']['steps'][0]
         code = '\n'.join(step['run'].splitlines()[1:-1])
-        jobs = dict(unit=dict(result='success', outputs={}),
+        jobs = dict(changes=dict(result='success', outputs={}),
+                    unit=dict(result='success', outputs={}),
                     integration=dict(result='success', outputs={'css_sha256': 'c' * 64}),
                     recovery=dict(result='success', outputs={}),
                     visual=dict(result='success', outputs={'css_sha256': 'c' * 64}),
@@ -326,12 +327,12 @@ class TestHostConfiguration(unittest.TestCase):
                 with self.subTest(dependency=dependency, status=status):
                     jobs[dependency]['result'] = status
                     result = subprocess.run([sys.executable, '-c', code],
-                        env=dict(os.environ, CHECK_RESULTS=json.dumps(jobs)), capture_output=True, text=True)
+                        env=dict(os.environ, CHECK_RESULTS=json.dumps(jobs), APP_CHECKS='true', INFRA_CHECKS='true'), capture_output=True, text=True)
                     self.assertEqual(result.returncode == 0, expected, result.stderr)
             jobs[dependency]['result'] = 'success'
         jobs['visual']['outputs']['css_sha256'] = 'd' * 64
         result = subprocess.run([sys.executable, '-c', code],
-            env=dict(os.environ, CHECK_RESULTS=json.dumps(jobs)), capture_output=True, text=True)
+            env=dict(os.environ, CHECK_RESULTS=json.dumps(jobs), APP_CHECKS='true', INFRA_CHECKS='true'), capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)
 
     def test_publication_keeps_tested_image_ids_and_returns_both_digests(self):
