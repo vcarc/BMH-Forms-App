@@ -67,12 +67,47 @@ validate_staging_instance() {
     } >> "$GITHUB_OUTPUT"
 }
 
+recover_tainted_parameters() {
+    local name address addresses state_json expected parameter_json ssm_region
+    ssm_region=$(jq -r '.ssm_region' "$RUNNER_TEMP/staging-inputs.json")
+    addresses=$(terraform -chdir="$TF_DIR" state list)
+    for name in db-user domain; do
+        address="module.environment[0].aws_ssm_parameter.app[\"$name\"]"
+        if ! grep -Fqx -- "$address" <<< "$addresses"; then
+            continue
+        fi
+        state_json=$(terraform -chdir="$TF_DIR" state show -json "$address")
+        if ! jq -e '.resource.tainted == true' <<< "$state_json" > /dev/null; then
+            continue
+        fi
+
+        expected=$(jq -er --arg name "$name" '.app_parameters[$name] | strings' \
+          "$RUNNER_TEMP/staging-inputs.json")
+        if ! parameter_json=$(aws ssm get-parameter --region "$ssm_region" \
+          --name "/bmh/staging/$name" \
+          --query 'Parameter.{Name:Name,Type:Type,Value:Value}' --output json); then
+            echo "Refusing to clear taint: cannot verify /bmh/staging/$name in Parameter Store." >&2
+            return 1
+        fi
+        if ! jq -e --arg name "/bmh/staging/$name" --arg expected "$expected" \
+          '.Name == $name and .Type == "String" and .Value == $expected' \
+          <<< "$parameter_json" > /dev/null; then
+            echo "Refusing to clear taint: /bmh/staging/$name is missing or differs from the versioned String configuration." >&2
+            return 1
+        fi
+
+        terraform -chdir="$TF_DIR" untaint -lock-timeout=5m "$address" > /dev/null
+        echo "Cleared stale Terraform taint after verifying /bmh/staging/$name matches configuration."
+    done
+}
+
 if [ "$#" -ne 1 ]; then
-    echo 'Usage: staging.sh prepare_terraform_backend|validate_staging_instance' >&2
+    echo 'Usage: staging.sh prepare_terraform_backend|validate_staging_instance|recover_tainted_parameters' >&2
     exit 2
 fi
 case "$1" in
     prepare_terraform_backend) prepare_terraform_backend ;;
     validate_staging_instance) validate_staging_instance ;;
+    recover_tainted_parameters) recover_tainted_parameters ;;
     *) echo "Unknown staging command: $1" >&2; exit 2 ;;
 esac

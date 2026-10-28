@@ -157,6 +157,9 @@ jobs:
           --environment staging --configuration "$RUNNER_TEMP/staging-inputs.json" \
           --ssm-region "$(jq -r .ssm_region "$RUNNER_TEMP/staging-inputs.json")" \
           --account-id "$(jq -r .aws_account_id "$RUNNER_TEMP/staging-inputs.json")"
+    - name: Recover verified partial SSM parameter creations
+      if: ${{ inputs.operation == 'plan' }}
+      run: bash scripts/ci/staging.sh recover_tainted_parameters
     # Reject destructive changes outside the disposable staging resources before saving the plan.
     - name: Plan staging changes
       run: &staging_plan |
