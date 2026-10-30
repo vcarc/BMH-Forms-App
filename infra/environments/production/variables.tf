@@ -42,11 +42,17 @@ variable "https_cidrs" {
 }
 variable "static_ip_name" { type = string }
 variable "host_user_name" { type = string }
-variable "host_policy_name" { type = string }
+variable "host_policy_name" {
+  type = string
+}
 variable "backup_user_name" { type = string }
-variable "backup_policy_name" { type = string }
+variable "backup_policy_name" {
+  type = string
+}
 variable "restore_user_name" { type = string }
-variable "restore_policy_name" { type = string }
+variable "restore_policy_name" {
+  type = string
+}
 variable "enable_backups" {
   type    = bool
   default = false
@@ -69,8 +75,12 @@ variable "enable_backup_monitoring" {
   default = false
 }
 variable "metric_server" { type = string }
-variable "sns_topic_name" { type = string }
-variable "alarm_name_prefix" { type = string }
+variable "sns_topic_name" {
+  type = string
+}
+variable "alarm_name_prefix" {
+  type = string
+}
 variable "alert_email" {
   type      = string
   default   = null

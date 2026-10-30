@@ -23,7 +23,6 @@ variables {
   # All safety checks use mocked plans; protected resources are never applied.
   secret_values       = {}
   environment         = "staging"
-  staging_expires_at  = "2099-01-01T00:00:00Z"
   aws_region          = "us-east-1"
   ssm_region          = "sa-east-1"
   instance_name       = "synthetic-staging"
@@ -211,11 +210,10 @@ run "reject_dns_domain_mismatch" {
 run "inactive_staging_retains_durable_resources" {
   command = plan
   variables {
-    instance_enabled   = false
-    staging_expires_at = null
-    enable_logging     = true
-    app_parameters     = { domain = "staging.example.test" }
-    dns_record         = { zone_id = "ZSYNTHETIC", name = "staging.example.test" }
+    instance_enabled = false
+    enable_logging   = true
+    app_parameters   = { domain = "staging.example.test" }
+    dns_record       = { zone_id = "ZSYNTHETIC", name = "staging.example.test" }
   }
   assert {
     condition     = length(aws_lightsail_instance.staging) == 0 && length(aws_lightsail_instance.app) == 0 && length(aws_route53_record.app) == 0 && length(aws_lightsail_instance_public_ports.app) == 0 && length(aws_lightsail_static_ip_attachment.app) == 0 && length(aws_ssm_parameter.app) == 1 && length(aws_cloudwatch_log_group.app) == 3
