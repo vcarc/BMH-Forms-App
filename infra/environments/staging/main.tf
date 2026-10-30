@@ -3,6 +3,7 @@ module "environment" {
   count                    = var.manage_environment ? 1 : 0
   providers                = { aws = aws, aws.ssm = aws.ssm }
   environment              = "staging"
+  enable_lightsail_connect = true
   instance_enabled         = var.instance_enabled
   aws_region               = var.aws_region
   ssm_region               = var.ssm_region
@@ -28,6 +29,7 @@ module "environment" {
   backup_bucket_name       = var.backup_bucket_name
   backup_retention_days    = var.backup_retention_days
   enable_logging           = var.enable_logging
+  log_retention_days       = var.log_retention_days
   enable_backup_monitoring = var.enable_backup_monitoring
   metric_server            = var.metric_server
   sns_topic_name           = var.sns_topic_name
@@ -37,9 +39,4 @@ module "environment" {
   app_parameters           = var.app_parameters
   secret_versions          = var.secret_versions
   secret_values            = var.secret_values
-}
-# Adoption of a staging server from the original protected resource layout.
-moved {
-  from = module.environment[0].aws_lightsail_instance.app[0]
-  to   = module.environment[0].aws_lightsail_instance.staging[0]
 }

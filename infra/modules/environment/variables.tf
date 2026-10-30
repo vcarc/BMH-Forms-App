@@ -200,6 +200,22 @@ variable "enable_logging" {
   default     = false
 }
 
+variable "log_retention_days" {
+  description = "Days to keep application logs in CloudWatch. Must be a retention period CloudWatch accepts."
+  type        = number
+  default     = 7
+  validation {
+    condition     = contains([1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653], var.log_retention_days)
+    error_message = "Use a log retention period that CloudWatch Logs supports, such as 7, 14, 30 or 90 days."
+  }
+}
+
+variable "enable_lightsail_connect" {
+  description = "Let the Lightsail browser SSH client through the SSH firewall rule. Only staging uses it."
+  type        = bool
+  default     = false
+}
+
 variable "permissions_boundaries" {
   description = "Runtime permission ceilings from the operator-owned bootstrap outputs."
   type        = map(string)

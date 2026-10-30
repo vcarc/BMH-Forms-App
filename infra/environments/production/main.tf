@@ -27,6 +27,7 @@ module "environment" {
   backup_bucket_name       = var.backup_bucket_name
   backup_retention_days    = var.backup_retention_days
   enable_logging           = var.enable_logging
+  log_retention_days       = var.log_retention_days
   enable_backup_monitoring = var.enable_backup_monitoring
   metric_server            = var.metric_server
   sns_topic_name           = var.sns_topic_name

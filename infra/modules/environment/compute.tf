@@ -1,9 +1,3 @@
-# Keep the existing production address stable when introducing counted resources.
-moved {
-  from = aws_lightsail_instance.app
-  to   = aws_lightsail_instance.app[0]
-}
-
 resource "aws_lightsail_instance" "app" {
   count             = var.environment == "prod" ? 1 : 0
   name              = var.instance_name
@@ -34,22 +28,14 @@ locals {
   instance = try(aws_lightsail_instance.app[0], aws_lightsail_instance.staging[0], null)
 }
 
-# Only production reserves a static IP in the operator-owned bootstrap.
+# Only production gets a static IP (reserved in the operator-owned bootstrap); staging never does, even if one is passed in.
 
-moved {
-  from = aws_lightsail_static_ip_attachment.app
-  to   = aws_lightsail_static_ip_attachment.app[0]
-}
 resource "aws_lightsail_static_ip_attachment" "app" {
   count          = var.environment == "prod" ? 1 : 0
   static_ip_name = var.static_ip_name
   instance_name  = local.instance.name
 }
 # This is the COMPLETE firewall, not an additive rule set.
-moved {
-  from = aws_lightsail_instance_public_ports.app
-  to   = aws_lightsail_instance_public_ports.app[0]
-}
 resource "aws_lightsail_instance_public_ports" "app" {
   count         = var.instance_enabled ? 1 : 0
   instance_name = local.instance.name
@@ -59,7 +45,7 @@ resource "aws_lightsail_instance_public_ports" "app" {
     to_port           = 22
     cidrs             = var.ssh_cidrs
     ipv6_cidrs        = var.ip_address_type == "dualstack" ? var.ssh_ipv6_cidrs : []
-    cidr_list_aliases = var.environment == "staging" ? ["lightsail-connect"] : []
+    cidr_list_aliases = var.enable_lightsail_connect ? ["lightsail-connect"] : []
   }
   # HTTP must remain reachable for redirects and ACME HTTP-01 challenges.
   port_info {
