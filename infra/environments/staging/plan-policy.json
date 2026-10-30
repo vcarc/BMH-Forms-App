@@ -1,0 +1,24 @@
+{
+  "disposable": [
+    {
+      "address": "module.environment[0].aws_lightsail_instance.staging[0]",
+      "type": "aws_lightsail_instance"
+    },
+    {
+      "address": "module.environment[0].aws_lightsail_instance_public_ports.app[0]",
+      "type": "aws_lightsail_instance_public_ports"
+    },
+    {
+      "address": "module.environment[0].aws_route53_record.app[0]",
+      "type": "aws_route53_record"
+    },
+    {
+      "address": "module.environment[0].aws_cloudwatch_metric_alarm.backups[\"health\"]",
+      "type": "aws_cloudwatch_metric_alarm"
+    },
+    {
+      "address": "module.environment[0].aws_cloudwatch_metric_alarm.backups[\"heartbeat\"]",
+      "type": "aws_cloudwatch_metric_alarm"
+    }
+  ]
+}
