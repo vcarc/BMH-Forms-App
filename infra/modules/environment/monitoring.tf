@@ -1,4 +1,5 @@
 locals {
+  alarm_prefix    = "${local.name_prefix}-backup"
   log_group_names = { for service in ["app", "nginx", "backup"] : service => "/bmh/${var.environment}/${service}" }
 }
 
@@ -10,7 +11,7 @@ resource "aws_cloudwatch_log_group" "app" {
 
 resource "aws_sns_topic" "backups" {
   count = var.enable_backup_monitoring ? 1 : 0
-  name  = coalesce(var.sns_topic_name, "${local.name_prefix}-backup-alerts")
+  name  = "${local.name_prefix}-backup-alerts"
   tags  = { Project = "BMH", Environment = var.environment, ManagedBy = "Terraform" }
   lifecycle {
     precondition {
@@ -30,7 +31,7 @@ resource "aws_sns_topic_policy" "backups" {
     Resource  = aws_sns_topic.backups[0].arn
     Condition = {
       StringEquals = { "aws:SourceAccount" = data.aws_caller_identity.current.account_id }
-      ArnLike      = { "aws:SourceArn" = "arn:${data.aws_partition.current.partition}:cloudwatch:${var.aws_region}:${data.aws_caller_identity.current.account_id}:alarm:${coalesce(var.alarm_name_prefix, "${local.name_prefix}-backup")}-*" }
+      ArnLike      = { "aws:SourceArn" = "arn:${data.aws_partition.current.partition}:cloudwatch:${var.aws_region}:${data.aws_caller_identity.current.account_id}:alarm:${local.alarm_prefix}-*" }
     }
   }] })
 }
@@ -45,7 +46,7 @@ resource "aws_cloudwatch_metric_alarm" "backups" {
     health    = { metric = "BackupHealthy", statistic = "Minimum", periods = 1, missing = "notBreaching" }
     heartbeat = { metric = "Heartbeat", statistic = "Maximum", periods = 2, missing = "breaching" }
   } : {}
-  alarm_name          = "${coalesce(var.alarm_name_prefix, "${local.name_prefix}-backup")}-${each.key}"
+  alarm_name          = "${local.alarm_prefix}-${each.key}"
   alarm_description   = "${var.environment} backup ${each.key}; confirm the host publishes matching dimensions."
   namespace           = "BMH/Backups"
   metric_name         = each.value.metric

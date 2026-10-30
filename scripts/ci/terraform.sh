@@ -3,14 +3,14 @@
 # Where the environment runs comes from the repository variables AWS_ACCOUNT_ID,
 # AWS_REGION and SSM_REGION; what it contains comes from infra/environments/$ENVIRONMENT.
 #
-# Reads:  ENVIRONMENT (staging|production), TF_DIR, INFRA_ACTION (plan|create|destroy)
+# Reads:  ENVIRONMENT (staging|prod), TF_DIR, INFRA_ACTION (plan|create|destroy)
 # Writes: files in $RUNNER_TEMP only (inputs, backend config, plan); nothing in the repository.
 set -euo pipefail
 umask 077
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 require_environment() {
-  case "${ENVIRONMENT:-}" in staging|production) ;; *) fail 'ENVIRONMENT must be staging or production.' ;; esac
+  case "${ENVIRONMENT:-}" in staging|prod) ;; *) fail 'ENVIRONMENT must be staging or prod.' ;; esac
   test -d "${TF_DIR:?}" || fail "Terraform directory does not exist: $TF_DIR"
 }
 # plan and create preview the same change; destroy turns the instance off.
@@ -21,17 +21,15 @@ mode() {
 # Validate the settings and write the Terraform inputs and backend config.
 prepare() {
   require_environment
-  local configuration="$TF_DIR/environment.tfvars.json" bucket aws_env="$ENVIRONMENT"
+  local configuration="$TF_DIR/environment.tfvars.json" bucket
   [[ "${AWS_ACCOUNT_ID:-}" =~ ^[0-9]{12}$ ]] || fail 'Set the AWS_ACCOUNT_ID repository variable to a 12-digit account ID.'
   [[ "${AWS_REGION:-}" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]+$ ]] || fail 'Set the AWS_REGION repository variable to a valid AWS region.'
   [[ "${SSM_REGION:-}" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]+$ ]] || fail 'Set the SSM_REGION repository variable to a valid AWS region.'
-  # Live production resources are named "prod"; this is the only place that maps it.
-  [ "$ENVIRONMENT" != production ] || aws_env=prod
   bucket="bmh-terraform-state-${AWS_ACCOUNT_ID}-${AWS_REGION}"
-  jq -e --arg aws_env "$aws_env" '
+  jq -e --arg environment "$ENVIRONMENT" '
     ((has("aws_account_id") or has("aws_region") or has("ssm_region")) | not) and
     .manage_environment == true and
-    .host_user_name == ("bmh-app-" + $aws_env) and
+    .host_user_name == ("bmh-app-" + $environment) and
     (.secret_values // {} | length == 0) and (.secret_versions // {} | length == 0) and
     (.dns_record == null or .dns_record.name == .app_parameters.domain) and
     ((.permissions_boundaries // {}) | all(.[]; test("^bmh-(staging|prod)-(app|backup|restore)-boundary$")))
@@ -45,7 +43,6 @@ prepare() {
     printf 'encrypt = true\nuse_lockfile = true\nallowed_account_ids = ["%s"]\n' "$AWS_ACCOUNT_ID"
   } > "$RUNNER_TEMP/backend.hcl"
   {
-    printf 'AWS_ENV_NAME=%s\n' "$aws_env"
     printf 'PLAN_DIR=%s/plan\n' "$RUNNER_TEMP"
     printf 'TF_STATE_BUCKET=%s\nTF_STATE_REGION=%s\n' "$bucket" "$AWS_REGION"
   } >> "$GITHUB_ENV"
@@ -85,11 +82,11 @@ plan_guard() {
   require_environment
   local policy_file="$TF_DIR/plan-policy.json" policy='{"disposable":[]}'
   if [ "$(mode)" = destroy ]; then
-    [ "$ENVIRONMENT" != production ] || fail 'Production cannot be destroyed by this workflow.'
+    [ "$ENVIRONMENT" != prod ] || fail 'Production cannot be destroyed by this workflow.'
     test -f "$policy_file" || fail "Destroy needs $policy_file."
     policy=$(cat "$policy_file")
   fi
-  jq -e --arg mode "$(mode)" --arg aws_env "${AWS_ENV_NAME:?}" --argjson policy "$policy" \
+  jq -e --arg mode "$(mode)" --arg environment "$ENVIRONMENT" --argjson policy "$policy" \
     --slurpfile configurations "$RUNNER_TEMP/infra-inputs.json" '
     $configurations[0] as $expected |
     all(.resource_changes[]?;
@@ -99,11 +96,11 @@ plan_guard() {
         (.address as $address | .type as $type | .change.before as $before |
           any($policy.disposable[]; .address == $address and .type == $type) and
           (if $type == "aws_lightsail_instance" then
-            $before.name == $expected.instance_name and $before.tags_all.Project == "BMH" and $before.tags_all.Environment == $aws_env
+            $before.name == $expected.instance_name and $before.tags_all.Project == "BMH" and $before.tags_all.Environment == $environment
           elif $type == "aws_route53_record" then
             ($before.name | rtrimstr(".")) == ($expected.dns_record.name | rtrimstr(".")) and $before.zone_id == $expected.dns_record.zone_id and $before.type == "A"
           elif $type == "aws_lightsail_instance_public_ports" then $before.instance_name == $expected.instance_name
-          elif $type == "aws_cloudwatch_metric_alarm" then $before.namespace == "BMH/Backups" and $before.dimensions.Environment == $aws_env
+          elif $type == "aws_cloudwatch_metric_alarm" then $before.namespace == "BMH/Backups" and $before.dimensions.Environment == $environment
           else false end)))
     )
   ' "$RUNNER_TEMP/plan.json" >/dev/null || fail "Plan rejected by the $ENVIRONMENT $INFRA_ACTION policy. Review the plan and $TF_DIR/plan-policy.json."
@@ -147,7 +144,7 @@ check_parameters() {
   python3 -m venv "$RUNNER_TEMP/bmh-parameters"
   "$RUNNER_TEMP/bmh-parameters/bin/pip" install --quiet --require-hashes -r requirements/base.txt
   "$RUNNER_TEMP/bmh-parameters/bin/python" scripts/setup_credentials.py --check-only \
-    --environment "${AWS_ENV_NAME:?}" --configuration "$RUNNER_TEMP/infra-inputs.json" \
+    --environment "$ENVIRONMENT" --configuration "$RUNNER_TEMP/infra-inputs.json" \
     --ssm-region "$SSM_REGION" --account-id "$AWS_ACCOUNT_ID"
 }
 

@@ -81,7 +81,7 @@ class TestPlanGuard(unittest.TestCase):
             (path / "plan.json").write_text(json.dumps({"resource_changes": changes}))
             (path / "infra-inputs.json").write_text(json.dumps({
                 "instance_name": "bmh-staging", "dns_record": {"zone_id": "ZTEST", "name": "staging.example.test"}}))
-            env = dict(os.environ, ENVIRONMENT=environment, AWS_ENV_NAME="staging", INFRA_ACTION=action,
+            env = dict(os.environ, ENVIRONMENT=environment, INFRA_ACTION=action,
                        TF_DIR=str(ROOT / "infra/environments/staging"), RUNNER_TEMP=temporary)
             return subprocess.run(["bash", str(ROOT / "scripts/ci/terraform.sh"), "plan_guard"],
                                   env=env, capture_output=True, text=True)
@@ -103,7 +103,7 @@ class TestPlanGuard(unittest.TestCase):
         self.assertNotEqual(self.guard("destroy", [unlisted]).returncode, 0)
 
     def test_production_cannot_be_destroyed(self):
-        rejected = self.guard("destroy", [], environment="production")
+        rejected = self.guard("destroy", [], environment="prod")
         self.assertNotEqual(rejected.returncode, 0)
         self.assertIn("Production cannot be destroyed", rejected.stderr)
 
@@ -124,7 +124,7 @@ class TestInfrastructureScripts(unittest.TestCase):
         stub.write_text('#!/usr/bin/env bash\n[ "$2" = output ] && cat "$FAKE_OUTPUTS" || echo "{}"\n')
         stub.chmod(0o755)
         self.env = dict(
-            os.environ, ENVIRONMENT="staging", AWS_ENV_NAME="staging", INFRA_ACTION="create",
+            os.environ, ENVIRONMENT="staging", INFRA_ACTION="create",
             TF_DIR=str(self.tf_dir), RUNNER_TEMP=str(self.temp), PLAN_DIR=str(self.temp / "plan"),
             GITHUB_ENV=str(self.temp / "env.out"), GITHUB_OUTPUT=str(self.temp / "output.out"),
             GITHUB_STEP_SUMMARY=str(self.temp / "summary.out"), AWS_ACCOUNT_ID="123456789012",

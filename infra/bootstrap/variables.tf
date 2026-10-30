@@ -95,16 +95,11 @@ variable "operator_user_arn" {
 }
 # Bootstrap is operator-owned. Environment roles cannot edit these permissions.
 variable "provisioning" {
-  description = "Exact resource names for environments allowed to provision infrastructure."
+  description = "Environments allowed to provision infrastructure. Resource names come from the bmh-<env>-<purpose> convention; only the static IP and DNS record are named here."
   type = map(object({
-    dns_record          = optional(object({ zone_id = string, name = string }))
-    static_ip_name      = optional(string)
-    host_policy_name    = string
-    backup_policy_name  = string
-    restore_policy_name = string
-    backup_bucket_name  = optional(string)
-    sns_topic_name      = string
-    alarm_name_prefix   = string
+    dns_record     = optional(object({ zone_id = string, name = string }))
+    static_ip_name = optional(string)
+    backups        = optional(bool, false)
   }))
   default = {}
   validation {
@@ -114,36 +109,15 @@ variable "provisioning" {
     error_message = "Provisioning requires a configured repository and a matching GitHub environment role."
   }
   validation {
-    condition = alltrue(flatten([for config in values(var.provisioning) : [
-      for name in [config.host_policy_name, config.backup_policy_name, config.restore_policy_name] : can(regex("^BMH-[A-Za-z0-9_-]+$", name))
-    ]]))
-    error_message = "Runtime policy names must start with BMH- and cannot overlap bootstrap policy names."
-  }
-  validation {
-    condition = length(distinct(flatten([for config in values(var.provisioning) :
-      [config.host_policy_name, config.backup_policy_name, config.restore_policy_name]
-    ]))) == length(var.provisioning) * 3
-    error_message = "Every runtime managed policy must belong to exactly one environment and user."
-  }
-  validation {
     condition = alltrue([for config in values(var.provisioning) :
-      (config.static_ip_name == null || can(regex("^[A-Za-z0-9_-]+$", config.static_ip_name))) &&
-      can(regex("^[A-Za-z0-9_-]+$", config.sns_topic_name)) &&
-      can(regex("^[A-Za-z0-9_-]+$", config.alarm_name_prefix)) &&
-      (config.backup_bucket_name == null || can(regex("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", config.backup_bucket_name)))
+      config.static_ip_name == null || can(regex("^[A-Za-z0-9_-]+$", config.static_ip_name))
     ])
-    error_message = "Use literal AWS resource names without wildcards."
+    error_message = "Use a literal AWS static IP name without wildcards."
   }
   validation {
-    condition = alltrue([
-      length(distinct(compact([for config in values(var.provisioning) : config.static_ip_name]))) == length(compact([for config in values(var.provisioning) : config.static_ip_name])),
-      length(distinct([for config in values(var.provisioning) : config.sns_topic_name])) == length(var.provisioning),
-      length(distinct([for config in values(var.provisioning) : config.alarm_name_prefix])) == length(var.provisioning),
-      length(distinct(compact([for config in values(var.provisioning) : config.backup_bucket_name]))) == length(compact([for config in values(var.provisioning) : config.backup_bucket_name]))
-    ])
-    error_message = "Staging and production must not share static IPs, buckets, alert topics or alarm names."
+    condition     = length(distinct(compact([for config in values(var.provisioning) : config.static_ip_name]))) == length(compact([for config in values(var.provisioning) : config.static_ip_name]))
+    error_message = "Staging and production must not share a static IP."
   }
-
   validation {
     condition     = alltrue([for environment, config in var.provisioning : environment != "prod" || config.static_ip_name != null])
     error_message = "Production requires its existing static IP name; staging does not reserve an address."
@@ -161,5 +135,4 @@ variable "provisioning" {
     ])) == length([for config in values(var.provisioning) : config.dns_record if config.dns_record != null])
     error_message = "Each environment must own a different DNS record."
   }
-
 }

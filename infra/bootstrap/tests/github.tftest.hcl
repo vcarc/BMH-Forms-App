@@ -32,11 +32,6 @@ run "staging_trust_and_permissions" {
     github_repository = "synthetic-owner/synthetic-repo"
     provisioning = {
       staging = {
-        host_policy_name    = "BMH-Staging-App"
-        backup_policy_name  = "BMH-Staging-Backup"
-        restore_policy_name = "BMH-Staging-Restore"
-        sns_topic_name      = "synthetic-staging-alerts"
-        alarm_name_prefix   = "synthetic-staging-backup"
       }
     }
   }
@@ -73,11 +68,6 @@ run "immutable_github_subject" {
     create_github_oidc_provider = true
     provisioning = {
       staging = {
-        host_policy_name    = "BMH-Staging-App"
-        backup_policy_name  = "BMH-Staging-Backup"
-        restore_policy_name = "BMH-Staging-Restore"
-        sns_topic_name      = "synthetic-staging-alerts"
-        alarm_name_prefix   = "synthetic-staging-backup"
       }
     }
   }
@@ -93,11 +83,6 @@ run "reject_partial_subject_ids" {
     github_owner_id   = "123"
     provisioning = {
       staging = {
-        host_policy_name    = "BMH-Staging-App"
-        backup_policy_name  = "BMH-Staging-Backup"
-        restore_policy_name = "BMH-Staging-Restore"
-        sns_topic_name      = "synthetic-staging-alerts"
-        alarm_name_prefix   = "synthetic-staging-backup"
       }
     }
   }
@@ -110,24 +95,14 @@ run "production_is_separate" {
     github_environments = ["staging", "prod"]
     provisioning = {
       staging = {
-        host_policy_name    = "BMH-Staging-App"
-        backup_policy_name  = "BMH-Staging-Backup"
-        restore_policy_name = "BMH-Staging-Restore"
-        sns_topic_name      = "synthetic-staging-alerts"
-        alarm_name_prefix   = "synthetic-staging-backup"
       }
       prod = {
-        static_ip_name      = "synthetic-prod"
-        host_policy_name    = "BMH-Prod-App"
-        backup_policy_name  = "BMH-Prod-Backup"
-        restore_policy_name = "BMH-Prod-Restore"
-        sns_topic_name      = "synthetic-prod-alerts"
-        alarm_name_prefix   = "synthetic-prod-backup"
+        static_ip_name = "synthetic-prod"
       }
     }
   }
   assert {
-    condition     = length(aws_iam_role.infra_apply) == 2 && aws_iam_role.infra_apply["prod"].name == "gha-production-apply" && jsondecode(aws_iam_role_policy.github["prod"].policy).Statement[0].Resource == "arn:aws:s3:::synthetic-state/bmh/production/terraform.tfstate" && jsondecode(aws_iam_role_policy.github["prod"].policy).Statement[3].Condition.StringEquals["aws:ResourceTag/Environment"] == "prod"
+    condition     = length(aws_iam_role.infra_apply) == 2 && aws_iam_role.infra_apply["prod"].name == "bmh-prod-apply" && jsondecode(aws_iam_role_policy.github["prod"].policy).Statement[0].Resource == "arn:aws:s3:::synthetic-state/bmh/prod/terraform.tfstate" && jsondecode(aws_iam_role_policy.github["prod"].policy).Statement[3].Condition.StringEquals["aws:ResourceTag/Environment"] == "prod"
     error_message = "Production access must use a separate role, state path and server tag."
   }
 }
@@ -145,22 +120,12 @@ run "credential_setup_is_scoped" {
     enable_credential_setup = true
     provisioning = {
       staging = {
-        static_ip_name      = "synthetic-staging"
-        host_policy_name    = "BMH-Staging-App"
-        backup_policy_name  = "BMH-Staging-Backup"
-        restore_policy_name = "BMH-Staging-Restore"
-        backup_bucket_name  = "synthetic-staging-backups"
-        sns_topic_name      = "synthetic-staging-alerts"
-        alarm_name_prefix   = "synthetic-staging-backup"
+        static_ip_name = "synthetic-staging"
+        backups        = true
       }
       prod = {
-        static_ip_name      = "synthetic-prod"
-        host_policy_name    = "BMH-Prod-App"
-        backup_policy_name  = "BMH-Prod-Backup"
-        restore_policy_name = "BMH-Prod-Restore"
-        backup_bucket_name  = "synthetic-prod-backups"
-        sns_topic_name      = "synthetic-prod-alerts"
-        alarm_name_prefix   = "synthetic-prod-backup"
+        static_ip_name = "synthetic-prod"
+        backups        = true
       }
     }
   }

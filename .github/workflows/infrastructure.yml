@@ -3,7 +3,7 @@
 # Flow: 1 · Checks → 2 · Plan → 3 · Apply (approval on protected environments) → 4 · Configure server.
 # Actions: plan = preview only · create = apply, then configure · destroy = remove the disposable server · configure = re-run server setup only.
 # Prerequisites: AWS_ACCOUNT_ID, AWS_REGION and SSM_REGION repository variables; the GitHub Environment named
-#   like the environment (Apply and Configure); the gha-<environment>-plan and -apply roles from infra/bootstrap.
+#   like the environment (Apply and Configure); the bmh-<environment>-plan and -apply roles from infra/bootstrap.
 name: Infrastructure
 run-name: Infra · ${{ inputs.environment }} · ${{ inputs.action }} · ${{ github.actor }}
 'on':

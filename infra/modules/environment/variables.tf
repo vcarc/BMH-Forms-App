@@ -61,39 +61,18 @@ variable "host_user_name" {
   description = "Existing IAM user that the application host runs as."
   type        = string
 }
-variable "host_policy_name" {
-  description = "Name of the IAM policy that gives the host user Parameter Store access. Defaults to a generated name."
-  type        = string
-  default     = null
-}
 variable "backup_user_name" {
   description = "Existing IAM user that writes database backups."
   type        = string
-}
-variable "backup_policy_name" {
-  description = "Name of the IAM policy that lets the backup user write to the backup bucket. Defaults to a generated name."
-  type        = string
-  default     = null
 }
 variable "restore_user_name" {
   description = "Existing IAM user that restores database backups."
   type        = string
 }
-variable "restore_policy_name" {
-  description = "Name of the IAM policy that lets the restore user read from the backup bucket. Defaults to a generated name."
-  type        = string
-  default     = null
-}
 variable "enable_backups" {
   description = "Create the backup bucket and give the backup and restore users access to it."
   type        = bool
   default     = false
-}
-variable "backup_bucket_name" {
-  description = "Name of the S3 bucket that holds database backups. Needed when backups are enabled."
-  type        = string
-  default     = null
-  nullable    = true
 }
 variable "backup_retention_days" {
   description = "Number of days to keep backups before they expire."
@@ -112,16 +91,6 @@ variable "enable_backup_monitoring" {
 variable "metric_server" {
   description = "Server name used as the Server dimension of backup metrics and alarms."
   type        = string
-}
-variable "sns_topic_name" {
-  description = "Name of the SNS topic for backup alerts. Defaults to a generated name."
-  type        = string
-  default     = null
-}
-variable "alarm_name_prefix" {
-  description = "Prefix for the backup alarm names. Defaults to a generated prefix."
-  type        = string
-  default     = null
 }
 variable "alert_email" {
   description = "Email address subscribed to backup alerts, or null for no subscription. Used only when backups are enabled."

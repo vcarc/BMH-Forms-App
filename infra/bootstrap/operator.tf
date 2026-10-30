@@ -18,10 +18,10 @@ resource "aws_iam_role_policy_attachment" "operator_infrastructure" {
   role       = aws_iam_role.operator[0].name
   policy_arn = aws_iam_policy.infrastructure["staging"].arn
 }
-resource "aws_iam_role_policy_attachment" "operator_identities" {
+resource "aws_iam_role_policy_attachment" "operator_runtime_users" {
   count      = var.operator_user_arn == null ? 0 : 1
   role       = aws_iam_role.operator[0].name
-  policy_arn = aws_iam_policy.identities["staging"].arn
+  policy_arn = aws_iam_policy.runtime_users["staging"].arn
 }
 resource "aws_iam_role_policy" "operator_dns" {
   count  = var.operator_user_arn == null ? 0 : try(var.provisioning["staging"].dns_record, null) == null ? 0 : 1
@@ -39,10 +39,10 @@ resource "aws_iam_role_policy" "operator_security" {
     Action = "iam:*"
     Resource = concat([
       "arn:aws:iam::${var.aws_account_id}:role/bmh-infra-staging",
-      "arn:aws:iam::${var.aws_account_id}:role/gha-staging-plan",
-      "arn:aws:iam::${var.aws_account_id}:role/gha-staging-apply",
-      "arn:aws:iam::${var.aws_account_id}:policy/bmh-github-staging-infrastructure",
-      "arn:aws:iam::${var.aws_account_id}:policy/bmh-github-staging-identities"
+      "arn:aws:iam::${var.aws_account_id}:role/bmh-staging-plan",
+      "arn:aws:iam::${var.aws_account_id}:role/bmh-staging-apply",
+      "arn:aws:iam::${var.aws_account_id}:policy/bmh-staging-infrastructure",
+      "arn:aws:iam::${var.aws_account_id}:policy/bmh-staging-runtime-users"
       ], [for kind in ["app", "backup", "restore"] :
       "arn:aws:iam::${var.aws_account_id}:policy/bmh-staging-${kind}-boundary"
     ])
