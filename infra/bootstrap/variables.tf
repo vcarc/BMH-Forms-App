@@ -1,21 +1,24 @@
 variable "aws_account_id" {
-  type = string
+  description = "12-digit AWS account ID. The providers refuse to run in any other account."
+  type        = string
   validation {
     condition     = can(regex("^[0-9]{12}$", var.aws_account_id))
     error_message = "Enter a 12-digit AWS account ID."
   }
 }
 variable "state_bucket_name" {
-  type    = string
-  default = null
+  description = "Name of the shared Terraform state bucket. Defaults to bmh-terraform-state-<account>-<region>."
+  type        = string
+  default     = null
   validation {
     condition     = var.state_bucket_name == null || can(regex("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", var.state_bucket_name))
     error_message = "The state bucket name must be a valid S3 bucket name."
   }
 }
 variable "aws_region" {
-  type    = string
-  default = "us-east-1"
+  description = "AWS region for the workload: Lightsail, logs, alarms and backups."
+  type        = string
+  default     = "us-east-1"
 }
 variable "github_repository" {
   description = "Repository allowed to assume the GitHub roles (owner/repository)."
@@ -36,8 +39,9 @@ variable "github_owner_id" {
   }
 }
 variable "github_repository_id" {
-  type    = string
-  default = null
+  description = "Numeric GitHub repository ID. Set it together with the owner ID for immutable OIDC subjects, or leave both unset."
+  type        = string
+  default     = null
   validation {
     condition     = var.github_repository_id == null || can(regex("^[0-9]+$", var.github_repository_id))
     error_message = "GitHub repository ID must contain digits only."
@@ -67,8 +71,9 @@ variable "enable_credential_setup" {
   }
 }
 variable "ssm_region" {
-  type    = string
-  default = "sa-east-1"
+  description = "AWS region where application parameters are stored in Parameter Store."
+  type        = string
+  default     = "sa-east-1"
 }
 # Administrator-owned security setup. The operator cannot modify this role.
 variable "operator_user_arn" {
