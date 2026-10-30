@@ -7,6 +7,13 @@ import subprocess
 import tempfile
 import unittest
 
+# Keep direct unittest execution available on hosts without pytest.
+try:
+    import pytest
+    pytestmark = pytest.mark.needs_host
+except ImportError:
+    pass
+
 ROOT = Path(__file__).resolve().parents[2]
 try:
     import yaml
