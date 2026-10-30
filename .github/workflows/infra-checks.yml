@@ -49,6 +49,10 @@ jobs:
           done
           terraform -chdir=infra/modules/environment init -backend=false -input=false -lockfile=readonly
           terraform -chdir=infra/modules/environment test
+      - name: Lint Terraform
+        run: |
+          go install github.com/terraform-linters/tflint@v"$TFLINT_VERSION"
+          cd infra && "$(go env GOPATH)/bin/tflint" --recursive --format=compact
       - name: Install Ansible validation tools
         run: |
           python3 -m venv "$RUNNER_TEMP/ansible"
