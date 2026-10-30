@@ -1,21 +1,3 @@
-terraform {
-  required_version = ">= 1.11.0, < 2.0.0"
-  required_providers {
-    aws = { source = "hashicorp/aws", version = "~> 6.0" }
-  }
-  backend "s3" {}
-}
-provider "aws" {
-  region              = var.aws_region
-  allowed_account_ids = [var.aws_account_id]
-  default_tags { tags = { Project = "BMH", Environment = "prod", ManagedBy = "Terraform" } }
-}
-provider "aws" {
-  alias               = "ssm"
-  region              = var.ssm_region
-  allowed_account_ids = [var.aws_account_id]
-  default_tags { tags = { Project = "BMH", Environment = "prod", ManagedBy = "Terraform" } }
-}
 module "environment" {
   source                   = "../../modules/environment"
   count                    = var.manage_environment ? 1 : 0
@@ -55,12 +37,3 @@ module "environment" {
   secret_versions          = var.secret_versions
   secret_values            = var.secret_values
 }
-output "static_ip" { value = try(module.environment[0].static_ip, null) }
-output "instance_name" { value = try(module.environment[0].instance_name, null) }
-
-output "log_group_names" { value = try(module.environment[0].log_group_names, {}) }
-
-output "host_configuration" { value = try(module.environment[0].host_configuration, {}) }
-output "backup_user_name" { value = try(module.environment[0].backup_user_name, null) }
-
-output "domain" { value = try(module.environment[0].domain, null) }

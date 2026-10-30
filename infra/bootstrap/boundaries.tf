@@ -62,7 +62,6 @@ resource "aws_iam_policy" "runtime_boundary" {
     ] : statement if each.value.kind == "restore"]
   ) })
 }
-
 # Users are bootstrap-owned too: existing production users must be imported here
 # and bounded before environment roles may edit their dedicated managed policies.
 resource "aws_iam_user" "runtime" {

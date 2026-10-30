@@ -1,73 +1,3 @@
-# Bootstrap is operator-owned. Environment roles cannot edit these permissions.
-variable "provisioning" {
-  description = "Exact resource names for environments allowed to provision infrastructure."
-  type = map(object({
-    dns_record          = optional(object({ zone_id = string, name = string }))
-    static_ip_name      = optional(string)
-    host_policy_name    = string
-    backup_policy_name  = string
-    restore_policy_name = string
-    backup_bucket_name  = optional(string)
-    sns_topic_name      = string
-    alarm_name_prefix   = string
-  }))
-  default = {}
-  validation {
-    condition = alltrue([for environment in keys(var.provisioning) :
-      contains(var.github_environments, environment)
-    ]) && (length(var.provisioning) == 0 || var.github_repository != null)
-    error_message = "Provisioning requires a configured repository and a matching GitHub environment role."
-  }
-  validation {
-    condition = alltrue(flatten([for config in values(var.provisioning) : [
-      for name in [config.host_policy_name, config.backup_policy_name, config.restore_policy_name] : can(regex("^BMH-[A-Za-z0-9_-]+$", name))
-    ]]))
-    error_message = "Runtime policy names must start with BMH- and cannot overlap bootstrap policy names."
-  }
-  validation {
-    condition = length(distinct(flatten([for config in values(var.provisioning) :
-      [config.host_policy_name, config.backup_policy_name, config.restore_policy_name]
-    ]))) == length(var.provisioning) * 3
-    error_message = "Every runtime managed policy must belong to exactly one environment and user."
-  }
-  validation {
-    condition = alltrue([for config in values(var.provisioning) :
-      (config.static_ip_name == null || can(regex("^[A-Za-z0-9_-]+$", config.static_ip_name))) &&
-      can(regex("^[A-Za-z0-9_-]+$", config.sns_topic_name)) &&
-      can(regex("^[A-Za-z0-9_-]+$", config.alarm_name_prefix)) &&
-      (config.backup_bucket_name == null || can(regex("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", config.backup_bucket_name)))
-    ])
-    error_message = "Use literal AWS resource names without wildcards."
-  }
-  validation {
-    condition = alltrue([
-      length(distinct(compact([for config in values(var.provisioning) : config.static_ip_name]))) == length(compact([for config in values(var.provisioning) : config.static_ip_name])),
-      length(distinct([for config in values(var.provisioning) : config.sns_topic_name])) == length(var.provisioning),
-      length(distinct([for config in values(var.provisioning) : config.alarm_name_prefix])) == length(var.provisioning),
-      length(distinct(compact([for config in values(var.provisioning) : config.backup_bucket_name]))) == length(compact([for config in values(var.provisioning) : config.backup_bucket_name]))
-    ])
-    error_message = "Staging and production must not share static IPs, buckets, alert topics or alarm names."
-  }
-
-  validation {
-    condition     = alltrue([for environment, config in var.provisioning : environment != "prod" || config.static_ip_name != null])
-    error_message = "Production requires its existing static IP name; staging does not reserve an address."
-  }
-  validation {
-    condition = alltrue([for config in values(var.provisioning) : config.dns_record == null ? true : (
-      can(regex("^Z[A-Z0-9]+$", config.dns_record.zone_id)) &&
-      can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", config.dns_record.name))
-    )])
-    error_message = "DNS grants require an exact zone ID and a normalized DNS name."
-  }
-  validation {
-    condition = length(distinct([for config in values(var.provisioning) :
-      "${config.dns_record.zone_id}/${config.dns_record.name}" if config.dns_record != null
-    ])) == length([for config in values(var.provisioning) : config.dns_record if config.dns_record != null])
-    error_message = "Each environment must own a different DNS record."
-  }
-
-}
 locals {
   provisioning_users = merge({}, [for environment, config in var.provisioning : {
     for kind, policy in { app = config.host_policy_name, backup = config.backup_policy_name, restore = config.restore_policy_name } :
@@ -81,7 +11,6 @@ locals {
   }]...)
   state_keys = { for environment in keys(var.provisioning) : environment => "bmh/${environment == "prod" ? "production" : "staging"}/terraform.tfstate" }
 }
-
 # Static-IP ARNs contain generated IDs and this provider cannot tag them.
 # Owning them in bootstrap avoids granting roles a regional StaticIp/* wildcard.
 resource "aws_lightsail_static_ip" "environment" {
@@ -89,7 +18,6 @@ resource "aws_lightsail_static_ip" "environment" {
   name     = each.value.static_ip_name
   lifecycle { prevent_destroy = true }
 }
-
 resource "aws_iam_policy" "infrastructure" {
   for_each    = var.provisioning
   name        = "bmh-github-${each.key}-infrastructure"
@@ -215,7 +143,6 @@ resource "aws_iam_role_policy_attachment" "infrastructure" {
   role       = aws_iam_role.infra_apply[each.key].name
   policy_arn = aws_iam_policy.infrastructure[each.key].arn
 }
-
 resource "aws_iam_policy" "identities" {
   depends_on  = [aws_iam_user.runtime]
   for_each    = var.provisioning
@@ -252,17 +179,6 @@ resource "aws_iam_role_policy_attachment" "identities" {
   role       = aws_iam_role.infra_apply[each.key].name
   policy_arn = aws_iam_policy.identities[each.key].arn
 }
-output "environment_bootstrap" {
-  description = "Pass these nonsecret values to the corresponding environment root."
-  value = { for environment, config in var.provisioning : environment => {
-    static_ip_name = try(aws_lightsail_static_ip.environment[environment].name, null)
-    static_ip      = try(aws_lightsail_static_ip.environment[environment].ip_address, null)
-    permissions_boundaries = { for key, user in local.provisioning_users :
-      (user.kind == "app" ? "host" : user.kind) => aws_iam_policy.runtime_boundary[key].arn if user.environment == environment
-    }
-  } }
-}
-
 resource "aws_iam_role_policy" "dns" {
   for_each = { for environment, config in var.provisioning : environment => config.dns_record if config.dns_record != null }
   name     = "bmh-dns-record"
@@ -293,7 +209,6 @@ resource "aws_iam_role_policy" "dns" {
     }
   ] })
 }
-
 # Only the staging runner can persist its certificate state; hosts get no grant.
 resource "aws_iam_role_policy" "staging_certificates" {
   for_each = { for environment, config in var.provisioning : environment => config if environment == "staging" && config.dns_record != null }
