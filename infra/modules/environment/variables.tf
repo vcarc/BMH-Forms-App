@@ -1,19 +1,42 @@
 variable "environment" {
-  type = string
+  description = "Environment this module serves: staging or prod. It sets names, tags and the permission boundaries the module expects."
+  type        = string
   validation {
     condition     = contains(["staging", "prod"], var.environment)
     error_message = "Environment must be staging or prod."
   }
 }
-variable "aws_region" { type = string }
-variable "ssm_region" { type = string }
-variable "instance_name" { type = string }
-variable "availability_zone" { type = string }
-variable "blueprint_id" { type = string }
-variable "bundle_id" { type = string }
-variable "ssh_key_pair_name" { type = string }
+variable "aws_region" {
+  description = "AWS region for the workload: Lightsail, logs, alarms and backups."
+  type        = string
+}
+variable "ssm_region" {
+  description = "AWS region where application parameters are stored in Parameter Store."
+  type        = string
+}
+variable "instance_name" {
+  description = "Name of the Lightsail instance."
+  type        = string
+}
+variable "availability_zone" {
+  description = "Availability zone of the Lightsail instance, such as us-east-1a."
+  type        = string
+}
+variable "blueprint_id" {
+  description = "Lightsail blueprint (operating system image) for the instance, such as ubuntu_22_04."
+  type        = string
+}
+variable "bundle_id" {
+  description = "Lightsail bundle (instance size and price) for the instance, such as small_3_0."
+  type        = string
+}
+variable "ssh_key_pair_name" {
+  description = "Name of an existing Lightsail key pair for the instance, or null for the Lightsail default key pair."
+  type        = string
+}
 variable "ssh_cidrs" {
-  type = set(string)
+  description = "IPv4 CIDRs allowed to reach SSH. Empty lists and world-open ranges are rejected."
+  type        = set(string)
   validation {
     condition = length(var.ssh_cidrs) > 0 && alltrue([
       for cidr in var.ssh_cidrs : can(cidrnetmask(cidr)) && cidr != "0.0.0.0/0"
@@ -22,71 +45,96 @@ variable "ssh_cidrs" {
   }
 }
 variable "https_cidrs" {
-  type = set(string)
+  description = "IPv4 CIDRs allowed to reach HTTPS."
+  type        = set(string)
   validation {
     condition     = length(var.https_cidrs) > 0 && alltrue([for cidr in var.https_cidrs : can(cidrnetmask(cidr))])
     error_message = "Enter the IPv4 CIDRs allowed to use HTTPS."
   }
 }
 variable "static_ip_name" {
-  type    = string
-  default = null
+  description = "Name of the Lightsail static IP to attach, or null when the instance keeps its own public address (as staging does)."
+  type        = string
+  default     = null
 }
-variable "host_user_name" { type = string }
+variable "host_user_name" {
+  description = "Existing IAM user that the application host runs as."
+  type        = string
+}
 variable "host_policy_name" {
-  type    = string
-  default = null
+  description = "Name of the IAM policy that gives the host user Parameter Store access. Defaults to a generated name."
+  type        = string
+  default     = null
 }
-variable "backup_user_name" { type = string }
+variable "backup_user_name" {
+  description = "Existing IAM user that writes database backups."
+  type        = string
+}
 variable "backup_policy_name" {
-  type    = string
-  default = null
+  description = "Name of the IAM policy that lets the backup user write to the backup bucket. Defaults to a generated name."
+  type        = string
+  default     = null
 }
-variable "restore_user_name" { type = string }
+variable "restore_user_name" {
+  description = "Existing IAM user that restores database backups."
+  type        = string
+}
 variable "restore_policy_name" {
-  type    = string
-  default = null
+  description = "Name of the IAM policy that lets the restore user read from the backup bucket. Defaults to a generated name."
+  type        = string
+  default     = null
 }
 variable "enable_backups" {
-  type    = bool
-  default = false
+  description = "Create the backup bucket and give the backup and restore users access to it."
+  type        = bool
+  default     = false
 }
 variable "backup_bucket_name" {
-  type     = string
-  default  = null
-  nullable = true
+  description = "Name of the S3 bucket that holds database backups. Needed when backups are enabled."
+  type        = string
+  default     = null
+  nullable    = true
 }
 variable "backup_retention_days" {
-  type    = number
-  default = 7
+  description = "Number of days to keep backups before they expire."
+  type        = number
+  default     = 7
   validation {
     condition     = var.backup_retention_days >= 1 && floor(var.backup_retention_days) == var.backup_retention_days
     error_message = "Retention must be a positive integer number of days."
   }
 }
 variable "enable_backup_monitoring" {
-  type    = bool
-  default = false
+  description = "Create the alarms and SNS topic that report missing or failed backups."
+  type        = bool
+  default     = false
 }
-variable "metric_server" { type = string }
+variable "metric_server" {
+  description = "Server name used as the Server dimension of backup metrics and alarms."
+  type        = string
+}
 variable "sns_topic_name" {
-  type    = string
-  default = null
+  description = "Name of the SNS topic for backup alerts. Defaults to a generated name."
+  type        = string
+  default     = null
 }
 variable "alarm_name_prefix" {
-  type    = string
-  default = null
+  description = "Prefix for the backup alarm names. Defaults to a generated prefix."
+  type        = string
+  default     = null
 }
 variable "alert_email" {
-  type      = string
-  default   = null
-  nullable  = true
-  sensitive = true
+  description = "Email address subscribed to backup alerts, or null for no subscription. Used only when backups are enabled."
+  type        = string
+  default     = null
+  nullable    = true
+  sensitive   = true
 }
 # Relative application parameter names only. Never put secret values here.
 variable "app_parameters" {
-  type    = map(string)
-  default = {}
+  description = "Non-secret application settings written to Parameter Store, by relative name. Never put secret values here."
+  type        = map(string)
+  default     = {}
   validation {
     condition = alltrue([for name in keys(var.app_parameters) : contains([
       "db-user", "domain", "mail-server", "mail-sender", "recaptcha-site-key"
@@ -96,8 +144,9 @@ variable "app_parameters" {
 }
 # Keys/version numbers are normal metadata. Values travel separately and ephemerally.
 variable "secret_versions" {
-  type    = map(number)
-  default = {}
+  description = "Rotation version of each externally supplied secret, by name. The values travel separately and are never stored in these inputs."
+  type        = map(number)
+  default     = {}
   validation {
     condition = alltrue([for name, version in var.secret_versions :
       contains(["secret-key", "db-password", "db-root-password", "redis-password",
@@ -109,32 +158,36 @@ variable "secret_versions" {
   }
 }
 variable "secret_values" {
-  type      = map(string)
-  default   = null
-  sensitive = true
-  ephemeral = true
+  description = "Secret values to write to Parameter Store during this run only. They are ephemeral and never stored in state."
+  type        = map(string)
+  default     = null
+  sensitive   = true
+  ephemeral   = true
 }
 
 # Match the live address type when importing an existing instance.
 variable "ip_address_type" {
-  type    = string
-  default = "ipv4"
+  description = "Lightsail address type: ipv4 or dualstack. Match the live instance when importing it."
+  type        = string
+  default     = "ipv4"
   validation {
     condition     = contains(["ipv4", "dualstack"], var.ip_address_type)
     error_message = "Choose ipv4 or dualstack; IPv6-only is not supported by the deployment scripts."
   }
 }
 variable "ssh_ipv6_cidrs" {
-  type    = set(string)
-  default = []
+  description = "IPv6 CIDRs allowed to reach SSH. World-open ranges are rejected."
+  type        = set(string)
+  default     = []
   validation {
     condition     = alltrue([for cidr in var.ssh_ipv6_cidrs : can(cidrhost(cidr, 0)) && strcontains(cidr, ":") && cidr != "::/0"])
     error_message = "Use restricted IPv6 SSH CIDRs, never ::/0."
   }
 }
 variable "https_ipv6_cidrs" {
-  type    = set(string)
-  default = []
+  description = "IPv6 CIDRs allowed to reach HTTPS."
+  type        = set(string)
+  default     = []
   validation {
     condition     = alltrue([for cidr in var.https_ipv6_cidrs : can(cidrhost(cidr, 0)) && strcontains(cidr, ":")])
     error_message = "Provide valid IPv6 HTTPS CIDRs."
