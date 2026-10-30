@@ -1,4 +1,7 @@
-output "state_bucket_name" { value = aws_s3_bucket.state.bucket }
+output "state_bucket_name" {
+  description = "Name of the shared private bucket that holds Terraform state."
+  value       = aws_s3_bucket.state.bucket
+}
 output "infrastructure_role_arns" {
   description = "Use plan roles for Terraform planning and apply roles only from protected GitHub Environments."
   value = {
@@ -7,7 +10,8 @@ output "infrastructure_role_arns" {
   }
 }
 output "operator_role_arn" {
-  value = try(aws_iam_role.operator[0].arn, null)
+  description = "ARN of the MFA-protected operator role, or null when it is not configured."
+  value       = try(aws_iam_role.operator[0].arn, null)
 }
 output "environment_bootstrap" {
   description = "Pass these nonsecret values to the corresponding environment root."
