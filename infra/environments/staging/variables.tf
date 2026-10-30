@@ -16,8 +16,7 @@ variable "aws_region" {
   default = "us-east-1"
 }
 variable "ssm_region" {
-  type    = string
-  default = "sa-east-1"
+  type = string
 }
 variable "instance_name" { type = string }
 variable "availability_zone" { type = string }
@@ -45,11 +44,20 @@ variable "static_ip_name" {
   default = null
 }
 variable "host_user_name" { type = string }
-variable "host_policy_name" { type = string }
+variable "host_policy_name" {
+  type    = string
+  default = null
+}
 variable "backup_user_name" { type = string }
-variable "backup_policy_name" { type = string }
+variable "backup_policy_name" {
+  type    = string
+  default = null
+}
 variable "restore_user_name" { type = string }
-variable "restore_policy_name" { type = string }
+variable "restore_policy_name" {
+  type    = string
+  default = null
+}
 variable "enable_backups" {
   type    = bool
   default = false
@@ -72,8 +80,14 @@ variable "enable_backup_monitoring" {
   default = false
 }
 variable "metric_server" { type = string }
-variable "sns_topic_name" { type = string }
-variable "alarm_name_prefix" { type = string }
+variable "sns_topic_name" {
+  type    = string
+  default = null
+}
+variable "alarm_name_prefix" {
+  type    = string
+  default = null
+}
 variable "alert_email" {
   type      = string
   default   = null
@@ -176,13 +190,4 @@ variable "instance_enabled" {
   description = "Keep durable configuration while creating or removing the staging server."
   type        = bool
   default     = false
-}
-variable "staging_expires_at" {
-  description = "UTC deadline for disposable staging, set by its reviewed plan."
-  type        = string
-  default     = null
-  validation {
-    condition     = var.staging_expires_at == null ? true : can(regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$", var.staging_expires_at)) && can(formatdate("YYYY", var.staging_expires_at))
-    error_message = "Use a UTC timestamp such as 2030-01-01T12:00:00Z."
-  }
 }

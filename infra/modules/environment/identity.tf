@@ -1,6 +1,7 @@
 data "aws_caller_identity" "current" {}
 data "aws_partition" "current" {}
 locals {
+  name_prefix         = "bmh-${var.environment == "prod" ? "production" : var.environment}"
   app_prefix          = "/bmh/${var.environment}"
   backup_prefix       = "/bmh/backup/${var.environment}"
   ssm_arn             = "arn:${data.aws_partition.current.partition}:ssm:${var.ssm_region}:${data.aws_caller_identity.current.account_id}:parameter"
@@ -39,13 +40,14 @@ data "aws_iam_user" "host" {
 }
 resource "aws_iam_policy" "host" {
   lifecycle {
+    create_before_destroy = true
     precondition {
       condition     = !contains(keys(var.permissions_boundaries), "host") || data.aws_iam_user.host.permissions_boundary == lookup(var.permissions_boundaries, "host", null)
       error_message = "Import and bound the host user in bootstrap before managing its policy."
     }
   }
   depends_on  = [data.aws_iam_user.host]
-  name        = var.host_policy_name
+  name        = coalesce(var.host_policy_name, "${local.name_prefix}-host-policy")
   description = "Read environment parameters and publish configured logs and backup metrics."
   policy      = jsonencode({ Version = "2012-10-17", Statement = local.host_statements })
 }
@@ -59,6 +61,7 @@ data "aws_iam_user" "backup" {
 }
 resource "aws_iam_policy" "backup" {
   lifecycle {
+    create_before_destroy = true
     precondition {
       condition     = !contains(keys(var.permissions_boundaries), "backup") || data.aws_iam_user.backup[0].permissions_boundary == lookup(var.permissions_boundaries, "backup", null)
       error_message = "Import and bound the backup user in bootstrap before managing its policy."
@@ -66,7 +69,7 @@ resource "aws_iam_policy" "backup" {
   }
   depends_on  = [data.aws_iam_user.backup]
   count       = var.enable_backups ? 1 : 0
-  name        = var.backup_policy_name
+  name        = coalesce(var.backup_policy_name, "${local.name_prefix}-backup-policy")
   description = "Upload MySQL backups without read or delete access."
   policy = jsonencode({ Version = "2012-10-17", Statement = [{
     Sid      = "S3BackupUpload"
@@ -86,6 +89,7 @@ data "aws_iam_user" "restore" {
 }
 resource "aws_iam_policy" "restore" {
   lifecycle {
+    create_before_destroy = true
     precondition {
       condition     = !contains(keys(var.permissions_boundaries), "restore") || data.aws_iam_user.restore[0].permissions_boundary == lookup(var.permissions_boundaries, "restore", null)
       error_message = "Import and bound the restore user in bootstrap before managing its policy."
@@ -93,7 +97,7 @@ resource "aws_iam_policy" "restore" {
   }
   depends_on  = [data.aws_iam_user.restore]
   count       = var.enable_backups ? 1 : 0
-  name        = var.restore_policy_name
+  name        = coalesce(var.restore_policy_name, "${local.name_prefix}-restore-policy")
   description = "List and download MySQL backups for operator recovery."
   policy = jsonencode({ Version = "2012-10-17", Statement = [
     {
