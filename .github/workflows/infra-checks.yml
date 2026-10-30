@@ -42,7 +42,7 @@ jobs:
       - name: Validate Terraform and run module tests
         run: |
           terraform fmt -check -recursive infra
-          for directory in infra/bootstrap infra/environments/staging infra/environments/production; do
+          for directory in infra/bootstrap infra/environments/staging infra/environments/prod; do
             terraform -chdir="$directory" init -backend=false -input=false -lockfile=readonly
             terraform -chdir="$directory" validate
             terraform -chdir="$directory" test

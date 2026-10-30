@@ -19,14 +19,9 @@ variables {
   github_repository           = "synthetic-owner/synthetic-repo"
   provisioning = {
     staging = {
-      dns_record          = { zone_id = "ZSYNTHETIC", name = "staging.example.test" }
-      static_ip_name      = "synthetic-staging"
-      host_policy_name    = "BMH-Staging-ParameterStore-Policy"
-      backup_policy_name  = "BMH-Staging-S3Backup-Policy"
-      restore_policy_name = "BMH-Staging-S3Restore-Policy"
-      backup_bucket_name  = "synthetic-staging-backups"
-      sns_topic_name      = "synthetic-staging-alerts"
-      alarm_name_prefix   = "synthetic-staging-backup"
+      dns_record     = { zone_id = "ZSYNTHETIC", name = "staging.example.test" }
+      static_ip_name = "synthetic-staging"
+      backups        = true
     }
   }
 }
@@ -34,7 +29,7 @@ variables {
 run "staging_provisioning_is_scoped" {
   command = plan
   assert {
-    condition     = aws_iam_role.infra_plan["staging"].name == "gha-staging-plan" && aws_iam_role.infra_apply["staging"].name == "gha-staging-apply" && jsondecode(aws_iam_role.infra_apply["staging"].assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"] == "repo:synthetic-owner/synthetic-repo:environment:staging"
+    condition     = aws_iam_role.infra_plan["staging"].name == "bmh-staging-plan" && aws_iam_role.infra_apply["staging"].name == "bmh-staging-apply" && jsondecode(aws_iam_role.infra_apply["staging"].assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"] == "repo:synthetic-owner/synthetic-repo:environment:staging"
     error_message = "The apply role must trust only the staging GitHub Environment, with distinct plan and apply identities."
   }
   assert {
@@ -50,7 +45,7 @@ run "staging_provisioning_is_scoped" {
     error_message = "Certificate access and retention must not include production certificates or Terraform state."
   }
   assert {
-    condition     = length(aws_iam_policy.infrastructure["staging"].policy) <= 6144 && length(aws_iam_policy.identities["staging"].policy) <= 6144
+    condition     = length(aws_iam_policy.infrastructure["staging"].policy) <= 6144 && length(aws_iam_policy.runtime_users["staging"].policy) <= 6144
     error_message = "Provisioning policies must fit IAM's managed policy size limit."
   }
   assert {
@@ -70,11 +65,11 @@ run "staging_provisioning_is_scoped" {
     error_message = "A staging role must not relabel or claim another environment's instance."
   }
   assert {
-    condition     = length([for s in jsondecode(aws_iam_policy.identities["staging"].policy).Statement : s if startswith(s.Sid, "Attach")]) == 3 && alltrue([for s in jsondecode(aws_iam_policy.identities["staging"].policy).Statement : try(s.Condition.ArnEquals["iam:PermissionsBoundary"] != "" && startswith(s.Condition.ArnEquals["iam:PolicyARN"], "arn:aws:iam::000000000000:policy/BMH-Staging-"), false) if startswith(s.Sid, "Attach")])
+    condition     = length([for s in jsondecode(aws_iam_policy.runtime_users["staging"].policy).Statement : s if startswith(s.Sid, "Attach")]) == 3 && alltrue([for s in jsondecode(aws_iam_policy.runtime_users["staging"].policy).Statement : try(s.Condition.ArnEquals["iam:PermissionsBoundary"] != "" && startswith(s.Condition.ArnEquals["iam:PolicyARN"], "arn:aws:iam::000000000000:policy/bmh-staging-"), false) if startswith(s.Sid, "Attach")])
     error_message = "Policy attachment requires the correct boundary and its user-specific policy."
   }
   assert {
-    condition     = alltrue([for action in ["iam:PassRole", "iam:PutRolePolicy", "iam:AttachRolePolicy", "iam:UpdateAssumeRolePolicy", "iam:DeleteUserPermissionsBoundary", "iam:PutUserPolicy", "iam:CreateRole", "iam:CreateLoginProfile", "iam:CreateUser", "iam:DeleteUser", "iam:PutUserPermissionsBoundary"] : !strcontains(aws_iam_policy.identities["staging"].policy, action)])
+    condition     = alltrue([for action in ["iam:PassRole", "iam:PutRolePolicy", "iam:AttachRolePolicy", "iam:UpdateAssumeRolePolicy", "iam:DeleteUserPermissionsBoundary", "iam:PutUserPolicy", "iam:CreateRole", "iam:CreateLoginProfile", "iam:CreateUser", "iam:DeleteUser", "iam:PutUserPermissionsBoundary"] : !strcontains(aws_iam_policy.runtime_users["staging"].policy, action)])
     error_message = "Runtime IAM management must not grant role changes, boundary removal or console access."
   }
 }
@@ -89,11 +84,11 @@ run "runtime_boundaries_preserve_separation" {
     error_message = "The host, backup writer and restore operator must keep separate permission ceilings."
   }
   assert {
-    condition     = jsondecode(aws_iam_policy.runtime_boundary["staging-backup"].policy).Statement[0].Resource == "arn:aws:s3:::synthetic-staging-backups/mysql/*" && jsondecode(aws_iam_policy.runtime_boundary["staging-restore"].policy).Statement[1].Condition.StringLike["s3:prefix"] == ["mysql/*"]
+    condition     = jsondecode(aws_iam_policy.runtime_boundary["staging-backup"].policy).Statement[0].Resource == "arn:aws:s3:::bmh-staging-backups-000000000000-us-east-1/mysql/*" && jsondecode(aws_iam_policy.runtime_boundary["staging-restore"].policy).Statement[1].Condition.StringLike["s3:prefix"] == ["mysql/*"]
     error_message = "Writer/restore ceilings must be restricted to this bucket's mysql/ prefix."
   }
   assert {
-    condition     = alltrue(flatten([for s in jsondecode(aws_iam_policy.identities["staging"].policy).Statement : [for arn in s.Resource : startswith(arn, "arn:aws:iam::000000000000:policy/BMH-Staging-")] if s.Sid == "ManageRuntimePolicies"]))
+    condition     = alltrue(flatten([for s in jsondecode(aws_iam_policy.runtime_users["staging"].policy).Statement : [for arn in s.Resource : startswith(arn, "arn:aws:iam::000000000000:policy/bmh-staging-")] if s.Sid == "ManageRuntimePolicies"]))
     error_message = "Runtime policy editing must not include the protected boundary ARN."
   }
 }
@@ -103,18 +98,13 @@ run "production_provisioning_has_separate_state" {
     github_environments = ["staging", "prod"]
     provisioning = {
       prod = {
-        static_ip_name      = "synthetic-prod"
-        host_policy_name    = "BMH-ParameterStore-Policy"
-        backup_policy_name  = "BMH-S3Backup-Policy"
-        restore_policy_name = "BMH-S3Restore-Policy"
-        backup_bucket_name  = "synthetic-prod-backups"
-        sns_topic_name      = "synthetic-prod-alerts"
-        alarm_name_prefix   = "synthetic-prod-backup"
+        static_ip_name = "synthetic-prod"
+        backups        = true
       }
     }
   }
   assert {
-    condition     = strcontains(aws_iam_policy.infrastructure["prod"].policy, "bmh/production/terraform.tfstate") && !strcontains(aws_iam_policy.infrastructure["prod"].policy, "/staging/") && !strcontains(aws_iam_policy.identities["prod"].policy, "user/bmh-app-staging")
+    condition     = strcontains(aws_iam_policy.infrastructure["prod"].policy, "bmh/prod/terraform.tfstate") && !strcontains(aws_iam_policy.infrastructure["prod"].policy, "/staging/") && !strcontains(aws_iam_policy.runtime_users["prod"].policy, "user/bmh-app-staging")
     error_message = "Production must have separate state, parameters, logs, bucket and identities."
   }
 }
@@ -124,12 +114,7 @@ run "production_has_no_instance_deletion_grant" {
     github_environments = ["prod"]
     provisioning = {
       prod = {
-        static_ip_name      = "synthetic-production"
-        host_policy_name    = "BMH-Production-ParameterStore-Policy"
-        backup_policy_name  = "BMH-Production-S3Backup-Policy"
-        restore_policy_name = "BMH-Production-S3Restore-Policy"
-        sns_topic_name      = "synthetic-production-alerts"
-        alarm_name_prefix   = "synthetic-production-backup"
+        static_ip_name = "synthetic-production"
       }
     }
   }
@@ -143,34 +128,12 @@ run "reject_provisioning_without_matching_role" {
   variables { github_environments = [] }
   expect_failures = [var.provisioning]
 }
-run "reject_policy_name_wildcards" {
-  command = plan
-  variables {
-    provisioning = {
-      staging = {
-        static_ip_name      = "synthetic-staging"
-        host_policy_name    = "BMH-*"
-        backup_policy_name  = "BMH-Backup"
-        restore_policy_name = "BMH-Restore"
-        sns_topic_name      = "synthetic-alerts"
-        alarm_name_prefix   = "synthetic-backup"
-      }
-    }
-  }
-  expect_failures = [var.provisioning]
-}
-
 run "optional_backups_do_not_create_operator_identities" {
   command = plan
   variables {
     provisioning = {
       staging = {
-        static_ip_name      = "synthetic-staging"
-        host_policy_name    = "BMH-Staging-ParameterStore-Policy"
-        backup_policy_name  = "BMH-Staging-S3Backup-Policy"
-        restore_policy_name = "BMH-Staging-S3Restore-Policy"
-        sns_topic_name      = "synthetic-staging-alerts"
-        alarm_name_prefix   = "synthetic-staging-backup"
+        static_ip_name = "synthetic-staging"
       }
     }
   }
@@ -179,29 +142,28 @@ run "optional_backups_do_not_create_operator_identities" {
     error_message = "Without a backup bucket only the host identity is needed; no backup S3 grants."
   }
 }
-run "reject_shared_environment_bucket" {
+
+run "names_follow_the_convention" {
+  command = plan
+  assert {
+    condition     = alltrue([for name in ["app", "backup", "restore"] : contains(flatten([for s in jsondecode(aws_iam_policy.runtime_users["staging"].policy).Statement : s.Resource if s.Sid == "ManageRuntimePolicies"]), "arn:aws:iam::000000000000:policy/bmh-staging-${name}-policy")])
+    error_message = "Runtime policies must be named bmh-<env>-<purpose>-policy."
+  }
+  assert {
+    condition     = strcontains(aws_iam_policy.infrastructure["staging"].policy, "arn:aws:s3:::bmh-staging-backups-000000000000-us-east-1") && strcontains(aws_iam_policy.infrastructure["staging"].policy, ":bmh-staging-backup-alerts") && strcontains(aws_iam_policy.infrastructure["staging"].policy, "alarm:bmh-staging-backup-health")
+    error_message = "The bucket, alert topic and alarms must be named bmh-<env>-<purpose>."
+  }
+  assert {
+    condition     = alltrue([for user in aws_iam_user.runtime : startswith(user.name, "bmh-") && endswith(user.name, "-staging")])
+    error_message = "Runtime users keep the bmh-<purpose>-<env> form."
+  }
+}
+
+run "reject_wildcard_static_ip_name" {
   command = plan
   variables {
-    github_environments = ["staging", "prod"]
     provisioning = {
-      staging = {
-        static_ip_name      = "synthetic-staging"
-        host_policy_name    = "BMH-Staging-App"
-        backup_policy_name  = "BMH-Staging-Backup"
-        restore_policy_name = "BMH-Staging-Restore"
-        backup_bucket_name  = "synthetic-shared-backups"
-        sns_topic_name      = "synthetic-staging-alerts"
-        alarm_name_prefix   = "synthetic-staging-backup"
-      }
-      prod = {
-        static_ip_name      = "synthetic-prod"
-        host_policy_name    = "BMH-Prod-App"
-        backup_policy_name  = "BMH-Prod-Backup"
-        restore_policy_name = "BMH-Prod-Restore"
-        backup_bucket_name  = "synthetic-shared-backups"
-        sns_topic_name      = "synthetic-prod-alerts"
-        alarm_name_prefix   = "synthetic-prod-backup"
-      }
+      staging = { static_ip_name = "bad*name" }
     }
   }
   expect_failures = [var.provisioning]

@@ -18,7 +18,7 @@ resource "aws_iam_openid_connect_provider" "github" {
 }
 resource "aws_iam_role" "infra_plan" {
   for_each             = local.infrastructure_roles
-  name                 = "gha-${each.key == "prod" ? "production" : each.key}-plan"
+  name                 = "bmh-${each.key}-plan"
   description          = "Read-only GitHub Actions Terraform planning role for ${each.key}."
   max_session_duration = 3600
   assume_role_policy = jsonencode({
@@ -36,7 +36,7 @@ resource "aws_iam_role" "infra_plan" {
 }
 resource "aws_iam_role" "infra_apply" {
   for_each             = local.infrastructure_roles
-  name                 = "gha-${each.key == "prod" ? "production" : each.key}-apply"
+  name                 = "bmh-${each.key}-apply"
   description          = "Protected GitHub Actions Terraform apply role for ${each.key}."
   max_session_duration = 3600
   assume_role_policy = jsonencode({
@@ -47,7 +47,7 @@ resource "aws_iam_role" "infra_apply" {
       Principal = { Federated = var.create_github_oidc_provider ? aws_iam_openid_connect_provider.github[0].arn : local.github_provider_arn }
       Condition = { StringEquals = {
         "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
-        "token.actions.githubusercontent.com:sub" = "${local.github_subject_base}:environment:${each.key == "prod" ? "production" : each.key}"
+        "token.actions.githubusercontent.com:sub" = "${local.github_subject_base}:environment:${each.key}"
       } }
     }]
   })
@@ -60,7 +60,7 @@ resource "aws_iam_role" "infra_apply" {
 }
 resource "aws_iam_role_policy" "infra_plan" {
   for_each = local.infrastructure_roles
-  name     = "gha-${each.key == "prod" ? "production" : each.key}-plan-read-only"
+  name     = "bmh-${each.key}-plan-read-only"
   role     = aws_iam_role.infra_plan[each.key].id
   policy = jsonencode({
     Version = "2012-10-17"
@@ -69,20 +69,20 @@ resource "aws_iam_role_policy" "infra_plan" {
         Sid      = "ReadEnvironmentState"
         Effect   = "Allow"
         Action   = ["s3:GetObject"]
-        Resource = "${aws_s3_bucket.state.arn}/bmh/${each.key == "prod" ? "production" : "staging"}/terraform.tfstate"
+        Resource = "${aws_s3_bucket.state.arn}/bmh/${each.key}/terraform.tfstate"
       },
       {
         Sid      = "ManageEnvironmentStateLockOnly"
         Effect   = "Allow"
         Action   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
-        Resource = "${aws_s3_bucket.state.arn}/bmh/${each.key == "prod" ? "production" : "staging"}/terraform.tfstate.tflock"
+        Resource = "${aws_s3_bucket.state.arn}/bmh/${each.key}/terraform.tfstate.tflock"
       },
       {
         Sid       = "ListEnvironmentState"
         Effect    = "Allow"
         Action    = ["s3:ListBucket"]
         Resource  = aws_s3_bucket.state.arn
-        Condition = { StringLike = { "s3:prefix" = ["bmh/${each.key == "prod" ? "production" : "staging"}/terraform.tfstate*"] } }
+        Condition = { StringLike = { "s3:prefix" = ["bmh/${each.key}/terraform.tfstate*"] } }
       },
       {
         Sid      = "LocateStateBucket"
@@ -135,15 +135,15 @@ resource "aws_iam_role_policy" "infra_plan" {
         Sid      = "ReadEnvironmentAlarmTags"
         Effect   = "Allow"
         Action   = ["cloudwatch:ListTagsForResource"]
-        Resource = [for alarm in ["health", "heartbeat"] : "arn:aws:cloudwatch:${var.aws_region}:${var.aws_account_id}:alarm:${var.provisioning[each.key].alarm_name_prefix}-${alarm}"]
+        Resource = [for alarm in ["health", "heartbeat"] : "arn:aws:cloudwatch:${var.aws_region}:${var.aws_account_id}:alarm:${local.names[each.key].alarm_prefix}-${alarm}"]
       },
       {
         Sid    = "ReadEnvironmentTopic"
         Effect = "Allow"
         Action = ["sns:GetTopicAttributes", "sns:ListTagsForResource", "sns:GetSubscriptionAttributes", "sns:ListSubscriptionsByTopic"]
         Resource = [
-          "arn:aws:sns:${var.aws_region}:${var.aws_account_id}:${var.provisioning[each.key].sns_topic_name}",
-          "arn:aws:sns:${var.aws_region}:${var.aws_account_id}:${var.provisioning[each.key].sns_topic_name}:*"
+          "arn:aws:sns:${var.aws_region}:${var.aws_account_id}:${local.names[each.key].sns_topic}",
+          "arn:aws:sns:${var.aws_region}:${var.aws_account_id}:${local.names[each.key].sns_topic}:*"
         ]
       },
       {
@@ -159,9 +159,9 @@ resource "aws_iam_role_policy" "infra_plan" {
         Sid    = "ReadEnvironmentBuckets"
         Effect = "Allow"
         Action = ["s3:GetBucket*"]
-        Resource = try(var.provisioning[each.key].backup_bucket_name, null) == null ? [aws_s3_bucket.state.arn] : [
-          "arn:aws:s3:::${var.provisioning[each.key].backup_bucket_name}", aws_s3_bucket.state.arn
-        ]
+        Resource = var.provisioning[each.key].backups ? [
+          "arn:aws:s3:::${local.names[each.key].bucket}", aws_s3_bucket.state.arn
+        ] : [aws_s3_bucket.state.arn]
       },
       {
         Sid      = "ReadEnvironmentDns"
@@ -201,14 +201,14 @@ resource "aws_iam_role_policy" "github" {
         Sid      = "ReadEnvironmentState"
         Effect   = "Allow"
         Action   = ["s3:GetObject"]
-        Resource = "${aws_s3_bucket.state.arn}/bmh/${each.key == "prod" ? "production" : "staging"}/terraform.tfstate"
+        Resource = "${aws_s3_bucket.state.arn}/bmh/${each.key}/terraform.tfstate"
       },
       {
         Sid       = "ListEnvironmentState"
         Effect    = "Allow"
         Action    = "s3:ListBucket"
         Resource  = aws_s3_bucket.state.arn
-        Condition = { StringEquals = { "s3:prefix" = "bmh/${each.key == "prod" ? "production" : "staging"}/terraform.tfstate" } }
+        Condition = { StringEquals = { "s3:prefix" = "bmh/${each.key}/terraform.tfstate" } }
       },
       {
         Sid      = "InspectServer"

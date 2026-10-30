@@ -21,27 +21,22 @@ mock_provider "aws" { alias = "ssm" }
 
 variables {
   # All safety checks use mocked plans; protected resources are never applied.
-  secret_values       = {}
-  environment         = "staging"
-  aws_region          = "us-east-1"
-  ssm_region          = "sa-east-1"
-  instance_name       = "synthetic-staging"
-  availability_zone   = "us-east-1a"
-  blueprint_id        = "ubuntu_22_04"
-  bundle_id           = "small_3_0"
-  ssh_key_pair_name   = "synthetic-public-key"
-  ssh_cidrs           = ["203.0.113.10/32"]
-  https_cidrs         = ["203.0.113.10/32"]
-  static_ip_name      = "synthetic-staging"
-  host_user_name      = "synthetic-host"
-  host_policy_name    = "synthetic-host-policy"
-  backup_user_name    = "synthetic-writer"
-  backup_policy_name  = "synthetic-writer-policy"
-  restore_user_name   = "synthetic-restore"
-  restore_policy_name = "synthetic-restore-policy"
-  metric_server       = "synthetic-staging"
-  sns_topic_name      = "synthetic-alerts"
-  alarm_name_prefix   = "synthetic-backup"
+  secret_values     = {}
+  environment       = "staging"
+  aws_region        = "us-east-1"
+  ssm_region        = "sa-east-1"
+  instance_name     = "synthetic-staging"
+  availability_zone = "us-east-1a"
+  blueprint_id      = "ubuntu_22_04"
+  bundle_id         = "small_3_0"
+  ssh_key_pair_name = "synthetic-public-key"
+  ssh_cidrs         = ["203.0.113.10/32"]
+  https_cidrs       = ["203.0.113.10/32"]
+  static_ip_name    = "synthetic-staging"
+  host_user_name    = "synthetic-host"
+  backup_user_name  = "synthetic-writer"
+  restore_user_name = "synthetic-restore"
+  metric_server     = "synthetic-staging"
 }
 
 run "staging_without_backup_resources" {
@@ -63,7 +58,7 @@ run "staging_without_backup_resources" {
     error_message = "SSH must retain the operator CIDR restriction."
   }
   assert {
-    condition     = jsondecode(aws_iam_policy.host.policy).Statement[0].Resource == "arn:aws:ssm:sa-east-1:000000000000:parameter/bmh/staging/*" && length(jsondecode(aws_iam_policy.host.policy).Statement) == 1
+    condition     = jsondecode(aws_iam_policy.host.policy).Statement[0].Resource == "arn:aws:ssm:sa-east-1:000000000000:parameter/bmh/staging/*" && length(jsondecode(aws_iam_policy.host.policy).Statement) == 2 && jsondecode(aws_iam_policy.host.policy).Statement[1].Action == "kms:Decrypt" && jsondecode(aws_iam_policy.host.policy).Statement[1].Condition.StringEquals["kms:ViaService"] == "ssm.sa-east-1.amazonaws.com" && jsondecode(aws_iam_policy.host.policy).Statement[1].Condition.StringEquals["kms:CallerAccount"] == "000000000000"
     error_message = "Staging host may read only its own parameters, with no backup or production grants."
   }
 }
@@ -77,7 +72,6 @@ run "backup_security_and_alert_contract" {
   variables {
     enable_logging           = true
     enable_backups           = true
-    backup_bucket_name       = "synthetic-backup-bucket"
     enable_backup_monitoring = true
     alert_email              = "operator@example.test"
     app_parameters           = { domain = "staging.example.test" }
@@ -85,7 +79,11 @@ run "backup_security_and_alert_contract" {
     secret_values            = { "db-password" = "synthetic-only-not-a-real-secret" }
   }
   assert {
-    condition     = toset(jsondecode(aws_iam_policy.backup[0].policy).Statement[0].Action) == toset(["s3:PutObject", "s3:AbortMultipartUpload"]) && jsondecode(aws_iam_policy.backup[0].policy).Statement[0].Resource == "arn:aws:s3:::synthetic-backup-bucket/mysql/*"
+    condition     = aws_s3_bucket.backups[0].bucket == "bmh-staging-backups-000000000000-us-east-1" && aws_iam_policy.host.name == "bmh-staging-app-policy" && aws_iam_policy.backup[0].name == "bmh-staging-backup-policy" && aws_iam_policy.restore[0].name == "bmh-staging-restore-policy" && aws_sns_topic.backups[0].name == "bmh-staging-backup-alerts" && alltrue([for alarm in aws_cloudwatch_metric_alarm.backups : startswith(alarm.alarm_name, "bmh-staging-backup-")])
+    error_message = "Every derived resource name must follow bmh-<env>-<purpose>."
+  }
+  assert {
+    condition     = toset(jsondecode(aws_iam_policy.backup[0].policy).Statement[0].Action) == toset(["s3:PutObject", "s3:AbortMultipartUpload"]) && jsondecode(aws_iam_policy.backup[0].policy).Statement[0].Resource == "${aws_s3_bucket.backups[0].arn}/mysql/*"
     error_message = "Writer must remain upload-only and restricted to mysql/*."
   }
   assert {
@@ -93,7 +91,7 @@ run "backup_security_and_alert_contract" {
     error_message = "Restore must be read-only and prefix restricted."
   }
   assert {
-    condition     = length(jsondecode(aws_iam_policy.host.policy).Statement[1].Resource) == 4 && alltrue([for arn in jsondecode(aws_iam_policy.host.policy).Statement[1].Resource : startswith(arn, "arn:aws:ssm:sa-east-1:000000000000:parameter/bmh/backup/staging/")])
+    condition     = length(jsondecode(aws_iam_policy.host.policy).Statement[2].Resource) == 4 && alltrue([for arn in jsondecode(aws_iam_policy.host.policy).Statement[2].Resource : startswith(arn, "arn:aws:ssm:sa-east-1:000000000000:parameter/bmh/backup/staging/")])
     error_message = "Backup bootstrap requires exactly four environment-scoped parameter grants."
   }
   assert {
@@ -135,7 +133,7 @@ run "staging_log_permissions" {
     error_message = "Staging must have three isolated log groups with seven-day retention."
   }
   assert {
-    condition = toset(jsondecode(aws_iam_policy.host.policy).Statement[1].Action) == toset(["logs:CreateLogStream", "logs:PutLogEvents"]) && toset(jsondecode(aws_iam_policy.host.policy).Statement[1].Resource) == toset([
+    condition = toset(jsondecode(aws_iam_policy.host.policy).Statement[2].Action) == toset(["logs:CreateLogStream", "logs:PutLogEvents"]) && toset(jsondecode(aws_iam_policy.host.policy).Statement[2].Resource) == toset([
       for service in ["app", "nginx", "backup"] : "arn:aws:logs:us-east-1:000000000000:log-group:/bmh/staging/${service}:log-stream:*"
     ])
     error_message = "Host log access must be write-only and limited to its environment's streams."
@@ -149,7 +147,7 @@ run "production_log_isolation" {
   }
   assert {
     condition = alltrue([for service, group in aws_cloudwatch_log_group.app : group.name == "/bmh/prod/${service}"]) && alltrue([
-      for arn in jsondecode(aws_iam_policy.host.policy).Statement[1].Resource : startswith(arn, "arn:aws:logs:us-east-1:000000000000:log-group:/bmh/prod/")
+      for arn in jsondecode(aws_iam_policy.host.policy).Statement[2].Resource : startswith(arn, "arn:aws:logs:us-east-1:000000000000:log-group:/bmh/prod/")
     ])
     error_message = "Production logging must not grant access to staging."
   }

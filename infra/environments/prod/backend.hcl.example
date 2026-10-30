@@ -1,5 +1,5 @@
 bucket = "YOUR_TERRAFORM_STATE_BUCKET"
-key = "bmh/production/terraform.tfstate"
+key = "bmh/prod/terraform.tfstate"
 region = "us-east-1"
 encrypt = true
 use_lockfile = true

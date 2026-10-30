@@ -5,7 +5,7 @@ updates:
     directories:
       - /infra/bootstrap
       - /infra/environments/staging
-      - /infra/environments/production
+      - /infra/environments/prod
       - /infra/modules/environment
     schedule:
       interval: weekly

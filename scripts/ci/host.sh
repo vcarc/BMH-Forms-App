@@ -3,7 +3,7 @@
 # reach it through temporary runner access, and configure it with Ansible.
 # Run after scripts/ci/terraform.sh prepare and `terraform init` (the infra-setup action does both).
 #
-# Reads:  ENVIRONMENT, AWS_ENV_NAME, TF_DIR, TF_STATE_BUCKET, TF_STATE_REGION, $RUNNER_TEMP/infra-inputs.json
+# Reads:  ENVIRONMENT, TF_DIR, TF_STATE_BUCKET, TF_STATE_REGION, $RUNNER_TEMP/infra-inputs.json
 # Writes: HOST_ACTIVE, HOST_INSTANCE and HOST_REGION to GITHUB_ENV (and active/instance/region as step outputs),
 #         $RUNNER_TEMP/{infra-outputs,host,configuration}.json
 set -euo pipefail
@@ -17,8 +17,8 @@ host_info() {
   # An environment that was never applied has no outputs at all: treat it as having no host.
   active=$(jq -er '.instance_enabled.value as $enabled | if . == {} then "false" elif $enabled == true or $enabled == false then ($enabled | tostring) else error("Invalid instance_enabled output") end' "$RUNNER_TEMP/infra-outputs.json")
   if [ "$active" = true ]; then
-    jq -e --arg aws_env "${AWS_ENV_NAME:?}" --slurpfile inputs "$RUNNER_TEMP/infra-inputs.json" '
-      .host_configuration.value.bmh_environment == $aws_env and
+    jq -e --arg environment "$ENVIRONMENT" --slurpfile inputs "$RUNNER_TEMP/infra-inputs.json" '
+      .host_configuration.value.bmh_environment == $environment and
       .host_configuration.value.bmh_account_id == $inputs[0].aws_account_id and
       .instance_name.value == $inputs[0].instance_name and
       (.domain.value | rtrimstr(".")) == ($inputs[0].app_parameters.domain | rtrimstr("."))
@@ -49,7 +49,7 @@ install_tools() {
 # Run a command on the host through temporary, audited runner access.
 runner_access() {
   local timeout="$1"; shift
-  python scripts/runner_access.py --environment "${AWS_ENV_NAME:?}" --instance "${HOST_INSTANCE:?}" \
+  python scripts/runner_access.py --environment "$ENVIRONMENT" --instance "${HOST_INSTANCE:?}" \
     --region "${HOST_REGION:?}" --timeout "$timeout" -- "$@"
 }
 
@@ -62,7 +62,7 @@ setup_credentials() {
   local options=() backup
   backup=$(jq -r '.backup_user_name.value // empty' "$RUNNER_TEMP/infra-outputs.json")
   [ -z "$backup" ] || options+=(--backup-user "$backup")
-  runner_access 600 python scripts/setup_credentials.py --environment "$AWS_ENV_NAME" --existing-parameters-only \
+  runner_access 600 python scripts/setup_credentials.py --environment "$ENVIRONMENT" --existing-parameters-only \
     --aws-region "$(jq -r .bmh_region "$RUNNER_TEMP/host.json")" \
     --ssm-region "$(jq -r .bmh_ssm_region "$RUNNER_TEMP/host.json")" \
     --account-id "$(jq -r .bmh_account_id "$RUNNER_TEMP/host.json")" \
@@ -71,7 +71,7 @@ setup_credentials() {
 
 run_ansible() {
   local inventory=infra/ansible/inventory.example.yml
-  [ "$ENVIRONMENT" != production ] || inventory=infra/ansible/inventory.production.yml
+  [ "$ENVIRONMENT" != prod ] || inventory=infra/ansible/inventory.prod.yml
   runner_access 1200 ansible-playbook -i "$inventory" infra/ansible/configure.yml \
     --extra-vars "@$RUNNER_TEMP/configuration.json"
 }

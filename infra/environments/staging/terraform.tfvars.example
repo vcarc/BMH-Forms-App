@@ -22,19 +22,13 @@ https_cidrs = ["203.0.113.10/32"]
 # Keep the durable module managed when removing staging compute.
 instance_enabled = false
 host_user_name = "bmh-app-staging"
-host_policy_name = "bmh-staging-host-policy"
 backup_user_name = "bmh-backup-staging"
-backup_policy_name = "bmh-staging-backup-policy"
 restore_user_name = "bmh-restore-staging"
-restore_policy_name = "bmh-staging-restore-policy"
 enable_backups = false
-backup_bucket_name = null
 backup_retention_days = 7
 # Enable only after the host publishes these exact environment/server dimensions.
 enable_backup_monitoring = false
 metric_server = "bmh-staging"
-sns_topic_name = "bmh-staging-backup-alerts"
-alarm_name_prefix = "bmh-staging-backup"
 # alert_email = "operator@example.com" # private local configuration only
 app_parameters = {
   domain = "staging.example.com"

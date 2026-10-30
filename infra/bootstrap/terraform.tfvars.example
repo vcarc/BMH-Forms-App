@@ -11,17 +11,13 @@ aws_region = "us-east-1"
 # github_repository_id = "000000"
 
 ssm_region = "sa-east-1"
-# Opt in after reviewing the resource names and runtime permission ceilings.
-# Existing production static IPs are imported here; never allocate a replacement.
+# Opt in after reviewing the runtime permission ceilings. Policy, bucket, topic and alarm names are derived as
+# bmh-<env>-<purpose>; only the static IP and the DNS record are named here. backups = true adds the backup and
+# restore users. Existing production static IPs are imported here; never allocate a replacement.
 # provisioning = {
 #   staging = {
-#     dns_record          = { zone_id = "ZEXAMPLE", name = "staging.example.com" }
-#     host_policy_name    = "BMH-Staging-ParameterStore-Policy"
-#     backup_policy_name  = "BMH-Staging-S3Backup-Policy"
-#     restore_policy_name = "BMH-Staging-S3Restore-Policy"
-#     backup_bucket_name  = "YOUR_STAGING_BACKUP_BUCKET"
-#     sns_topic_name      = "bmh-staging-backup-alerts"
-#     alarm_name_prefix   = "bmh-staging-backup"
+#     dns_record = { zone_id = "ZEXAMPLE", name = "staging.example.com" }
+#     backups    = false
 #   }
 # }
 # enable_credential_setup = true

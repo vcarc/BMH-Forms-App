@@ -1,15 +1,15 @@
 resource "aws_s3_bucket" "backups" {
   count  = var.enable_backups ? 1 : 0
-  bucket = coalesce(var.backup_bucket_name, "${local.name_prefix}-backups-${data.aws_caller_identity.current.account_id}-${var.aws_region}")
+  bucket = local.backup_bucket_name
   tags = {
-    Name        = coalesce(var.backup_bucket_name, "${local.name_prefix}-backups-${data.aws_caller_identity.current.account_id}-${var.aws_region}")
+    Name        = local.backup_bucket_name
     Environment = var.environment
   }
   force_destroy = false
   lifecycle {
     prevent_destroy = true
     precondition {
-      condition     = can(regex("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", coalesce(var.backup_bucket_name, "${local.name_prefix}-backups-${data.aws_caller_identity.current.account_id}-${var.aws_region}")))
+      condition     = can(regex("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", local.backup_bucket_name))
       error_message = "The backup bucket name must be a valid S3 bucket name."
     }
   }

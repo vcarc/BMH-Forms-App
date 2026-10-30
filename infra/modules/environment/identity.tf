@@ -1,10 +1,11 @@
 data "aws_caller_identity" "current" {}
 data "aws_partition" "current" {}
 locals {
-  name_prefix         = "bmh-${var.environment == "prod" ? "production" : var.environment}"
+  name_prefix         = "bmh-${var.environment}"
   app_prefix          = "/bmh/${var.environment}"
   backup_prefix       = "/bmh/backup/${var.environment}"
   ssm_arn             = "arn:${data.aws_partition.current.partition}:ssm:${var.ssm_region}:${data.aws_caller_identity.current.account_id}:parameter"
+  backup_bucket_name  = "${local.name_prefix}-backups-${data.aws_caller_identity.current.account_id}-${var.aws_region}"
   backup_secret_names = ["aws-access-key", "aws-secret-key", "bucket", "region"]
   host_statements = concat([
     {
@@ -12,6 +13,17 @@ locals {
       Effect   = "Allow"
       Action   = ["ssm:GetParameter", "ssm:GetParameters", "ssm:GetParametersByPath"]
       Resource = "${local.ssm_arn}${local.app_prefix}/*"
+    },
+    {
+      # SecureString parameters are read with decryption. Same ceiling as the bootstrap boundary: only through Parameter Store.
+      Sid      = "DecryptParameters"
+      Effect   = "Allow"
+      Action   = "kms:Decrypt"
+      Resource = "*"
+      Condition = { StringEquals = {
+        "kms:ViaService"    = "ssm.${var.ssm_region}.amazonaws.com"
+        "kms:CallerAccount" = data.aws_caller_identity.current.account_id
+      } }
     }
     ], var.enable_backups ? [{
       Sid      = "BackupBootstrap"
@@ -47,13 +59,15 @@ resource "aws_iam_policy" "host" {
     }
   }
   depends_on  = [data.aws_iam_user.host]
-  name        = coalesce(var.host_policy_name, "${local.name_prefix}-host-policy")
+  name        = "${local.name_prefix}-app-policy"
   description = "Read environment parameters and publish configured logs and backup metrics."
   policy      = jsonencode({ Version = "2012-10-17", Statement = local.host_statements })
 }
 resource "aws_iam_user_policy_attachment" "host" {
   user       = data.aws_iam_user.host.user_name
   policy_arn = aws_iam_policy.host.arn
+  # A renamed policy is attached before the old one is detached, so the user never has less access than before.
+  lifecycle { create_before_destroy = true }
 }
 data "aws_iam_user" "backup" {
   count     = var.enable_backups ? 1 : 0
@@ -69,7 +83,7 @@ resource "aws_iam_policy" "backup" {
   }
   depends_on  = [data.aws_iam_user.backup]
   count       = var.enable_backups ? 1 : 0
-  name        = coalesce(var.backup_policy_name, "${local.name_prefix}-backup-policy")
+  name        = "${local.name_prefix}-backup-policy"
   description = "Upload MySQL backups without read or delete access."
   policy = jsonencode({ Version = "2012-10-17", Statement = [{
     Sid      = "S3BackupUpload"
@@ -82,6 +96,7 @@ resource "aws_iam_user_policy_attachment" "backup" {
   count      = var.enable_backups ? 1 : 0
   user       = data.aws_iam_user.backup[0].user_name
   policy_arn = aws_iam_policy.backup[0].arn
+  lifecycle { create_before_destroy = true }
 }
 data "aws_iam_user" "restore" {
   count     = var.enable_backups ? 1 : 0
@@ -97,7 +112,7 @@ resource "aws_iam_policy" "restore" {
   }
   depends_on  = [data.aws_iam_user.restore]
   count       = var.enable_backups ? 1 : 0
-  name        = coalesce(var.restore_policy_name, "${local.name_prefix}-restore-policy")
+  name        = "${local.name_prefix}-restore-policy"
   description = "List and download MySQL backups for operator recovery."
   policy = jsonencode({ Version = "2012-10-17", Statement = [
     {
@@ -119,4 +134,5 @@ resource "aws_iam_user_policy_attachment" "restore" {
   count      = var.enable_backups ? 1 : 0
   user       = data.aws_iam_user.restore[0].user_name
   policy_arn = aws_iam_policy.restore[0].arn
+  lifecycle { create_before_destroy = true }
 }

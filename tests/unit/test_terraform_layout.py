@@ -27,7 +27,7 @@ class TestEnvironmentRootsStayInSync(unittest.TestCase):
     """Staging and production are two thin roots over one module; they must not drift apart."""
 
     def roots(self):
-        return INFRA / "environments/staging", INFRA / "environments/production"
+        return INFRA / "environments/staging", INFRA / "environments/prod"
 
     def test_variables_differ_only_by_the_staging_server_switch(self):
         staging, production = (declared(root / "variables.tf", "variable") for root in self.roots())
@@ -49,6 +49,19 @@ class TestEnvironmentRootsStayInSync(unittest.TestCase):
         for root in self.roots():
             with self.subTest(root=root.name):
                 self.assertEqual(module_arguments(root / "main.tf") - module_inputs - {"source", "count", "providers"}, set())
+
+
+class TestProductionIsReadyBeforeItCanBeSelected(unittest.TestCase):
+    """The workflow must not offer prod until the files its scripts read for prod exist."""
+
+    def test_prod_files_exist_once_the_workflow_offers_prod(self):
+        workflow = (ROOT / ".github/workflows/infrastructure.yml").read_text()
+        options = re.search(r"environment:\n\s+type: choice\n\s+options: \[([^\]]*)\]", workflow)
+        self.assertIsNotNone(options, "Could not find the environment choices in infrastructure.yml")
+        if "prod" in [name.strip() for name in options.group(1).split(",")]:
+            for path in ("infra/ansible/inventory.prod.yml", "infra/environments/prod/environment.tfvars.json",
+                         "infra/environments/prod/.terraform.lock.hcl"):
+                self.assertTrue((ROOT / path).exists(), f"{path} is read by the prod path of the CI scripts")
 
 
 class TestStagingPlanPolicy(unittest.TestCase):
