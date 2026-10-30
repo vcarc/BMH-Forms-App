@@ -72,7 +72,7 @@ jobs:
         while IFS= read -r path; do
           [ -n "$path" ] || continue
           case "$path" in
-            infra/*|scripts/ci/*|.github/workflows/infra-*|.github/workflows/infrastructure.yml|.github/actions/infra-setup/*|tests/unit/test_infrastructure_workflow.py|tests/unit/test_ansible_host.py|versions.env|requirements/base.txt)
+            infra/*|scripts/ci/*|.github/workflows/infra-*|.github/workflows/infrastructure.yml|.github/actions/infra-setup/*|tests/unit/test_infrastructure_workflow.py|tests/unit/test_terraform_layout.py|tests/unit/test_ansible_host.py|versions.env|requirements/base.txt)
               infra_checks=true
               ;;
             docs/*|README.md|CONTRIBUTING.md|CHANGELOG.md)
@@ -82,7 +82,7 @@ jobs:
               ;;
           esac
           case "$path" in
-            .github/workflows/*|.github/actions/*|scripts/ci/*|tests/unit/test_infrastructure_workflow.py|tests/unit/test_ansible_host.py|versions.env|requirements/base.txt)
+            .github/workflows/*|.github/actions/*|scripts/ci/*|tests/unit/test_infrastructure_workflow.py|tests/unit/test_terraform_layout.py|tests/unit/test_ansible_host.py|versions.env|requirements/base.txt)
               infra_checks=true
               ;;
           esac

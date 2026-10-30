@@ -202,6 +202,12 @@ variable "https_ipv6_cidrs" {
   }
 }
 
+variable "log_retention_days" {
+  description = "Days to keep application logs in CloudWatch. Must be a retention period CloudWatch accepts."
+  type        = number
+  default     = 7
+}
+
 variable "enable_logging" {
   description = "Create environment log groups and grant the host write access."
   type        = bool

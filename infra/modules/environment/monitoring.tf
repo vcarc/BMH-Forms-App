@@ -5,7 +5,7 @@ locals {
 resource "aws_cloudwatch_log_group" "app" {
   for_each          = var.enable_logging ? local.log_group_names : {}
   name              = each.value
-  retention_in_days = 7
+  retention_in_days = var.log_retention_days
 }
 
 resource "aws_sns_topic" "backups" {
