@@ -212,7 +212,7 @@ resource "aws_iam_policy" "infrastructure" {
 }
 resource "aws_iam_role_policy_attachment" "infrastructure" {
   for_each   = var.provisioning
-  role       = aws_iam_role.github[each.key].name
+  role       = aws_iam_role.infra_apply[each.key].name
   policy_arn = aws_iam_policy.infrastructure[each.key].arn
 }
 
@@ -249,7 +249,7 @@ resource "aws_iam_policy" "identities" {
 }
 resource "aws_iam_role_policy_attachment" "identities" {
   for_each   = var.provisioning
-  role       = aws_iam_role.github[each.key].name
+  role       = aws_iam_role.infra_apply[each.key].name
   policy_arn = aws_iam_policy.identities[each.key].arn
 }
 output "environment_bootstrap" {
@@ -266,7 +266,7 @@ output "environment_bootstrap" {
 resource "aws_iam_role_policy" "dns" {
   for_each = { for environment, config in var.provisioning : environment => config.dns_record if config.dns_record != null }
   name     = "bmh-dns-record"
-  role     = aws_iam_role.github[each.key].id
+  role     = aws_iam_role.infra_apply[each.key].id
   policy = jsonencode({ Version = "2012-10-17", Statement = [
     {
       Sid      = "ReadApplicationZone"
@@ -298,7 +298,7 @@ resource "aws_iam_role_policy" "dns" {
 resource "aws_iam_role_policy" "staging_certificates" {
   for_each = { for environment, config in var.provisioning : environment => config if environment == "staging" && config.dns_record != null }
   name     = "bmh-staging-certificates"
-  role     = aws_iam_role.github[each.key].id
+  role     = aws_iam_role.infra_apply[each.key].id
   policy = jsonencode({ Version = "2012-10-17", Statement = [{
     Effect   = "Allow"
     Action   = ["s3:GetObject", "s3:PutObject"]

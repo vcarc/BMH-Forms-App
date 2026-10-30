@@ -22,7 +22,6 @@ module "environment" {
   providers                = { aws = aws, aws.ssm = aws.ssm }
   environment              = "staging"
   instance_enabled         = var.instance_enabled
-  staging_expires_at       = var.staging_expires_at
   aws_region               = var.aws_region
   ssm_region               = var.ssm_region
   instance_name            = var.instance_name
@@ -73,5 +72,4 @@ moved {
   to   = module.environment[0].aws_lightsail_instance.staging[0]
 }
 output "instance_enabled" { value = try(module.environment[0].instance_enabled, false) }
-output "staging_expires_at" { value = try(module.environment[0].staging_expires_at, null) }
 output "public_ip" { value = try(module.environment[0].public_ip, null) }

@@ -5,7 +5,6 @@ mock_provider "aws" {
   mock_resource "aws_iam_policy" { defaults = { arn = "arn:aws:iam::000000000000:policy/synthetic-policy" } }
 }
 variables {
-  github_environment_subjects = []
   # Test defaults override ignored operator inputs in local checkouts.
   operator_user_arn           = null
   enable_credential_setup     = false
@@ -16,7 +15,6 @@ variables {
   aws_region                  = "us-east-1"
   ssm_region                  = "sa-east-1"
   aws_account_id              = "000000000000"
-  state_bucket_name           = "synthetic-state"
   github_repository           = "example/app"
   provisioning = {
     staging = {
@@ -48,7 +46,7 @@ run "operator_trust_and_security_scopes" {
     error_message = "Human access must reuse the reviewed staging scopes, without granting application secrets or certificate-cache access."
   }
   assert {
-    condition     = jsondecode(aws_iam_role_policy.operator_security[0].policy).Statement[0].Effect == "Deny" && contains(jsondecode(aws_iam_role_policy.operator_security[0].policy).Statement[0].Resource, "arn:aws:iam::000000000000:role/bmh-infra-staging") && contains(jsondecode(aws_iam_role_policy.operator_security[0].policy).Statement[0].Resource, "arn:aws:iam::000000000000:policy/bmh-staging-app-boundary")
+    condition     = jsondecode(aws_iam_role_policy.operator_security[0].policy).Statement[0].Effect == "Deny" && contains(jsondecode(aws_iam_role_policy.operator_security[0].policy).Statement[0].Resource, "arn:aws:iam::000000000000:role/bmh-infra-staging") && contains(jsondecode(aws_iam_role_policy.operator_security[0].policy).Statement[0].Resource, "arn:aws:iam::000000000000:role/gha-staging-plan") && contains(jsondecode(aws_iam_role_policy.operator_security[0].policy).Statement[0].Resource, "arn:aws:iam::000000000000:role/gha-staging-apply") && contains(jsondecode(aws_iam_role_policy.operator_security[0].policy).Statement[0].Resource, "arn:aws:iam::000000000000:policy/bmh-staging-app-boundary")
     error_message = "The operator must not change its own role or the staging security boundaries."
   }
   assert {

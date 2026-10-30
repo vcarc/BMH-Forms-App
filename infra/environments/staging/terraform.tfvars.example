@@ -1,4 +1,5 @@
-# Copy to terraform.tfvars (ignored). These are examples, not your inventory.
+# Copy to terraform.tfvars (ignored) for local Terraform use. CI gets account
+# and region values from GitHub repository variables.
 aws_account_id = "000000000000"
 # Enable staging after reviewing the plan. Import existing production first.
 manage_environment = false
@@ -18,16 +19,14 @@ ssh_key_pair_name = "YOUR_LIGHTSAIL_KEY_PAIR"
 ssh_cidrs = ["203.0.113.10/32"]
 # Staging: operator/test-runner egress addresses. Production: typically public.
 https_cidrs = ["203.0.113.10/32"]
-# The workflow enables compute with an explicit 4/8/24-hour deadline.
 # Keep the durable module managed when removing staging compute.
 instance_enabled = false
-staging_expires_at = null
 host_user_name = "bmh-app-staging"
-host_policy_name = "BMH-Staging-ParameterStore-Policy"
+host_policy_name = "bmh-staging-host-policy"
 backup_user_name = "bmh-backup-staging"
-backup_policy_name = "BMH-Staging-S3Backup-Policy"
+backup_policy_name = "bmh-staging-backup-policy"
 restore_user_name = "bmh-restore-staging"
-restore_policy_name = "BMH-Staging-S3Restore-Policy"
+restore_policy_name = "bmh-staging-restore-policy"
 enable_backups = false
 backup_bucket_name = null
 backup_retention_days = 7

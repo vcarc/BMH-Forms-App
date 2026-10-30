@@ -27,14 +27,7 @@ resource "aws_lightsail_instance" "staging" {
   ip_address_type   = var.ip_address_type
   tags = {
     Project     = "BMH"
-    Environment = "staging"
-    ExpiresAt   = var.staging_expires_at
-  }
-  lifecycle {
-    precondition {
-      condition     = var.staging_expires_at != null
-      error_message = "Active staging requires an explicit UTC expiry."
-    }
+    Environment = var.environment
   }
 }
 locals {

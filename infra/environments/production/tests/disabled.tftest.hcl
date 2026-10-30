@@ -15,11 +15,11 @@ variables {
   https_cidrs              = ["0.0.0.0/0"]
   static_ip_name           = "bmh-prod"
   host_user_name           = "bmh-app-prod"
-  host_policy_name         = "BMH-ParameterStore-Policy"
+  host_policy_name         = "bmh-production-host-policy"
   backup_user_name         = "bmh-backup-prod"
-  backup_policy_name       = "BMH-S3Backup-Policy"
+  backup_policy_name       = "bmh-production-backup-policy"
   restore_user_name        = "bmh-restore-prod"
-  restore_policy_name      = "BMH-S3Restore-Policy"
+  restore_policy_name      = "bmh-production-restore-policy"
   enable_backups           = false
   backup_bucket_name       = null
   backup_retention_days    = 7

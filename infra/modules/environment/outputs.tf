@@ -26,5 +26,4 @@ output "backup_user_name" {
 output "domain" { value = try(aws_route53_record.app[0].fqdn, var.app_parameters["domain"], null) }
 
 output "instance_enabled" { value = var.instance_enabled }
-output "staging_expires_at" { value = var.environment == "staging" && var.instance_enabled ? var.staging_expires_at : null }
 output "public_ip" { value = try(local.instance.public_ip_address, null) }

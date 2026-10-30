@@ -59,7 +59,8 @@ resource "aws_iam_role_policy" "operator_security" {
     Action = "iam:*"
     Resource = concat([
       "arn:aws:iam::${var.aws_account_id}:role/bmh-infra-staging",
-      "arn:aws:iam::${var.aws_account_id}:role/bmh-github-staging",
+      "arn:aws:iam::${var.aws_account_id}:role/gha-staging-plan",
+      "arn:aws:iam::${var.aws_account_id}:role/gha-staging-apply",
       "arn:aws:iam::${var.aws_account_id}:policy/bmh-github-staging-infrastructure",
       "arn:aws:iam::${var.aws_account_id}:policy/bmh-github-staging-identities"
       ], [for kind in ["app", "backup", "restore"] :

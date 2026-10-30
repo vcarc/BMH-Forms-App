@@ -14,7 +14,6 @@ variables {
   alert_email              = null
   secret_values            = {}
   instance_enabled         = false
-  staging_expires_at       = null
   ip_address_type          = "ipv4"
   ssh_ipv6_cidrs           = []
   https_ipv6_cidrs         = []
@@ -67,7 +66,6 @@ run "create_disposable_staging" {
   variables {
     manage_environment = true
     instance_enabled   = true
-    staging_expires_at = "2099-01-01T00:00:00Z"
     app_parameters     = {}
   }
   assert {
@@ -83,7 +81,7 @@ run "remove_compute_keep_foundation" {
     app_parameters     = {}
   }
   assert {
-    condition     = !output.instance_enabled && output.instance_name == null && output.public_ip == null && output.staging_expires_at == null && module.environment[0].host_user_name != null
+    condition     = !output.instance_enabled && output.instance_name == null && output.public_ip == null && module.environment[0].host_user_name != null
     error_message = "Cleanup must remove staging compute while keeping the commissioned identity."
   }
 }
@@ -92,7 +90,6 @@ run "recreate_after_cleanup" {
   variables {
     manage_environment = true
     instance_enabled   = true
-    staging_expires_at = "2099-01-02T00:00:00Z"
     app_parameters     = {}
   }
   assert {

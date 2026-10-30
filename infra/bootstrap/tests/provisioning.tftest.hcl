@@ -6,7 +6,6 @@ mock_provider "aws" {
   mock_resource "aws_lightsail_static_ip" { defaults = { arn = "arn:aws:lightsail:us-east-1:000000000000:StaticIp/synthetic-staging-id" } }
 }
 variables {
-  github_environment_subjects = []
   # Test defaults override ignored operator inputs in local checkouts.
   operator_user_arn           = null
   enable_credential_setup     = false
@@ -17,7 +16,6 @@ variables {
   aws_region                  = "us-east-1"
   ssm_region                  = "sa-east-1"
   aws_account_id              = "000000000000"
-  state_bucket_name           = "synthetic-state"
   github_repository           = "synthetic-owner/synthetic-repo"
   provisioning = {
     staging = {
@@ -35,6 +33,14 @@ variables {
 
 run "staging_provisioning_is_scoped" {
   command = plan
+  assert {
+    condition     = aws_iam_role.infra_plan["staging"].name == "gha-staging-plan" && aws_iam_role.infra_apply["staging"].name == "gha-staging-apply" && jsondecode(aws_iam_role.infra_apply["staging"].assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"] == "repo:synthetic-owner/synthetic-repo:environment:staging"
+    error_message = "The apply role must trust only the staging GitHub Environment, with distinct plan and apply identities."
+  }
+  assert {
+    condition     = contains(jsondecode(aws_iam_role_policy.infra_plan["staging"].policy).Statement[1].Action, "s3:PutObject") && alltrue([for statement in jsondecode(aws_iam_role_policy.infra_plan["staging"].policy).Statement : !contains(flatten([statement.Action]), "lightsail:CreateInstances") && !contains(flatten([statement.Action]), "lightsail:DeleteInstance")])
+    error_message = "Planning access may write only the S3 state lock and must not change infrastructure."
+  }
   assert {
     condition     = jsondecode(aws_iam_role_policy.dns["staging"].policy).Statement[1].Resource == "arn:aws:route53:::hostedzone/ZSYNTHETIC" && jsondecode(aws_iam_role_policy.dns["staging"].policy).Statement[1].Condition["ForAllValues:StringEquals"]["route53:ChangeResourceRecordSetsNormalizedRecordNames"] == ["staging.example.test"] && jsondecode(aws_iam_role_policy.dns["staging"].policy).Statement[1].Condition["ForAllValues:StringEquals"]["route53:ChangeResourceRecordSetsRecordTypes"] == ["A"]
     error_message = "DNS changes must be restricted to the staging A record in the existing zone."
