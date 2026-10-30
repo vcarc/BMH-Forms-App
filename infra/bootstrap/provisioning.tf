@@ -1,15 +1,24 @@
 locals {
+  # Every environment resource is named bmh-<env>-<purpose>. The environment module derives the same names.
+  names = { for environment in keys(var.provisioning) : environment => {
+    app_policy     = "bmh-${environment}-app-policy"
+    backup_policy  = "bmh-${environment}-backup-policy"
+    restore_policy = "bmh-${environment}-restore-policy"
+    bucket         = "bmh-${environment}-backups-${var.aws_account_id}-${var.aws_region}"
+    sns_topic      = "bmh-${environment}-backup-alerts"
+    alarm_prefix   = "bmh-${environment}-backup"
+  } }
   provisioning_users = merge({}, [for environment, config in var.provisioning : {
-    for kind, policy in { app = config.host_policy_name, backup = config.backup_policy_name, restore = config.restore_policy_name } :
+    for kind, policy in { app = local.names[environment].app_policy, backup = local.names[environment].backup_policy, restore = local.names[environment].restore_policy } :
     "${environment}-${kind}" => {
       environment = environment
       kind        = kind
       policy      = policy
-      bucket      = config.backup_bucket_name
+      bucket      = config.backups ? local.names[environment].bucket : null
       user_arn    = "arn:aws:iam::${var.aws_account_id}:user/bmh-${kind}-${environment}"
-    } if kind == "app" || config.backup_bucket_name != null
+    } if kind == "app" || config.backups
   }]...)
-  state_keys = { for environment in keys(var.provisioning) : environment => "bmh/${environment == "prod" ? "production" : "staging"}/terraform.tfstate" }
+  state_keys = { for environment in keys(var.provisioning) : environment => "bmh/${environment}/terraform.tfstate" }
 }
 # Static-IP ARNs contain generated IDs and this provider cannot tag them.
 # Owning them in bootstrap avoids granting roles a regional StaticIp/* wildcard.
@@ -20,7 +29,7 @@ resource "aws_lightsail_static_ip" "environment" {
 }
 resource "aws_iam_policy" "infrastructure" {
   for_each    = var.provisioning
-  name        = "bmh-github-${each.key}-infrastructure"
+  name        = "bmh-${each.key}-infrastructure"
   description = "Provision BMH ${each.key} resources and its Terraform state."
   policy = jsonencode({ Version = "2012-10-17", Statement = concat([
     {
@@ -94,19 +103,19 @@ resource "aws_iam_policy" "infrastructure" {
       Sid      = "ManageBackupAlarms"
       Effect   = "Allow"
       Action   = ["cloudwatch:DescribeAlarms", "cloudwatch:PutMetricAlarm", "cloudwatch:DeleteAlarms", "cloudwatch:ListTagsForResource", "cloudwatch:TagResource", "cloudwatch:UntagResource"]
-      Resource = [for alarm in ["health", "heartbeat"] : "arn:aws:cloudwatch:${var.aws_region}:${var.aws_account_id}:alarm:${each.value.alarm_name_prefix}-${alarm}"]
+      Resource = [for alarm in ["health", "heartbeat"] : "arn:aws:cloudwatch:${var.aws_region}:${var.aws_account_id}:alarm:${local.names[each.key].alarm_prefix}-${alarm}"]
     },
     {
       Sid      = "ManageAlertTopic"
       Effect   = "Allow"
       Action   = ["sns:CreateTopic", "sns:DeleteTopic", "sns:GetTopicAttributes", "sns:SetTopicAttributes", "sns:ListTagsForResource", "sns:TagResource", "sns:UntagResource", "sns:GetSubscriptionAttributes", "sns:SetSubscriptionAttributes", "sns:Unsubscribe"]
-      Resource = "arn:aws:sns:${var.aws_region}:${var.aws_account_id}:${each.value.sns_topic_name}"
+      Resource = "arn:aws:sns:${var.aws_region}:${var.aws_account_id}:${local.names[each.key].sns_topic}"
     },
     {
       Sid       = "SubscribeAlertEmail"
       Effect    = "Allow"
       Action    = "sns:Subscribe"
-      Resource  = "arn:aws:sns:${var.aws_region}:${var.aws_account_id}:${each.value.sns_topic_name}"
+      Resource  = "arn:aws:sns:${var.aws_region}:${var.aws_account_id}:${local.names[each.key].sns_topic}"
       Condition = { StringEquals = { "sns:Protocol" = "email" } }
     },
     {
@@ -134,20 +143,20 @@ resource "aws_iam_policy" "infrastructure" {
         Sid      = "ManageBackupBucket"
         Effect   = "Allow"
         Action   = ["s3:CreateBucket", "s3:ListBucket", "s3:GetBucketLocation", "s3:GetBucketAcl", "s3:GetBucketCORS", "s3:GetBucketWebsite", "s3:GetBucketVersioning", "s3:GetAccelerateConfiguration", "s3:GetBucketRequestPayment", "s3:GetBucketLogging", "s3:GetLifecycleConfiguration", "s3:GetReplicationConfiguration", "s3:GetBucketObjectLockConfiguration", "s3:GetEncryptionConfiguration", "s3:GetBucketPolicy", "s3:GetBucketTagging", "s3:GetBucketPublicAccessBlock", "s3:GetBucketOwnershipControls", "s3:PutBucketTagging", "s3:PutBucketPublicAccessBlock", "s3:PutBucketOwnershipControls", "s3:PutBucketVersioning", "s3:PutEncryptionConfiguration", "s3:PutBucketPolicy", "s3:PutLifecycleConfiguration", "s3:DeleteBucketPolicy"]
-        Resource = "arn:aws:s3:::${coalesce(each.value.backup_bucket_name, "unused")}"
+        Resource = "arn:aws:s3:::${local.names[each.key].bucket}"
       }
-  ] : statement if each.value.backup_bucket_name != null]) })
+  ] : statement if each.value.backups]) })
 }
 resource "aws_iam_role_policy_attachment" "infrastructure" {
   for_each   = var.provisioning
   role       = aws_iam_role.infra_apply[each.key].name
   policy_arn = aws_iam_policy.infrastructure[each.key].arn
 }
-resource "aws_iam_policy" "identities" {
+resource "aws_iam_policy" "runtime_users" {
   depends_on  = [aws_iam_user.runtime]
   for_each    = var.provisioning
-  name        = "bmh-github-${each.key}-identities"
-  description = "Manage only bounded BMH ${each.key} runtime identities."
+  name        = "bmh-${each.key}-runtime-users"
+  description = "Manage only the bounded BMH ${each.key} runtime users and their policies."
   policy = jsonencode({ Version = "2012-10-17", Statement = concat([
     {
       Sid      = "InspectEnvironmentUsers"
@@ -174,10 +183,10 @@ resource "aws_iam_policy" "identities" {
       }
   ] if user.environment == each.key])) })
 }
-resource "aws_iam_role_policy_attachment" "identities" {
+resource "aws_iam_role_policy_attachment" "runtime_users" {
   for_each   = var.provisioning
   role       = aws_iam_role.infra_apply[each.key].name
-  policy_arn = aws_iam_policy.identities[each.key].arn
+  policy_arn = aws_iam_policy.runtime_users[each.key].arn
 }
 resource "aws_iam_role_policy" "dns" {
   for_each = { for environment, config in var.provisioning : environment => config.dns_record if config.dns_record != null }
