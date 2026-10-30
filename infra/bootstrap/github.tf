@@ -1,43 +1,3 @@
-variable "github_repository" {
-  description = "Repository allowed to assume the GitHub roles (owner/repository)."
-  type        = string
-  default     = null
-  validation {
-    condition     = var.github_repository == null || can(regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", var.github_repository))
-    error_message = "Use owner/repository, without a URL or wildcard."
-  }
-}
-variable "github_owner_id" {
-  description = "Set with github_repository_id when GitHub uses immutable OIDC subjects."
-  type        = string
-  default     = null
-  validation {
-    condition     = var.github_owner_id == null || can(regex("^[0-9]+$", var.github_owner_id))
-    error_message = "GitHub owner ID must contain digits only."
-  }
-}
-variable "github_repository_id" {
-  type    = string
-  default = null
-  validation {
-    condition     = var.github_repository_id == null || can(regex("^[0-9]+$", var.github_repository_id))
-    error_message = "GitHub repository ID must contain digits only."
-  }
-}
-variable "github_environments" {
-  description = "Create production access only when production adoption is ready."
-  type        = set(string)
-  default     = ["staging"]
-  validation {
-    condition     = alltrue([for name in var.github_environments : contains(["staging", "prod"], name)])
-    error_message = "GitHub roles support staging and prod."
-  }
-}
-variable "create_github_oidc_provider" {
-  description = "False reuses the account's existing GitHub OIDC provider."
-  type        = bool
-  default     = false
-}
 locals {
   github_enabled      = var.github_repository != null
   github_repository   = coalesce(var.github_repository, "unused/unused")
@@ -274,24 +234,6 @@ resource "aws_iam_role_policy" "github" {
     ]
   })
 }
-output "infrastructure_role_arns" {
-  description = "Use plan roles for Terraform planning and apply roles only from protected GitHub Environments."
-  value = {
-    plan  = { for name, role in aws_iam_role.infra_plan : name => role.arn }
-    apply = { for name, role in aws_iam_role.infra_apply : name => role.arn }
-  }
-}
-
-variable "enable_credential_setup" {
-  description = "Allow environment credential commissioning after reviewing the host IAM policies."
-  type        = bool
-  default     = false
-  validation {
-    condition     = !var.enable_credential_setup || length(var.provisioning) > 0
-    error_message = "Credential setup requires bootstrap-owned bounded users in the provisioning map."
-  }
-}
-
 resource "aws_iam_role_policy" "credentials" {
   depends_on = [aws_iam_user.runtime]
   for_each   = var.enable_credential_setup ? toset(keys(var.provisioning)) : toset([])
@@ -340,9 +282,4 @@ resource "aws_iam_role_policy" "credentials" {
         }
     ] : statement if each.key == "staging"])
   })
-}
-
-variable "ssm_region" {
-  type    = string
-  default = "sa-east-1"
 }
