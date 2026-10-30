@@ -62,4 +62,4 @@ jobs:
         run: |
           ansible-playbook -i infra/ansible/inventory.example.yml infra/ansible/configure.yml --syntax-check
           ansible-playbook -i infra/ansible/inventory.example.yml infra/ansible/deploy.yml --syntax-check
-          sudo -E "$RUNNER_TEMP/ansible/bin/python" -m unittest tests.unit.test_ansible_host tests.unit.test_infrastructure_workflow -v
+          sudo -E "$RUNNER_TEMP/ansible/bin/python" -m unittest tests.unit.test_ansible_host tests.unit.test_infrastructure_workflow tests.unit.test_terraform_layout -v
