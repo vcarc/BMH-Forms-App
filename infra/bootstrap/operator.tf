@@ -1,22 +1,3 @@
-# Administrator-owned security setup. The operator cannot modify this role.
-variable "operator_user_arn" {
-  description = "Existing IAM user allowed to assume the BMH staging infrastructure role with MFA."
-  type        = string
-  default     = null
-  validation {
-    condition = var.operator_user_arn == null ? true : can(regex(
-      "^arn:aws:iam::${var.aws_account_id}:user/[A-Za-z0-9+=,.@_/-]+$", var.operator_user_arn
-    ))
-    error_message = "Use an exact IAM user ARN from this account, without wildcards."
-  }
-  validation {
-    condition = var.operator_user_arn == null || (
-      contains(var.github_environments, "staging") && contains(keys(var.provisioning), "staging")
-    )
-    error_message = "Configure the staging foundation before enabling its operator role."
-  }
-}
-
 resource "aws_iam_role" "operator" {
   count                = var.operator_user_arn == null ? 0 : 1
   name                 = "bmh-infra-staging"
@@ -30,7 +11,6 @@ resource "aws_iam_role" "operator" {
   }] })
   lifecycle { prevent_destroy = true }
 }
-
 # Reuse reviewed staging scopes. These policies cannot edit themselves, the
 # GitHub role, the operator role, or runtime permissions boundaries.
 resource "aws_iam_role_policy_attachment" "operator_infrastructure" {
@@ -67,7 +47,4 @@ resource "aws_iam_role_policy" "operator_security" {
       "arn:aws:iam::${var.aws_account_id}:policy/bmh-staging-${kind}-boundary"
     ])
   }] })
-}
-output "operator_role_arn" {
-  value = try(aws_iam_role.operator[0].arn, null)
 }
