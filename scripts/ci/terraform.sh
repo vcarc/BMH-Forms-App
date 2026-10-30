@@ -136,7 +136,7 @@ plan_summary() {
 
 # Apply only the plan this run saved, unchanged.
 verify_plan() {
-  test -f "$PLAN_DIR/plan.tfplan" && test -f "$PLAN_DIR/metadata.json" || fail 'The saved plan is missing.'
+  { test -f "$PLAN_DIR/plan.tfplan" && test -f "$PLAN_DIR/metadata.json"; } || fail 'The saved plan is missing.'
   test "$(jq -S . "$PLAN_DIR/metadata.json")" = "$(plan_metadata | jq -S .)" ||
     fail 'The saved plan does not match this run, commit or configuration. Re-run all jobs.'
   terraform -chdir="$TF_DIR" show -json "$PLAN_DIR/plan.tfplan" > "$RUNNER_TEMP/plan.json"
