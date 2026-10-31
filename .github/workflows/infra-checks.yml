@@ -2,7 +2,7 @@
 # Trigger: Reusable call, or manual dispatch for a standalone checks run.
 # Flow: Check workflow syntax, scripts, Terraform configuration, Ansible syntax, and host tests.
 # Prerequisites: Pinned tools in versions.env and locked Python requirements.
-name: Infrastructure (Lint & Test)
+name: Infra - Lint & Test
 'on':
   workflow_call:
   workflow_dispatch:
