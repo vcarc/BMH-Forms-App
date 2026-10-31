@@ -39,7 +39,7 @@ class TestInfrastructureWorkflow(unittest.TestCase):
 
     def test_job_order_and_labels(self):
         self.assertEqual([self.jobs[key]["name"] for key in ("checks", "plan", "apply", "configure")],
-                         ["1 · Checks", "2 · Plan", "3 · Apply", "4 · Configure server"])
+                         ["Lint & Test", "Terraform Plan", "Terraform Apply", "Ansible Configure Server"])
         self.assertEqual(self.jobs["plan"]["needs"], "checks")
         self.assertEqual(self.jobs["apply"]["needs"], "plan")
         self.assertEqual(self.jobs["configure"]["needs"], ["checks", "plan", "apply"])
@@ -55,6 +55,17 @@ class TestInfrastructureWorkflow(unittest.TestCase):
             self.assertIn("refs/heads/main", self.jobs[name]["if"])
         self.assertEqual(self.workflow["concurrency"]["group"], "${{ inputs.environment }}-host")
         self.assertFalse(self.workflow["concurrency"]["cancel-in-progress"])
+
+    def test_dropdown_names_the_tool_and_the_title_adds_the_environment(self):
+        trigger = self.workflow.get("on", self.workflow.get(True))
+        action = trigger["workflow_dispatch"]["inputs"]["action"]
+        self.assertEqual(action["options"], ["Terraform Plan", "Terraform Apply & Ansible Configure",
+                                             "Terraform Destroy", "Ansible Configure"])
+        self.assertEqual(action["default"], "Terraform Plan")
+        self.assertEqual(self.workflow["run-name"], "${{ inputs.environment }} - ${{ inputs.action }}")
+        # Each option is turned into the short action the scripts use, from its first words.
+        for short, option in (("plan", "Terraform Plan"), ("apply", "Terraform Apply"), ("destroy", "Terraform Destroy")):
+            self.assertIn(f"startsWith(inputs.action, '{option}') && '{short}'", self.workflow["env"]["INFRA_ACTION"])
 
     def test_jobs_use_the_setup_action_and_variables_are_repository_level(self):
         for name in ("plan", "apply", "configure"):
@@ -128,7 +139,7 @@ class TestInfrastructureScripts(unittest.TestCase):
         stub.write_text('#!/usr/bin/env bash\n[ "$2" = output ] && cat "$FAKE_OUTPUTS" || echo "{}"\n')
         stub.chmod(0o755)
         self.env = dict(
-            os.environ, ENVIRONMENT="staging", INFRA_ACTION="apply",
+            os.environ, ENVIRONMENT="staging", INFRA_ACTION="apply", ACTION_TITLE="Terraform Apply & Ansible Configure",
             TF_DIR=str(self.tf_dir), RUNNER_TEMP=str(self.temp), PLAN_DIR=str(self.temp / "plan"),
             GITHUB_ENV=str(self.temp / "env.out"), GITHUB_OUTPUT=str(self.temp / "output.out"),
             GITHUB_STEP_SUMMARY=str(self.temp / "summary.out"), AWS_ACCOUNT_ID="123456789012",
@@ -194,6 +205,7 @@ class TestInfrastructureScripts(unittest.TestCase):
         self.assertEqual(self.run_script("terraform.sh", "plan_summary", POLICY_RESULT="failure").returncode, 0)
         summary = (self.temp / "summary.out").read_text()
         self.assertIn("1 replace", summary)
+        self.assertIn("### staging - Terraform Apply & Ansible Configure", summary)
         self.assertNotIn("No infrastructure changes", summary)
         self.assertIn("Plan policy rejected", summary)
         self.assertIn("&lt;b&gt;", summary)
