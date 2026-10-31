@@ -628,7 +628,7 @@ jobs:
         HOST_ACTIVE: ${{ steps.host.outputs.active }}
       run: |
         test "$HOST_ACTIVE" = true || {
-          echo 'Staging is inactive. Create and configure it with the Infrastructure workflow (create) before deploying.' >&2
+          echo 'Staging is inactive. Create and configure it with the Infrastructure workflow (apply) before deploying.' >&2
           exit 1
         }
     - name: Skip automatic deployment when staging is absent
