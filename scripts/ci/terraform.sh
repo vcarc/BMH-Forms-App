@@ -5,7 +5,8 @@
 # versions.tf. The only input from outside the repository is ALLOWED_CIDRS (the environment's
 # *_ALLOWED_CIDRS repository variable): the addresses allowed to reach SSH and HTTPS. No input or backend file is generated.
 #
-# Reads:  ENVIRONMENT (staging|prod), TF_DIR, INFRA_ACTION (plan|apply|destroy), ALLOWED_CIDRS (prepare)
+# Reads:  ENVIRONMENT (staging|prod), TF_DIR, INFRA_ACTION (plan|apply|destroy), ACTION_TITLE (the option chosen, for the summary),
+#         ALLOWED_CIDRS (prepare)
 # Writes: files in $RUNNER_TEMP only (plan, outputs); nothing in the repository.
 set -euo pipefail
 umask 077
@@ -111,7 +112,7 @@ plan_summary() {
   replace=$(jq '[.resource_changes[]?.change.actions | select(index("delete") and index("create"))] | length' "$RUNNER_TEMP/plan.json")
   destroy=$(jq '[.resource_changes[]?.change.actions | select(. == ["delete"])] | length' "$RUNNER_TEMP/plan.json")
   {
-    printf '### %s · %s\n\n' "$ENVIRONMENT" "$INFRA_ACTION"
+    printf '### %s - %s\n\n' "$ENVIRONMENT" "$ACTION_TITLE"
     if [ $((add + change + replace + destroy)) -eq 0 ]; then
       printf '➖ No infrastructure changes · Apply will be skipped.\n\n'
     else

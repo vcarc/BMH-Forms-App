@@ -1,11 +1,11 @@
 # Purpose: Preview, apply, destroy, and configure an environment's infrastructure.
 # Trigger: Manual dispatch from any branch; only main can apply or configure.
-# Flow: 1 · Checks → 2 · Plan → 3 · Apply (approval on protected environments) → 4 · Configure server.
+# Flow: Lint & Test → Terraform Plan → Terraform Apply (approval on protected environments) → Ansible Configure Server.
 # Actions: plan = preview only · apply = apply, then configure · destroy = remove the disposable server · configure = re-run server setup only.
 # Prerequisites: the STAGING_ALLOWED_CIDRS repository variable; the GitHub Environment named
 #   like the environment (Apply and Configure); the bmh-<environment>-plan and -apply roles from infra/bootstrap.
-name: Infrastructure
-run-name: Infra · ${{ inputs.environment }} · ${{ inputs.action }} · ${{ github.actor }}
+name: Infrastructure (Terraform & Ansible)
+run-name: '${{ inputs.environment }} - ${{ inputs.action }}'
 'on':
   workflow_dispatch:
     inputs:
@@ -17,10 +17,14 @@ run-name: Infra · ${{ inputs.environment }} · ${{ inputs.action }} · ${{ gith
         description: Which environment?
       action:
         type: choice
-        options: [plan, apply, destroy, configure]
-        default: plan
+        options:
+          - 'Terraform Plan'
+          - 'Terraform Apply & Ansible Configure'
+          - 'Terraform Destroy'
+          - 'Ansible Configure'
+        default: 'Terraform Plan'
         required: true
-        description: What should happen? plan previews only; apply applies then configures; destroy removes the server; configure re-runs server setup.
+        description: Terraform creates or removes the server on AWS, Ansible sets up its software. Plan previews only; Destroy removes the server; Ansible Configure alone re-runs the setup.
 permissions:
   contents: read
 concurrency:
@@ -31,7 +35,9 @@ defaults:
     shell: bash
 env:
   ENVIRONMENT: ${{ inputs.environment }}
-  INFRA_ACTION: ${{ inputs.action }}
+  ACTION_TITLE: ${{ inputs.action }}
+  # The short action name the scripts use, taken from the option chosen.
+  INFRA_ACTION: ${{ startsWith(inputs.action, 'Terraform Plan') && 'plan' || startsWith(inputs.action, 'Terraform Apply') && 'apply' || startsWith(inputs.action, 'Terraform Destroy') && 'destroy' || 'configure' }}
   TF_DIR: infra/environments/${{ inputs.environment }}
   ALLOWED_CIDRS: ${{ vars.STAGING_ALLOWED_CIDRS }}
   TF_IN_AUTOMATION: 'true'
@@ -39,15 +45,15 @@ env:
 jobs:
   # Validate workflows, scripts, Terraform and Ansible without AWS.
   checks:
-    name: 1 · Checks
+    name: Lint & Test
     uses: ./.github/workflows/infra-checks.yml
     permissions:
       contents: read
   # Create the plan and check it against the policy. Read-only role, so no GitHub Environment approval is needed.
   plan:
-    name: 2 · Plan
+    name: Terraform Plan
     needs: checks
-    if: inputs.action != 'configure'
+    if: ${{ !startsWith(inputs.action, 'Ansible Configure') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -88,11 +94,11 @@ jobs:
         run: bash scripts/ci/terraform.sh cleanup
   # Apply the saved plan, unchanged. Runs only from main, inside the protected GitHub Environment.
   apply:
-    name: 3 · Apply
+    name: Terraform Apply
     needs: plan
     if: >-
       needs.plan.outputs.changes == 'true' && github.ref == 'refs/heads/main' &&
-      (inputs.action == 'apply' || inputs.action == 'destroy')
+      (startsWith(inputs.action, 'Terraform Apply') || startsWith(inputs.action, 'Terraform Destroy'))
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: ${{ inputs.environment }}
@@ -118,7 +124,7 @@ jobs:
       - name: Check the plan policy again
         run: bash scripts/ci/terraform.sh plan_guard
       - name: Check application parameters exist
-        if: inputs.action == 'apply'
+        if: ${{ startsWith(inputs.action, 'Terraform Apply') }}
         run: bash scripts/ci/terraform.sh check_parameters
       - name: Apply the saved plan
         run: bash scripts/ci/terraform.sh apply_plan
@@ -132,12 +138,12 @@ jobs:
         run: bash scripts/ci/terraform.sh cleanup
   # Configure the host after an apply, after a no-change apply, or on its own.
   configure:
-    name: 4 · Configure server
+    name: Ansible Configure Server
     needs: [checks, plan, apply]
     if: >-
       !cancelled() && github.ref == 'refs/heads/main' && needs.checks.result == 'success' &&
-      (inputs.action == 'configure' ||
-       (inputs.action == 'apply' && needs.plan.result == 'success' &&
+      (startsWith(inputs.action, 'Ansible Configure') ||
+       (startsWith(inputs.action, 'Terraform Apply') && needs.plan.result == 'success' &&
         (needs.apply.result == 'success' || needs.plan.outputs.changes == 'false')))
     runs-on: ubuntu-24.04
     timeout-minutes: 40
