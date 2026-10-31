@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Terraform steps of the infrastructure workflow (.github/workflows/infrastructure.yml).
-# Where the environment runs comes from the repository variables AWS_ACCOUNT_ID,
-# AWS_REGION and SSM_REGION; what it contains comes from infra/environments/$ENVIRONMENT.
+# What an environment is (account, regions, server, DNS) is the committed
+# infra/environments/$ENVIRONMENT/terraform.tfvars, and the state bucket is the backend block in its
+# versions.tf. The only input from outside the repository is ALLOWED_CIDRS (the environment's
+# *_ALLOWED_CIDRS repository variable): the addresses allowed to reach SSH and HTTPS. No input or backend file is generated.
 #
-# Reads:  ENVIRONMENT (staging|prod), TF_DIR, INFRA_ACTION (plan|create|destroy)
-# Writes: files in $RUNNER_TEMP only (inputs, backend config, plan); nothing in the repository.
+# Reads:  ENVIRONMENT (staging|prod), TF_DIR, INFRA_ACTION (plan|apply|destroy), ALLOWED_CIDRS (prepare)
+# Writes: files in $RUNNER_TEMP only (plan, outputs); nothing in the repository.
 set -euo pipefail
 umask 077
 
@@ -13,38 +15,34 @@ require_environment() {
   case "${ENVIRONMENT:-}" in staging|prod) ;; *) fail 'ENVIRONMENT must be staging or prod.' ;; esac
   test -d "${TF_DIR:?}" || fail "Terraform directory does not exist: $TF_DIR"
 }
-# plan and create preview the same change; destroy turns the instance off.
+# plan and apply preview the same change; destroy turns the instance off.
 mode() {
-  case "${INFRA_ACTION:-}" in plan|create) echo create ;; destroy) echo destroy ;; *) fail 'INFRA_ACTION must be plan, create or destroy.' ;; esac
+  case "${INFRA_ACTION:-}" in plan|apply) echo apply ;; destroy) echo destroy ;; *) fail 'INFRA_ACTION must be plan, apply or destroy.' ;; esac
 }
 
-# Validate the settings and write the Terraform inputs and backend config.
+# Read a string value from the environment's terraform.tfvars.
+tfvar() { sed -n "s/^$1[[:space:]]*=[[:space:]]*\"\(.*\)\"[[:space:]]*\$/\1/p" "$TF_DIR/terraform.tfvars"; }
+
+# Check the committed configuration and hand the AWS settings and the allowed addresses to the later steps.
 prepare() {
   require_environment
-  local configuration="$TF_DIR/environment.tfvars.json" bucket
-  [[ "${AWS_ACCOUNT_ID:-}" =~ ^[0-9]{12}$ ]] || fail 'Set the AWS_ACCOUNT_ID repository variable to a 12-digit account ID.'
-  [[ "${AWS_REGION:-}" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]+$ ]] || fail 'Set the AWS_REGION repository variable to a valid AWS region.'
-  [[ "${SSM_REGION:-}" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]+$ ]] || fail 'Set the SSM_REGION repository variable to a valid AWS region.'
-  bucket="bmh-terraform-state-${AWS_ACCOUNT_ID}-${AWS_REGION}"
-  jq -e --arg environment "$ENVIRONMENT" '
-    ((has("aws_account_id") or has("aws_region") or has("ssm_region")) | not) and
-    .manage_environment == true and
-    .host_user_name == ("bmh-app-" + $environment) and
-    (.secret_values // {} | length == 0) and (.secret_versions // {} | length == 0) and
-    (.dns_record == null or .dns_record.name == .app_parameters.domain) and
-    ((.permissions_boundaries // {}) | all(.[]; test("^bmh-(staging|prod)-(app|backup|restore)-boundary$")))
-  ' "$configuration" >/dev/null || fail "$configuration does not meet the environment rules."
-  jq -S --arg account "$AWS_ACCOUNT_ID" --arg region "$AWS_REGION" --arg ssm_region "$SSM_REGION" '
-    . + {aws_account_id: $account, aws_region: $region, ssm_region: $ssm_region} |
-    .permissions_boundaries = ((.permissions_boundaries // {}) | with_entries(.value = ("arn:aws:iam::" + $account + ":policy/" + .value)))
-  ' "$configuration" > "$RUNNER_TEMP/infra-inputs.json"
+  local tfvars="$TF_DIR/terraform.tfvars" account region parameter_region cidrs forbidden
+  test -f "$tfvars" || fail "$tfvars does not exist."
+  account=$(tfvar aws_account_id) region=$(tfvar aws_region) parameter_region=$(tfvar ssm_region)
+  [[ "$account" =~ ^[0-9]{12}$ ]] || fail "aws_account_id in $tfvars must be a 12-digit account ID."
+  [[ "$region" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]+$ ]] || fail "aws_region in $tfvars must be a valid AWS region."
+  [[ "$parameter_region" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]+$ ]] || fail "ssm_region in $tfvars must be a valid AWS region."
+  # The reviewed configuration never carries secret values; secret_values and secret_versions may only be empty.
+  forbidden=$(grep -E '^[[:space:]]*(secret_values|secret_versions)[[:space:]]*=' "$tfvars" | grep -Ev '=[[:space:]]*\{\}[[:space:]]*$' || true)
+  [ -z "$forbidden" ] || fail "$tfvars must not set secret values: $forbidden"
+  # Comma-separated IPv4 CIDRs; Terraform's own variable validation rejects world-open SSH.
+  [ -n "${ALLOWED_CIDRS:-}" ] || fail 'Set the <ENVIRONMENT>_ALLOWED_CIDRS repository variable to the CIDRs allowed to reach the server, such as 203.0.113.10/32.'
+  cidrs=$(printf '%s' "$ALLOWED_CIDRS" | tr -d ' ' | jq -Rc 'split(",")')
+  jq -e 'all(.[]; test("^([0-9]{1,3}[.]){3}[0-9]{1,3}/[0-9]{1,2}$"))' <<< "$cidrs" >/dev/null || fail 'The allowed CIDRs must be a comma-separated list of IPv4 CIDRs.'
   {
-    printf 'bucket = "%s"\nkey = "bmh/%s/terraform.tfstate"\nregion = "%s"\n' "$bucket" "$ENVIRONMENT" "$AWS_REGION"
-    printf 'encrypt = true\nuse_lockfile = true\nallowed_account_ids = ["%s"]\n' "$AWS_ACCOUNT_ID"
-  } > "$RUNNER_TEMP/backend.hcl"
-  {
+    printf 'AWS_ACCOUNT_ID=%s\nAWS_REGION=%s\nSSM_REGION=%s\n' "$account" "$region" "$parameter_region"
+    printf 'TF_VAR_ssh_cidrs=%s\nTF_VAR_https_cidrs=%s\n' "$cidrs" "$cidrs"
     printf 'PLAN_DIR=%s/plan\n' "$RUNNER_TEMP"
-    printf 'TF_STATE_BUCKET=%s\nTF_STATE_REGION=%s\n' "$bucket" "$AWS_REGION"
   } >> "$GITHUB_ENV"
 }
 
@@ -54,20 +52,19 @@ plan_metadata() {
     --arg attempt "$GITHUB_RUN_ATTEMPT" --arg environment "$ENVIRONMENT" \
     --arg action "$INFRA_ACTION" --arg terraform "$TERRAFORM_VERSION" \
     --arg workspace "$GITHUB_WORKSPACE" --arg os "$RUNNER_OS" --arg arch "$RUNNER_ARCH" \
-    --arg configuration "$(cat "$RUNNER_TEMP/infra-inputs.json" "$RUNNER_TEMP/backend.hcl" | sha256sum | cut -d' ' -f1)" \
     --arg sha256 "$(sha256sum "$PLAN_DIR/plan.tfplan" | cut -d' ' -f1)" \
-    '{revision:$revision,run:$run,attempt:$attempt,environment:$environment,action:$action,terraform:$terraform,workspace:$workspace,os:$os,arch:$arch,configuration:$configuration,sha256:$sha256}'
+    '{revision:$revision,run:$run,attempt:$attempt,environment:$environment,action:$action,terraform:$terraform,workspace:$workspace,os:$os,arch:$arch,sha256:$sha256}'
 }
 
 plan() {
   require_environment
-  local enabled=true result=0
-  [ "$(mode)" = create ] || enabled=false
-  jq --argjson enabled "$enabled" '. + {instance_enabled: $enabled}' \
-    "$RUNNER_TEMP/infra-inputs.json" > "$RUNNER_TEMP/plan-vars.json"
+  local enabled=true result=0 switch=()
+  [ "$(mode)" = apply ] || enabled=false
+  # Only staging has a disposable server. Its terraform.tfvars keeps instance_enabled false and each action sets it here.
+  if [ "$ENVIRONMENT" = staging ]; then switch=(-var "instance_enabled=$enabled"); fi
   mkdir -p "$PLAN_DIR"
-  terraform -chdir="$TF_DIR" plan -input=false -detailed-exitcode \
-    -var-file="$RUNNER_TEMP/plan-vars.json" -out="$PLAN_DIR/plan.tfplan" || result=$?
+  terraform -chdir="$TF_DIR" plan -input=false -detailed-exitcode ${switch[@]+"${switch[@]}"} \
+    -out="$PLAN_DIR/plan.tfplan" || result=$?
   case "$result" in 0) echo 'changes=false' >> "$GITHUB_OUTPUT" ;; 2) echo 'changes=true' >> "$GITHUB_OUTPUT" ;; *) return "$result" ;; esac
   terraform -chdir="$TF_DIR" show -json "$PLAN_DIR/plan.tfplan" > "$RUNNER_TEMP/plan.json"
   terraform -chdir="$TF_DIR" show -no-color "$PLAN_DIR/plan.tfplan" > "$PLAN_DIR/plan.txt"
@@ -75,7 +72,7 @@ plan() {
 }
 
 # Reject plans that touch more than the action allows.
-#   create/plan: no deletes or replacements, ever.
+#   apply/plan:  no deletes or replacements, ever.
 #   destroy:     only the disposable resources listed in the environment's plan-policy.json,
 #                and only when they are the expected ones. Never for production.
 plan_guard() {
@@ -86,12 +83,12 @@ plan_guard() {
     test -f "$policy_file" || fail "Destroy needs $policy_file."
     policy=$(cat "$policy_file")
   fi
-  jq -e --arg mode "$(mode)" --arg environment "$ENVIRONMENT" --argjson policy "$policy" \
-    --slurpfile configurations "$RUNNER_TEMP/infra-inputs.json" '
-    $configurations[0] as $expected |
+  # The expected names are the variable values recorded in the plan itself.
+  jq -e --arg mode "$(mode)" --arg environment "$ENVIRONMENT" --argjson policy "$policy" '
+    (.variables // {} | map_values(.value)) as $expected |
     all(.resource_changes[]?;
       .change.actions == ["no-op"] or (.mode == "data" and .change.actions == ["read"]) or
-      ($mode == "create" and (.change.actions == ["create"] or .change.actions == ["update"])) or
+      ($mode == "apply" and (.change.actions == ["create"] or .change.actions == ["update"])) or
       ($mode == "destroy" and .change.actions == ["delete"] and
         (.address as $address | .type as $type | .change.before as $before |
           any($policy.disposable[]; .address == $address and .type == $type) and
@@ -143,8 +140,9 @@ verify_plan() {
 check_parameters() {
   python3 -m venv "$RUNNER_TEMP/bmh-parameters"
   "$RUNNER_TEMP/bmh-parameters/bin/pip" install --quiet --require-hashes -r requirements/base.txt
+  jq '.variables | map_values(.value)' "$RUNNER_TEMP/plan.json" > "$RUNNER_TEMP/plan-inputs.json"
   "$RUNNER_TEMP/bmh-parameters/bin/python" scripts/setup_credentials.py --check-only \
-    --environment "$ENVIRONMENT" --configuration "$RUNNER_TEMP/infra-inputs.json" \
+    --environment "$ENVIRONMENT" --configuration "$RUNNER_TEMP/plan-inputs.json" \
     --ssm-region "$SSM_REGION" --account-id "$AWS_ACCOUNT_ID"
 }
 
@@ -159,8 +157,8 @@ job_summary() {
 
 cleanup() {
   rm -rf "${PLAN_DIR:-/nonexistent}"
-  rm -f "$RUNNER_TEMP/infra-inputs.json" "$RUNNER_TEMP/infra-outputs.json" "$RUNNER_TEMP/plan-vars.json" \
-    "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/backend.hcl" "$RUNNER_TEMP/host.json" "$RUNNER_TEMP/configuration.json"
+  rm -f "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/plan-inputs.json" "$RUNNER_TEMP/infra-outputs.json" \
+    "$RUNNER_TEMP/host.json" "$RUNNER_TEMP/configuration.json"
 }
 
 command="${1:-}"

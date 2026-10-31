@@ -45,7 +45,7 @@ run "staging_provisioning_is_scoped" {
     error_message = "Certificate access and retention must not include production certificates or Terraform state."
   }
   assert {
-    condition     = length(aws_iam_policy.infrastructure["staging"].policy) <= 6144 && length(aws_iam_policy.runtime_users["staging"].policy) <= 6144
+    condition     = length(aws_iam_policy.infrastructure["staging"].policy) <= 6144 && length(aws_iam_policy.app["staging"].policy) <= 6144 && length(aws_iam_policy.backup["staging"].policy) <= 6144 && length(aws_iam_policy.restore["staging"].policy) <= 6144
     error_message = "Provisioning policies must fit IAM's managed policy size limit."
   }
   assert {
@@ -65,31 +65,35 @@ run "staging_provisioning_is_scoped" {
     error_message = "A staging role must not relabel or claim another environment's instance."
   }
   assert {
-    condition     = length([for s in jsondecode(aws_iam_policy.runtime_users["staging"].policy).Statement : s if startswith(s.Sid, "Attach")]) == 3 && alltrue([for s in jsondecode(aws_iam_policy.runtime_users["staging"].policy).Statement : try(s.Condition.ArnEquals["iam:PermissionsBoundary"] != "" && startswith(s.Condition.ArnEquals["iam:PolicyARN"], "arn:aws:iam::000000000000:policy/bmh-staging-"), false) if startswith(s.Sid, "Attach")])
-    error_message = "Policy attachment requires the correct boundary and its user-specific policy."
-  }
-  assert {
-    condition     = alltrue([for action in ["iam:PassRole", "iam:PutRolePolicy", "iam:AttachRolePolicy", "iam:UpdateAssumeRolePolicy", "iam:DeleteUserPermissionsBoundary", "iam:PutUserPolicy", "iam:CreateRole", "iam:CreateLoginProfile", "iam:CreateUser", "iam:DeleteUser", "iam:PutUserPermissionsBoundary"] : !strcontains(aws_iam_policy.runtime_users["staging"].policy, action)])
-    error_message = "Runtime IAM management must not grant role changes, boundary removal or console access."
+    condition     = !strcontains(aws_iam_policy.infrastructure["staging"].policy, "iam:") && !strcontains(aws_iam_role_policy.infra_plan["staging"].policy, "iam:")
+    error_message = "The pipeline roles must hold no IAM permission: service users and policies belong to bootstrap."
   }
 }
-run "runtime_boundaries_preserve_separation" {
+run "service_policies_are_static_least_privilege" {
   command = plan
   assert {
-    condition     = alltrue([for key, user in aws_iam_user.runtime : user.permissions_boundary == aws_iam_policy.runtime_boundary[key].arn])
-    error_message = "Bootstrap must bound every runtime user before provisioning policy access is granted."
+    condition     = length(aws_iam_user.service) == 3 && length(aws_iam_user_policy_attachment.app) == 1 && length(aws_iam_user_policy_attachment.backup) == 1 && length(aws_iam_user_policy_attachment.restore) == 1 && alltrue([for user in aws_iam_user.service : user.permissions_boundary == null])
+    error_message = "Each service user gets exactly one bootstrap-owned policy and no permission boundary."
   }
   assert {
-    condition     = length(aws_iam_policy.runtime_boundary) == 3 && !strcontains(aws_iam_policy.runtime_boundary["staging-app"].policy, "s3:") && !strcontains(aws_iam_policy.runtime_boundary["staging-backup"].policy, "s3:GetObject") && !strcontains(aws_iam_policy.runtime_boundary["staging-restore"].policy, "s3:PutObject")
-    error_message = "The host, backup writer and restore operator must keep separate permission ceilings."
+    condition     = [for s in jsondecode(aws_iam_policy.app["staging"].policy).Statement : s.Sid] == ["AppParameterStore", "BackupBootstrap", "DecryptParameters", "PublishBackupHealth", "PublishApplicationLogs"] && !strcontains(aws_iam_policy.app["staging"].policy, "s3:")
+    error_message = "The app policy is fixed: parameters, backup settings, decryption, backup metrics and its own logs; no storage access."
   }
   assert {
-    condition     = jsondecode(aws_iam_policy.runtime_boundary["staging-backup"].policy).Statement[0].Resource == "arn:aws:s3:::bmh-staging-backups-000000000000-us-east-1/mysql/*" && jsondecode(aws_iam_policy.runtime_boundary["staging-restore"].policy).Statement[1].Condition.StringLike["s3:prefix"] == ["mysql/*"]
-    error_message = "Writer/restore ceilings must be restricted to this bucket's mysql/ prefix."
+    condition     = jsondecode(aws_iam_policy.app["staging"].policy).Statement[2].Condition.StringEquals["kms:ViaService"] == "ssm.sa-east-1.amazonaws.com" && jsondecode(aws_iam_policy.app["staging"].policy).Statement[2].Condition.StringEquals["kms:CallerAccount"] == "000000000000"
+    error_message = "Decryption must be limited to Parameter Store in this account."
   }
   assert {
-    condition     = alltrue(flatten([for s in jsondecode(aws_iam_policy.runtime_users["staging"].policy).Statement : [for arn in s.Resource : startswith(arn, "arn:aws:iam::000000000000:policy/bmh-staging-")] if s.Sid == "ManageRuntimePolicies"]))
-    error_message = "Runtime policy editing must not include the protected boundary ARN."
+    condition     = jsondecode(aws_iam_policy.app["staging"].policy).Statement[0].Resource == "arn:aws:ssm:sa-east-1:000000000000:parameter/bmh/staging/*" && alltrue([for arn in jsondecode(aws_iam_policy.app["staging"].policy).Statement[4].Resource : startswith(arn, "arn:aws:logs:us-east-1:000000000000:log-group:/bmh/staging/")]) && alltrue([for arn in jsondecode(aws_iam_policy.app["staging"].policy).Statement[1].Resource : startswith(arn, "arn:aws:ssm:sa-east-1:000000000000:parameter/bmh/backup/staging/")])
+    error_message = "Every grant must be scoped to this environment's parameters, backup settings and log groups."
+  }
+  assert {
+    condition     = toset(jsondecode(aws_iam_policy.backup["staging"].policy).Statement[0].Action) == toset(["s3:PutObject", "s3:AbortMultipartUpload"]) && jsondecode(aws_iam_policy.backup["staging"].policy).Statement[0].Resource == "arn:aws:s3:::bmh-staging-backups-000000000000-us-east-1/mysql/*"
+    error_message = "The backup writer must stay upload-only and limited to this bucket's mysql/ prefix."
+  }
+  assert {
+    condition     = jsondecode(aws_iam_policy.restore["staging"].policy).Statement[0].Action == "s3:GetObject" && jsondecode(aws_iam_policy.restore["staging"].policy).Statement[1].Condition.StringLike["s3:prefix"] == ["mysql/*"] && !strcontains(aws_iam_policy.restore["staging"].policy, "s3:PutObject")
+    error_message = "The restore operator must stay read-only and prefix-restricted."
   }
 }
 run "production_provisioning_has_separate_state" {
@@ -104,7 +108,7 @@ run "production_provisioning_has_separate_state" {
     }
   }
   assert {
-    condition     = strcontains(aws_iam_policy.infrastructure["prod"].policy, "bmh/prod/terraform.tfstate") && !strcontains(aws_iam_policy.infrastructure["prod"].policy, "/staging/") && !strcontains(aws_iam_policy.runtime_users["prod"].policy, "user/bmh-app-staging")
+    condition     = strcontains(aws_iam_policy.infrastructure["prod"].policy, "bmh/prod/terraform.tfstate") && !strcontains(aws_iam_policy.infrastructure["prod"].policy, "/staging/") && !strcontains(aws_iam_policy.app["prod"].policy, "/staging/")
     error_message = "Production must have separate state, parameters, logs, bucket and identities."
   }
 }
@@ -138,7 +142,7 @@ run "optional_backups_do_not_create_operator_identities" {
     }
   }
   assert {
-    condition     = length(aws_iam_user.runtime) == 1 && length(aws_iam_policy.runtime_boundary) == 1 && !strcontains(aws_iam_policy.infrastructure["staging"].policy, "ManageBackupBucket")
+    condition     = length(aws_iam_user.service) == 1 && length(aws_iam_policy.app) == 1 && length(aws_iam_policy.backup) == 0 && length(aws_iam_policy.restore) == 0 && !strcontains(aws_iam_policy.infrastructure["staging"].policy, "ManageBackupBucket")
     error_message = "Without a backup bucket only the host identity is needed; no backup S3 grants."
   }
 }
@@ -146,16 +150,16 @@ run "optional_backups_do_not_create_operator_identities" {
 run "names_follow_the_convention" {
   command = plan
   assert {
-    condition     = alltrue([for name in ["app", "backup", "restore"] : contains(flatten([for s in jsondecode(aws_iam_policy.runtime_users["staging"].policy).Statement : s.Resource if s.Sid == "ManageRuntimePolicies"]), "arn:aws:iam::000000000000:policy/bmh-staging-${name}-policy")])
-    error_message = "Runtime policies must be named bmh-<env>-<purpose>-policy."
+    condition     = aws_iam_policy.app["staging"].name == "bmh-staging-app-policy" && aws_iam_policy.backup["staging"].name == "bmh-staging-backup-policy" && aws_iam_policy.restore["staging"].name == "bmh-staging-restore-policy"
+    error_message = "Service policies must be named bmh-<env>-<purpose>-policy."
   }
   assert {
     condition     = strcontains(aws_iam_policy.infrastructure["staging"].policy, "arn:aws:s3:::bmh-staging-backups-000000000000-us-east-1") && strcontains(aws_iam_policy.infrastructure["staging"].policy, ":bmh-staging-backup-alerts") && strcontains(aws_iam_policy.infrastructure["staging"].policy, "alarm:bmh-staging-backup-health")
     error_message = "The bucket, alert topic and alarms must be named bmh-<env>-<purpose>."
   }
   assert {
-    condition     = alltrue([for user in aws_iam_user.runtime : startswith(user.name, "bmh-") && endswith(user.name, "-staging")])
-    error_message = "Runtime users keep the bmh-<purpose>-<env> form."
+    condition     = alltrue([for user in aws_iam_user.service : startswith(user.name, "bmh-") && endswith(user.name, "-staging")])
+    error_message = "Service users keep the bmh-<purpose>-<env> form."
   }
 }
 

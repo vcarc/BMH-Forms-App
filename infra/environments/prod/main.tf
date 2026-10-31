@@ -16,10 +16,6 @@ module "environment" {
   ssh_cidrs                = var.ssh_cidrs
   https_cidrs              = var.https_cidrs
   static_ip_name           = var.static_ip_name
-  permissions_boundaries   = var.permissions_boundaries
-  host_user_name           = var.host_user_name
-  backup_user_name         = var.backup_user_name
-  restore_user_name        = var.restore_user_name
   enable_backups           = var.enable_backups
   backup_retention_days    = var.backup_retention_days
   enable_logging           = var.enable_logging

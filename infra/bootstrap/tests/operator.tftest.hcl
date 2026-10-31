@@ -37,16 +37,12 @@ run "operator_trust_and_security_scopes" {
     error_message = "Only the exact existing user, authenticated with MFA, may assume a one-hour operator session."
   }
   assert {
-    condition     = aws_iam_role_policy_attachment.operator_infrastructure[0].policy_arn == aws_iam_policy.infrastructure["staging"].arn && aws_iam_role_policy_attachment.operator_runtime_users[0].policy_arn == aws_iam_policy.runtime_users["staging"].arn && aws_iam_role_policy.operator_dns[0].policy == aws_iam_role_policy.dns["staging"].policy
+    condition     = aws_iam_role_policy_attachment.operator_infrastructure[0].policy_arn == aws_iam_policy.infrastructure["staging"].arn && aws_iam_role_policy.operator_dns[0].policy == aws_iam_role_policy.dns["staging"].policy
     error_message = "Human access must reuse the reviewed staging scopes, without granting application secrets or certificate-cache access."
   }
   assert {
-    condition     = jsondecode(aws_iam_role_policy.operator_security[0].policy).Statement[0].Effect == "Deny" && contains(jsondecode(aws_iam_role_policy.operator_security[0].policy).Statement[0].Resource, "arn:aws:iam::000000000000:role/bmh-infra-staging") && contains(jsondecode(aws_iam_role_policy.operator_security[0].policy).Statement[0].Resource, "arn:aws:iam::000000000000:role/bmh-staging-plan") && contains(jsondecode(aws_iam_role_policy.operator_security[0].policy).Statement[0].Resource, "arn:aws:iam::000000000000:role/bmh-staging-apply") && contains(jsondecode(aws_iam_role_policy.operator_security[0].policy).Statement[0].Resource, "arn:aws:iam::000000000000:policy/bmh-staging-app-boundary")
-    error_message = "The operator must not change its own role or the staging security boundaries."
-  }
-  assert {
-    condition     = alltrue([for statement in jsondecode(aws_iam_policy.runtime_users["staging"].policy).Statement : alltrue([for resource in flatten([statement.Resource]) : !strcontains(resource, "bmh-staging-plan") && !strcontains(resource, "bmh-staging-apply") && !strcontains(resource, "bmh-staging-infrastructure") && !strcontains(resource, "bmh-staging-runtime-users") && !strcontains(resource, "bmh-infra-staging")])])
-    error_message = "Runtime policy management must not allow editing the policies attached to the operator or pipeline roles."
+    condition     = jsondecode(aws_iam_role_policy.operator_security[0].policy).Statement[0].Effect == "Deny" && contains(jsondecode(aws_iam_role_policy.operator_security[0].policy).Statement[0].Resource, "arn:aws:iam::000000000000:role/bmh-infra-staging") && contains(jsondecode(aws_iam_role_policy.operator_security[0].policy).Statement[0].Resource, "arn:aws:iam::000000000000:role/bmh-staging-plan") && contains(jsondecode(aws_iam_role_policy.operator_security[0].policy).Statement[0].Resource, "arn:aws:iam::000000000000:role/bmh-staging-apply") && contains(jsondecode(aws_iam_role_policy.operator_security[0].policy).Statement[0].Resource, "arn:aws:iam::000000000000:policy/bmh-staging-app-policy") && contains(jsondecode(aws_iam_role_policy.operator_security[0].policy).Statement[0].Resource, "arn:aws:iam::000000000000:policy/bmh-staging-backup-policy") && contains(jsondecode(aws_iam_role_policy.operator_security[0].policy).Statement[0].Resource, "arn:aws:iam::000000000000:policy/bmh-staging-restore-policy")
+    error_message = "The operator must not change its own role, the pipeline roles or the service policies."
   }
 }
 run "reject_cross_account_operator" {

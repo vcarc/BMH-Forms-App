@@ -3,5 +3,12 @@ terraform {
   required_providers {
     aws = { source = "hashicorp/aws", version = "~> 6.0" }
   }
-  backend "s3" {}
+  # Shared state bucket of the account (created by infra/bootstrap); each environment has its own key.
+  backend "s3" {
+    bucket       = "bmh-terraform-state-128902946203-us-east-1"
+    region       = "us-east-1"
+    key          = "bmh/staging/terraform.tfstate"
+    encrypt      = true
+    use_lockfile = true
+  }
 }

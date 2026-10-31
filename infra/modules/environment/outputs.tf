@@ -1,29 +1,11 @@
-output "static_ip" {
-  description = "Static IP address attached to the instance, or null when there is none."
-  value       = try(aws_lightsail_static_ip_attachment.app[0].ip_address, null)
-}
 output "instance_name" {
   description = "Name of the Lightsail instance, or null when it does not exist."
   value       = try(local.instance.name, null)
 }
-output "app_parameter_prefix" {
-  description = "Parameter Store path prefix of this environment's application parameters."
-  value       = local.app_prefix
-}
 output "host_user_name" {
   description = "IAM user that the application host runs as."
-  value       = data.aws_iam_user.host.user_name
+  value       = local.app_user_name
 }
-output "backup_bucket_name" {
-  description = "Name of the backup bucket, or null when backups are disabled."
-  value       = var.enable_backups ? aws_s3_bucket.backups[0].bucket : null
-}
-
-output "log_group_names" {
-  description = "CloudWatch log group names by service."
-  value       = { for service, group in aws_cloudwatch_log_group.app : service => group.name }
-}
-
 # Pass these values to host setup instead of maintaining separate feature flags.
 output "host_configuration" {
   description = "Nonsecret host settings that Ansible reads to configure the server."
@@ -40,7 +22,7 @@ output "host_configuration" {
 }
 output "backup_user_name" {
   description = "IAM user that writes database backups, or null when backups are disabled."
-  value       = var.enable_backups ? data.aws_iam_user.backup[0].user_name : null
+  value       = var.enable_backups ? local.backup_user_name : null
 }
 
 output "domain" {
