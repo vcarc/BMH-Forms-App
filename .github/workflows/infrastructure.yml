@@ -4,7 +4,7 @@
 # Actions: plan = preview only · apply = apply, then configure · destroy = remove the disposable server · configure = re-run server setup only.
 # Prerequisites: the STAGING_ALLOWED_CIDRS repository variable; the GitHub Environment named
 #   like the environment (Apply and Configure); the bmh-<environment>-plan and -apply roles from infra/bootstrap.
-name: Infrastructure (Terraform & Ansible)
+name: Infra - Terraform & Ansible
 run-name: '${{ inputs.environment }} - ${{ inputs.action }}'
 'on':
   workflow_dispatch:
