@@ -59,7 +59,7 @@ class TestProductionIsReadyBeforeItCanBeSelected(unittest.TestCase):
         options = re.search(r"environment:\n\s+type: choice\n\s+options: \[([^\]]*)\]", workflow)
         self.assertIsNotNone(options, "Could not find the environment choices in infrastructure.yml")
         if "prod" in [name.strip() for name in options.group(1).split(",")]:
-            for path in ("infra/ansible/inventory.prod.yml", "infra/environments/prod/environment.tfvars.json",
+            for path in ("infra/ansible/inventory.prod.yml", "infra/environments/prod/terraform.tfvars",
                          "infra/environments/prod/.terraform.lock.hcl"):
                 self.assertTrue((ROOT / path).exists(), f"{path} is read by the prod path of the CI scripts")
 
@@ -84,3 +84,31 @@ class TestStagingPlanPolicy(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestEnvironmentConfiguration(unittest.TestCase):
+    """terraform.tfvars is the reviewed configuration: every key must be a declared variable, and nothing required may be missing."""
+
+    FROM_THE_ENVIRONMENT = {"ssh_cidrs", "https_cidrs"}  # *_ALLOWED_CIDRS repository variable, as TF_VAR_*
+
+    def test_tfvars_match_the_declared_variables(self):
+        for env in ("staging",):
+            root = ROOT / "infra/environments" / env
+            declared = re.findall(r'^variable "(\w+)"', (root / "variables.tf").read_text(), re.M)
+            required = {name for name in declared
+                        if not re.search(rf'variable "{name}" \{{[^}}]*?\n\s*default\s*=', (root / "variables.tf").read_text(), re.S)}
+            keys = set(re.findall(r"^(\w+)\s*=", (root / "terraform.tfvars").read_text(), re.M))
+            with self.subTest(environment=env):
+                self.assertFalse(keys - set(declared), "terraform.tfvars sets undeclared variables")
+                self.assertFalse(required - keys - self.FROM_THE_ENVIRONMENT, "required variables are not set anywhere")
+                self.assertFalse(keys & self.FROM_THE_ENVIRONMENT, "the allowed CIDRs come from the repository variable, not the file")
+                self.assertTrue(self.FROM_THE_ENVIRONMENT <= required, "the allowed CIDRs must have no default")
+
+    def test_backend_bucket_is_the_account_state_bucket_named_in_the_configuration(self):
+        tfvars = (ROOT / "infra/environments/staging/terraform.tfvars").read_text()
+        account, region = (re.search(rf'^{key}\s*=\s*"([^"]+)"', tfvars, re.M).group(1) for key in ("aws_account_id", "aws_region"))
+        for env in ("staging", "prod"):
+            backend = (ROOT / "infra/environments" / env / "versions.tf").read_text()
+            with self.subTest(environment=env):
+                self.assertIn(f'bucket       = "bmh-terraform-state-{account}-{region}"', backend)
+                self.assertIn(f'key          = "bmh/{env}/terraform.tfstate"', backend)

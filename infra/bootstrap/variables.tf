@@ -95,7 +95,7 @@ variable "operator_user_arn" {
 }
 # Bootstrap is operator-owned. Environment roles cannot edit these permissions.
 variable "provisioning" {
-  description = "Environments allowed to provision infrastructure. Resource names come from the bmh-<env>-<purpose> convention; only the static IP and DNS record are named here."
+  description = "Environments allowed to provision infrastructure. Resource names come from the bmh-<env>-<purpose> convention. backups adds the backup writer and restore identities."
   type = map(object({
     dns_record     = optional(object({ zone_id = string, name = string }))
     static_ip_name = optional(string)

@@ -1,5 +1,7 @@
 locals {
-  # Every environment resource is named bmh-<env>-<purpose>. The environment module derives the same names.
+  # Two naming patterns, both derived here and in the environment module, never passed in:
+  #   bmh-<env>-<purpose>  everything the environment owns: policies, bucket, topic, alarms, pipeline roles, instance.
+  #   bmh-<purpose>-<env>  IAM users (bmh-app-prod and its siblings, fixed by the live production users) and the operator role.
   names = { for environment in keys(var.provisioning) : environment => {
     app_policy     = "bmh-${environment}-app-policy"
     backup_policy  = "bmh-${environment}-backup-policy"
@@ -8,16 +10,14 @@ locals {
     sns_topic      = "bmh-${environment}-backup-alerts"
     alarm_prefix   = "bmh-${environment}-backup"
   } }
-  provisioning_users = merge({}, [for environment, config in var.provisioning : {
-    for kind, policy in { app = local.names[environment].app_policy, backup = local.names[environment].backup_policy, restore = local.names[environment].restore_policy } :
-    "${environment}-${kind}" => {
-      environment = environment
-      kind        = kind
-      policy      = policy
-      bucket      = config.backups ? local.names[environment].bucket : null
-      user_arn    = "arn:aws:iam::${var.aws_account_id}:user/bmh-${kind}-${environment}"
-    } if kind == "app" || config.backups
-  }]...)
+  # Environments that also have a backup writer and a restore operator.
+  backup_environments = toset([for environment, config in var.provisioning : environment if config.backups])
+  # Key: <environment>-<kind>; the user is named bmh-<kind>-<environment>.
+  service_users = merge(
+    { for environment in keys(var.provisioning) : "${environment}-app" => { environment = environment, kind = "app" } },
+    { for environment in local.backup_environments : "${environment}-backup" => { environment = environment, kind = "backup" } },
+    { for environment in local.backup_environments : "${environment}-restore" => { environment = environment, kind = "restore" } },
+  )
   state_keys = { for environment in keys(var.provisioning) : environment => "bmh/${environment}/terraform.tfstate" }
 }
 # Static-IP ARNs contain generated IDs and this provider cannot tag them.
@@ -151,42 +151,6 @@ resource "aws_iam_role_policy_attachment" "infrastructure" {
   for_each   = var.provisioning
   role       = aws_iam_role.infra_apply[each.key].name
   policy_arn = aws_iam_policy.infrastructure[each.key].arn
-}
-resource "aws_iam_policy" "runtime_users" {
-  depends_on  = [aws_iam_user.runtime]
-  for_each    = var.provisioning
-  name        = "bmh-${each.key}-runtime-users"
-  description = "Manage only the bounded BMH ${each.key} runtime users and their policies."
-  policy = jsonencode({ Version = "2012-10-17", Statement = concat([
-    {
-      Sid      = "InspectEnvironmentUsers"
-      Effect   = "Allow"
-      Action   = ["iam:GetUser", "iam:ListUserTags", "iam:ListAttachedUserPolicies"]
-      Resource = [for user in values(local.provisioning_users) : user.user_arn if user.environment == each.key]
-    },
-    {
-      Sid      = "ManageRuntimePolicies"
-      Effect   = "Allow"
-      Action   = ["iam:CreatePolicy", "iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyVersions", "iam:CreatePolicyVersion", "iam:SetDefaultPolicyVersion", "iam:DeletePolicyVersion", "iam:DeletePolicy", "iam:ListPolicyTags", "iam:TagPolicy", "iam:UntagPolicy"]
-      Resource = [for user in values(local.provisioning_users) : "arn:aws:iam::${var.aws_account_id}:policy/${user.policy}" if user.environment == each.key]
-    }
-    ], flatten([for key, user in local.provisioning_users : [
-      {
-        Sid      = "Attach${title(user.kind)}Policy"
-        Effect   = "Allow"
-        Action   = ["iam:AttachUserPolicy", "iam:DetachUserPolicy"]
-        Resource = user.user_arn
-        Condition = { ArnEquals = {
-          "iam:PolicyARN"           = "arn:aws:iam::${var.aws_account_id}:policy/${user.policy}"
-          "iam:PermissionsBoundary" = aws_iam_policy.runtime_boundary[key].arn
-        } }
-      }
-  ] if user.environment == each.key])) })
-}
-resource "aws_iam_role_policy_attachment" "runtime_users" {
-  for_each   = var.provisioning
-  role       = aws_iam_role.infra_apply[each.key].name
-  policy_arn = aws_iam_policy.runtime_users[each.key].arn
 }
 resource "aws_iam_role_policy" "dns" {
   for_each = { for environment, config in var.provisioning : environment => config.dns_record if config.dns_record != null }

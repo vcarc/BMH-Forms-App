@@ -86,8 +86,8 @@ Thumbs.db
 *.tfvars.json
 *.auto.tfvars
 *.auto.tfvars.json
-# Reviewed nonsecret staging configuration is versioned; private inputs stay ignored.
-!/infra/environments/staging/environment.tfvars.json
+# Each environment's reviewed, nonsecret terraform.tfvars is versioned; private inputs stay ignored.
+!/infra/environments/*/terraform.tfvars
 /infra/**/backend.hcl
 /infra/bootstrap/backend.tf
 crash.log

@@ -1,8 +1,8 @@
-# Purpose: Preview, create, destroy, and configure an environment's infrastructure.
+# Purpose: Preview, apply, destroy, and configure an environment's infrastructure.
 # Trigger: Manual dispatch from any branch; only main can apply or configure.
 # Flow: 1 · Checks → 2 · Plan → 3 · Apply (approval on protected environments) → 4 · Configure server.
-# Actions: plan = preview only · create = apply, then configure · destroy = remove the disposable server · configure = re-run server setup only.
-# Prerequisites: AWS_ACCOUNT_ID, AWS_REGION and SSM_REGION repository variables; the GitHub Environment named
+# Actions: plan = preview only · apply = apply, then configure · destroy = remove the disposable server · configure = re-run server setup only.
+# Prerequisites: the STAGING_ALLOWED_CIDRS repository variable; the GitHub Environment named
 #   like the environment (Apply and Configure); the bmh-<environment>-plan and -apply roles from infra/bootstrap.
 name: Infrastructure
 run-name: Infra · ${{ inputs.environment }} · ${{ inputs.action }} · ${{ github.actor }}
@@ -17,10 +17,10 @@ run-name: Infra · ${{ inputs.environment }} · ${{ inputs.action }} · ${{ gith
         description: Which environment?
       action:
         type: choice
-        options: [plan, create, destroy, configure]
+        options: [plan, apply, destroy, configure]
         default: plan
         required: true
-        description: What should happen? plan previews only; create applies then configures; destroy removes the server; configure re-runs server setup.
+        description: What should happen? plan previews only; apply applies then configures; destroy removes the server; configure re-runs server setup.
 permissions:
   contents: read
 concurrency:
@@ -33,9 +33,7 @@ env:
   ENVIRONMENT: ${{ inputs.environment }}
   INFRA_ACTION: ${{ inputs.action }}
   TF_DIR: infra/environments/${{ inputs.environment }}
-  AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
-  AWS_REGION: ${{ vars.AWS_REGION }}
-  SSM_REGION: ${{ vars.SSM_REGION }}
+  ALLOWED_CIDRS: ${{ vars.STAGING_ALLOWED_CIDRS }}
   TF_IN_AUTOMATION: 'true'
   TF_INPUT: 'false'
 jobs:
@@ -94,7 +92,7 @@ jobs:
     needs: plan
     if: >-
       needs.plan.outputs.changes == 'true' && github.ref == 'refs/heads/main' &&
-      (inputs.action == 'create' || inputs.action == 'destroy')
+      (inputs.action == 'apply' || inputs.action == 'destroy')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: ${{ inputs.environment }}
@@ -120,7 +118,7 @@ jobs:
       - name: Check the plan policy again
         run: bash scripts/ci/terraform.sh plan_guard
       - name: Check application parameters exist
-        if: inputs.action == 'create'
+        if: inputs.action == 'apply'
         run: bash scripts/ci/terraform.sh check_parameters
       - name: Apply the saved plan
         run: bash scripts/ci/terraform.sh apply_plan
@@ -132,14 +130,14 @@ jobs:
       - name: Remove temporary files
         if: always()
         run: bash scripts/ci/terraform.sh cleanup
-  # Configure the host after an apply, after a no-change create, or on its own.
+  # Configure the host after an apply, after a no-change apply, or on its own.
   configure:
     name: 4 · Configure server
     needs: [checks, plan, apply]
     if: >-
       !cancelled() && github.ref == 'refs/heads/main' && needs.checks.result == 'success' &&
       (inputs.action == 'configure' ||
-       (inputs.action == 'create' && needs.plan.result == 'success' &&
+       (inputs.action == 'apply' && needs.plan.result == 'success' &&
         (needs.apply.result == 'success' || needs.plan.outputs.changes == 'false')))
     runs-on: ubuntu-24.04
     timeout-minutes: 40

@@ -69,20 +69,20 @@ resource "aws_iam_role_policy" "infra_plan" {
         Sid      = "ReadEnvironmentState"
         Effect   = "Allow"
         Action   = ["s3:GetObject"]
-        Resource = "${aws_s3_bucket.state.arn}/bmh/${each.key}/terraform.tfstate"
+        Resource = "${aws_s3_bucket.state.arn}/${local.state_keys[each.key]}"
       },
       {
         Sid      = "ManageEnvironmentStateLockOnly"
         Effect   = "Allow"
         Action   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
-        Resource = "${aws_s3_bucket.state.arn}/bmh/${each.key}/terraform.tfstate.tflock"
+        Resource = "${aws_s3_bucket.state.arn}/${local.state_keys[each.key]}.tflock"
       },
       {
         Sid       = "ListEnvironmentState"
         Effect    = "Allow"
         Action    = ["s3:ListBucket"]
         Resource  = aws_s3_bucket.state.arn
-        Condition = { StringLike = { "s3:prefix" = ["bmh/${each.key}/terraform.tfstate*"] } }
+        Condition = { StringLike = { "s3:prefix" = ["${local.state_keys[each.key]}*"] } }
       },
       {
         Sid      = "LocateStateBucket"
@@ -147,15 +147,6 @@ resource "aws_iam_role_policy" "infra_plan" {
         ]
       },
       {
-        Sid    = "ReadEnvironmentIdentities"
-        Effect = "Allow"
-        Action = ["iam:GetUser", "iam:ListUserTags", "iam:ListAttachedUserPolicies", "iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyVersions", "iam:ListPolicyTags"]
-        Resource = concat(
-          [for user in values(local.provisioning_users) : user.user_arn if user.environment == each.key],
-          [for user in values(local.provisioning_users) : "arn:aws:iam::${var.aws_account_id}:policy/${user.policy}" if user.environment == each.key]
-        )
-      },
-      {
         Sid    = "ReadEnvironmentBuckets"
         Effect = "Allow"
         Action = ["s3:GetBucket*"]
@@ -174,7 +165,7 @@ resource "aws_iam_role_policy" "infra_plan" {
         Effect = "Allow"
         Action = ["ssm:GetParameter", "ssm:GetParameters", "ssm:ListTagsForResource"]
         Resource = concat(
-          [for name in ["db-user", "domain", "mail-server", "mail-sender", "recaptcha-site-key"] : "arn:aws:ssm:${var.ssm_region}:${var.aws_account_id}:parameter/bmh/${each.key == "prod" ? "prod" : "staging"}/${name}"],
+          [for name in ["db-user", "domain", "mail-server", "mail-sender", "recaptcha-site-key"] : "arn:aws:ssm:${var.ssm_region}:${var.aws_account_id}:parameter/bmh/${each.key}/${name}"],
           [for name in ["bucket", "region"] : "arn:aws:ssm:${var.ssm_region}:${var.aws_account_id}:parameter/bmh/backup/${each.key}/${name}"]
         )
       },
@@ -188,7 +179,7 @@ resource "aws_iam_role_policy" "infra_plan" {
     ]
   })
 }
-resource "aws_iam_role_policy" "github" {
+resource "aws_iam_role_policy" "runner_access" {
   for_each = local.infrastructure_roles
   name     = "bmh-runner-access"
   role     = aws_iam_role.infra_apply[each.key].id
@@ -201,14 +192,14 @@ resource "aws_iam_role_policy" "github" {
         Sid      = "ReadEnvironmentState"
         Effect   = "Allow"
         Action   = ["s3:GetObject"]
-        Resource = "${aws_s3_bucket.state.arn}/bmh/${each.key}/terraform.tfstate"
+        Resource = "${aws_s3_bucket.state.arn}/${local.state_keys[each.key]}"
       },
       {
         Sid       = "ListEnvironmentState"
         Effect    = "Allow"
         Action    = "s3:ListBucket"
         Resource  = aws_s3_bucket.state.arn
-        Condition = { StringEquals = { "s3:prefix" = "bmh/${each.key}/terraform.tfstate" } }
+        Condition = { StringEquals = { "s3:prefix" = local.state_keys[each.key] } }
       },
       {
         Sid      = "InspectServer"
@@ -235,7 +226,7 @@ resource "aws_iam_role_policy" "github" {
   })
 }
 resource "aws_iam_role_policy" "credentials" {
-  depends_on = [aws_iam_user.runtime]
+  depends_on = [aws_iam_user.service]
   for_each   = var.enable_credential_setup ? toset(keys(var.provisioning)) : toset([])
   name       = "bmh-credential-setup"
   role       = aws_iam_role.infra_apply[each.key].id

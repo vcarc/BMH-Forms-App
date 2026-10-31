@@ -22,7 +22,7 @@ variables {
 run "github_access_disabled_by_default" {
   command = plan
   assert {
-    condition     = length(aws_iam_role.infra_plan) == 0 && length(aws_iam_role.infra_apply) == 0 && length(aws_iam_openid_connect_provider.github) == 0 && length(aws_iam_policy.infrastructure) == 0 && length(aws_iam_policy.runtime_boundary) == 0 && length(aws_lightsail_static_ip.environment) == 0
+    condition     = length(aws_iam_role.infra_plan) == 0 && length(aws_iam_role.infra_apply) == 0 && length(aws_iam_openid_connect_provider.github) == 0 && length(aws_iam_policy.infrastructure) == 0 && length(aws_iam_policy.app) == 0 && length(aws_lightsail_static_ip.environment) == 0
     error_message = "Bootstrap must not enable GitHub access without a repository."
   }
 }
@@ -51,7 +51,7 @@ run "staging_trust_and_permissions" {
     error_message = "Plan must trust repository branches, not a GitHub Environment."
   }
   assert {
-    condition     = jsondecode(aws_iam_role_policy.github["staging"].policy).Statement[0].Resource == "arn:aws:s3:::synthetic-state/bmh/staging/terraform.tfstate" && jsondecode(aws_iam_role_policy.github["staging"].policy).Statement[3].Condition.StringEquals["aws:ResourceTag/Environment"] == "staging"
+    condition     = jsondecode(aws_iam_role_policy.runner_access["staging"].policy).Statement[0].Resource == "arn:aws:s3:::synthetic-state/bmh/staging/terraform.tfstate" && jsondecode(aws_iam_role_policy.runner_access["staging"].policy).Statement[3].Condition.StringEquals["aws:ResourceTag/Environment"] == "staging"
     error_message = "Staging must not receive production state or server access."
   }
   assert {
@@ -102,7 +102,7 @@ run "production_is_separate" {
     }
   }
   assert {
-    condition     = length(aws_iam_role.infra_apply) == 2 && aws_iam_role.infra_apply["prod"].name == "bmh-prod-apply" && jsondecode(aws_iam_role_policy.github["prod"].policy).Statement[0].Resource == "arn:aws:s3:::synthetic-state/bmh/prod/terraform.tfstate" && jsondecode(aws_iam_role_policy.github["prod"].policy).Statement[3].Condition.StringEquals["aws:ResourceTag/Environment"] == "prod"
+    condition     = length(aws_iam_role.infra_apply) == 2 && aws_iam_role.infra_apply["prod"].name == "bmh-prod-apply" && jsondecode(aws_iam_role_policy.runner_access["prod"].policy).Statement[0].Resource == "arn:aws:s3:::synthetic-state/bmh/prod/terraform.tfstate" && jsondecode(aws_iam_role_policy.runner_access["prod"].policy).Statement[3].Condition.StringEquals["aws:ResourceTag/Environment"] == "prod"
     error_message = "Production access must use a separate role, state path and server tag."
   }
 }
