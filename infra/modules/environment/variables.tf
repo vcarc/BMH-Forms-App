@@ -57,18 +57,6 @@ variable "static_ip_name" {
   type        = string
   default     = null
 }
-variable "host_user_name" {
-  description = "Existing IAM user that the application host runs as."
-  type        = string
-}
-variable "backup_user_name" {
-  description = "Existing IAM user that writes database backups."
-  type        = string
-}
-variable "restore_user_name" {
-  description = "Existing IAM user that restores database backups."
-  type        = string
-}
 variable "enable_backups" {
   description = "Create the backup bucket and give the backup and restore users access to it."
   type        = bool
@@ -183,24 +171,6 @@ variable "enable_lightsail_connect" {
   description = "Let the Lightsail browser SSH client through the SSH firewall rule. Only staging uses it."
   type        = bool
   default     = false
-}
-
-variable "permissions_boundaries" {
-  description = "Runtime permission ceilings from the operator-owned bootstrap outputs."
-  type        = map(string)
-  default     = {}
-  validation {
-    condition = alltrue([for kind, arn in var.permissions_boundaries :
-      arn == "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/bmh-${var.environment}-${kind == "host" ? "app" : kind}-boundary"
-    ])
-    error_message = "Runtime boundaries must match this account, environment and user type."
-  }
-  validation {
-    condition = alltrue([for name, arn in var.permissions_boundaries :
-      contains(["host", "backup", "restore"], name) && can(regex("^arn:aws:iam::[0-9]{12}:policy/bmh-(staging|prod)-(app|backup|restore)-boundary$", arn))
-    ])
-    error_message = "Use the runtime boundary ARNs returned by bootstrap."
-  }
 }
 
 variable "dns_record" {

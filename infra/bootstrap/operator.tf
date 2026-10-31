@@ -1,3 +1,4 @@
+# Named like the IAM users, bmh-<purpose>-<env>, because it is a person's identity (see provisioning.tf).
 resource "aws_iam_role" "operator" {
   count                = var.operator_user_arn == null ? 0 : 1
   name                 = "bmh-infra-staging"
@@ -11,17 +12,12 @@ resource "aws_iam_role" "operator" {
   }] })
   lifecycle { prevent_destroy = true }
 }
-# Reuse reviewed staging scopes. These policies cannot edit themselves, the
-# GitHub role, the operator role, or runtime permissions boundaries.
+# Reuse the reviewed staging scope. These permissions cannot edit themselves, the
+# pipeline roles, the operator role, or the service users' policies.
 resource "aws_iam_role_policy_attachment" "operator_infrastructure" {
   count      = var.operator_user_arn == null ? 0 : 1
   role       = aws_iam_role.operator[0].name
   policy_arn = aws_iam_policy.infrastructure["staging"].arn
-}
-resource "aws_iam_role_policy_attachment" "operator_runtime_users" {
-  count      = var.operator_user_arn == null ? 0 : 1
-  role       = aws_iam_role.operator[0].name
-  policy_arn = aws_iam_policy.runtime_users["staging"].arn
 }
 resource "aws_iam_role_policy" "operator_dns" {
   count  = var.operator_user_arn == null ? 0 : try(var.provisioning["staging"].dns_record, null) == null ? 0 : 1
@@ -41,10 +37,9 @@ resource "aws_iam_role_policy" "operator_security" {
       "arn:aws:iam::${var.aws_account_id}:role/bmh-infra-staging",
       "arn:aws:iam::${var.aws_account_id}:role/bmh-staging-plan",
       "arn:aws:iam::${var.aws_account_id}:role/bmh-staging-apply",
-      "arn:aws:iam::${var.aws_account_id}:policy/bmh-staging-infrastructure",
-      "arn:aws:iam::${var.aws_account_id}:policy/bmh-staging-runtime-users"
-      ], [for kind in ["app", "backup", "restore"] :
-      "arn:aws:iam::${var.aws_account_id}:policy/bmh-staging-${kind}-boundary"
+      "arn:aws:iam::${var.aws_account_id}:policy/bmh-staging-infrastructure"
+      ], [for policy in [local.names["staging"].app_policy, local.names["staging"].backup_policy, local.names["staging"].restore_policy] :
+      "arn:aws:iam::${var.aws_account_id}:policy/${policy}"
     ])
   }] })
 }

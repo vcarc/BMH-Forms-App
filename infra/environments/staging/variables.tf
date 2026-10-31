@@ -16,7 +16,6 @@ variable "manage_environment" {
 variable "aws_region" {
   description = "AWS region for the workload: Lightsail, logs, alarms and backups."
   type        = string
-  default     = "us-east-1"
 }
 variable "ssm_region" {
   description = "AWS region where application parameters are stored in Parameter Store."
@@ -64,18 +63,6 @@ variable "static_ip_name" {
   description = "Name of the Lightsail static IP to attach, or null when the instance keeps its own public address (as staging does)."
   type        = string
   default     = null
-}
-variable "host_user_name" {
-  description = "Existing IAM user that the application host runs as."
-  type        = string
-}
-variable "backup_user_name" {
-  description = "Existing IAM user that writes database backups."
-  type        = string
-}
-variable "restore_user_name" {
-  description = "Existing IAM user that restores database backups."
-  type        = string
 }
 variable "enable_backups" {
   description = "Create the backup bucket and give the backup and restore users access to it."
@@ -181,18 +168,6 @@ variable "enable_logging" {
   description = "Create environment log groups and grant the host write access."
   type        = bool
   default     = false
-}
-
-variable "permissions_boundaries" {
-  description = "Runtime permission ceilings from the operator-owned bootstrap outputs."
-  type        = map(string)
-  default     = {}
-  validation {
-    condition = alltrue([for name, arn in var.permissions_boundaries :
-      contains(["host", "backup", "restore"], name) && can(regex("^arn:aws:iam::[0-9]{12}:policy/bmh-(staging|prod)-(app|backup|restore)-boundary$", arn))
-    ])
-    error_message = "Use the runtime boundary ARNs returned by bootstrap."
-  }
 }
 
 variable "dns_record" {

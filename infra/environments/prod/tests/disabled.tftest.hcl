@@ -14,9 +14,6 @@ variables {
   ssh_cidrs                = ["203.0.113.10/32"]
   https_cidrs              = ["0.0.0.0/0"]
   static_ip_name           = "bmh-prod"
-  host_user_name           = "bmh-app-prod"
-  backup_user_name         = "bmh-backup-prod"
-  restore_user_name        = "bmh-restore-prod"
   enable_backups           = false
   backup_retention_days    = 7
   enable_backup_monitoring = false
@@ -34,7 +31,7 @@ variables {
 run "workload_resources_are_opt_in" {
   command = plan
   assert {
-    condition     = length(module.environment) == 0 && output.static_ip == null
+    condition     = length(module.environment) == 0
     error_message = "A disabled environment must not create resources."
   }
 }

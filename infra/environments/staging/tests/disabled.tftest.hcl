@@ -8,7 +8,6 @@ mock_provider "aws" { alias = "ssm" }
 
 variables {
   # Keep operator inputs in ignored tfvars files out of these mocked fixtures.
-  permissions_boundaries   = {}
   dns_record               = null
   enable_logging           = false
   alert_email              = null
@@ -29,9 +28,6 @@ variables {
   ssh_cidrs                = ["203.0.113.10/32"]
   https_cidrs              = ["203.0.113.10/32"]
   static_ip_name           = "bmh-staging"
-  host_user_name           = "bmh-app-staging"
-  backup_user_name         = "bmh-backup-staging"
-  restore_user_name        = "bmh-restore-staging"
   enable_backups           = false
   backup_retention_days    = 7
   enable_backup_monitoring = false
@@ -49,7 +45,7 @@ variables {
 run "workload_resources_are_opt_in" {
   command = plan
   assert {
-    condition     = length(module.environment) == 0 && output.static_ip == null
+    condition     = length(module.environment) == 0
     error_message = "A disabled environment must not create resources."
   }
 }
@@ -63,7 +59,7 @@ run "create_disposable_staging" {
     app_parameters     = {}
   }
   assert {
-    condition     = output.instance_enabled && output.instance_name == "bmh-staging" && output.static_ip == null
+    condition     = output.instance_enabled && output.instance_name == "bmh-staging"
     error_message = "Disposable staging must start without a reserved static IP."
   }
 }

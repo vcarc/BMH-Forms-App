@@ -1,6 +1,7 @@
 """Guard the infrastructure workflow contract and destroy allowlist without AWS."""
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -60,8 +61,10 @@ class TestInfrastructureWorkflow(unittest.TestCase):
             uses = [step.get("uses") for step in self.jobs[name]["steps"]]
             self.assertIn("./.github/actions/infra-setup", uses)
         env = self.workflow["env"]
+        self.assertEqual(env["ALLOWED_CIDRS"], "${{ vars.STAGING_ALLOWED_CIDRS }}")
+        # The account and regions are reviewed in terraform.tfvars, so no repository variable can change them.
         for variable in ("AWS_ACCOUNT_ID", "AWS_REGION", "SSM_REGION"):
-            self.assertEqual(env[variable], "${{ vars.%s }}" % variable)
+            self.assertNotIn(variable, env)
 
     def test_infrastructure_checks_are_reusable_and_aws_free(self):
         checks = yaml.safe_load((ROOT / ".github/workflows/infra-checks.yml").read_text())
@@ -78,20 +81,20 @@ class TestPlanGuard(unittest.TestCase):
     def guard(self, action, changes, environment="staging"):
         with tempfile.TemporaryDirectory(prefix="infra-policy-") as temporary:
             path = Path(temporary)
-            (path / "plan.json").write_text(json.dumps({"resource_changes": changes}))
-            (path / "infra-inputs.json").write_text(json.dumps({
-                "instance_name": "bmh-staging", "dns_record": {"zone_id": "ZTEST", "name": "staging.example.test"}}))
+            (path / "plan.json").write_text(json.dumps({"resource_changes": changes, "variables": {
+                "instance_name": {"value": "bmh-staging"},
+                "dns_record": {"value": {"zone_id": "ZTEST", "name": "staging.example.test"}}}}))
             env = dict(os.environ, ENVIRONMENT=environment, INFRA_ACTION=action,
                        TF_DIR=str(ROOT / "infra/environments/staging"), RUNNER_TEMP=temporary)
             return subprocess.run(["bash", str(ROOT / "scripts/ci/terraform.sh"), "plan_guard"],
                                   env=env, capture_output=True, text=True)
 
     def test_create_and_plan_allow_creates_and_updates(self):
-        for action in ("plan", "create"):
+        for action in ("plan", "apply"):
             self.assertEqual(self.guard(action, [plan_change(["create"]), plan_change(["update"])]).returncode, 0)
 
     def test_create_and_plan_reject_deletes_and_replacements(self):
-        for action in ("plan", "create"):
+        for action in ("plan", "apply"):
             self.assertNotEqual(self.guard(action, [plan_change(["delete"])]).returncode, 0)
             self.assertNotEqual(self.guard(action, [plan_change(["delete", "create"])]).returncode, 0)
 
@@ -118,17 +121,18 @@ class TestInfrastructureScripts(unittest.TestCase):
         self.temp = Path(self.directory.name)
         self.tf_dir = self.temp / "env"
         self.tf_dir.mkdir()
-        shutil.copy(ROOT / "infra/environments/staging/environment.tfvars.json", self.tf_dir)
+        shutil.copy(ROOT / "infra/environments/staging/terraform.tfvars", self.tf_dir)
+        shutil.copy(ROOT / "infra/environments/staging/versions.tf", self.tf_dir)
         (self.temp / "bin").mkdir()
         stub = self.temp / "bin/terraform"
         stub.write_text('#!/usr/bin/env bash\n[ "$2" = output ] && cat "$FAKE_OUTPUTS" || echo "{}"\n')
         stub.chmod(0o755)
         self.env = dict(
-            os.environ, ENVIRONMENT="staging", INFRA_ACTION="create",
+            os.environ, ENVIRONMENT="staging", INFRA_ACTION="apply",
             TF_DIR=str(self.tf_dir), RUNNER_TEMP=str(self.temp), PLAN_DIR=str(self.temp / "plan"),
             GITHUB_ENV=str(self.temp / "env.out"), GITHUB_OUTPUT=str(self.temp / "output.out"),
             GITHUB_STEP_SUMMARY=str(self.temp / "summary.out"), AWS_ACCOUNT_ID="123456789012",
-            AWS_REGION="us-east-1", SSM_REGION="sa-east-1", TF_STATE_BUCKET="bucket", TF_STATE_REGION="us-east-1",
+            ALLOWED_CIDRS="203.0.113.10/32, 198.51.100.0/24",
             GITHUB_SHA="0123456789abcdef", GITHUB_RUN_ID="1",
             PATH=f"{self.temp / 'bin'}:{os.environ['PATH']}")
         for name in ("env.out", "output.out", "summary.out"):
@@ -138,38 +142,49 @@ class TestInfrastructureScripts(unittest.TestCase):
         return subprocess.run(["bash", str(ROOT / "scripts/ci" / script), command],
                               env=dict(self.env, **extra), capture_output=True, text=True)
 
-    def edit_configuration(self, change):
-        path = self.tf_dir / "environment.tfvars.json"
-        configuration = json.loads(path.read_text())
-        change(configuration)
-        path.write_text(json.dumps(configuration))
+    def append_to_tfvars(self, text):
+        with (self.tf_dir / "terraform.tfvars").open("a") as handle:
+            handle.write(text)
 
-    def test_prepare_writes_inputs_and_backend(self):
+    def exported(self):
+        """The variables prepare hands to later steps, as name -> value."""
+        pairs = (line.split("=", 1) for line in (self.temp / "env.out").read_text().splitlines() if "=" in line)
+        return dict(pairs)
+
+    def test_prepare_reads_the_environment_from_the_committed_configuration(self):
         result = self.run_script("terraform.sh", "prepare")
         self.assertEqual(result.returncode, 0, result.stderr)
-        backend = (self.temp / "backend.hcl").read_text()
-        self.assertIn('key = "bmh/staging/terraform.tfstate"', backend)
-        self.assertIn('bucket = "bmh-terraform-state-123456789012-us-east-1"', backend)
-        inputs = json.loads((self.temp / "infra-inputs.json").read_text())
-        self.assertEqual(inputs["aws_account_id"], "123456789012")
-        self.assertTrue(inputs["permissions_boundaries"]["host"].startswith("arn:aws:iam::123456789012:policy/"))
+        exported = self.exported()
+        committed = (ROOT / "infra/environments/staging/terraform.tfvars").read_text()
+        for name, key in (("AWS_ACCOUNT_ID", "aws_account_id"), ("AWS_REGION", "aws_region"), ("SSM_REGION", "ssm_region")):
+            self.assertEqual(exported[name], re.search(rf'^{key}\s*=\s*"([^"]+)"', committed, re.M).group(1))
+        cidrs = '["203.0.113.10/32","198.51.100.0/24"]'
+        self.assertEqual((exported["TF_VAR_ssh_cidrs"], exported["TF_VAR_https_cidrs"]), (cidrs, cidrs))
+        self.assertNotIn("TF_CLI_ARGS_init", exported)
+        self.assertEqual(sorted(path.name for path in self.temp.iterdir() if path.suffix in (".hcl", ".json")), [])
 
-    def test_prepare_accepts_an_environment_without_boundaries(self):
-        self.edit_configuration(lambda configuration: configuration.pop("permissions_boundaries"))
-        self.assertEqual(self.run_script("terraform.sh", "prepare").returncode, 0)
+    def test_prepare_rejects_missing_or_invalid_allowed_cidrs(self):
+        for value in ("", "not-a-cidr", "203.0.113.10", "203.0.113.10/32,;rm"):
+            with self.subTest(value=value):
+                self.assertNotEqual(self.run_script("terraform.sh", "prepare", ALLOWED_CIDRS=value).returncode, 0)
 
-    def test_prepare_rejects_unsafe_configuration_and_settings(self):
-        rejected = (
-            lambda configuration: configuration.update(secret_values={"db-password": "x"}),
-            lambda configuration: configuration.update(host_user_name="bmh-app-other"),
-            lambda configuration: configuration.update(aws_account_id="1"),
-        )
-        for change in rejected:
-            with self.subTest(change=change):
+    def test_prepare_rejects_secret_values_in_the_reviewed_configuration(self):
+        for text in ('secret_values = { "db-password" = "x" }\n', 'secret_versions = { "db-password" = 1 }\n'):
+            with self.subTest(text=text):
                 self.setUp()
-                self.edit_configuration(change)
+                self.append_to_tfvars(text)
+                result = self.run_script("terraform.sh", "prepare")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("must not set secret values", result.stderr)
+
+    def test_prepare_accepts_the_empty_secret_map_and_rejects_a_bad_account_or_region(self):
+        self.assertEqual(self.run_script("terraform.sh", "prepare").returncode, 0)   # terraform.tfvars has secret_versions = {}
+        for key, bad in (("aws_account_id", "abc"), ("aws_region", "mars"), ("ssm_region", "")):
+            with self.subTest(key=key):
+                self.setUp()
+                path = self.tf_dir / "terraform.tfvars"
+                path.write_text(re.sub(rf'^{key}\s*=.*$', f'{key} = "{bad}"', path.read_text(), flags=re.M))
                 self.assertNotEqual(self.run_script("terraform.sh", "prepare").returncode, 0)
-        self.assertNotEqual(self.run_script("terraform.sh", "prepare", AWS_ACCOUNT_ID="abc").returncode, 0)
 
     def test_summary_counts_replacements(self):
         (self.temp / "plan").mkdir()
@@ -188,8 +203,6 @@ class TestInfrastructureScripts(unittest.TestCase):
         (self.temp / "plan").mkdir()
         (self.temp / "plan/plan.tfplan").write_text("plan")
         (self.temp / "plan/metadata.json").write_text(json.dumps({"revision": "another-commit"}))
-        (self.temp / "infra-inputs.json").write_text("{}")
-        (self.temp / "backend.hcl").write_text("")
         result = self.run_script("terraform.sh", "verify_plan", GITHUB_SHA="abc", GITHUB_RUN_ID="1", GITHUB_RUN_ATTEMPT="1",
                                  TERRAFORM_VERSION="1", GITHUB_WORKSPACE=str(ROOT), RUNNER_OS="Linux", RUNNER_ARCH="X64")
         self.assertNotEqual(result.returncode, 0)
@@ -197,8 +210,6 @@ class TestInfrastructureScripts(unittest.TestCase):
 
     def host_info(self, outputs):
         (self.temp / "outputs.json").write_text(json.dumps(outputs))
-        (self.temp / "infra-inputs.json").write_text(json.dumps({
-            "aws_account_id": "123456789012", "instance_name": "bmh-staging", "app_parameters": {"domain": "staging.example.test"}}))
         return self.run_script("host.sh", "host_info", FAKE_OUTPUTS=str(self.temp / "outputs.json"))
 
     def test_host_info_treats_an_unapplied_environment_as_having_no_host(self):
@@ -212,10 +223,16 @@ class TestInfrastructureScripts(unittest.TestCase):
                    "domain": {"value": "staging.example.test."},
                    "host_configuration": {"value": {"bmh_environment": "prod", "bmh_account_id": "123456789012", "bmh_region": "us-east-1"}}}
         self.assertNotEqual(self.host_info(outputs).returncode, 0)
+        outputs["host_configuration"]["value"]["bmh_account_id"] = "999999999999"   # another account's state
         outputs["host_configuration"]["value"]["bmh_environment"] = "staging"
+        self.assertNotEqual(self.host_info(outputs).returncode, 0)
+        outputs["host_configuration"]["value"]["bmh_account_id"] = "123456789012"
         (self.temp / "output.out").write_text("")
         self.assertEqual(self.host_info(outputs).returncode, 0)
         self.assertIn("instance=bmh-staging", (self.temp / "output.out").read_text())
+        configuration = json.loads((self.temp / "configuration.json").read_text())
+        self.assertEqual(configuration["bmh_certificate_bucket"], "bmh-terraform-state-128902946203-us-east-1")
+        self.assertEqual(configuration["bmh_certificate_region"], "us-east-1")
         self.assertNotEqual(self.host_info({"instance_enabled": {"value": "yes"}}).returncode, 0)
 
 
