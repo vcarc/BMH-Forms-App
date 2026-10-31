@@ -56,7 +56,7 @@ class TestInfrastructureWorkflow(unittest.TestCase):
         self.assertEqual(self.workflow["concurrency"]["group"], "${{ inputs.environment }}-host")
         self.assertFalse(self.workflow["concurrency"]["cancel-in-progress"])
 
-    def test_dropdown_names_the_tool_and_the_title_adds_the_environment(self):
+    def test_dropdown_and_run_title(self):
         trigger = self.workflow.get("on", self.workflow.get(True))
         action = trigger["workflow_dispatch"]["inputs"]["action"]
         self.assertEqual(action["options"], ["Terraform Plan", "Terraform Apply & Ansible Configure",
@@ -178,6 +178,13 @@ class TestInfrastructureScripts(unittest.TestCase):
         for value in ("", "not-a-cidr", "203.0.113.10", "203.0.113.10/32,;rm"):
             with self.subTest(value=value):
                 self.assertNotEqual(self.run_script("terraform.sh", "prepare", ALLOWED_CIDRS=value).returncode, 0)
+
+    def test_prepare_error_names_the_variable(self):
+        for value in ("", "not-a-cidr"):
+            with self.subTest(value=value):
+                result = self.run_script("terraform.sh", "prepare", ALLOWED_CIDRS=value)
+                self.assertIn("STAGING_ALLOWED_CIDRS", result.stderr)
+        self.assertIn("repository variable", self.run_script("terraform.sh", "prepare", ALLOWED_CIDRS="").stderr)
 
     def test_prepare_rejects_secret_values_in_the_reviewed_configuration(self):
         for text in ('secret_values = { "db-password" = "x" }\n', 'secret_versions = { "db-password" = 1 }\n'):

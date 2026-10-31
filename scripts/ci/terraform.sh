@@ -27,7 +27,7 @@ tfvar() { sed -n "s/^$1[[:space:]]*=[[:space:]]*\"\(.*\)\"[[:space:]]*\$/\1/p" "
 # Check the committed configuration and hand the AWS settings and the allowed addresses to the later steps.
 prepare() {
   require_environment
-  local tfvars="$TF_DIR/terraform.tfvars" account region parameter_region cidrs forbidden
+  local tfvars="$TF_DIR/terraform.tfvars" account region parameter_region cidrs forbidden variable
   test -f "$tfvars" || fail "$tfvars does not exist."
   account=$(tfvar aws_account_id) region=$(tfvar aws_region) parameter_region=$(tfvar ssm_region)
   [[ "$account" =~ ^[0-9]{12}$ ]] || fail "aws_account_id in $tfvars must be a 12-digit account ID."
@@ -37,9 +37,10 @@ prepare() {
   forbidden=$(grep -E '^[[:space:]]*(secret_values|secret_versions)[[:space:]]*=' "$tfvars" | grep -Ev '=[[:space:]]*\{\}[[:space:]]*$' || true)
   [ -z "$forbidden" ] || fail "$tfvars must not set secret values: $forbidden"
   # Comma-separated IPv4 CIDRs; Terraform's own variable validation rejects world-open SSH.
-  [ -n "${ALLOWED_CIDRS:-}" ] || fail 'Set the <ENVIRONMENT>_ALLOWED_CIDRS repository variable to the CIDRs allowed to reach the server, such as 203.0.113.10/32.'
+  variable="$(printf '%s' "$ENVIRONMENT" | tr '[:lower:]' '[:upper:]')_ALLOWED_CIDRS"
+  [ -n "${ALLOWED_CIDRS:-}" ] || fail "Set the $variable repository variable (Settings > Secrets and variables > Actions > Variables, not an environment variable) to the CIDRs allowed to reach the server, such as 203.0.113.10/32."
   cidrs=$(printf '%s' "$ALLOWED_CIDRS" | tr -d ' ' | jq -Rc 'split(",")')
-  jq -e 'all(.[]; test("^([0-9]{1,3}[.]){3}[0-9]{1,3}/[0-9]{1,2}$"))' <<< "$cidrs" >/dev/null || fail 'The allowed CIDRs must be a comma-separated list of IPv4 CIDRs.'
+  jq -e 'all(.[]; test("^([0-9]{1,3}[.]){3}[0-9]{1,3}/[0-9]{1,2}$"))' <<< "$cidrs" >/dev/null || fail "$variable must be a comma-separated list of IPv4 CIDRs."
   {
     printf 'AWS_ACCOUNT_ID=%s\nAWS_REGION=%s\nSSM_REGION=%s\n' "$account" "$region" "$parameter_region"
     printf 'TF_VAR_ssh_cidrs=%s\nTF_VAR_https_cidrs=%s\n' "$cidrs" "$cidrs"
