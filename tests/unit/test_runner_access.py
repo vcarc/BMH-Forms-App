@@ -50,6 +50,9 @@ class TestRunnerAccess(unittest.TestCase):
             self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
             self.assertIn('StrictHostKeyChecking yes', config.read_text())
             self.assertIn('ControlPersist no', config.read_text())
+            # Long silent tasks (the first backup) must survive idle network timeouts.
+            self.assertIn('ServerAliveInterval 30', config.read_text())
+            self.assertIn('ServerAliveCountMax 10', config.read_text())
             self.assertIn('203.0.113.20 ssh-ed25519', (directory / 'known_hosts').read_text())
             self.assertEqual((directory / 'identity').stat().st_mode & 0o777, 0o600)
             self.assertEqual(environment['ANSIBLE_HOST_KEY_CHECKING'], 'True')
