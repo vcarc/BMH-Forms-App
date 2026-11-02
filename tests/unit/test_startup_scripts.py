@@ -680,6 +680,20 @@ if 'certonly' in sys.argv:
             self.assertFalse(self.commands())
 
 
+    def test_memory_watch_reports_the_lowest_sample_and_never_fails(self):
+        memory = self.root / "memory"
+        memory.write_text("MemAvailable: 614400 kB\n")
+        result = self.run_helper(f'start_memory_watch "{memory}"\nsleep 2\n'
+                                 f'printf "MemAvailable: 307200 kB\\n" > "{memory}"\nsleep 2\nstop_memory_watch\n'
+                                 '[ ! -e "$memory_samples" ] || exit 9\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Lowest available memory while both web containers ran: 300 MiB (required to start: 768 MiB).', result.stdout)
+        memory.unlink()
+        result = self.run_helper(f'start_memory_watch "{memory}"\nstop_memory_watch\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('Lowest available memory', result.stdout)
+        self.assertFalse(self.commands())
+
     def test_s3_migration_uses_backup_defaults_without_shell_overrides(self):
         self.stub('aws', "import sys\nif 'ssm' in sys.argv:\n"
                   "    assert sys.argv[sys.argv.index('--profile') + 1] == 'bmh-app-prod'\n"

@@ -55,9 +55,11 @@ scheduler_stopped=false scheduler_restarted=false old_scheduler_image=
 migration_started=false migration_finished=false
 web_start_attempted=false web_before=
 draining_workers=
+memory_watch_pid=
 cleanup() {
     local status=$?
     trap - EXIT INT TERM
+    stop_memory_watch || true
     if [ "$status" -ne 0 ]; then
         if [ "$web_start_attempted" = true ] && [ "$swapped" != true ]; then
             # Compose may have created a container before failing or being interrupted.
@@ -276,6 +278,7 @@ fi
 web_before=$(dc ps -a -q web)
 web_start_attempted=true
 if [ "$rolling" = true ]; then
+    start_memory_watch
     BMH_APP_IMAGE=$image dc up -d --no-deps --no-recreate --scale web=2 web
     candidate=$(dc ps -q web | grep -vxF "$old_web" || true)
     [ "$(printf '%s\n' "$candidate" | grep -c .)" -eq 1 ] || { echo 'Could not identify the new web container.' >&2; exit 1; }
@@ -290,6 +293,7 @@ if [ "$rolling" = true ]; then
     docker stop --time 150 "$old_web" >/dev/null
     swapped=true
     docker rm "$old_web" >/dev/null
+    stop_memory_watch
 else
     BMH_APP_IMAGE=$image dc up -d --no-deps --force-recreate web
     candidate=$(dc ps -q web)
