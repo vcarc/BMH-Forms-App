@@ -88,7 +88,7 @@ assert_release_memory() {
         return 1
     fi
     if [ "$available" -lt "$((minimum * 1024))" ]; then
-        echo "Insufficient available memory: $((available / 1024)) MiB; need ${minimum} MiB. Current release stays selected." >&2
+        echo "Insufficient available memory: $((available / 1024)) MiB; need ${minimum} MiB. Current release stays selected. Free memory, deploy with --maintenance, or set BMH_MIN_AVAILABLE_MB after testing." >&2
         return 1
     fi
 }
