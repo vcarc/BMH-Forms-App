@@ -14,11 +14,13 @@ mock_provider "aws" {
     defaults = { arn = "arn:aws:sns:us-east-1:000000000000:synthetic-alerts" }
   }
 }
-mock_provider "aws" { alias = "ssm" }
+mock_provider "aws" {
+  alias = "ssm"
+  mock_data "aws_ssm_parameter" { defaults = { value = "operator@example.test" } }
+}
 
 variables {
   # All safety checks use mocked plans; protected resources are never applied.
-  secret_values     = {}
   environment       = "staging"
   aws_region        = "us-east-1"
   ssm_region        = "sa-east-1"
@@ -63,10 +65,7 @@ run "backup_security_and_alert_contract" {
     enable_logging           = true
     enable_backups           = true
     enable_backup_monitoring = true
-    alert_email              = "operator@example.test"
     app_parameters           = { domain = "staging.example.test" }
-    secret_versions          = { "db-password" = 1 }
-    secret_values            = { "db-password" = "synthetic-only-not-a-real-secret" }
   }
   assert {
     condition     = aws_s3_bucket.backups[0].bucket == "bmh-staging-backups-000000000000-us-east-1" && aws_sns_topic.backups[0].name == "bmh-staging-backup-alerts" && alltrue([for alarm in aws_cloudwatch_metric_alarm.backups : startswith(alarm.alarm_name, "bmh-staging-backup-")])
@@ -85,11 +84,30 @@ run "backup_security_and_alert_contract" {
     error_message = "Alarm evaluation must match hourly health publication and detect missing heartbeat."
   }
   assert {
-    condition     = aws_cloudwatch_metric_alarm.backups["health"].dimensions == tomap({ Environment = "staging", Server = "synthetic-staging" }) && aws_ssm_parameter.secret["db-password"].name == "/bmh/staging/db-password" && aws_ssm_parameter.secret["db-password"].type == "SecureString" && aws_ssm_parameter.secret["db-password"].value_wo_version == 1
-    error_message = "Monitoring and write-only parameters must target staging, never production."
+    condition     = aws_cloudwatch_metric_alarm.backups["health"].dimensions == tomap({ Environment = "staging", Server = "synthetic-staging" })
+    error_message = "Monitoring must target staging, never production."
   }
 }
 
+run "alert_recipient_comes_from_parameter_store" {
+  command = plan
+  variables {
+    enable_backups           = true
+    enable_backup_monitoring = true
+  }
+  assert {
+    condition     = data.aws_ssm_parameter.alert_recipient[0].name == "/bmh/backup/staging/alert-recipient" && aws_sns_topic_subscription.email[0].endpoint == "operator@example.test"
+    error_message = "The alert recipient must be read from this environment's backup parameters, not passed as an input."
+  }
+}
+run "no_recipient_lookup_without_monitoring" {
+  command = plan
+  variables { enable_backups = true }
+  assert {
+    condition     = length(data.aws_ssm_parameter.alert_recipient) == 0 && length(aws_sns_topic_subscription.email) == 0
+    error_message = "Without monitoring nothing reads the recipient."
+  }
+}
 run "reject_world_open_ssh" {
   command = plan
   variables { ssh_cidrs = ["0.0.0.0/0"] }

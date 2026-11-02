@@ -69,6 +69,21 @@ run "staging_provisioning_is_scoped" {
     error_message = "The pipeline roles must hold no IAM permission: service users and policies belong to bootstrap."
   }
 }
+run "alert_recipient_is_read_only_and_environment_scoped" {
+  command = plan
+  assert {
+    condition     = one([for s in jsondecode(aws_iam_policy.infrastructure["staging"].policy).Statement : s if s.Sid == "ReadAlertRecipient"]) == { Sid = "ReadAlertRecipient", Effect = "Allow", Action = ["ssm:GetParameter"], Resource = "arn:aws:ssm:sa-east-1:000000000000:parameter/bmh/backup/staging/alert-recipient" }
+    error_message = "The apply role may only read its own environment's alert recipient."
+  }
+  assert {
+    condition     = contains(one([for s in jsondecode(aws_iam_role_policy.infra_plan["staging"].policy).Statement : s.Resource if s.Sid == "ReadEnvironmentParameters"]), "arn:aws:ssm:sa-east-1:000000000000:parameter/bmh/backup/staging/alert-recipient") && !contains(flatten([for s in jsondecode(aws_iam_role_policy.infra_plan["staging"].policy).Statement : try(tolist(s.Action), [s.Action]) if s.Sid == "ReadEnvironmentParameters"]), "ssm:PutParameter")
+    error_message = "The plan role may read, never write, the alert recipient."
+  }
+  assert {
+    condition     = contains(flatten([for s in jsondecode(aws_iam_role_policy.infra_plan["staging"].policy).Statement : try(tolist(s.Action), [s.Action]) if s.Sid == "ReadParameterList"]), "ssm:DescribeParameters")
+    error_message = "The plan role lists parameter names and types: that is how the preflight finds missing hand-made parameters."
+  }
+}
 run "service_policies_are_static_least_privilege" {
   command = plan
   assert {

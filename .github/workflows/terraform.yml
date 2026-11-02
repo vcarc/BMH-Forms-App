@@ -1,0 +1,139 @@
+# Purpose: Plan, apply, or destroy an environment's Terraform infrastructure.
+# Trigger: Called by infrastructure.yml; it has no trigger of its own.
+# Flow: Plan (read-only role) → Apply or Destroy (approval on protected environments, main only), each applying the saved plan unchanged.
+# Prerequisites: the STAGING_ALLOWED_CIDRS repository variable; the GitHub Environment named like the
+#   environment (Apply and Destroy); the bmh-<environment>-plan and -apply roles from infra/bootstrap.
+name: Terraform
+run-name: 'Terraform ${{ inputs.action }} - ${{ inputs.environment }}'
+'on':
+  workflow_call:
+    inputs:
+      environment:
+        type: string
+        required: true
+        description: Which environment?
+      action:
+        type: string
+        required: true
+        description: plan, apply or destroy.
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  ENVIRONMENT: ${{ inputs.environment }}
+  INFRA_ACTION: ${{ inputs.action }}
+  TF_DIR: infra/environments/${{ inputs.environment }}
+  ALLOWED_CIDRS: ${{ vars.STAGING_ALLOWED_CIDRS }}
+  TF_IN_AUTOMATION: 'true'
+  TF_INPUT: 'false'
+jobs:
+  # Create the plan and check it against the policy. Read-only role, so no GitHub Environment approval is needed.
+  plan:
+    name: Plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      changes: ${{ steps.plan.outputs.changes }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Terraform with the plan role
+        uses: ./.github/actions/infra-setup
+        with:
+          role: plan
+      - name: Check the hand-made parameters exist
+        if: ${{ inputs.action != 'destroy' }}
+        run: bash scripts/ci/terraform.sh check_parameters
+      - name: Create the plan
+        id: plan
+        run: bash scripts/ci/terraform.sh plan
+      - name: Check the plan policy
+        id: policy
+        run: bash scripts/ci/terraform.sh plan_guard
+      - name: Show the plan on the run page
+        if: always() && steps.plan.outcome == 'success'
+        env:
+          POLICY_RESULT: ${{ steps.policy.outcome }}
+        run: bash scripts/ci/terraform.sh plan_summary
+      - name: Save the plan for Apply
+        if: steps.plan.outputs.changes == 'true' && steps.policy.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plan-${{ inputs.environment }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/plan/
+          retention-days: 3
+          if-no-files-found: error
+      - name: Remove temporary files
+        if: always()
+        run: bash scripts/ci/terraform.sh cleanup
+  # Apply the saved plan, unchanged. Runs only from main, inside the protected GitHub Environment.
+  apply:
+    name: Apply
+    needs: plan
+    if: ${{ needs.plan.outputs.changes == 'true' && github.ref == 'refs/heads/main' && inputs.action == 'apply' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Terraform with the apply role
+        uses: ./.github/actions/infra-setup
+        with:
+          role: apply
+      - name: Download and verify the saved plan
+        uses: ./.github/actions/infra-verify-plan
+      - name: Apply the saved plan
+        run: bash scripts/ci/terraform.sh apply_plan
+      - name: Summarize the apply
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: bash scripts/ci/terraform.sh job_summary 'Infrastructure plan applied.' 'Infrastructure apply failed.'
+      - name: Remove temporary files
+        if: always()
+        run: bash scripts/ci/terraform.sh cleanup
+  # Remove the disposable server by applying the saved destroy plan. Same protections as apply, and its own job so the run page says what ran.
+  destroy:
+    name: Destroy
+    needs: plan
+    if: ${{ needs.plan.outputs.changes == 'true' && github.ref == 'refs/heads/main' && inputs.action == 'destroy' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Terraform with the apply role
+        uses: ./.github/actions/infra-setup
+        with:
+          role: apply
+      - name: Download and verify the saved plan
+        uses: ./.github/actions/infra-verify-plan
+      - name: Destroy the disposable server
+        run: bash scripts/ci/terraform.sh apply_plan
+      - name: Summarize the destroy
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: bash scripts/ci/terraform.sh job_summary 'Disposable server destroyed.' 'Infrastructure destroy failed.'
+      - name: Remove temporary files
+        if: always()
+        run: bash scripts/ci/terraform.sh cleanup

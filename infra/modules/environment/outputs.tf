@@ -34,7 +34,3 @@ output "instance_enabled" {
   description = "Whether the server currently exists."
   value       = var.instance_enabled
 }
-output "public_ip" {
-  description = "Public IPv4 address of the instance, or null when it does not exist."
-  value       = try(local.instance.public_ip_address, null)
-}
