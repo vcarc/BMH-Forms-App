@@ -11,9 +11,6 @@ inputs:
     default: full
     required: false
 outputs:
-  image:
-    description: Application image tag.
-    value: ${{ steps.candidate.outputs.image }}
   image_id:
     description: Exact application image tested by this job.
     value: ${{ steps.candidate.outputs.image_id }}
@@ -101,6 +98,6 @@ runs:
       test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$app")" = "$GITHUB_SHA"
       css=$(docker run --rm --network none --entrypoint sha256sum "$app" /app/app/static/dist/css/output.css)
       printf 'css_sha256=%s\n' "${css%% *}" >> "$GITHUB_OUTPUT"
-      printf 'image=%s\nimage_id=%s\nnginx_id=%s\n' "$APP_IMAGE" "$app" "$proxy" >> "$GITHUB_OUTPUT"
+      printf 'image_id=%s\nnginx_id=%s\n' "$app" "$proxy" >> "$GITHUB_OUTPUT"
     shell: bash
     if: ${{ inputs.mode != 'tools' }}

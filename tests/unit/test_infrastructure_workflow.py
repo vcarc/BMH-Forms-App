@@ -1,4 +1,4 @@
-"""Guard the infrastructure workflow contract and destroy allowlist without AWS."""
+"""Guard the Infra - Terraform & Ansible workflow contract and destroy allowlist without AWS."""
 import json
 import os
 import re
@@ -36,32 +36,31 @@ def load_workflow(name):
 
 @unittest.skipUnless(yaml is not None, "Requires PyYAML on the workflow runner")
 class TestInfrastructureWorkflow(unittest.TestCase):
-    """infrastructure.yml only decides what runs and when; terraform.yml and ansible.yml do the work."""
+    """infra.yml only decides what runs and when; reusable-terraform.yml and reusable-ansible.yml do the work."""
 
     def setUp(self):
-        self.workflow, self.trigger = load_workflow("infrastructure.yml")
+        self.workflow, self.trigger = load_workflow("infra.yml")
         self.jobs = self.workflow["jobs"]
-        self.terraform, self.terraform_trigger = load_workflow("terraform.yml")
+        self.terraform, self.terraform_trigger = load_workflow("reusable-terraform.yml")
         self.terraform_jobs = self.terraform["jobs"]
-        self.ansible, self.ansible_trigger = load_workflow("ansible.yml")
+        self.ansible, self.ansible_trigger = load_workflow("reusable-ansible.yml")
 
     def test_entry_point_is_pure_glue(self):
         self.assertEqual(list(self.jobs), ["terraform", "configure"])
         self.assertEqual([self.jobs[key]["name"] for key in self.jobs], ["Terraform", "Ansible"])
-        self.assertEqual(self.jobs["terraform"]["uses"], "./.github/workflows/terraform.yml")
-        self.assertEqual(self.jobs["configure"]["uses"], "./.github/workflows/ansible.yml")
+        self.assertEqual(self.jobs["terraform"]["uses"], "./.github/workflows/reusable-terraform.yml")
+        self.assertEqual(self.jobs["configure"]["uses"], "./.github/workflows/reusable-ansible.yml")
         for job in self.jobs.values():
             self.assertNotIn("steps", job)
         self.assertNotIn("needs", self.jobs["terraform"])
         self.assertEqual(self.jobs["configure"]["needs"], "terraform")
 
     def test_dispatch_does_not_repeat_the_pull_request_checks(self):
-        # infra-checks.yml gates infrastructure pull requests and runs on its own; plan and apply carry their own guards.
-        self.assertNotIn("infra-checks", json.dumps(self.workflow))
-        checks, trigger = load_workflow("infra-checks.yml")
-        self.assertEqual(sorted(trigger), ["workflow_call", "workflow_dispatch"])
-        application, _ = load_workflow("application.yml")
-        self.assertEqual(application["jobs"]["infrastructure"]["uses"], "./.github/workflows/infra-checks.yml")
+        # ci.yml gates infrastructure pull requests (job Infra Lint & Test); plan and apply carry their own guards.
+        self.assertNotIn("Lint & Test", json.dumps(self.workflow))
+        ci, trigger = load_workflow("ci.yml")
+        self.assertEqual(sorted(trigger), ["pull_request", "workflow_dispatch"])
+        self.assertEqual(ci["jobs"]["infrastructure"]["name"], "Infra Lint & Test")
         self.assertIn("plan_guard", json.dumps(self.terraform_jobs["plan"]))
         for name in ("apply", "destroy"):
             self.assertIn("infra-verify-plan", json.dumps(self.terraform_jobs[name]))
@@ -74,7 +73,7 @@ class TestInfrastructureWorkflow(unittest.TestCase):
         self.assertEqual(self.workflow["run-name"], "${{ inputs.environment }}: ${{ inputs.action }}")
 
     def test_actions_are_compared_exactly_never_parsed_from_text(self):
-        for name in ("infrastructure.yml", "terraform.yml", "ansible.yml"):
+        for name in ("infra.yml", "reusable-terraform.yml", "reusable-ansible.yml"):
             text = (ROOT / ".github/workflows" / name).read_text()
             self.assertNotIn("startsWith", text)
         self.assertEqual(self.terraform["env"]["INFRA_ACTION"], "${{ inputs.action }}")
@@ -151,11 +150,276 @@ class TestInfrastructureWorkflow(unittest.TestCase):
             for variable in ("AWS_ACCOUNT_ID", "AWS_REGION", "SSM_REGION"):
                 self.assertNotIn(variable, env)
 
-    def test_infrastructure_checks_are_reusable_and_aws_free(self):
-        checks, trigger = load_workflow("infra-checks.yml")
-        self.assertIn("workflow_call", trigger)
-        self.assertEqual(checks["permissions"], {"contents": "read"})
-        self.assertNotIn("id-token", json.dumps(checks))
+    def test_ci_workflow_lists_every_check_and_gates_on_all_of_them(self):
+        ci, trigger = load_workflow("ci.yml")
+        self.assertEqual([job["name"] for job in ci["jobs"].values()], [
+            "Select Checks", "Infra Lint & Test", "Unit Tests", "Integration & Browser Tests",
+            "Deploy & Recovery Tests", "Visual Tests", "Required Checks"])
+        self.assertEqual(set(ci["jobs"]["required"]["needs"]), set(ci["jobs"]) - {"required"})
+        self.assertTrue(ci["concurrency"]["cancel-in-progress"])
+        granted = [ci.get("permissions", {})] + [job.get("permissions", {}) for job in ci["jobs"].values()]
+        for permissions in granted:
+            self.assertNotIn("write", permissions.values())
+            self.assertNotIn("id-token", permissions)
+
+    def test_infrastructure_checks_are_aws_free(self):
+        job = load_workflow("ci.yml")[0]["jobs"]["infrastructure"]
+        self.assertEqual(job["permissions"], {"contents": "read"})
+        self.assertNotIn("id-token", json.dumps(job))
+        self.assertNotIn("aws-actions", json.dumps(job))
+
+
+@unittest.skipUnless(yaml is not None, "Requires PyYAML on the workflow runner")
+class TestUpdateScreenshotsWorkflow(unittest.TestCase):
+    """update-screenshots.yml is manual only and ends by starting ci.yml on the branch it pushed."""
+
+    def setUp(self):
+        self.workflow, self.trigger = load_workflow("update-screenshots.yml")
+        self.job = self.workflow["jobs"]["screenshots"]
+
+    def test_manual_trigger_name_and_run_title(self):
+        self.assertEqual(list(self.trigger), ["workflow_dispatch"])
+        self.assertEqual(self.workflow["name"], "Update Screenshots")
+        self.assertEqual(self.workflow["run-name"], "${{ github.ref_name }}: Update Screenshots")
+        self.assertEqual(list(self.workflow["jobs"]), ["screenshots"])
+        self.assertFalse(self.workflow["concurrency"]["cancel-in-progress"])
+
+    def test_permissions_are_minimal(self):
+        self.assertEqual(self.workflow["permissions"], {"contents": "read"})
+        self.assertEqual(self.job["permissions"],
+                         {"contents": "write", "pull-requests": "write", "actions": "write"})
+
+    def test_last_step_starts_ci_on_the_new_branch(self):
+        self.assertEqual(self.job["steps"][-1]["run"].splitlines()[-1], 'gh workflow run ci.yml --ref "$branch"')
+
+
+@unittest.skipUnless(yaml is not None, "Requires PyYAML on the workflow runner")
+class TestCdWorkflow(unittest.TestCase):
+    """cd.yml publishes the images after a merge to main and deploys them to staging; the work is in scripts/ci."""
+
+    def setUp(self):
+        self.workflow, self.trigger = load_workflow("cd.yml")
+        self.jobs = self.workflow["jobs"]
+        self.deploy = self.jobs["deploy"]
+        self.text = (ROOT / ".github/workflows/cd.yml").read_text()
+
+    def test_name_triggers_and_dispatch_inputs(self):
+        self.assertEqual(self.workflow["name"], "CD")
+        self.assertEqual(sorted(self.trigger), ["push", "workflow_dispatch"])
+        self.assertEqual(self.trigger["push"]["branches"], ["main"])
+        ignored = self.trigger["push"]["paths-ignore"]
+        for pattern in ("docs/**", "**.md", "infra/bootstrap/**", "infra/environments/**", "infra/modules/**"):
+            self.assertIn(pattern, ignored)
+        for pattern in ("infra/ansible/**", "scripts/**", ".github/workflows/cd.yml"):
+            self.assertNotIn(pattern, ignored)
+        inputs = self.trigger["workflow_dispatch"]["inputs"]
+        self.assertEqual(list(inputs), ["environment", "action", "revision", "migration_mode"])
+        self.assertEqual(inputs["environment"]["options"], ["staging"])
+        self.assertEqual(inputs["action"]["options"], ["Docker Publish & Ansible Deploy", "Ansible Deploy"])
+        self.assertEqual(inputs["action"]["default"], "Docker Publish & Ansible Deploy")
+        self.assertEqual(inputs["revision"]["type"], "string")
+        self.assertEqual(inputs["migration_mode"]["options"], ["compatible-migrations", "maintenance"])
+        self.assertEqual(inputs["migration_mode"]["default"], "compatible-migrations")
+
+    def test_run_title_is_environment_and_action(self):
+        self.assertEqual(
+            self.workflow["run-name"],
+            "${{ inputs.environment || 'staging' }}: ${{ inputs.action || 'Docker Publish & Ansible Deploy' }}")
+
+    def test_job_names_and_order(self):
+        self.assertEqual(list(self.jobs), ["publish", "host", "deploy"])
+        self.assertEqual([job["name"] for job in self.jobs.values()], ["Docker Publish", "Terraform Read Host", "Ansible Deploy"])
+        self.assertNotIn("needs", self.jobs["publish"])
+        self.assertNotIn("needs", self.jobs["host"])
+        self.assertEqual(self.deploy["needs"], ["publish", "host"])
+
+    def test_permissions_are_least_privilege_per_job(self):
+        self.assertEqual(self.workflow["permissions"], {"contents": "read"})
+        self.assertEqual(self.jobs["publish"]["permissions"], {"contents": "read", "packages": "write"})
+        self.assertEqual(self.jobs["host"]["permissions"], {"contents": "read", "id-token": "write"})
+        self.assertEqual(self.deploy["permissions"], {"contents": "read", "id-token": "write", "packages": "read"})
+
+    def test_concurrency_queues_runs_and_the_deploy_shares_the_hosts_lock_with_infra(self):
+        infra = load_workflow("infra.yml")[0]["concurrency"]
+        group = self.workflow["concurrency"]["group"]
+        self.assertEqual(
+            group,
+            "${{ github.ref == 'refs/heads/main' && format('cd-{0}', inputs.environment || 'staging') || format('cd-other-{0}', github.run_id) }}")
+        # Main pushes and main dispatches share cd-staging; a dispatch from another ref gets a unique group.
+        match = re.fullmatch(r"\$\{\{ github\.ref == '(refs/heads/main)' && format\('(cd-\{0\})', inputs\.environment \|\| 'staging'\) \|\| format\('(cd-other-\{0\})', github\.run_id\) \}\}", group)
+        self.assertIsNotNone(match, group)
+
+        def resolve(ref, run_id, environment=None):
+            main, shared, other = match.groups()
+            return shared.format(environment or "staging") if ref == main else other.format(run_id)
+
+        self.assertEqual(resolve("refs/heads/main", 1), "cd-staging")
+        self.assertEqual(resolve("refs/heads/main", 2, "staging"), "cd-staging")
+        self.assertNotEqual(resolve("refs/heads/feature", 3), resolve("refs/heads/main", 3))
+        self.assertNotEqual(resolve("refs/heads/feature", 3), resolve("refs/heads/feature", 4))
+        self.assertFalse(self.workflow["concurrency"]["cancel-in-progress"])
+        self.assertEqual(self.deploy["concurrency"]["group"], infra["group"].replace("inputs.environment", "inputs.environment || 'staging'"))
+        self.assertFalse(self.deploy["concurrency"]["cancel-in-progress"])
+        for name in ("publish", "host"):
+            self.assertNotIn("concurrency", self.jobs[name])
+
+    def test_deploy_job_uses_the_staging_environment_and_the_documented_settings(self):
+        self.assertEqual(self.deploy["environment"], "staging")
+        self.assertEqual(self.deploy["timeout-minutes"], 50)
+        env = self.deploy["env"]
+        self.assertEqual(env["ALLOWED_CIDRS"], "${{ vars.STAGING_ALLOWED_CIDRS }}")
+        self.assertEqual(env["TF_IN_AUTOMATION"], "true")
+        self.assertEqual(env["TF_INPUT"], "false")
+        self.assertEqual(env["MIGRATION_MODE"], "${{ inputs.migration_mode || 'compatible-migrations' }}")
+        # The registry token is visible only to the steps that talk to the registry.
+        self.assertNotIn("GHCR_TOKEN", env)
+        self.assertNotIn("GHCR_USERNAME", env)
+        self.assertNotIn("GHCR_TOKEN", self.jobs["publish"]["env"])
+        self.assertNotIn("GHCR_USER", self.jobs["publish"]["env"])
+        for job, user, commands in (
+                ("deploy", "GHCR_USERNAME", ("prepare_release", "deploy_release")),
+                ("publish", "GHCR_USER", ("publish_images.py status", "publish_images.py publish"))):
+            with_token = [step for step in self.jobs[job]["steps"] if "GHCR_TOKEN" in step.get("env", {})]
+            self.assertEqual(len(with_token), 2, job)
+            for step, command in zip(with_token, commands):
+                self.assertIn(command, step["run"])
+                self.assertEqual(step["env"][user], "${{ github.actor }}")
+                self.assertEqual(step["env"]["GHCR_TOKEN"], "${{ github.token }}")
+        self.assertIn("inputs.revision", env["REVISION"])
+        self.assertIn("github.sha", env["REVISION"])
+        # The read-only host job must stay free of an environment, so it keeps the plan role's OIDC subject.
+        self.assertNotIn("environment", self.jobs["host"])
+        self.assertNotIn("environment", self.jobs["publish"])
+
+    def test_host_job_reads_state_with_the_plan_role_and_reports_active(self):
+        steps = self.jobs["host"]["steps"]
+        setup = next(step for step in steps if step.get("uses") == "./.github/actions/infra-setup")
+        self.assertEqual(setup["with"], {"role": "plan"})
+        self.assertEqual(self.jobs["host"]["outputs"], {"active": "${{ steps.host.outputs.active }}"})
+        self.assertNotIn("if", self.jobs["host"])
+        guard = steps[0]
+        self.assertEqual(guard["name"], "Require main")
+        self.assertEqual(guard["if"], "${{ github.ref != 'refs/heads/main' }}")
+        self.assertIn("::error::CD only publishes and deploys from main.", guard["run"])
+        self.assertIn("exit 1", guard["run"])
+        manual = next(step for step in steps if step.get("run") == "bash scripts/ci/host.sh require_active")
+        self.assertEqual(manual["if"], "${{ github.event_name == 'workflow_dispatch' }}")
+        note = next(step for step in steps if "GITHUB_STEP_SUMMARY" in step.get("run", ""))
+        self.assertIn("github.event_name == 'push'", note["if"])
+        self.assertEqual(steps[-1]["run"], "bash scripts/ci/terraform.sh cleanup")
+        self.assertEqual(steps[-1]["if"], "${{ always() && github.ref == 'refs/heads/main' }}")
+
+    def test_deploy_job_steps_run_in_the_safe_order(self):
+        steps = self.deploy["steps"]
+        order = [step.get("run", step.get("uses")) for step in steps]
+        self.assertEqual(order, [
+            "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "./.github/actions/infra-setup",
+            "bash scripts/ci/host.sh host_info",
+            "bash scripts/ci/host.sh require_active",
+            "bash scripts/ci/host.sh require_main_revision",
+            "bash scripts/ci/host.sh install_tools browser",
+            'git checkout --detach "$REVISION"',
+            "bash scripts/ci/host.sh check_playbook",
+            "bash scripts/ci/host.sh check_secrets",
+            "bash scripts/ci/host.sh prepare_release",
+            "bash scripts/ci/host.sh deploy_release",
+            "bash scripts/ci/host.sh check_release",
+            "bash scripts/ci/terraform.sh cleanup\nrm -f \"$RUNNER_TEMP/release.json\"\n",
+            "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+        ])
+        self.assertEqual(steps[0]["with"], {"persist-credentials": False, "fetch-depth": 0})
+        self.assertEqual(steps[1]["with"], {"role": "apply"})
+        for step in steps[-2:]:
+            self.assertEqual(step["if"], "${{ always() }}")
+        self.assertEqual(steps[-1]["with"]["path"], "test-artifacts/staging/")
+
+    def test_deploys_only_from_main_and_only_after_the_other_jobs(self):
+        # publish and deploy gate on main as a whole condition; host has none and fails loudly in its first step.
+        self.assertTrue(self.jobs["publish"]["if"].startswith("${{ github.ref == 'refs/heads/main' && ("))
+        self.assertRegex(self.deploy["if"], r"^!cancelled\(\) && github\.ref == 'refs/heads/main' &&")
+        self.assertNotIn("if", self.jobs["host"])
+        self.assertIn("inputs.action == 'Docker Publish & Ansible Deploy'", self.jobs["publish"]["if"])
+        self.assertIn("github.event_name == 'push'", self.jobs["publish"]["if"])
+        condition = self.deploy["if"]
+        self.assertIn("needs.host.outputs.active == 'true'", condition)
+        self.assertIn("needs.host.result == 'success'", condition)
+        self.assertIn('["success","skipped"]', condition)
+        self.assertIn("needs.publish.result", condition)
+
+    def test_publish_skips_everything_when_the_images_exist(self):
+        steps = self.jobs["publish"]["steps"]
+        status = next(step for step in steps if step.get("id") == "status")
+        self.assertEqual(status["run"], 'python3 scripts/ci/publish_images.py status >> "$GITHUB_OUTPUT"')
+        skipped = "${{ steps.status.outputs.exists != 'true' }}"
+        by_name = {step["name"]: step for step in steps}
+        for name in ("Build the application, Nginx and test tools", "Start disposable application, MySQL, Redis and SMTP",
+                     "Check fresh database startup", "Smoke-test login, PDF/email sharing and CSRF/AJAX",
+                     "Publish the tested application and Nginx images"):
+            self.assertEqual(by_name[name]["if"], skipped, name)
+        self.assertEqual(by_name["Publish the tested application and Nginx images"]["run"],
+                         'python3 scripts/ci/publish_images.py publish >> "$GITHUB_OUTPUT"')
+        self.assertEqual(self.jobs["publish"]["env"]["REVISION"], "${{ github.sha }}")
+
+    def test_inputs_reach_shell_only_through_env(self):
+        for job in self.jobs.values():
+            for step in job["steps"]:
+                self.assertNotIn("${{", step.get("run", ""), step.get("name"))
+
+
+@unittest.skipUnless(yaml is not None, "Requires PyYAML on the workflow runner")
+class TestWorkflowNamingConvention(unittest.TestCase):
+    """Workflows, jobs, actions and run titles are named like the infra pipeline so they cannot drift."""
+
+    ENTRY = ["cd.yml", "ci.yml", "infra.yml", "update-screenshots.yml"]
+    REUSABLE = ["reusable-ansible.yml", "reusable-terraform.yml"]
+    VAGUE = {"Application", "Infrastructure", "Checks", "Release", "Staging"}
+
+    def setUp(self):
+        self.workflows = {name: load_workflow(name) for name in self.ENTRY + self.REUSABLE}
+
+    def test_only_the_expected_workflow_files_exist(self):
+        found = sorted(path.name for path in (ROOT / ".github/workflows").glob("*.yml"))
+        self.assertEqual(found, sorted(self.ENTRY + self.REUSABLE),
+                         "Name new workflows like the infra pipeline (reusable-<tool>.yml for workflow_call "
+                         "files), then update ENTRY/REUSABLE in this test")
+
+    def test_reusable_workflows_are_call_only_and_have_no_run_title(self):
+        for name in self.REUSABLE:
+            workflow, trigger = self.workflows[name]
+            self.assertEqual(list(trigger), ["workflow_call"], name)
+            self.assertNotIn("run-name", workflow, name)
+
+    def test_entry_workflows_have_a_real_trigger_and_a_run_title(self):
+        for name in self.ENTRY:
+            workflow, trigger = self.workflows[name]
+            self.assertTrue(set(trigger) & {"push", "pull_request", "workflow_dispatch"}, name)
+            self.assertNotIn("workflow_call", trigger, name)
+            self.assertIn(": ", workflow.get("run-name", ""), name)
+
+    def test_names_are_present_and_never_a_vague_noun(self):
+        for name, (workflow, _) in self.workflows.items():
+            names = [workflow.get("name")] + [job.get("name") for job in workflow["jobs"].values()]
+            for value in names:
+                self.assertTrue(value, f"{name} needs a workflow name and a name on every job")
+                self.assertNotIn(value, self.VAGUE, f"{name}: '{value}' tells nothing; name the tool and verb")
+
+    def test_run_titles_are_environment_or_ref_then_action(self):
+        titles = {name: self.workflows[name][0]["run-name"] for name in self.ENTRY}
+        self.assertEqual(titles, {
+            "ci.yml": "${{ github.event_name == 'pull_request' && format('PR #{0}', "
+                      "github.event.pull_request.number) || github.ref_name }}: Lint & Test",
+            "cd.yml": "${{ inputs.environment || 'staging' }}: ${{ inputs.action || 'Docker Publish & Ansible Deploy' }}",
+            "infra.yml": "${{ inputs.environment }}: ${{ inputs.action }}",
+            "update-screenshots.yml": "${{ github.ref_name }}: Update Screenshots"})
+
+    def test_dispatch_actions_are_pinned_so_a_rename_updates_test_and_docs(self):
+        options = {name: self.workflows[name][1]["workflow_dispatch"]["inputs"]["action"]["options"]
+                   for name in ("cd.yml", "infra.yml")}
+        self.assertEqual(options, {
+            "cd.yml": ["Docker Publish & Ansible Deploy", "Ansible Deploy"],
+            "infra.yml": ["Terraform Plan", "Terraform Apply & Ansible Configure", "Terraform Destroy",
+                          "Ansible Configure"]})
 
 
 @unittest.skipUnless(shutil.which("jq"), "Requires jq")

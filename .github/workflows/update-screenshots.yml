@@ -1,0 +1,76 @@
+# Manual only: regenerate the approved screenshots in the pinned ARM64 environment and open a PR with them.
+# The last step starts ci.yml on the new branch, because PRs opened with the Actions token start no checks.
+name: Update Screenshots
+run-name: "${{ github.ref_name }}: Update Screenshots"
+'on':
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: update-screenshots-${{ github.ref }}
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash
+jobs:
+  # Take new screenshots in the pinned ARM64 environment and open a PR to review the changes.
+  screenshots:
+    name: Propose screenshot references
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+    - name: Check out source
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: true
+        fetch-depth: 0
+    # Use the same browser and fonts as the approved screenshots.
+    - name: Build the screenshot tools
+      uses: ./.github/actions/build-images
+      with:
+        arch: arm64
+        mode: tools
+    - name: Generate screenshot references and comparison report
+      env:
+        CAPTURED_DIR: test-artifacts/visual
+        BASELINE_DIR: tests/visual/baseline
+      run: |
+        mkdir -p test-artifacts
+        docker run --rm --network none -e PYTHONPATH=/workspace -v "$PWD:/workspace:ro" \
+          -v "$PWD/test-artifacts:/artifacts" -w /workspace bmh-verify-tools:test \
+          python tests/visual/tailwind_regression.py --output /artifacts/visual \
+          --css /app/app/static/dist/css/output.css --extra-states
+        docker run --rm --network none -e PYTHONPATH=/workspace -v "$PWD:/workspace:ro" \
+          -v "$PWD/test-artifacts:/artifacts" -w /workspace bmh-verify-tools:test \
+          python tests/visual/tailwind_regression.py --compare-only --output /artifacts/visual --baseline tests/visual/baseline || test "$?" = 1
+        find tests/visual/baseline -maxdepth 1 -name '*.png' -delete
+        python3 scripts/ci/update_references.py
+    - name: Save visual review artifacts
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: proposed-screenshots-${{ github.run_id }}
+        path: test-artifacts/visual/
+        retention-days: 7
+    - name: Open a PR with the proposed references
+      env:
+        GH_TOKEN: ${{ github.token }}
+        BASE_BRANCH: ${{ github.ref_name }}
+      run: |
+        if test -z "$(git status --porcelain -- tests/visual/baseline)"; then
+          echo 'Screenshot references are unchanged.'
+          exit 0
+        fi
+        branch="ci/visual-references-$GITHUB_RUN_ID"
+        git switch -c "$branch"
+        git config user.name 'github-actions[bot]'
+        git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+        git add tests/visual/baseline
+        git commit -m 'Update reviewed screenshot references'
+        git push origin "$branch"
+        gh pr create --base "$BASE_BRANCH" --head "$branch" --title 'Review updated screenshot references' \
+          --body "Generated in the pinned ARM64 rendering environment. Review the visual artifacts from workflow run $GITHUB_RUN_ID before merging."
+        gh workflow run ci.yml --ref "$branch"

@@ -55,11 +55,11 @@ class TestProductionIsReadyBeforeItCanBeSelected(unittest.TestCase):
     """The workflow must not offer prod until the files its scripts read for prod exist."""
 
     def test_prod_files_exist_once_the_workflow_offers_prod(self):
-        workflow = (ROOT / ".github/workflows/infrastructure.yml").read_text()
+        workflow = (ROOT / ".github/workflows/infra.yml").read_text()
         options = re.search(r"environment:\n\s+type: choice\n\s+options: \[([^\]]*)\]", workflow)
-        self.assertIsNotNone(options, "Could not find the environment choices in infrastructure.yml")
+        self.assertIsNotNone(options, "Could not find the environment choices in infra.yml")
         if "prod" in [name.strip() for name in options.group(1).split(",")]:
-            for path in ("infra/ansible/inventory.prod.yml", "infra/environments/prod/terraform.tfvars.json",
+            for path in ("infra/environments/prod/terraform.tfvars.json",
                          "infra/environments/prod/.terraform.lock.hcl"):
                 self.assertTrue((ROOT / path).exists(), f"{path} is read by the prod path of the CI scripts")
 

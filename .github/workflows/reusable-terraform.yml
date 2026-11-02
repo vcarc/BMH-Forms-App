@@ -1,10 +1,9 @@
 # Purpose: Plan, apply, or destroy an environment's Terraform infrastructure.
-# Trigger: Called by infrastructure.yml; it has no trigger of its own.
+# Trigger: Called by infra.yml; it has no trigger of its own.
 # Flow: Plan (read-only role) → Apply or Destroy (approval on protected environments, main only), each applying the saved plan unchanged.
 # Prerequisites: the STAGING_ALLOWED_CIDRS repository variable; the GitHub Environment named like the
 #   environment (Apply and Destroy); the bmh-<environment>-plan and -apply roles from infra/bootstrap.
 name: Terraform
-run-name: 'Terraform ${{ inputs.action }} - ${{ inputs.environment }}'
 'on':
   workflow_call:
     inputs:

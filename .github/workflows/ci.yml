@@ -1,0 +1,366 @@
+# Test every pull request to main (and manual runs) before it can merge. Tests only: this workflow never deploys or publishes.
+# Select Checks decides which groups a change needs; Required Checks fails unless every selected group passed.
+# Infrastructure-only changes run just the infra checks, documentation-only changes run none.
+name: CI
+run-name: "${{ github.event_name == 'pull_request' && format('PR #{0}', github.event.pull_request.number) || github.ref_name }}: Lint & Test"
+'on':
+  pull_request:
+    branches:
+    - main
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+jobs:
+  # Decide which checks are relevant while keeping this workflow present on every PR.
+  select:
+    name: Select Checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      app_checks: ${{ steps.classify.outputs.app_checks }}
+      infra_checks: ${{ steps.classify.outputs.infra_checks }}
+    steps:
+    - name: Check out source and history
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Classify changed files
+      id: classify
+      env:
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        HEAD_SHA: ${{ github.sha }}
+        EVENT_NAME: ${{ github.event_name }}
+      run: bash scripts/ci/select_checks.sh >> "$GITHUB_OUTPUT"
+  # Check the infrastructure and server setup files without changing AWS.
+  infrastructure:
+    name: Infra Lint & Test
+    needs: select
+    if: ${{ needs.select.outputs.infra_checks == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+    - name: Check out source
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - name: Load runtime versions
+      run: grep -E '^[A-Z_]+=' versions.env >> "$GITHUB_ENV"
+    - name: Check GitHub Actions workflows
+      run: |
+        go install github.com/rhysd/actionlint/cmd/actionlint@v"$ACTIONLINT_VERSION"
+        "$(go env GOPATH)/bin/actionlint" -shellcheck= -pyflakes= .github/workflows/*.yml
+    - name: Check infrastructure scripts
+      run: |
+        bash -n scripts/ci/*.sh
+        shellcheck scripts/ci/*.sh
+    - name: Install Terraform
+      uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+      with:
+        terraform_version: ${{ env.TERRAFORM_VERSION }}
+        terraform_wrapper: false
+    - name: Validate Terraform and run module tests
+      run: |
+        terraform fmt -check -recursive infra
+        for directory in infra/bootstrap infra/environments/staging infra/environments/prod; do
+          terraform -chdir="$directory" init -backend=false -input=false -lockfile=readonly
+          terraform -chdir="$directory" validate
+          terraform -chdir="$directory" test
+        done
+        terraform -chdir=infra/modules/environment init -backend=false -input=false -lockfile=readonly
+        terraform -chdir=infra/modules/environment test
+    - name: Lint Terraform
+      run: |
+        go install github.com/terraform-linters/tflint@v"$TFLINT_VERSION"
+        cd infra && "$(go env GOPATH)/bin/tflint" --recursive --format=compact
+    - name: Install Ansible validation tools
+      run: |
+        python3 -m venv "$RUNNER_TEMP/ansible"
+        "$RUNNER_TEMP/ansible/bin/pip" install --require-hashes -r infra/ansible/requirements.txt
+        printf '%s\n' "$RUNNER_TEMP/ansible/bin" >> "$GITHUB_PATH"
+    - name: Check host configuration and workflow behavior
+      run: |
+        ansible-playbook -i infra/ansible/inventory.example.yml infra/ansible/configure.yml --syntax-check
+        ansible-playbook -i infra/ansible/inventory.example.yml infra/ansible/deploy.yml --syntax-check
+        sudo -E "$RUNNER_TEMP/ansible/bin/python" -m unittest tests.unit.test_ansible_host tests.unit.test_infrastructure_workflow tests.unit.test_terraform_layout tests.unit.test_select_checks tests.unit.test_require_checks tests.unit.test_publish_images tests.unit.test_deploy_scripts tests.unit.test_check_syntax tests.unit.test_update_references -v
+  # Run the source tests and frontend checks without starting application services.
+  unit:
+    name: Unit Tests
+    needs: select
+    if: ${{ needs.select.outputs.app_checks == 'true' }}
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      BMH_VERIFICATION_ARTIFACTS: ${{ github.workspace }}/test-artifacts/verification
+    steps:
+    - name: Check out source
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - name: Build the test tools
+      id: candidate
+      uses: ./.github/actions/build-images
+      with:
+        arch: amd64
+        mode: tools
+    - name: Check Python and shell syntax
+      run: |
+        git diff --check
+        for script in scripts/*.sh scripts/lib/*.sh scripts/ci/*.sh; do bash -n "$script"; done
+        docker run --rm --network none -v "$PWD:/workspace:ro" -w /workspace bmh-verify-tools:test python scripts/ci/check_syntax.py
+    - name: Run Python unit and Flask tests
+      run: |
+        docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 -e COVERAGE_FILE=/artifacts/.coverage \
+          -v "$PWD:/workspace:ro" -v "$PWD/test-artifacts/verification:/artifacts" -w /workspace \
+          bmh-verify-tools:test python -m coverage run --branch --source=app -m pytest tests/unit tests/integration tests/frontend \
+          -m "not (needs_mysql or needs_redis or needs_docker or needs_host or needs_browser)" \
+          --no-cov -p no:cacheprovider -p tests.support.verification_plugin --junitxml=/artifacts/python.xml
+        docker run --rm --network none -e COVERAGE_FILE=/artifacts/.coverage -v "$PWD:/workspace:ro" \
+          -v "$PWD/test-artifacts/verification:/artifacts" -w /workspace bmh-verify-tools:test \
+          python -m coverage json -o /artifacts/coverage.json
+    - name: Test CSS rebuilds and JavaScript
+      run: |
+        docker run --rm --network none -v "$PWD/tests/frontend:/app/tests/frontend:ro" bmh-verify-tools:test npm run test:css
+        docker run --rm --network none -v "$PWD/tests/frontend:/app/tests/frontend:ro" bmh-verify-tools:test npm run test:js
+    - name: Upload test reports and failure traces
+      if: ${{ always() }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ci-${{ github.job }}-${{ github.run_attempt }}
+        path: test-artifacts/verification/
+        retention-days: 7
+        if-no-files-found: warn
+  # Check the built app against real MySQL, Redis and SMTP, then complete all browser journeys.
+  integration:
+    name: Integration & Browser Tests
+    needs: select
+    if: ${{ needs.select.outputs.app_checks == 'true' }}
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      css_sha256: ${{ steps.candidate.outputs.css_sha256 }}
+    env:
+      COMPOSE_PROJECT_NAME: bmh-ci-${{ github.run_id }}-${{ github.run_attempt }}
+      COMPOSE_FILE: docker-compose.test.yml
+      COMPOSE_ENV_FILES: versions.env
+      BMH_VERIFICATION_ARTIFACTS: ${{ github.workspace }}/test-artifacts/verification
+    steps:
+    - name: Check out source
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - name: Build the application, Nginx and test tools
+      id: candidate
+      uses: ./.github/actions/build-images
+      with:
+        arch: amd64
+    - name: Check packaged PDF rendering and screenshot comparator
+      run: |
+        docker run --rm --network none -e BMH_TEST_PDF_RUNTIME=1 -e BMH_PDF_ARTIFACTS=/artifacts/pdf \
+          -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/workspace:ro" -v "$PWD/test-artifacts/verification:/artifacts" \
+          -w /workspace bmh-verify-tools:test python -m unittest \
+          tests.integration.infrastructure.test_pdf_runtime tests.visual.check_comparator -v
+    - name: Start disposable application, MySQL, Redis and SMTP
+      env:
+        BMH_TEST_APP_IMAGE: ${{ steps.candidate.outputs.image_id }}
+        BMH_TEST_NGINX_IMAGE: ${{ steps.candidate.outputs.nginx_id }}
+      run: |
+        docker compose up -d --wait --wait-timeout 180 db redis mail web nginx
+        test "$(docker network inspect --format '{{.Internal}}' "$COMPOSE_PROJECT_NAME"_verification)" = true
+    - name: Check real MySQL migrations, transactions and Redis
+      env:
+        BMH_TEST_APP_IMAGE: ${{ steps.candidate.outputs.image_id }}
+        BMH_TEST_NGINX_IMAGE: ${{ steps.candidate.outputs.nginx_id }}
+      run: |
+        docker compose exec -T db mysql -uroot -psynthetic-test-root -e "CREATE DATABASE bmh_transaction_test; GRANT ALL ON bmh_transaction_test.* TO 'bmh_test'@'%'; CREATE DATABASE bmh_migration_test; GRANT ALL ON bmh_migration_test.* TO 'bmh_test'@'%';"
+        db=$(docker compose ps -q db)
+        redis=$(docker compose ps -q redis)
+        docker run --rm --network "container:$db" -e BMH_TEST_MYSQL_PORT=3306 -e PYTHONDONTWRITEBYTECODE=1 \
+          -v "$PWD:/workspace:ro" -w /workspace bmh-verify-tools:test python -m pytest \
+          tests/integration -m needs_mysql \
+          -p no:cacheprovider -p tests.support.verification_plugin
+        docker run --rm --network "container:$redis" -e BMH_TEST_REDIS_PORT=6379 -e PYTHONDONTWRITEBYTECODE=1 \
+          -v "$PWD:/workspace:ro" -w /workspace bmh-verify-tools:test python -m pytest \
+          tests/integration -m needs_redis -p no:cacheprovider -p tests.support.verification_plugin
+    - name: Check SMTP delivery, certificate rejection and timeout
+      env:
+        BMH_TEST_APP_IMAGE: ${{ steps.candidate.outputs.image_id }}
+        BMH_TEST_NGINX_IMAGE: ${{ steps.candidate.outputs.nginx_id }}
+      run: |
+        docker compose exec -T web python /test-support/assert_smtp_transport.py
+    - name: Run every functional browser journey
+      env:
+        BMH_TEST_APP_IMAGE: ${{ steps.candidate.outputs.image_id }}
+        BMH_TEST_NGINX_IMAGE: ${{ steps.candidate.outputs.nginx_id }}
+      run: |
+        docker compose run --rm --no-deps browser
+    - name: Check dependency outage and recovery
+      env:
+        BMH_TEST_APP_IMAGE: ${{ steps.candidate.outputs.image_id }}
+        BMH_TEST_NGINX_IMAGE: ${{ steps.candidate.outputs.nginx_id }}
+      run: |
+        for service in redis db; do
+          docker compose pause "$service"
+          docker compose exec -T web python /test-support/assert_health.py 503
+          docker compose unpause "$service"
+          docker compose exec -T web python /test-support/assert_health.py 200
+        done
+    - name: Collect disposable-stack logs
+      env:
+        BMH_TEST_APP_IMAGE: ${{ steps.candidate.outputs.image_id }}
+        BMH_TEST_NGINX_IMAGE: ${{ steps.candidate.outputs.nginx_id }}
+      if: ${{ always() }}
+      run: |
+        docker compose unpause db redis || true
+        docker compose logs --no-color > test-artifacts/verification/stack.log || true
+    - name: Remove disposable containers and volumes
+      env:
+        BMH_TEST_APP_IMAGE: ${{ steps.candidate.outputs.image_id }}
+        BMH_TEST_NGINX_IMAGE: ${{ steps.candidate.outputs.nginx_id }}
+      if: ${{ always() }}
+      run: |
+        docker compose down --volumes --remove-orphans
+    - name: Check approved screenshots were not modified
+      run: |
+        python3 tests/support/artifacts.py --check-baseline
+    - name: Upload test reports and failure traces
+      if: ${{ always() }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ci-${{ github.job }}-${{ github.run_attempt }}
+        path: test-artifacts/verification/
+        retention-days: 7
+        if-no-files-found: warn
+  # Check the real deployment and recovery procedures on their own disposable containers.
+  recovery:
+    name: Deploy & Recovery Tests
+    needs: select
+    if: ${{ needs.select.outputs.app_checks == 'true' }}
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      BMH_VERIFICATION_ARTIFACTS: ${{ github.workspace }}/test-artifacts/verification
+    steps:
+    - name: Check out source
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - name: Build the application and Nginx
+      id: candidate
+      uses: ./.github/actions/build-images
+      with:
+        arch: amd64
+        mode: runtime
+    - name: Check proxy reload, graceful shutdown and Compose configuration
+      env:
+        BMH_TEST_APP_IMAGE: ${{ steps.candidate.outputs.image_id }}
+        BMH_TEST_NGINX_IMAGE: ${{ steps.candidate.outputs.nginx_id }}
+      run: |
+        BMH_TEST_COMPOSE_CONFIG=1 python3 -m unittest tests.integration.infrastructure.test_compose_startup -v
+        BMH_TEST_CONTAINER_RUNTIME=1 BMH_RUNTIME_WEB_IMAGE="$BMH_TEST_APP_IMAGE" BMH_RUNTIME_NGINX_IMAGE="$BMH_TEST_NGINX_IMAGE" \
+          python3 -m unittest tests.integration.infrastructure.test_container_runtime -v
+    - name: Restore a backup into disposable MySQL
+      env:
+        BMH_TEST_APP_IMAGE: ${{ steps.candidate.outputs.image_id }}
+        BMH_TEST_NGINX_IMAGE: ${{ steps.candidate.outputs.nginx_id }}
+      run: |
+        BMH_TEST_BACKUP_RESTORE=1 python3 -m unittest tests.integration.database.test_backup_restore -v
+    - name: Rehearse deployment and offline rollback
+      env:
+        BMH_TEST_APP_IMAGE: ${{ steps.candidate.outputs.image_id }}
+        BMH_TEST_NGINX_IMAGE: ${{ steps.candidate.outputs.nginx_id }}
+      run: |
+        BMH_TEST_DEPLOYMENT_REHEARSAL=1 BMH_REHEARSAL_WEB_IMAGE="$BMH_TEST_APP_IMAGE" \
+          BMH_REHEARSAL_NGINX_IMAGE="$BMH_TEST_NGINX_IMAGE" python3 -m unittest \
+          tests.integration.infrastructure.test_deployment_rehearsal -v
+    - name: Upload test reports and failure traces
+      if: ${{ always() }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ci-${{ github.job }}-${{ github.run_attempt }}
+        path: test-artifacts/verification/
+        retention-days: 7
+        if-no-files-found: warn
+  # Take screenshots and compare them with the approved images in the repository.
+  visual:
+    name: Visual Tests
+    needs: select
+    if: ${{ needs.select.outputs.app_checks == 'true' }}
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    outputs:
+      css_sha256: ${{ steps.visual.outputs.css_sha256 }}
+    steps:
+    - name: Check out source
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    # Use the same browser and fonts as the approved screenshots.
+    - name: Build the screenshot tools
+      uses: ./.github/actions/build-images
+      with:
+        arch: arm64
+        mode: tools
+    - name: Compare all approved screenshots
+      id: visual
+      run: |
+        mkdir -p test-artifacts
+        python3 tests/support/artifacts.py --check-baseline
+        docker run --rm --network none -e PYTHONPATH=/workspace -e PYTHONDONTWRITEBYTECODE=1 \
+          -v "$PWD:/workspace:ro" -v "$PWD/test-artifacts:/artifacts" -w /workspace bmh-verify-tools:test \
+          python tests/visual/tailwind_regression.py --output /artifacts/visual \
+          --css /app/app/static/dist/css/output.css --baseline tests/visual/baseline --extra-states
+        css=$(docker run --rm --network none --entrypoint sha256sum bmh-verify-tools:test /app/app/static/dist/css/output.css)
+        printf 'css_sha256=%s\n' "${css%% *}" >> "$GITHUB_OUTPUT"
+        python3 tests/support/artifacts.py --check-baseline
+    - name: Upload screenshot comparisons
+      if: ${{ always() }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: visual-${{ github.run_attempt }}
+        path: test-artifacts/visual/
+        retention-days: 7
+  # Keep one required PR result and require exactly the check groups selected above.
+  required:
+    name: Required Checks
+    if: ${{ always() }}
+    needs:
+    - select
+    - unit
+    - integration
+    - recovery
+    - visual
+    - infrastructure
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+    - name: Check out source
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - name: Require the selected checks and the screenshot CSS
+      env:
+        CHECK_RESULTS: ${{ toJSON(needs) }}
+        APP_CHECKS: ${{ needs.select.outputs.app_checks }}
+        INFRA_CHECKS: ${{ needs.select.outputs.infra_checks }}
+      run: python3 scripts/ci/require_checks.py

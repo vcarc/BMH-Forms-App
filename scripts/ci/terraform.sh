@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Terraform steps of the infrastructure workflow (.github/workflows/infrastructure.yml).
+# Terraform steps of the Infra - Terraform & Ansible workflow (.github/workflows/infra.yml).
 # What an environment is (account, regions, server, DNS) is the committed
 # infra/environments/$ENVIRONMENT/terraform.tfvars.json (read here with jq), and the state bucket is
 # bmh-terraform-state-<account>-<region>. The only input from outside the repository is ALLOWED_CIDRS (the environment's

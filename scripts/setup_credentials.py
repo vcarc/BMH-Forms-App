@@ -3,7 +3,8 @@
 
 External values are preseeded in SSM for CI. Legacy operator input can arrive as
 JSON on stdin, never CLI arguments. Run commissioning through runner_access.py;
---check-only is a read-only preflight that requires no host connection.
+--check-only is a read-only preflight that requires no host connection;
+with --complete it is the pre-deploy gate that every parameter the environment needs exists.
 """
 import argparse
 import json
@@ -80,6 +81,51 @@ def check_external_parameters(ssm, environment, planned=None, monitoring=False):
         ['Recreate these with the right type: ' + ', '.join(wrong)] if wrong else [])
     if problems:
         raise SetupError(' '.join(problems))
+
+
+def required_all(environment, backups, monitoring):
+    """Every parameter a running environment needs, as (path, type, read): the pre-deploy gate's list.
+
+    That is all of /bmh/<env>/ (hand-made, generated, Terraform-managed and the host key pair) and, with backups on, the
+    four backup settings. The alert recipient is type-checked only, because its value is not needed by the deploy.
+    """
+    required = [(f'/bmh/{environment}/{name}', kind, True) for name, kind in PARAMETER_KINDS.items()]
+    required += [(f'/bmh/{environment}/aws-access-key', 'String', True), (f'/bmh/{environment}/aws-secret-key', 'SecureString', True)]
+    if backups:
+        required += [(f'/bmh/backup/{environment}/{name}', kind, True) for name, kind in
+                     [('bucket', 'String'), ('region', 'String'), ('aws-access-key', 'String'), ('aws-secret-key', 'SecureString')]]
+    if monitoring:
+        required.append((f'/bmh/backup/{environment}/alert-recipient', 'String', False))
+    return required
+
+
+def check_environment_parameters(ssm, environment, region, backups, monitoring):
+    """Read-only gate before any container is touched: all needed parameters exist, have the right type and are not empty.
+
+    Raises one SetupError listing everything wrong, grouped as Missing, Wrong type, Empty and Unreadable. Values are read only to test
+    that they are blank; a message names a path and an AWS error code, never a value or an error text.
+    """
+    required = required_all(environment, backups, monitoring)
+    types = parameter_types(ssm, [path for path, _, _ in required])
+    missing = [f'{path} ({kind})' for path, kind, _ in required if path not in types]
+    wrong = [f'{path} (is {types[path]}, must be {kind})' for path, kind, _ in required if path in types and types[path] != kind]
+    empty, unreadable = [], []
+    for path, kind, read in required:
+        if read and types.get(path) == kind:
+            try:
+                value = ssm.get_parameter(Name=path, WithDecryption=True)['Parameter']['Value']
+            except Exception as error:
+                code = getattr(error, 'response', {}).get('Error', {}).get('Code') or 'unknown error'
+                unreadable.append(f'Unable to read {path} ({code})')
+                continue
+            if not value.strip():
+                empty.append(path)
+    groups = [('Missing (create these, see infra/README.md, section 3)', missing),
+              ('Wrong type (recreate with the right type)', wrong), ('Empty (set a value)', empty),
+              ('Unreadable (check the role, the key and the parameter)', unreadable)]
+    if missing or wrong or empty or unreadable:
+        raise SetupError(f'Parameter Store check failed for {environment} in {region}; nothing was deployed.\n' + '\n'.join(
+            f'{title}:\n' + '\n'.join(f'  {item}' for item in items) for title, items in groups if items))
 
 
 def read_parameter(ssm, name, kind):
@@ -237,9 +283,12 @@ def main(argv=None):
     parser.add_argument('--host-user')
     parser.add_argument('--backup-user', help='Backup IAM user; omit when backups are disabled')
     parser.add_argument('--check-only', action='store_true', help='Validate external parameters without writing or connecting to a host')
+    parser.add_argument('--complete', action='store_true', help='With --check-only: require every parameter the environment needs, not only the hand-made ones, and no empty value')
     parser.add_argument('--configuration', type=Path, help='The environment terraform.tfvars.json: planned nonsecret app_parameters and whether backup monitoring is on')
     parser.add_argument('--existing-parameters-only', action='store_true', help='Read external parameters from SSM instead of stdin')
     args = parser.parse_args(argv)
+    if args.complete and not args.check_only:
+        parser.error('--complete is only valid with --check-only')
     try:
         if not args.check_only and (not os.environ.get('BMH_SSH_CONFIG') or os.environ.get('BMH_SSH_HOST') != 'bmh-target'
                 or os.environ.get('BMH_SSH_ENVIRONMENT') != args.environment):
@@ -251,6 +300,16 @@ def main(argv=None):
         if session.client('sts', config=config).get_caller_identity()['Account'] != args.account_id:
             raise SetupError('AWS account does not match the selected environment')
         ssm = session.client('ssm', region_name=args.ssm_region, config=config)
+        if args.check_only and args.complete:
+            if not args.configuration:
+                raise SetupError('--complete needs --configuration to know whether backups are on')
+            configuration = json.loads(args.configuration.read_text())
+            if configuration.get('aws_account_id') != args.account_id or configuration.get('ssm_region') != args.ssm_region:
+                raise SetupError('Configuration account and Parameter Store region must match preflight arguments')
+            check_environment_parameters(ssm, args.environment, args.ssm_region, configuration.get('enable_backups') is True,
+                                         configuration.get('enable_backup_monitoring') is True)
+            print('All environment parameters exist with the right type and a value; no values logged and no resources changed.')
+            return 0
         if args.check_only:
             planned, monitoring = {}, False
             if args.configuration:
