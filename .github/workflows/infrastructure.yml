@@ -3,10 +3,11 @@
 # Flow: Terraform (terraform.yml: plan, then apply or destroy) → Ansible (ansible.yml, after apply).
 # Lint and tests are not repeated here: infra-checks.yml gates every infrastructure pull request (through the Application workflow)
 #   and can be run on its own.
-# Actions: plan = preview only · apply = apply, then configure · destroy = remove the disposable server · configure = re-run server setup only.
-#   The action names are Terraform's own words and are compared exactly; nothing is derived from their text.
+# Actions: Terraform Plan = preview only · Terraform Apply & Ansible Configure = apply, then set up the server ·
+#   Terraform Destroy = remove the disposable server · Ansible Configure = re-run server setup only.
+#   The chosen label is compared exactly (never parsed) and turned into the worker's action name once, in the terraform job.
 name: Infrastructure
-run-name: '${{ inputs.environment }} - ${{ inputs.action }}'
+run-name: '${{ inputs.environment }}: ${{ inputs.action }}'
 'on':
   workflow_dispatch:
     inputs:
@@ -18,10 +19,14 @@ run-name: '${{ inputs.environment }} - ${{ inputs.action }}'
         description: Which environment?
       action:
         type: choice
-        options: [plan, apply, destroy, configure]
-        default: plan
+        options:
+          - 'Terraform Plan'
+          - 'Terraform Apply & Ansible Configure'
+          - 'Terraform Destroy'
+          - 'Ansible Configure'
+        default: 'Terraform Plan'
         required: true
-        description: plan previews the changes · apply creates the server, then sets up its software · destroy removes the server · configure re-runs the software setup only.
+        description: Terraform creates or removes the server on AWS, Ansible sets up its software. Plan previews only; Destroy removes the server; Ansible Configure alone re-runs the setup.
 permissions:
   contents: read
 concurrency:
@@ -31,11 +36,11 @@ jobs:
   # Plan, then apply or destroy. The work is in terraform.yml.
   terraform:
     name: Terraform
-    if: ${{ inputs.action != 'configure' }}
+    if: ${{ inputs.action != 'Ansible Configure' }}
     uses: ./.github/workflows/terraform.yml
     with:
       environment: ${{ inputs.environment }}
-      action: ${{ inputs.action }}
+      action: ${{ inputs.action == 'Terraform Plan' && 'plan' || inputs.action == 'Terraform Apply & Ansible Configure' && 'apply' || 'destroy' }}
     permissions:
       contents: read
       id-token: write
@@ -45,7 +50,7 @@ jobs:
     needs: terraform
     if: >-
       !cancelled() && github.ref == 'refs/heads/main' &&
-      (inputs.action == 'configure' || (inputs.action == 'apply' && needs.terraform.result == 'success'))
+      (inputs.action == 'Ansible Configure' || (inputs.action == 'Terraform Apply & Ansible Configure' && needs.terraform.result == 'success'))
     uses: ./.github/workflows/ansible.yml
     with:
       environment: ${{ inputs.environment }}

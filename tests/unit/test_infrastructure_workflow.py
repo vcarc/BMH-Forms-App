@@ -68,18 +68,19 @@ class TestInfrastructureWorkflow(unittest.TestCase):
 
     def test_dropdown_and_run_title(self):
         action = self.trigger["workflow_dispatch"]["inputs"]["action"]
-        self.assertEqual(action["options"], ["plan", "apply", "destroy", "configure"])
-        self.assertEqual(action["default"], "plan")
-        self.assertEqual(self.workflow["run-name"], "${{ inputs.environment }} - ${{ inputs.action }}")
+        self.assertEqual(action["options"], [
+            "Terraform Plan", "Terraform Apply & Ansible Configure", "Terraform Destroy", "Ansible Configure"])
+        self.assertEqual(action["default"], "Terraform Plan")
+        self.assertEqual(self.workflow["run-name"], "${{ inputs.environment }}: ${{ inputs.action }}")
 
     def test_actions_are_compared_exactly_never_parsed_from_text(self):
         for name in ("infrastructure.yml", "terraform.yml", "ansible.yml"):
             text = (ROOT / ".github/workflows" / name).read_text()
             self.assertNotIn("startsWith", text)
         self.assertEqual(self.terraform["env"]["INFRA_ACTION"], "${{ inputs.action }}")
-        self.assertEqual(self.jobs["terraform"]["if"], "${{ inputs.action != 'configure' }}")
-        self.assertIn("inputs.action == 'configure'", self.jobs["configure"]["if"])
-        self.assertIn("inputs.action == 'apply'", self.jobs["configure"]["if"])
+        self.assertEqual(self.jobs["terraform"]["if"], "${{ inputs.action != 'Ansible Configure' }}")
+        self.assertIn("inputs.action == 'Ansible Configure'", self.jobs["configure"]["if"])
+        self.assertIn("inputs.action == 'Terraform Apply & Ansible Configure'", self.jobs["configure"]["if"])
         self.assertIn("inputs.action == 'apply'", self.terraform_jobs["apply"]["if"])
         self.assertIn("inputs.action == 'destroy'", self.terraform_jobs["destroy"]["if"])
 
@@ -94,7 +95,9 @@ class TestInfrastructureWorkflow(unittest.TestCase):
         for name in ("terraform", "configure"):
             self.assertEqual(self.jobs[name]["permissions"], {"contents": "read", "id-token": "write"})
             self.assertEqual(self.jobs[name]["with"]["environment"], "${{ inputs.environment }}")
-        self.assertEqual(self.jobs["terraform"]["with"]["action"], "${{ inputs.action }}")
+        self.assertEqual(
+            self.jobs["terraform"]["with"]["action"],
+            "${{ inputs.action == 'Terraform Plan' && 'plan' || inputs.action == 'Terraform Apply & Ansible Configure' && 'apply' || 'destroy' }}")
 
     def test_configure_runs_after_an_apply_that_succeeded_or_had_nothing_to_do_and_never_after_destroy(self):
         condition = self.jobs["configure"]["if"]
@@ -277,7 +280,7 @@ class TestInfrastructureScripts(unittest.TestCase):
         self.assertEqual(self.run_script("terraform.sh", "plan_summary", POLICY_RESULT="failure").returncode, 0)
         summary = (self.temp / "summary.out").read_text()
         self.assertIn("1 replace", summary)
-        self.assertIn("### staging - apply", summary)
+        self.assertIn("### staging: Terraform Apply", summary)
         self.assertNotIn("No infrastructure changes", summary)
         self.assertIn("Plan policy rejected", summary)
         self.assertIn("&lt;b&gt;", summary)
