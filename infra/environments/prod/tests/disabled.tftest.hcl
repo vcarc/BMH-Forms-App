@@ -25,7 +25,6 @@ variables {
     mail-sender        = "noreply@example.com"
     recaptcha-site-key = "YOUR_ENVIRONMENT_SITE_KEY"
   }
-  secret_versions = {}
 
 }
 run "workload_resources_are_opt_in" {

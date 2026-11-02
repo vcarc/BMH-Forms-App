@@ -1,6 +1,6 @@
 name: Set up infrastructure job
 description: Read the environment configuration, sign in to AWS with the plan or apply role, install Terraform, and initialize state.
-# Needs, from the calling job or workflow: ENVIRONMENT, TF_DIR, ALLOWED_CIDRS. The account and regions come from the environment's terraform.tfvars.
+# Needs, from the calling job or workflow: ENVIRONMENT, TF_DIR, ALLOWED_CIDRS. The account and regions come from the environment's terraform.tfvars.json.
 # The repository must already be checked out.
 inputs:
   role:

@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
 # Terraform steps of the infrastructure workflow (.github/workflows/infrastructure.yml).
 # What an environment is (account, regions, server, DNS) is the committed
-# infra/environments/$ENVIRONMENT/terraform.tfvars, and the state bucket is the backend block in its
-# versions.tf. The only input from outside the repository is ALLOWED_CIDRS (the environment's
+# infra/environments/$ENVIRONMENT/terraform.tfvars.json (read here with jq), and the state bucket is
+# bmh-terraform-state-<account>-<region>. The only input from outside the repository is ALLOWED_CIDRS (the environment's
 # *_ALLOWED_CIDRS repository variable): the addresses allowed to reach SSH and HTTPS. No input or backend file is generated.
 #
-# Reads:  ENVIRONMENT (staging|prod), TF_DIR, INFRA_ACTION (plan|apply|destroy), ACTION_TITLE (the option chosen, for the summary),
-#         ALLOWED_CIDRS (prepare)
+# Reads:  ENVIRONMENT (staging|prod), TF_DIR, INFRA_ACTION (plan|apply|destroy), ALLOWED_CIDRS (prepare)
 # Writes: files in $RUNNER_TEMP only (plan, outputs); nothing in the repository.
 set -euo pipefail
 umask 077
@@ -21,21 +20,19 @@ mode() {
   case "${INFRA_ACTION:-}" in plan|apply) echo apply ;; destroy) echo destroy ;; *) fail 'INFRA_ACTION must be plan, apply or destroy.' ;; esac
 }
 
-# Read a string value from the environment's terraform.tfvars.
-tfvar() { sed -n "s/^$1[[:space:]]*=[[:space:]]*\"\(.*\)\"[[:space:]]*\$/\1/p" "$TF_DIR/terraform.tfvars"; }
+# Read a value from the environment's committed configuration.
+tfvar() { jq -r --arg key "$1" '.[$key] // empty' "$TF_DIR/terraform.tfvars.json"; }
 
 # Check the committed configuration and hand the AWS settings and the allowed addresses to the later steps.
 prepare() {
   require_environment
-  local tfvars="$TF_DIR/terraform.tfvars" account region parameter_region cidrs forbidden variable
+  local tfvars="$TF_DIR/terraform.tfvars.json" account region parameter_region cidrs variable
   test -f "$tfvars" || fail "$tfvars does not exist."
+  jq -e 'type == "object"' "$tfvars" >/dev/null 2>&1 || fail "$tfvars is not a JSON object."
   account=$(tfvar aws_account_id) region=$(tfvar aws_region) parameter_region=$(tfvar ssm_region)
   [[ "$account" =~ ^[0-9]{12}$ ]] || fail "aws_account_id in $tfvars must be a 12-digit account ID."
   [[ "$region" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]+$ ]] || fail "aws_region in $tfvars must be a valid AWS region."
   [[ "$parameter_region" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]+$ ]] || fail "ssm_region in $tfvars must be a valid AWS region."
-  # The reviewed configuration never carries secret values; secret_values and secret_versions may only be empty.
-  forbidden=$(grep -E '^[[:space:]]*(secret_values|secret_versions)[[:space:]]*=' "$tfvars" | grep -Ev '=[[:space:]]*\{\}[[:space:]]*$' || true)
-  [ -z "$forbidden" ] || fail "$tfvars must not set secret values: $forbidden"
   # Comma-separated IPv4 CIDRs; Terraform's own variable validation rejects world-open SSH.
   variable="$(printf '%s' "$ENVIRONMENT" | tr '[:lower:]' '[:upper:]')_ALLOWED_CIDRS"
   [ -n "${ALLOWED_CIDRS:-}" ] || fail "Set the $variable repository variable (Settings > Secrets and variables > Actions > Variables, not an environment variable) to the CIDRs allowed to reach the server, such as 203.0.113.10/32."
@@ -62,7 +59,7 @@ plan() {
   require_environment
   local enabled=true result=0 switch=()
   [ "$(mode)" = apply ] || enabled=false
-  # Only staging has a disposable server. Its terraform.tfvars keeps instance_enabled false and each action sets it here.
+  # Only staging has a disposable server. Its terraform.tfvars.json keeps instance_enabled false and each action sets it here.
   if [ "$ENVIRONMENT" = staging ]; then switch=(-var "instance_enabled=$enabled"); fi
   mkdir -p "$PLAN_DIR"
   terraform -chdir="$TF_DIR" plan -input=false -detailed-exitcode ${switch[@]+"${switch[@]}"} \
@@ -113,9 +110,9 @@ plan_summary() {
   replace=$(jq '[.resource_changes[]?.change.actions | select(index("delete") and index("create"))] | length' "$RUNNER_TEMP/plan.json")
   destroy=$(jq '[.resource_changes[]?.change.actions | select(. == ["delete"])] | length' "$RUNNER_TEMP/plan.json")
   {
-    printf '### %s - %s\n\n' "$ENVIRONMENT" "$ACTION_TITLE"
+    printf '### %s - %s\n\n' "$ENVIRONMENT" "$INFRA_ACTION"
     if [ $((add + change + replace + destroy)) -eq 0 ]; then
-      printf '➖ No infrastructure changes · Apply will be skipped.\n\n'
+      printf '➖ No infrastructure changes · %s will be skipped.\n\n' "$([ "$INFRA_ACTION" = destroy ] && echo Destroy || echo Apply)"
     else
       printf '✅ Plan created · %s create, %s update, %s replace, %s delete\n\n' "$add" "$change" "$replace" "$destroy"
     fi
@@ -138,13 +135,13 @@ verify_plan() {
   terraform -chdir="$TF_DIR" show -json "$PLAN_DIR/plan.tfplan" > "$RUNNER_TEMP/plan.json"
 }
 
-# Application parameters that Terraform does not own must already exist in SSM.
+# Every parameter a person must create by hand exists in SSM with the right type. Run at the start of Plan, so a missing one
+# is reported before any approval; it lists names and types only, which the read-only plan role may do.
 check_parameters() {
   python3 -m venv "$RUNNER_TEMP/bmh-parameters"
   "$RUNNER_TEMP/bmh-parameters/bin/pip" install --quiet --require-hashes -r requirements/base.txt
-  jq '.variables | map_values(.value)' "$RUNNER_TEMP/plan.json" > "$RUNNER_TEMP/plan-inputs.json"
   "$RUNNER_TEMP/bmh-parameters/bin/python" scripts/setup_credentials.py --check-only \
-    --environment "$ENVIRONMENT" --configuration "$RUNNER_TEMP/plan-inputs.json" \
+    --environment "$ENVIRONMENT" --configuration "$TF_DIR/terraform.tfvars.json" \
     --ssm-region "$SSM_REGION" --account-id "$AWS_ACCOUNT_ID"
 }
 
@@ -159,7 +156,7 @@ job_summary() {
 
 cleanup() {
   rm -rf "${PLAN_DIR:-/nonexistent}"
-  rm -f "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/plan-inputs.json" "$RUNNER_TEMP/infra-outputs.json" \
+  rm -f "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/infra-outputs.json" \
     "$RUNNER_TEMP/host.json" "$RUNNER_TEMP/configuration.json"
 }
 

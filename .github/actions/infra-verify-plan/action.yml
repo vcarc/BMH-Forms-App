@@ -1,0 +1,17 @@
+name: Download and verify the saved plan
+description: Download the plan the plan job saved, check that it belongs to this run, and check the plan policy again before anything is applied.
+# Needs, from the calling job: ENVIRONMENT, TF_DIR, INFRA_ACTION, and infra-setup already run with the apply role.
+runs:
+  using: composite
+  steps:
+    - name: Download the saved plan
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: plan-${{ env.ENVIRONMENT }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/plan/
+    - name: Verify the saved plan is this run's plan
+      shell: bash
+      run: bash scripts/ci/terraform.sh verify_plan
+    - name: Check the plan policy again
+      shell: bash
+      run: bash scripts/ci/terraform.sh plan_guard

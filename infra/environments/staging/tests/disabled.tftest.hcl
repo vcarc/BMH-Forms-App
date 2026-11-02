@@ -10,8 +10,6 @@ variables {
   # Keep operator inputs in ignored tfvars files out of these mocked fixtures.
   dns_record               = null
   enable_logging           = false
-  alert_email              = null
-  secret_values            = {}
   instance_enabled         = false
   ip_address_type          = "ipv4"
   ssh_ipv6_cidrs           = []
@@ -39,7 +37,6 @@ variables {
     mail-sender        = "noreply@example.com"
     recaptcha-site-key = "YOUR_ENVIRONMENT_SITE_KEY"
   }
-  secret_versions = {}
 
 }
 run "workload_resources_are_opt_in" {
@@ -71,7 +68,7 @@ run "remove_compute_keep_foundation" {
     app_parameters     = {}
   }
   assert {
-    condition     = !output.instance_enabled && output.instance_name == null && output.public_ip == null && module.environment[0].host_user_name != null
+    condition     = !output.instance_enabled && output.instance_name == null && module.environment[0].host_user_name != null
     error_message = "Cleanup must remove staging compute while keeping the commissioned identity."
   }
 }

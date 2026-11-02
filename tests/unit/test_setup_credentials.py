@@ -69,40 +69,87 @@ class TestCredentialSetup(unittest.TestCase):
         self.iam.create_access_key.assert_not_called()
         self.ssm.put_parameter.assert_not_called()
 
-    def test_preflight_reads_external_values_and_skips_generated_or_terraform_owned_values(self):
-        def get(*, Name, WithDecryption):
-            suffix = Name.rsplit('/', 1)[-1]
-            return {'Parameter': {'Type': setup.PARAMETER_KINDS[suffix], 'Value': 'synthetic'}}
-        self.ssm.get_parameter.side_effect = get
-        setup.check_external_parameters(self.ssm, 'staging', {'domain': 'staging.example.test', 'db-user': 'synthetic-user'})
-        names = {call.kwargs['Name'] for call in self.ssm.get_parameter.call_args_list}
-        self.assertEqual(names, {'/bmh/staging/' + name for name in [
-            'mail-server', 'mail-sender', 'mail-username', 'mail-password',
-            'recaptcha-site-key', 'recaptcha-secret-key']})
+    PLANNED = {'domain': 'staging.example.test', 'db-user': 'synthetic-user'}
+    HAND_MADE = ['mail-server', 'mail-sender', 'mail-username', 'mail-password', 'recaptcha-site-key', 'recaptcha-secret-key']
+
+    def listing(self, existing):
+        """ssm.describe_parameters answering like AWS does for a name filter: the existing path -> type pairs asked for."""
+        def describe(**request):
+            wanted = request['ParameterFilters'][0]['Values']
+            return {'Parameters': [{'Name': path, 'Type': kind} for path, kind in existing.items() if path in wanted]}
+        self.ssm.describe_parameters.side_effect = describe
+
+    def hand_made(self, environment='staging'):
+        return {f'/bmh/{environment}/{name}': setup.PARAMETER_KINDS[name] for name in self.HAND_MADE}
+
+    def test_preflight_lists_only_hand_made_parameters_and_never_reads_a_value(self):
+        self.listing(self.hand_made())
+        setup.check_external_parameters(self.ssm, 'staging', self.PLANNED)
+        asked = self.ssm.describe_parameters.call_args.kwargs['ParameterFilters'][0]['Values']
+        self.assertEqual(set(asked), set(self.hand_made()))  # not the generated secrets, not what Terraform plans
+        self.ssm.get_parameter.assert_not_called()
         self.ssm.put_parameter.assert_not_called()
         self.iam.create_access_key.assert_not_called()
 
-    def test_preflight_lists_missing_external_paths_without_creating_resources(self):
+    def test_preflight_reports_everything_missing_in_one_message(self):
+        self.listing({})
         with self.assertRaises(setup.SetupError) as caught:
-            setup.check_external_parameters(self.ssm, 'staging', {'domain': 'staging.example.test', 'db-user': 'synthetic-user'})
-        self.assertIn('/bmh/staging/mail-server', str(caught.exception))
-        self.assertIn('/bmh/staging/recaptcha-secret-key', str(caught.exception))
-        self.assertNotIn('/bmh/staging/db-password', str(caught.exception))
+            setup.check_external_parameters(self.ssm, 'staging', self.PLANNED)
+        message = str(caught.exception)
+        for path, kind in self.hand_made().items():
+            self.assertIn(f'{path} ({kind})', message)
+        self.assertIn('infra/README.md, section 3', message)
+        self.assertNotIn('stdin', message)
+        self.assertNotIn('/bmh/staging/db-password', message)  # generated, never hand-made
+        self.assertNotIn('alert-recipient', message)  # only required when backup monitoring is on
         self.ssm.put_parameter.assert_not_called()
-        self.iam.create_access_key.assert_not_called()
 
-    def test_preflight_refuses_wrong_parameter_types_without_exposing_values(self):
-        self.ssm.get_parameter.side_effect = None
-        self.ssm.get_parameter.return_value = {'Parameter': {'Type': 'String', 'Value': 'private-value'}}
+    def test_the_alert_recipient_is_one_more_entry_in_the_same_list_when_monitoring_is_on(self):
+        self.listing(self.hand_made())
+        setup.check_external_parameters(self.ssm, 'staging', self.PLANNED)  # monitoring off: not asked for
         with self.assertRaises(setup.SetupError) as caught:
-            setup.check_external_parameters(self.ssm, 'staging', {'domain': 'staging.example.test', 'db-user': 'synthetic-user'})
-        self.assertIn('/bmh/staging/mail-username', str(caught.exception))
-        self.assertNotIn('private-value', str(caught.exception))
+            setup.check_external_parameters(self.ssm, 'staging', self.PLANNED, monitoring=True)
+        self.assertEqual(str(caught.exception).count('Create the missing'), 1)
+        self.assertIn('/bmh/backup/staging/alert-recipient (String)', str(caught.exception))
+        self.listing({**self.hand_made(), '/bmh/backup/staging/alert-recipient': 'String'})
+        setup.check_external_parameters(self.ssm, 'staging', self.PLANNED, monitoring=True)
+
+    def test_preflight_reports_wrong_types_together_with_missing_ones(self):
+        existing = self.hand_made()
+        existing['/bmh/staging/mail-password'] = 'String'
+        del existing['/bmh/staging/mail-server']
+        self.listing(existing)
+        with self.assertRaises(setup.SetupError) as caught:
+            setup.check_external_parameters(self.ssm, 'staging', self.PLANNED)
+        message = str(caught.exception)
+        self.assertIn('/bmh/staging/mail-server (String)', message)
+        self.assertIn('/bmh/staging/mail-password (is String, must be SecureString)', message)
+
+    def test_preflight_follows_pages_and_reports_access_errors(self):
+        pages = iter([
+            {'Parameters': [{'Name': path, 'Type': kind} for path, kind in list(self.hand_made().items())[:3]], 'NextToken': 'more'},
+            {'Parameters': [{'Name': path, 'Type': kind} for path, kind in list(self.hand_made().items())[3:]]}])
+        self.ssm.describe_parameters.side_effect = lambda **request: next(pages)
+        setup.check_external_parameters(self.ssm, 'staging', self.PLANNED)
+        self.ssm.describe_parameters.side_effect = RuntimeError('private response')
+        with self.assertRaisesRegex(setup.SetupError, 'Unable to list Parameter Store') as caught:
+            setup.check_external_parameters(self.ssm, 'staging', self.PLANNED)
+        self.assertNotIn('private response', str(caught.exception))
+
+    def test_configure_uses_the_same_message_and_never_mentions_stdin(self):
+        with self.assertRaises(setup.SetupError) as caught:
+            setup.commission(self.iam, self.ssm, 'staging', {}, 'host')
+        message = str(caught.exception)
+        self.assertIn('/bmh/staging/mail-password (SecureString)', message)
+        self.assertIn('/bmh/staging/mail-server (String)', message)
+        self.assertIn('infra/README.md, section 3', message)
+        self.assertNotIn('stdin', message)
+        self.iam.create_access_key.assert_not_called()
 
     def test_preflight_refuses_planned_secrets_instead_of_bypassing_checks(self):
         with self.assertRaises(setup.SetupError):
             setup.check_external_parameters(self.ssm, 'staging', {'mail-password': 'private-value'})
-        self.ssm.get_parameter.assert_not_called()
+        self.ssm.describe_parameters.assert_not_called()
 
     def test_preflight_cli_checks_account_and_does_not_require_ssh_or_stdin(self):
         import sys
@@ -117,10 +164,27 @@ class TestCredentialSetup(unittest.TestCase):
              patch.object(setup, 'check_external_parameters') as check, \
              patch.object(setup, 'deliver') as deliver, patch.object(sys, 'stdin') as stdin:
             self.assertEqual(setup.main(), 0)
-            check.assert_called_once_with(self.ssm, 'staging', {})
+            check.assert_called_once_with(self.ssm, 'staging', {}, False)
             stdin.read.assert_not_called()
             deliver.assert_not_called()
         self.assertEqual({call.args[0] for call in session.client.call_args_list}, {'sts', 'ssm'})
+
+    def test_preflight_cli_reads_planned_values_and_monitoring_from_the_configuration(self):
+        import sys, tempfile
+        session = Mock()
+        sts = Mock()
+        sts.get_caller_identity.return_value = {'Account': '000000000000'}
+        session.client.side_effect = lambda service, **kwargs: {'sts': sts, 'ssm': self.ssm}[service]
+        with tempfile.TemporaryDirectory() as directory:
+            configuration = Path(directory) / 'terraform.tfvars.json'
+            configuration.write_text(json.dumps({'aws_account_id': '000000000000', 'ssm_region': 'eu-west-1',
+                                                 'enable_backup_monitoring': True, 'app_parameters': self.PLANNED}))
+            argv = ['setup_credentials.py', '--check-only', '--environment', 'staging', '--ssm-region', 'eu-west-1',
+                    '--account-id', '000000000000', '--configuration', str(configuration)]
+            with patch.object(sys, 'argv', argv), patch.dict('os.environ', {}, clear=True), \
+                 patch('boto3.Session', return_value=session), patch.object(setup, 'check_external_parameters') as check:
+                self.assertEqual(setup.main(), 0)
+                check.assert_called_once_with(self.ssm, 'staging', self.PLANNED, True)
 
     def test_delivery_requires_matching_environment(self):
         with patch.dict('os.environ', {'BMH_SSH_CONFIG': '/synthetic/config', 'BMH_SSH_HOST': 'bmh-target', 'BMH_SSH_ENVIRONMENT': 'prod'}):
@@ -213,7 +277,7 @@ class TestCredentialSetup(unittest.TestCase):
                         return {'Parameter': {'Type': 'String', 'Value': 'synthetic-metadata'}}
                     raise Missing()
                 self.ssm.get_parameter.side_effect = get
-                with self.assertRaisesRegex(setup.SetupError, 'Provision backup'):
+                with self.assertRaisesRegex(setup.SetupError, '/bmh/backup/staging/bucket or /bmh/backup/staging/region: apply Terraform with backups enabled'):
                     setup.commission(self.iam, self.ssm, 'staging', external, 'host', 'backup')
                 self.iam.create_access_key.assert_not_called()
                 self.ssm.put_parameter.assert_not_called()

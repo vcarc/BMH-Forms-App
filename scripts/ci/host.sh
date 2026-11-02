@@ -3,7 +3,7 @@
 # reach it through temporary runner access, and configure it with Ansible.
 # Run after scripts/ci/terraform.sh prepare and `terraform init` (the infra-setup action does both).
 #
-# Reads:  ENVIRONMENT, TF_DIR, AWS_ACCOUNT_ID (the state bucket and its region come from the backend block in versions.tf)
+# Reads:  ENVIRONMENT, TF_DIR, AWS_ACCOUNT_ID, AWS_REGION (the state bucket is bmh-terraform-state-<account>-<region>)
 # Writes: HOST_ACTIVE, HOST_INSTANCE and HOST_REGION to GITHUB_ENV (and active/instance/region as step outputs),
 #         $RUNNER_TEMP/{infra-outputs,host,configuration}.json
 set -euo pipefail
@@ -11,8 +11,8 @@ umask 077
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 
-# Read a setting of the committed S3 backend block in the environment's versions.tf.
-backend_setting() { sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*\"\(.*\)\"[[:space:]]*\$/\1/p" "${TF_DIR:?}/versions.tf" | head -n 1; }
+# The shared state bucket (also the certificate cache) is named from the account and region; the layout test checks it against each backend block.
+state_bucket() { printf 'bmh-terraform-state-%s-%s' "${AWS_ACCOUNT_ID:?}" "${AWS_REGION:?}"; }
 
 host_info() {
   terraform -chdir="${TF_DIR:?}" output -json > "$RUNNER_TEMP/infra-outputs.json"
@@ -25,7 +25,7 @@ host_info() {
       .host_configuration.value.bmh_account_id == $account
     ' "$RUNNER_TEMP/infra-outputs.json" >/dev/null || fail "Terraform host outputs do not match the configured $ENVIRONMENT environment."
     jq '.host_configuration.value' "$RUNNER_TEMP/infra-outputs.json" > "$RUNNER_TEMP/host.json"
-    jq --arg bucket "$(backend_setting bucket)" --arg region "$(backend_setting region)" \
+    jq --arg bucket "$(state_bucket)" --arg region "$AWS_REGION" \
       --arg domain "$(jq -r '.domain.value | rtrimstr(".")' "$RUNNER_TEMP/infra-outputs.json")" \
       '. + {bmh_certificate_bucket:$bucket,bmh_certificate_region:$region,bmh_domain:$domain}' \
       "$RUNNER_TEMP/host.json" > "$RUNNER_TEMP/configuration.json"

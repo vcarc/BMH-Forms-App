@@ -27,8 +27,44 @@ class SetupError(RuntimeError):
     pass
 
 
-def check_external_parameters(ssm, environment, planned=None):
-    """Read-only preflight; Terraform may create planned nonsecret parameters."""
+def missing_external(items):
+    """The one message for hand-made parameters that do not exist: full paths, their types and where to read how."""
+    return ('Create the missing external parameters in Parameter Store (see infra/README.md, section 3): '
+            + ', '.join(f'{path} ({kind})' for path, kind in items))
+
+
+def required_external(environment, planned, monitoring):
+    """Every parameter a person must create by hand, as (path, type): the one list the preflight checks.
+
+    Generated secrets and the nonsecret values Terraform plans are not listed. The alert recipient is read by
+    Terraform to subscribe the SNS topic, so it is required exactly when backup monitoring is on.
+    """
+    required = [(f'/bmh/{environment}/{name}', kind) for name, kind in PARAMETER_KINDS.items()
+                if name not in GENERATED_PARAMETERS and name not in planned]
+    if monitoring:
+        required.append((f'/bmh/backup/{environment}/alert-recipient', 'String'))
+    return required
+
+
+def parameter_types(ssm, paths):
+    """Type of each existing parameter, by path. Lists names and types only, so no secret value is ever read."""
+    types = {}
+    for start in range(0, len(paths), 50):
+        request = {'ParameterFilters': [{'Key': 'Name', 'Option': 'Equals', 'Values': paths[start:start + 50]}], 'MaxResults': 50}
+        while True:
+            try:
+                response = ssm.describe_parameters(**request)
+            except Exception:
+                raise SetupError('Unable to list Parameter Store parameters (check access and region)') from None
+            types.update({item['Name']: item['Type'] for item in response['Parameters']})
+            if not response.get('NextToken'):
+                break
+            request['NextToken'] = response['NextToken']
+    return types
+
+
+def check_external_parameters(ssm, environment, planned=None, monitoring=False):
+    """Read-only preflight: every hand-made parameter exists with the right type. Terraform may create planned nonsecret ones."""
     if planned is None:
         planned = {}
     if not isinstance(planned, dict) or any(
@@ -36,19 +72,14 @@ def check_external_parameters(ssm, environment, planned=None):
         for name, value in planned.items()
     ):
         raise SetupError('Only nonempty nonsecret application parameters may be planned')
-    missing = []
-    for name, kind in PARAMETER_KINDS.items():
-        if name in GENERATED_PARAMETERS or name in planned:
-            continue
-        path = '/bmh/' + environment + '/' + name
-        try:
-            value = read_parameter(ssm, path, kind)
-        except SetupError:
-            raise SetupError('Cannot validate external parameter (check access, type and value): ' + path) from None
-        if value is None:
-            missing.append(path)
-    if missing:
-        raise SetupError('Create missing external parameters in Parameter Store before provisioning: ' + ', '.join(missing))
+    required = required_external(environment, planned, monitoring)
+    types = parameter_types(ssm, [path for path, _ in required])
+    missing = [(path, kind) for path, kind in required if path not in types]
+    wrong = [f'{path} (is {types[path]}, must be {kind})' for path, kind in required if path in types and types[path] != kind]
+    problems = ([missing_external(missing)] if missing else []) + (
+        ['Recreate these with the right type: ' + ', '.join(wrong)] if wrong else [])
+    if problems:
+        raise SetupError(' '.join(problems))
 
 
 def read_parameter(ssm, name, kind):
@@ -174,7 +205,7 @@ def commission(iam, ssm, environment, values, host_user, backup_user=None, aws_r
     generated = GENERATED_PARAMETERS
     missing = [name for name in kinds if existing[name] is None and name not in values and name not in generated]
     if missing:
-        raise SetupError('Supply missing external application parameters through stdin: ' + ', '.join(missing))
+        raise SetupError(missing_external([(f'{prefix}/{name}', kinds[name]) for name in missing]))
     if environment == 'prod' and any(value is None for value in existing.values()):
         raise SetupError('Production adoption requires all existing application parameters; creation is staging-only')
     # An omitted backup user means Terraform has not enabled backups.
@@ -183,7 +214,7 @@ def commission(iam, ssm, environment, values, host_user, backup_user=None, aws_r
         settings = [read_parameter(ssm, backup_prefix + '/' + name, 'String')
                     for name in ['bucket', 'region']]
         if not all(settings):
-            raise SetupError('Provision backup bucket and region parameters first')
+            raise SetupError(f'Missing {backup_prefix}/bucket or {backup_prefix}/region: apply Terraform with backups enabled first')
     host = key_pair(iam, ssm, host_user, prefix, environment)
     if backup_user is not None:
         key_pair(iam, ssm, backup_user, backup_prefix, environment)
@@ -206,7 +237,7 @@ def main(argv=None):
     parser.add_argument('--host-user')
     parser.add_argument('--backup-user', help='Backup IAM user; omit when backups are disabled')
     parser.add_argument('--check-only', action='store_true', help='Validate external parameters without writing or connecting to a host')
-    parser.add_argument('--configuration', type=Path, help='Terraform inputs containing planned nonsecret app_parameters')
+    parser.add_argument('--configuration', type=Path, help='The environment terraform.tfvars.json: planned nonsecret app_parameters and whether backup monitoring is on')
     parser.add_argument('--existing-parameters-only', action='store_true', help='Read external parameters from SSM instead of stdin')
     args = parser.parse_args(argv)
     try:
@@ -221,13 +252,14 @@ def main(argv=None):
             raise SetupError('AWS account does not match the selected environment')
         ssm = session.client('ssm', region_name=args.ssm_region, config=config)
         if args.check_only:
-            planned = {}
+            planned, monitoring = {}, False
             if args.configuration:
                 configuration = json.loads(args.configuration.read_text())
                 if configuration.get('aws_account_id') != args.account_id or configuration.get('ssm_region') != args.ssm_region:
                     raise SetupError('Configuration account and Parameter Store region must match preflight arguments')
                 planned = configuration.get('app_parameters', {})
-            check_external_parameters(ssm, args.environment, planned)
+                monitoring = configuration.get('enable_backup_monitoring') is True
+            check_external_parameters(ssm, args.environment, planned, monitoring)
             print('External application parameters validated; no values logged and no resources changed.')
             return 0
         if not args.aws_region or not re.fullmatch(r'[a-z]{2}(?:-[a-z]+)+-[0-9]+', args.aws_region):
