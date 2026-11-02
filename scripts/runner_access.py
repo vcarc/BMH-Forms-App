@@ -143,6 +143,8 @@ def credentials(details, instance, directory):
     ControlPersist no
     ConnectTimeout 10
     ConnectionAttempts 3
+    ServerAliveInterval 30
+    ServerAliveCountMax 10
 """)
     config.chmod(0o600)
     return config
