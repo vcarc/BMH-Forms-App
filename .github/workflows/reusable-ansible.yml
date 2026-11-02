@@ -1,10 +1,9 @@
 # Purpose: Configure an environment's server with Ansible.
-# Trigger: Called by infrastructure.yml, after an apply or on its own; it has no trigger of its own.
+# Trigger: Called by infra.yml, after an apply or on its own; it has no trigger of its own.
 # Flow: Find the host in Terraform state → wait for it to boot → set up credentials → run the playbook.
 # Prerequisites: the STAGING_ALLOWED_CIDRS repository variable; the GitHub Environment named like the
 #   environment; the bmh-<environment>-apply role from infra/bootstrap.
 name: Ansible
-run-name: 'Ansible configure - ${{ inputs.environment }}'
 'on':
   workflow_call:
     inputs:

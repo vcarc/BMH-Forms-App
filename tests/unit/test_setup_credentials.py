@@ -298,3 +298,123 @@ class TestCredentialSetup(unittest.TestCase):
         self.iam.delete_access_key.side_effect = RuntimeError('private response')
         with self.assertRaisesRegex(setup.SetupError, 'inspect partial'):
             self.pair()
+
+    def environment(self, backups=False, monitoring=False, drop=(), retype=None, blank=()):
+        """Fake SSM holding every parameter the gate needs; drop, retype and blank break individual ones."""
+        listed = {path: kind for path, kind, _ in setup.required_all('staging', backups, monitoring)}
+        listed.update(retype or {})
+        for path in drop:
+            del listed[path]
+        values = {path: ('' if path in blank else 'private-value-' + path[-8:]) for path in listed}
+        self.listing(listed)
+        self.ssm.get_parameter.side_effect = lambda Name, WithDecryption: {'Parameter': {'Name': Name, 'Type': listed[Name], 'Value': values[Name]}}
+
+    def gate(self, backups=False, monitoring=False):
+        setup.check_environment_parameters(self.ssm, 'staging', 'sa-east-1', backups, monitoring)
+
+    def test_gate_asks_for_every_application_parameter_and_the_key_pair(self):
+        names = {path for path, _, _ in setup.required_all('staging', False, False)}
+        self.assertEqual(names, {f'/bmh/staging/{name}' for name in setup.PARAMETER_KINDS} | {'/bmh/staging/aws-access-key', '/bmh/staging/aws-secret-key'})
+        backup = {path for path, _, _ in setup.required_all('staging', True, True)} - names
+        self.assertEqual(backup, {f'/bmh/backup/staging/{name}' for name in ['bucket', 'region', 'aws-access-key', 'aws-secret-key', 'alert-recipient']})
+        self.assertEqual({path for path, _, _ in setup.required_all('staging', True, False)} - names, backup - {'/bmh/backup/staging/alert-recipient'})
+
+    def test_gate_passes_when_everything_is_there_and_writes_nothing(self):
+        for backups, monitoring in [(False, False), (True, False), (True, True)]:
+            self.environment(backups, monitoring)
+            self.gate(backups, monitoring)
+        self.ssm.put_parameter.assert_not_called()
+        self.iam.create_access_key.assert_not_called()
+
+    def test_gate_reports_missing_wrong_type_and_empty_together_with_environment_and_region(self):
+        self.environment(True, True, drop=['/bmh/staging/mail-server', '/bmh/backup/staging/bucket'],
+                         retype={'/bmh/staging/db-password': 'String'}, blank=['/bmh/staging/redis-password', '/bmh/staging/domain'])
+        with self.assertRaises(setup.SetupError) as caught:
+            self.gate(True, True)
+        message = str(caught.exception)
+        self.assertEqual(message, '\n'.join([
+            'Parameter Store check failed for staging in sa-east-1; nothing was deployed.',
+            'Missing (create these, see infra/README.md, section 3):',
+            '  /bmh/staging/mail-server (String)',
+            '  /bmh/backup/staging/bucket (String)',
+            'Wrong type (recreate with the right type):',
+            '  /bmh/staging/db-password (is String, must be SecureString)',
+            'Empty (set a value):',
+            '  /bmh/staging/redis-password',
+            '  /bmh/staging/domain']))
+
+    def test_gate_names_only_the_groups_that_have_problems(self):
+        self.environment(blank=['/bmh/staging/secret-key'])
+        with self.assertRaises(setup.SetupError) as caught:
+            self.gate()
+        self.assertNotIn('Missing', str(caught.exception))
+        self.assertNotIn('Wrong type', str(caught.exception))
+        self.assertIn('Empty (set a value):\n  /bmh/staging/secret-key', str(caught.exception))
+
+    def test_gate_never_prints_a_value_and_never_reads_the_alert_recipient(self):
+        self.environment(True, True, blank=['/bmh/staging/mail-password'], retype={'/bmh/staging/mail-username': 'String'})
+        with self.assertRaises(setup.SetupError) as caught:
+            self.gate(True, True)
+        self.assertNotIn('private-value', str(caught.exception))
+        read = [call.kwargs['Name'] for call in self.ssm.get_parameter.call_args_list]
+        self.assertNotIn('/bmh/backup/staging/alert-recipient', read)
+        self.assertNotIn('/bmh/staging/mail-username', read)  # wrong type: reported without reading it
+        self.assertTrue(all(call.kwargs['WithDecryption'] for call in self.ssm.get_parameter.call_args_list))
+
+    def test_gate_read_errors_name_the_path_and_the_aws_code_but_never_the_text(self):
+        class AwsError(Exception):
+            response = {'Error': {'Code': 'AccessDeniedException', 'Message': 'private response secret-value'}}
+        self.environment()
+        real = self.ssm.get_parameter.side_effect
+
+        def read(Name, WithDecryption):
+            if Name == '/bmh/staging/db-password':
+                raise AwsError('private response secret-value')
+            return real(Name=Name, WithDecryption=WithDecryption)
+        self.ssm.get_parameter.side_effect = read
+        with self.assertRaises(setup.SetupError) as caught:
+            self.gate()
+        message = str(caught.exception)
+        self.assertIn('Unreadable (check the role, the key and the parameter):\n  Unable to read /bmh/staging/db-password (AccessDeniedException)', message)
+        self.assertNotIn('secret-value', message)
+        self.assertNotIn('private', message)
+
+    def test_complete_without_check_only_is_a_usage_error(self):
+        import contextlib, io, sys
+        with patch.object(sys, 'argv', ['setup_credentials.py', '--complete', '--environment', 'staging', '--ssm-region', 'sa-east-1',
+                                        '--account-id', '000000000000']), contextlib.redirect_stderr(io.StringIO()) as err:
+            with self.assertRaises(SystemExit) as caught:
+                setup.main()
+        self.assertEqual(caught.exception.code, 2)
+        self.assertIn('--complete is only valid with --check-only', err.getvalue())
+
+    def test_gate_cli_uses_the_configuration_and_prints_nothing_about_values(self):
+        import contextlib, io, sys, tempfile
+        session = Mock()
+        sts = Mock()
+        sts.get_caller_identity.return_value = {'Account': '000000000000'}
+        session.client.side_effect = lambda service, **kwargs: {'sts': sts, 'ssm': self.ssm}[service]
+        self.environment(True, True, blank=['/bmh/staging/mail-password'])
+        with tempfile.TemporaryDirectory() as directory:
+            configuration = Path(directory) / 'terraform.tfvars.json'
+            configuration.write_text(json.dumps({'aws_account_id': '000000000000', 'ssm_region': 'sa-east-1',
+                                                 'enable_backups': True, 'enable_backup_monitoring': True}))
+            argv = ['setup_credentials.py', '--check-only', '--complete', '--environment', 'staging', '--ssm-region', 'sa-east-1',
+                    '--account-id', '000000000000', '--configuration', str(configuration)]
+            out, err = io.StringIO(), io.StringIO()
+            with patch.object(sys, 'argv', argv), patch.dict('os.environ', {}, clear=True), patch('boto3.Session', return_value=session), \
+                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                self.assertEqual(setup.main(), 1)
+            self.assertIn('Empty (set a value):\n  /bmh/staging/mail-password', err.getvalue())
+            asked = {path for call in self.ssm.describe_parameters.call_args_list for path in call.kwargs['ParameterFilters'][0]['Values']}
+            self.assertIn('/bmh/backup/staging/alert-recipient', asked)  # monitoring and backups come from the configuration
+            self.environment(False, False)
+            configuration.write_text(json.dumps({'aws_account_id': '000000000000', 'ssm_region': 'sa-east-1'}))
+            with patch.object(sys, 'argv', argv), patch.dict('os.environ', {}, clear=True), patch('boto3.Session', return_value=session), \
+                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                self.assertEqual(setup.main(), 0)
+            self.assertNotIn('private-value', out.getvalue() + err.getvalue())
+            argv.remove('--configuration'), argv.remove(str(configuration))
+            with patch.object(sys, 'argv', argv), patch.dict('os.environ', {}, clear=True), patch('boto3.Session', return_value=session), \
+                 contextlib.redirect_stderr(err):
+                self.assertEqual(setup.main(), 1)  # without the configuration it cannot know whether backups are on

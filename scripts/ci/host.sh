@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Server steps of the infrastructure workflow: find the host Terraform created,
-# reach it through temporary runner access, and configure it with Ansible.
+# Server steps of the infrastructure and CD workflows: find the host Terraform created,
+# reach it through temporary runner access, configure it with Ansible, and deploy a release to it.
 # Run after scripts/ci/terraform.sh prepare and `terraform init` (the infra-setup action does both).
 #
 # Reads:  ENVIRONMENT, TF_DIR, AWS_ACCOUNT_ID, AWS_REGION (the state bucket is bmh-terraform-state-<account>-<region>)
+#         deploy commands also: REVISION, GITHUB_REPOSITORY, MIGRATION_MODE (maintenance or compatible-migrations),
+#         GHCR_USERNAME and GHCR_TOKEN (registry sign-in, also used on the host)
 # Writes: HOST_ACTIVE, HOST_INSTANCE and HOST_REGION to GITHUB_ENV (and active/instance/region as step outputs),
 #         $RUNNER_TEMP/{infra-outputs,host,configuration}.json
 set -euo pipefail
@@ -37,21 +39,24 @@ host_info() {
 }
 
 require_active() {
-  [ "${HOST_ACTIVE:-}" = true ] || fail "There is no active $ENVIRONMENT host. Run the workflow with apply first."
+  [ "${HOST_ACTIVE:-}" = true ] || fail "There is no active $ENVIRONMENT host. Run Infra - Terraform & Ansible with the action Terraform Apply & Ansible Configure first."
 }
 
+# With "browser" the acceptance check's Chromium is installed too.
 install_tools() {
   python3 -m venv "$RUNNER_TEMP/infra-configure"
   "$RUNNER_TEMP/infra-configure/bin/pip" install --quiet --require-hashes -r requirements/base.txt
   "$RUNNER_TEMP/infra-configure/bin/pip" install --quiet --require-hashes -r infra/ansible/requirements.txt
+  [ "${1:-}" != browser ] || "$RUNNER_TEMP/infra-configure/bin/playwright" install --with-deps chromium
   printf '%s\n' "$RUNNER_TEMP/infra-configure/bin" >> "$GITHUB_PATH"
 }
 
-# Run a command on the host through temporary, audited runner access.
+# Run a command on the host through temporary, audited runner access. A leading --https also opens the HTTPS port.
 runner_access() {
-  local timeout="$1"; shift
+  local timeout="$1" options=(); shift
+  if [ "${1:-}" = --https ]; then options+=(--https); shift; fi
   python scripts/runner_access.py --environment "$ENVIRONMENT" --instance "${HOST_INSTANCE:?}" \
-    --region "${HOST_REGION:?}" --timeout "$timeout" -- "$@"
+    --region "${HOST_REGION:?}" --timeout "$timeout" "${options[@]}" -- "$@"
 }
 
 wait_for_host() {
@@ -71,15 +76,67 @@ setup_credentials() {
 }
 
 run_ansible() {
-  local inventory=infra/ansible/inventory.example.yml
-  [ "$ENVIRONMENT" != prod ] || inventory=infra/ansible/inventory.prod.yml
-  runner_access 1200 ansible-playbook -i "$inventory" infra/ansible/configure.yml \
+  runner_access 1200 ansible-playbook -i infra/ansible/inventory.example.yml infra/ansible/configure.yml \
     --extra-vars "@$RUNNER_TEMP/configuration.json"
+}
+
+# Deploys come only from main: an input revision that is not part of origin/main is refused.
+require_main_revision() {
+  [[ "${REVISION:-}" =~ ^[0-9a-f]{40}$ ]] || fail 'REVISION must be a full 40-character commit hash.'
+  git cat-file -e "$REVISION^{commit}" 2>/dev/null || fail "Revision $REVISION is not in this checkout. Fetch the full history."
+  git merge-base --is-ancestor "$REVISION" origin/main ||
+    fail "Revision $REVISION is not on main. Deploys are only made from main."
+}
+
+# Every SSM parameter the environment needs exists, has the right type and a value, before any container is touched.
+# Runs under the apply role. The message lists everything wrong at once; it is also shown as an error annotation.
+check_secrets() {
+  local report="$RUNNER_TEMP/secrets-check.txt" message
+  [ -x "$RUNNER_TEMP/infra-configure/bin/python" ] || fail 'Run install_tools first.'
+  if "$RUNNER_TEMP/infra-configure/bin/python" scripts/setup_credentials.py --check-only --complete \
+      --environment "$ENVIRONMENT" --configuration "$TF_DIR/terraform.tfvars.json" \
+      --ssm-region "$(jq -r .ssm_region "$TF_DIR/terraform.tfvars.json")" --account-id "${AWS_ACCOUNT_ID:?}" 2> "$report"; then
+    return
+  fi
+  cat "$report" >&2
+  message=$(sed -e 's/%/%25/g' "$report")
+  printf '::error title=%s secrets check failed::%s\n' "$ENVIRONMENT" "${message//$'\n'/%0A}"
+  { printf '### %s secrets check failed\n\n```\n' "$ENVIRONMENT"; cat "$report"; printf '```\n'; } >> "$GITHUB_STEP_SUMMARY"
+  exit 1
+}
+
+# Write the deploy variables: the host configuration plus the commit, the image digests and the migration mode.
+prepare_release() {
+  case "${MIGRATION_MODE:-}" in maintenance|compatible-migrations) ;; *) fail 'MIGRATION_MODE must be maintenance or compatible-migrations.' ;; esac
+  local images image nginx_image
+  images=$(GHCR_USER="${GHCR_USERNAME:-}" python3 scripts/ci/publish_images.py resolve)
+  image=$(sed -n 's/^image=//p' <<< "$images")
+  nginx_image=$(sed -n 's/^nginx_image=//p' <<< "$images")
+  jq -n --arg mode "$MIGRATION_MODE" --arg revision "$REVISION" --arg image "$image" --arg nginx "$nginx_image" \
+    '{bmh_commit: $revision, bmh_image: $image, bmh_nginx_image: $nginx, bmh_migration_mode: $mode}' |
+    jq -s '.[0] + .[1]' "$RUNNER_TEMP/configuration.json" - > "$RUNNER_TEMP/release.json"
+}
+
+# The cheap safety net before touching the server: the deploy playbook must at least parse.
+check_playbook() {
+  ansible-playbook --syntax-check -i infra/ansible/inventory.example.yml infra/ansible/deploy.yml
+}
+
+deploy_release() {
+  runner_access 2700 --https ansible-playbook -i infra/ansible/inventory.example.yml infra/ansible/deploy.yml \
+    --extra-vars "@$RUNNER_TEMP/release.json"
+}
+
+# Staging only for now: the acceptance script is written for the staging URL and release header.
+check_release() {
+  runner_access 300 --https python tests/staging/acceptance.py \
+    --url "https://$(jq -r .bmh_domain "$RUNNER_TEMP/configuration.json")" --revision "${REVISION:?}"
 }
 
 command="${1:-}"
 case "$command" in
   host_info|require_active|install_tools|wait_for_host|setup_credentials|run_ansible) ;;
+  require_main_revision|check_secrets|prepare_release|check_playbook|deploy_release|check_release) ;;
   *) fail "Unknown command: $command" ;;
 esac
 shift
