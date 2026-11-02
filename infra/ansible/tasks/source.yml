@@ -19,10 +19,9 @@
       delegate_to: localhost
       become: false
       changed_when: false
-      when: lookup('ansible.builtin.env', 'BMH_SOURCE_BUNDLE') | length == 0
     - name: Copy the bundle to the host
       ansible.builtin.copy:
-        src: "{{ lookup('ansible.builtin.env', 'BMH_SOURCE_BUNDLE') or bmh_bundle.path }}"
+        src: "{{ bmh_bundle.path }}"
         dest: /var/tmp/bmh-source.bundle
         owner: "{{ bmh_user }}"
         mode: '0600'

@@ -30,6 +30,9 @@
     that:
       - bmh_existing_environment.stat.isreg | default(false)
       - not (bmh_existing_environment.stat.islnk | default(false))
+    fail_msg: >-
+      This server was never configured. Run Infra - Terraform & Ansible with the action
+      Terraform Apply & Ansible Configure (or Ansible Configure) before deploying.
   when: bmh_require_existing_configuration | default(false) | bool
 - name: Reject unsafe existing environment files
   ansible.builtin.assert:

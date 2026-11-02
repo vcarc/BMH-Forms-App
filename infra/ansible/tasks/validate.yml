@@ -29,4 +29,6 @@
       - not (bmh_credentials.stat.islnk | default(false))
       - bmh_credentials.stat.pw_name | default('') == bmh_user
       - bmh_credentials.stat.mode | default('') == '0600'
-    fail_msg: Run setup_credentials.py through runner_access.py first.
+    fail_msg: >-
+      The host credentials are missing. Run Infra - Terraform & Ansible with the action
+      Terraform Apply & Ansible Configure (or Ansible Configure) first.

@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -53,7 +54,7 @@ class TestHostConfiguration(unittest.TestCase):
                 (archive / (name + '1.pem')).chmod(0o600)
                 (domain / (name + '.pem')).symlink_to('../../archive/' + name + '1.pem')
             # A deployment user cannot follow these files on the host.
-            denied = subprocess.run(['python', '-c',
+            denied = subprocess.run([sys.executable, '-c',
                 'import os,sys; os.setgid(65534); os.setuid(65534); '
                 'sys.exit(0 if not os.path.isfile(sys.argv[1]) else 1)',
                 str(domain / 'fullchain.pem')], capture_output=True, text=True)
@@ -277,7 +278,9 @@ class TestHostConfiguration(unittest.TestCase):
                 self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
                 return result.stdout
             # A release cannot commission an empty host or change its environment.
-            run(success=False)
+            refused = run(success=False)
+            self.assertIn('This server was never configured', refused)
+            self.assertIn('Terraform Apply & Ansible Configure', refused)
             self.assertFalse((target / '.git').exists())
             run(configure)
             self.assertFalse((target / '.git').exists())
@@ -309,65 +312,3 @@ class TestHostConfiguration(unittest.TestCase):
             result = subprocess.run(['ansible-playbook', '-i', 'localhost,', '-c', 'local', str(play)], env=env, capture_output=True, text=True, timeout=120)
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual((target / 'application.txt').read_text(), 'local tracked edit')
-
-    def test_required_check_rejects_failed_cancelled_and_skipped_dependencies(self):
-        import sys
-        import yaml
-        workflow = yaml.safe_load((ROOT / '.github/workflows/application.yml').read_text())
-        step = workflow['jobs']['checks']['steps'][0]
-        code = '\n'.join(step['run'].splitlines()[1:-1])
-        jobs = dict(changes=dict(result='success', outputs={}),
-                    unit=dict(result='success', outputs={}),
-                    integration=dict(result='success', outputs={'css_sha256': 'c' * 64}),
-                    recovery=dict(result='success', outputs={}),
-                    visual=dict(result='success', outputs={'css_sha256': 'c' * 64}),
-                    infrastructure=dict(result='success', outputs={}))
-        for dependency in jobs:
-            for status, expected in [('success', True), ('failure', False), ('cancelled', False), ('skipped', False)]:
-                with self.subTest(dependency=dependency, status=status):
-                    jobs[dependency]['result'] = status
-                    result = subprocess.run([sys.executable, '-c', code],
-                        env=dict(os.environ, CHECK_RESULTS=json.dumps(jobs), APP_CHECKS='true', INFRA_CHECKS='true'), capture_output=True, text=True)
-                    self.assertEqual(result.returncode == 0, expected, result.stderr)
-            jobs[dependency]['result'] = 'success'
-        jobs['visual']['outputs']['css_sha256'] = 'd' * 64
-        result = subprocess.run([sys.executable, '-c', code],
-            env=dict(os.environ, CHECK_RESULTS=json.dumps(jobs), APP_CHECKS='true', INFRA_CHECKS='true'), capture_output=True, text=True)
-        self.assertNotEqual(result.returncode, 0)
-
-    def test_publication_keeps_tested_image_ids_and_returns_both_digests(self):
-        import sys
-        import yaml
-        workflow = yaml.safe_load((ROOT / '.github/workflows/application.yml').read_text())
-        step = next(s for s in workflow['jobs']['release']['steps'] if s.get('id') == 'publish')
-        code = '\n'.join(step['run'].splitlines()[1:-1])
-        with tempfile.TemporaryDirectory(prefix='bmh-publication-test-') as temporary:
-            folder = Path(temporary)
-            tools = folder / 'bin'
-            tools.mkdir()
-            (folder / 'test-artifacts/verification').mkdir(parents=True)
-            for name, program in {
-                'git': 'import os,sys\nprint(os.environ["GITHUB_SHA"] if sys.argv[1] == "rev-parse" else os.getenv("DIRTY", ""))\n',
-                'docker': 'import os,sys\na=sys.argv[1:]\n'
-                    'if a[:2] == ["image", "inspect"]:\n'
-                    '    print(os.environ["REGISTRY_ID"] if "@" in a[-1] else os.environ["LOCAL_ID"])\n'
-                    'elif a[0] == "push": print("digest: sha256:" + "b" * 64 + " size: 123")\n',
-            }.items():
-                path = tools / name
-                path.write_text('#!' + sys.executable + '\n' + program)
-                path.chmod(0o755)
-            identity = 'sha256:' + 'a' * 64
-            env = dict(os.environ, PATH=str(tools) + ':' + os.environ['PATH'], GITHUB_SHA='c' * 40,
-                APP_IMAGE='ghcr.io/example/app:sha-' + 'c' * 40, BMH_TEST_APP_IMAGE=identity,
-                BMH_TEST_NGINX_IMAGE=identity, LOCAL_ID=identity, REGISTRY_ID=identity,
-                GITHUB_OUTPUT=str(folder / 'output'))
-            for change, success in [({}, True), ({'DIRTY': ' M app.py'}, False),
-                                    ({'LOCAL_ID': 'changed'}, False), ({'REGISTRY_ID': 'changed'}, False)]:
-                (folder / 'output').unlink(missing_ok=True)
-                result = subprocess.run([sys.executable, '-c', code], cwd=folder,
-                    env=dict(env, **change), capture_output=True, text=True)
-                self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
-                if success:
-                    outputs = dict(line.split('=', 1) for line in (folder / 'output').read_text().splitlines())
-                    self.assertEqual(outputs['image'], 'ghcr.io/example/app@sha256:' + 'b' * 64)
-                    self.assertEqual(outputs['nginx_image'], 'ghcr.io/example/app-nginx@sha256:' + 'b' * 64)

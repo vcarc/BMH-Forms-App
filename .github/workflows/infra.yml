@@ -1,12 +1,12 @@
 # Purpose: Preview, apply, destroy, and configure an environment's infrastructure. This file only decides what runs and in what order.
 # Trigger: Manual dispatch from any branch; only main can apply, destroy or configure.
-# Flow: Terraform (terraform.yml: plan, then apply or destroy) → Ansible (ansible.yml, after apply).
-# Lint and tests are not repeated here: infra-checks.yml gates every infrastructure pull request (through the Application workflow)
+# Flow: Terraform (reusable-terraform.yml: plan, then apply or destroy) → Ansible (reusable-ansible.yml, after apply).
+# Lint and tests are not repeated here: the CI workflow (job Infra Lint & Test) gates every infrastructure pull request
 #   and can be run on its own.
 # Actions: Terraform Plan = preview only · Terraform Apply & Ansible Configure = apply, then set up the server ·
 #   Terraform Destroy = remove the disposable server · Ansible Configure = re-run server setup only.
 #   The chosen label is compared exactly (never parsed) and turned into the worker's action name once, in the terraform job.
-name: Infrastructure
+name: Infra - Terraform & Ansible
 run-name: '${{ inputs.environment }}: ${{ inputs.action }}'
 'on':
   workflow_dispatch:
@@ -33,25 +33,25 @@ concurrency:
   group: ${{ inputs.environment }}-host
   cancel-in-progress: false
 jobs:
-  # Plan, then apply or destroy. The work is in terraform.yml.
+  # Plan, then apply or destroy. The work is in reusable-terraform.yml.
   terraform:
     name: Terraform
     if: ${{ inputs.action != 'Ansible Configure' }}
-    uses: ./.github/workflows/terraform.yml
+    uses: ./.github/workflows/reusable-terraform.yml
     with:
       environment: ${{ inputs.environment }}
       action: ${{ inputs.action == 'Terraform Plan' && 'plan' || inputs.action == 'Terraform Apply & Ansible Configure' && 'apply' || 'destroy' }}
     permissions:
       contents: read
       id-token: write
-  # Configure the host after an apply (also when the apply had nothing to change), or on its own. The work is in ansible.yml.
+  # Configure the host after an apply (also when the apply had nothing to change), or on its own. The work is in reusable-ansible.yml.
   configure:
     name: Ansible
     needs: terraform
     if: >-
       !cancelled() && github.ref == 'refs/heads/main' &&
       (inputs.action == 'Ansible Configure' || (inputs.action == 'Terraform Apply & Ansible Configure' && needs.terraform.result == 'success'))
-    uses: ./.github/workflows/ansible.yml
+    uses: ./.github/workflows/reusable-ansible.yml
     with:
       environment: ${{ inputs.environment }}
     permissions:
