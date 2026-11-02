@@ -265,6 +265,11 @@ jobs:
       run: bash scripts/ci/host.sh deploy_release
     - name: Check staging HTTPS, assets and deployed version
       run: bash scripts/ci/host.sh check_release
+    # Read-only server facts in the job log when the deploy or the acceptance check failed; needs no registry token.
+    - name: Collect server diagnostics
+      if: ${{ failure() }}
+      continue-on-error: true
+      run: bash scripts/ci/host.sh diagnose_host
     # Remove private temporary files even if the deployment fails.
     - name: Remove temporary files
       if: ${{ always() }}

@@ -325,6 +325,7 @@ class TestCdWorkflow(unittest.TestCase):
             "bash scripts/ci/host.sh prepare_release",
             "bash scripts/ci/host.sh deploy_release",
             "bash scripts/ci/host.sh check_release",
+            "bash scripts/ci/host.sh diagnose_host",
             "bash scripts/ci/terraform.sh cleanup\nrm -f \"$RUNNER_TEMP/release.json\"\n",
             "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
         ])
@@ -333,6 +334,19 @@ class TestCdWorkflow(unittest.TestCase):
         for step in steps[-2:]:
             self.assertEqual(step["if"], "${{ always() }}")
         self.assertEqual(steps[-1]["with"]["path"], "test-artifacts/staging/")
+
+    def test_a_failed_deploy_prints_server_diagnostics_without_the_registry_token(self):
+        steps = self.deploy["steps"]
+        names = [step.get("name") for step in steps]
+        step = steps[names.index("Collect server diagnostics")]
+        self.assertEqual(names.index("Check staging HTTPS, assets and deployed version") + 1, names.index("Collect server diagnostics"))
+        self.assertEqual(names.index("Collect server diagnostics") + 1, names.index("Remove temporary files"))
+        self.assertEqual(step["if"], "${{ failure() }}")
+        self.assertIs(step["continue-on-error"], True)
+        self.assertEqual(step["run"], "bash scripts/ci/host.sh diagnose_host")
+        self.assertNotIn("env", step)
+        self.assertNotIn("GHCR_TOKEN", yaml.safe_dump(step))
+        self.assertEqual(self.deploy["permissions"], {"contents": "read", "id-token": "write", "packages": "read"})
 
     def test_deploys_only_from_main_and_only_after_the_other_jobs(self):
         # publish and deploy gate on main as a whole condition; host has none and fails loudly in its first step.

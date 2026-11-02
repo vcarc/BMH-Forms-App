@@ -56,7 +56,7 @@ runner_access() {
   local timeout="$1" options=(); shift
   if [ "${1:-}" = --https ]; then options+=(--https); shift; fi
   python scripts/runner_access.py --environment "$ENVIRONMENT" --instance "${HOST_INSTANCE:?}" \
-    --region "${HOST_REGION:?}" --timeout "$timeout" "${options[@]}" -- "$@"
+    --region "${HOST_REGION:?}" --timeout "$timeout" ${options[@]+"${options[@]}"} -- "$@"
 }
 
 wait_for_host() {
@@ -133,10 +133,52 @@ check_release() {
     --url "https://$(jq -r .bmh_domain "$RUNNER_TEMP/configuration.json")" --revision "${REVISION:?}"
 }
 
+# After a failed deploy: print read-only server facts into the job log, so nobody has to open an SSH session.
+# Never fails the job. No compose (it needs the secrets), no inspect, no environment, no credentials, no .env.
+diagnose_host() {
+  local remote
+  # shellcheck disable=SC2016 # expanded by the remote shell, not here
+  remote='cd /opt/bmh-forms-app || exit 0
+step() { printf "\n--- %s\n" "$*"; }
+step date; date -u || true
+step uptime; uptime || true
+step memory; free -m || true
+step disk; df -h / || true
+step containers; docker ps -a --format "table {{.Names}}\t{{.Status}}\t{{.Image}}" || true
+step container resources; docker stats --no-stream --format "table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}" || true
+step ".deploy"; ls -la .deploy || true
+step "deploy lock"
+if [ -d .deploy/lock ]; then
+  pid=$(cat .deploy/lock/pid 2>/dev/null || true); echo "lock pid: ${pid:-none}"
+  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then echo "pid $pid is alive"; else echo "pid is not running"; fi
+  echo "retain note: $(cat .deploy/lock/retain 2>/dev/null || echo none)"
+else echo "no lock"; fi
+true'
+  # These logs hold application output and can contain personal data: copy them into the job log for staging only.
+  if [ "${ENVIRONMENT:-}" = staging ]; then
+    # shellcheck disable=SC2016 # expanded by the remote shell, not here
+    remote+='
+step "last failed deploy"; tail -n 50 .deploy/last-failed-deploy.log || true
+step migrations; tail -n 30 migrations.log || true
+for name in $(docker ps -a --format "{{.Names}}" 2>/dev/null | grep -E "web|nginx" | head -n 4); do
+  step "logs $name"; docker logs --tail 30 "$name" 2>&1 || true
+done'
+  fi
+  remote+='
+exit 0'
+  printf '::group::Server diagnostics for %s\n' "$ENVIRONMENT"
+  # shellcheck disable=SC2016 # expanded by the local shell that runner_access starts
+  if ! runner_access 180 bash -c 'ssh -F "$BMH_SSH_CONFIG" -o ConnectTimeout=15 "$BMH_SSH_HOST" "$1"' _ "$remote" 2>&1 | sed -n '1,400p'; then
+    echo 'Server diagnostics could not be collected (no runner access or the host is unreachable).'
+  fi
+  printf '::endgroup::\n'
+  return 0
+}
+
 command="${1:-}"
 case "$command" in
   host_info|require_active|install_tools|wait_for_host|setup_credentials|run_ansible) ;;
-  require_main_revision|check_secrets|prepare_release|check_playbook|deploy_release|check_release) ;;
+  require_main_revision|check_secrets|prepare_release|check_playbook|deploy_release|check_release|diagnose_host) ;;
   *) fail "Unknown command: $command" ;;
 esac
 shift

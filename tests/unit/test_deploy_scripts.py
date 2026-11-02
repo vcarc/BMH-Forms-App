@@ -43,7 +43,8 @@ class TestDeployCommands(unittest.TestCase):
                   'if [ "$2" = imagetools ]; then case "$4" in *-nginx:*) echo "$NGINX_DIGEST";; *) [ -z "$MISSING_APP" ] && echo "$APP_DIGEST" || { echo "ERROR: not found" >&2; exit 1; };; esac; fi\n')
         self.stub("ansible-playbook", 'echo "ansible-playbook $*" >> "$CALLS"\n[ -z "$SYNTAX_ERROR" ] || { echo "ERROR! syntax" >&2; exit 4; }\n')
         self.stub("python3", f'exec "{sys.executable}" "$@"\n')
-        self.stub("python", 'echo "python $*" >> "$CALLS"\n')
+        self.stub("python", 'echo "python $*" >> "$CALLS"\n[ -z "$ACCESS_FAILS" ] || { echo "no access" >&2; exit 1; }\n'
+                  '[ -z "$APP_DIR" ] || { script="${@: -1}"; bash -c "${script//\\/opt\\/bmh-forms-app/$APP_DIR}"; }\n')
         (self.temp / "infra-configure/bin").mkdir(parents=True)
         stub = self.temp / "infra-configure/bin/python"
         stub.write_text('#!/usr/bin/env bash\necho "gate $*" >> "$CALLS"\n[ -z "$GATE_FAILS" ] || { printf "Parameter Store check failed for staging in sa-east-1; nothing was deployed.\\nMissing (create these):\\n  /bmh/staging/x (String)\\n100%% sure\\n" >&2; exit 1; }\n')
@@ -147,6 +148,50 @@ class TestDeployCommands(unittest.TestCase):
         self.assertIn(f"@{self.temp}/release.json", deploy)
         self.assertIn(f"--timeout 300 --https -- python tests/staging/acceptance.py --url https://staging.example.test --revision {self.main}", acceptance)
         self.assertIn("--instance bmh-staging --region us-east-1", deploy)
+
+    def test_diagnostics_are_read_only_grouped_and_survive_a_failing_command(self):
+        app = self.temp / "app"
+        (app / ".deploy/lock").mkdir(parents=True)
+        (app / ".deploy/lock/pid").write_text("99999999\n")
+        (app / ".deploy/last-failed-deploy.log").write_text("Not enough memory\n")
+        self.stub("docker", 'echo "docker $*" >> "$CALLS"\ncase "$1" in stats) exit 1;; ps) echo bmh-web-1; echo bmh-nginx-1; echo bmh-db-1;; logs) echo "log of $4";; esac\n')
+        result = self.run_script("diagnose_host", APP_DIR=str(app), SECRET_VALUE="s3cret-value-123", GHCR_TOKEN="ghp_token_value")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(result.stdout.startswith("::group::Server diagnostics for staging\n"))
+        self.assertTrue(result.stdout.rstrip().endswith("::endgroup::"))
+        self.assertIn("--timeout 180 -- bash -c", self.log.read_text())
+        self.assertNotIn("--https", self.log.read_text())
+        for expected in ("Not enough memory", "pid is not running", "lock pid: 99999999", "log of bmh-web-1", "log of bmh-nginx-1"):
+            self.assertIn(expected, result.stdout)
+        self.assertNotIn("bmh-db-1", "".join(line for line in self.calls() if line.startswith("docker logs")))
+        self.assertIn("docker stats --no-stream", self.log.read_text())
+        self.assertNotRegex(result.stdout + result.stderr, "s3cret-value-123|ghp_token_value")
+
+    def test_production_diagnostics_never_copy_application_logs_into_the_job_log(self):
+        app = self.temp / "app"
+        (app / ".deploy").mkdir(parents=True)
+        (app / ".deploy/last-failed-deploy.log").write_text("web log line with personal data\n")
+        (app / "migrations.log").write_text("migration row with personal data\n")
+        self.stub("docker", 'echo "docker $*" >> "$CALLS"\ncase "$1" in ps) echo bmh-web-1;; logs) echo "personal data";; esac\n')
+        result = self.run_script("diagnose_host", APP_DIR=str(app), ENVIRONMENT="prod")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("personal data", result.stdout)
+        self.assertIn("lock", result.stdout)  # the non-sensitive facts are still printed
+        self.assertNotIn("docker logs", self.log.read_text())
+
+    def test_diagnostics_use_no_inspect_environment_or_compose_commands(self):
+        script = (ROOT / "scripts/ci/host.sh").read_text().split("diagnose_host() {")[1].split("\n}\n")[0]
+        for forbidden in ("inspect", ".deploy/environment", "printenv", "docker compose", "compose ", ".env", "env ", "credentials"):
+            self.assertNotIn(forbidden, script)
+
+    def test_diagnostics_never_fail_the_job_when_access_cannot_be_opened(self):
+        result = self.run_script("diagnose_host", ACCESS_FAILS="1")
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("Server diagnostics could not be collected", result.stdout)
+        self.assertTrue(result.stdout.rstrip().endswith("::endgroup::"))
+        result = self.run_script("diagnose_host", HOST_INSTANCE="")
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("could not be collected", result.stdout)
 
     def test_the_secrets_gate_passes_silently_with_the_apply_configuration(self):
         self.assertEqual(self.run_script("check_secrets").returncode, 0)

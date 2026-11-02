@@ -72,7 +72,6 @@
     AWS_PROFILE: "bmh-app-{{ bmh_environment }}"
     BMH_NGINX_IMAGE: "{{ bmh_nginx_image }}"
   become_user: "{{ bmh_user }}"
-  no_log: true
   when: bmh_current_image.stdout != bmh_image or bmh_current_proxy.stdout != bmh_nginx_image or (bmh_running_release.rc | default(10)) == 10
   changed_when: true
 - name: Configure application HTTPS
