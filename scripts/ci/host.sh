@@ -108,12 +108,17 @@ check_secrets() {
 # Write the deploy variables: the host configuration plus the commit, the image digests and the migration mode.
 prepare_release() {
   case "${MIGRATION_MODE:-}" in maintenance|compatible-migrations) ;; *) fail 'MIGRATION_MODE must be maintenance or compatible-migrations.' ;; esac
-  local images image nginx_image
+  local images image nginx_image min_available_mb=${MIN_AVAILABLE_MB:-}
+  if [ -n "$min_available_mb" ]; then
+    [ "${ENVIRONMENT:-}" = staging ] || fail 'min_available_mb is for staging only.'
+    [[ "$min_available_mb" =~ ^[1-9][0-9]{0,5}$ ]] || fail 'min_available_mb must be a whole number of MiB.'
+  fi
   images=$(GHCR_USER="${GHCR_USERNAME:-}" python3 scripts/ci/publish_images.py resolve)
   image=$(sed -n 's/^image=//p' <<< "$images")
   nginx_image=$(sed -n 's/^nginx_image=//p' <<< "$images")
   jq -n --arg mode "$MIGRATION_MODE" --arg revision "$REVISION" --arg image "$image" --arg nginx "$nginx_image" \
-    '{bmh_commit: $revision, bmh_image: $image, bmh_nginx_image: $nginx, bmh_migration_mode: $mode}' |
+    --arg min_mb "$min_available_mb" \
+    '{bmh_commit: $revision, bmh_image: $image, bmh_nginx_image: $nginx, bmh_migration_mode: $mode, bmh_min_available_mb: $min_mb}' |
     jq -s '.[0] + .[1]' "$RUNNER_TEMP/configuration.json" - > "$RUNNER_TEMP/release.json"
 }
 

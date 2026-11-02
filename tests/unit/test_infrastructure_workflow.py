@@ -213,7 +213,7 @@ class TestCdWorkflow(unittest.TestCase):
         for pattern in ("infra/ansible/**", "scripts/**", ".github/workflows/cd.yml"):
             self.assertNotIn(pattern, ignored)
         inputs = self.trigger["workflow_dispatch"]["inputs"]
-        self.assertEqual(list(inputs), ["environment", "action", "revision", "migration_mode"])
+        self.assertEqual(list(inputs), ["environment", "action", "revision", "migration_mode", "min_available_mb"])
         self.assertEqual(inputs["environment"]["options"], ["staging"])
         self.assertEqual(inputs["action"]["options"], ["Docker Publish & Ansible Deploy", "Ansible Deploy"])
         self.assertEqual(inputs["action"]["default"], "Docker Publish & Ansible Deploy")
@@ -271,6 +271,7 @@ class TestCdWorkflow(unittest.TestCase):
         self.assertEqual(env["TF_IN_AUTOMATION"], "true")
         self.assertEqual(env["TF_INPUT"], "false")
         self.assertEqual(env["MIGRATION_MODE"], "${{ inputs.migration_mode || 'compatible-migrations' }}")
+        self.assertEqual(env["MIN_AVAILABLE_MB"], "${{ inputs.min_available_mb }}")
         # The registry token is visible only to the steps that talk to the registry.
         self.assertNotIn("GHCR_TOKEN", env)
         self.assertNotIn("GHCR_USERNAME", env)
