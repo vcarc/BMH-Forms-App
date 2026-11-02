@@ -99,7 +99,19 @@ class TestDeployCommands(unittest.TestCase):
         self.assertEqual(release, {
             "bmh_environment": "staging", "bmh_domain": "staging.example.test", "bmh_commit": self.main,
             "bmh_image": f"ghcr.io/owner/repo@{APP_DIGEST}", "bmh_nginx_image": f"ghcr.io/owner/repo-nginx@{NGINX_DIGEST}",
-            "bmh_migration_mode": "compatible-migrations"})
+            "bmh_migration_mode": "compatible-migrations", "bmh_min_available_mb": ""})
+
+    def test_the_memory_override_is_staging_only_and_a_plain_number(self):
+        result = self.run_script("prepare_release", cwd=ROOT, MIN_AVAILABLE_MB="400")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads((self.temp / "release.json").read_text())["bmh_min_available_mb"], "400")
+        production = self.run_script("prepare_release", cwd=ROOT, MIN_AVAILABLE_MB="400", ENVIRONMENT="prod")
+        self.assertNotEqual(production.returncode, 0)
+        self.assertIn("min_available_mb is for staging only.", production.stderr)
+        for value in ("0", "-5", "1e3", "400; rm", "1234567"):
+            with self.subTest(value=value):
+                refused = self.run_script("prepare_release", cwd=ROOT, MIN_AVAILABLE_MB=value)
+                self.assertIn("min_available_mb must be a whole number of MiB.", refused.stderr)
 
     def test_prepare_release_signs_in_with_the_registry_user_and_the_token_only_on_stdin(self):
         result = self.run_script("prepare_release", cwd=ROOT, GHCR_USERNAME="octocat", GHCR_TOKEN="secret-token")
