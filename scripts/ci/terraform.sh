@@ -109,8 +109,9 @@ plan_summary() {
   change=$(jq '[.resource_changes[]?.change.actions | select(. == ["update"])] | length' "$RUNNER_TEMP/plan.json")
   replace=$(jq '[.resource_changes[]?.change.actions | select(index("delete") and index("create"))] | length' "$RUNNER_TEMP/plan.json")
   destroy=$(jq '[.resource_changes[]?.change.actions | select(. == ["delete"])] | length' "$RUNNER_TEMP/plan.json")
+  case "$INFRA_ACTION" in plan) title=Plan ;; apply) title=Apply ;; *) title=Destroy ;; esac
   {
-    printf '### %s - %s\n\n' "$ENVIRONMENT" "$INFRA_ACTION"
+    printf '### %s: Terraform %s\n\n' "$ENVIRONMENT" "$title"
     if [ $((add + change + replace + destroy)) -eq 0 ]; then
       printf '➖ No infrastructure changes · %s will be skipped.\n\n' "$([ "$INFRA_ACTION" = destroy ] && echo Destroy || echo Apply)"
     else
