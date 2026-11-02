@@ -9,14 +9,21 @@ resource "aws_cloudwatch_log_group" "app" {
   retention_in_days = var.log_retention_days
 }
 
+# The recipient is environment configuration kept in Parameter Store with the other backup settings; it never enters git.
+data "aws_ssm_parameter" "alert_recipient" {
+  provider = aws.ssm
+  count    = var.enable_backup_monitoring ? 1 : 0
+  name     = "${local.backup_prefix}/alert-recipient"
+}
+
 resource "aws_sns_topic" "backups" {
   count = var.enable_backup_monitoring ? 1 : 0
   name  = "${local.name_prefix}-backup-alerts"
   tags  = { Project = "BMH", Environment = var.environment, ManagedBy = "Terraform" }
   lifecycle {
     precondition {
-      condition     = var.enable_backups && var.alert_email != null
-      error_message = "Monitoring requires backups and an alert email recipient."
+      condition     = var.enable_backups
+      error_message = "Monitoring requires backups."
     }
   }
 }
@@ -39,7 +46,7 @@ resource "aws_sns_topic_subscription" "email" {
   count     = var.enable_backup_monitoring ? 1 : 0
   topic_arn = aws_sns_topic.backups[0].arn
   protocol  = "email"
-  endpoint  = var.alert_email
+  endpoint  = data.aws_ssm_parameter.alert_recipient[0].value
 }
 resource "aws_cloudwatch_metric_alarm" "backups" {
   for_each = var.enable_backup_monitoring && var.instance_enabled ? {

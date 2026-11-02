@@ -1,0 +1,63 @@
+# Purpose: Configure an environment's server with Ansible.
+# Trigger: Called by infrastructure.yml, after an apply or on its own; it has no trigger of its own.
+# Flow: Find the host in Terraform state → wait for it to boot → set up credentials → run the playbook.
+# Prerequisites: the STAGING_ALLOWED_CIDRS repository variable; the GitHub Environment named like the
+#   environment; the bmh-<environment>-apply role from infra/bootstrap.
+name: Ansible
+run-name: 'Ansible configure - ${{ inputs.environment }}'
+'on':
+  workflow_call:
+    inputs:
+      environment:
+        type: string
+        required: true
+        description: Which environment to configure.
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  configure:
+    name: Configure server
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      ENVIRONMENT: ${{ inputs.environment }}
+      TF_DIR: infra/environments/${{ inputs.environment }}
+      ALLOWED_CIDRS: ${{ vars.STAGING_ALLOWED_CIDRS }}
+      TF_IN_AUTOMATION: 'true'
+      TF_INPUT: 'false'
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Terraform with the apply role
+        uses: ./.github/actions/infra-setup
+        with:
+          role: apply
+      - name: Find the host in Terraform state
+        run: bash scripts/ci/host.sh host_info
+      - name: Require an active host
+        run: bash scripts/ci/host.sh require_active
+      - name: Install server configuration tools
+        run: bash scripts/ci/host.sh install_tools
+      - name: Wait for the host to boot
+        run: bash scripts/ci/host.sh wait_for_host
+      - name: Set up host credentials
+        run: bash scripts/ci/host.sh setup_credentials
+      - name: Configure the server with Ansible
+        run: bash scripts/ci/host.sh run_ansible
+      - name: Summarize the server configuration
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: bash scripts/ci/terraform.sh job_summary 'Server configured.' 'Server configuration failed.'
+      - name: Remove temporary files
+        if: always()
+        run: bash scripts/ci/terraform.sh cleanup

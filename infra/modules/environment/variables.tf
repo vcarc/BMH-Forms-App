@@ -80,13 +80,6 @@ variable "metric_server" {
   description = "Server name used as the Server dimension of backup metrics and alarms."
   type        = string
 }
-variable "alert_email" {
-  description = "Email address subscribed to backup alerts, or null for no subscription. Used only when backups are enabled."
-  type        = string
-  default     = null
-  nullable    = true
-  sensitive   = true
-}
 # Relative application parameter names only. Never put secret values here.
 variable "app_parameters" {
   description = "Non-secret application settings written to Parameter Store, by relative name. Never put secret values here."
@@ -98,28 +91,6 @@ variable "app_parameters" {
     ], name)])
     error_message = "Only the documented non-secret application parameters are allowed."
   }
-}
-# Keys/version numbers are normal metadata. Values travel separately and ephemerally.
-variable "secret_versions" {
-  description = "Rotation version of each externally supplied secret, by name. The values travel separately and are never stored in these inputs."
-  type        = map(number)
-  default     = {}
-  validation {
-    condition = alltrue([for name, version in var.secret_versions :
-      contains(["secret-key", "db-password", "db-root-password", "redis-password",
-        "mail-username", "mail-password", "recaptcha-secret-key", "aws-access-key",
-      "aws-secret-key", "deployment-token", "backup/aws-access-key", "backup/aws-secret-key"], name)
-      && version >= 1 && floor(version) == version
-    ])
-    error_message = "Use supported secret names and positive integer rotation versions."
-  }
-}
-variable "secret_values" {
-  description = "Secret values to write to Parameter Store during this run only. They are ephemeral and never stored in state."
-  type        = map(string)
-  default     = null
-  sensitive   = true
-  ephemeral   = true
 }
 
 # Match the live address type when importing an existing instance.

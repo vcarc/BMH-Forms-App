@@ -22,7 +22,3 @@ output "instance_enabled" {
   description = "Whether the server currently exists."
   value       = try(module.environment[0].instance_enabled, false)
 }
-output "public_ip" {
-  description = "Public IPv4 address of the instance, or null when it does not exist."
-  value       = try(module.environment[0].public_ip, null)
-}

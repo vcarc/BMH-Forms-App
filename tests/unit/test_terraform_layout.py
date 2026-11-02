@@ -10,7 +10,7 @@ MODULE = INFRA / "modules/environment"
 
 # What staging has that production deliberately does not: the disposable server switch and its outputs.
 STAGING_ONLY_VARIABLES = {"instance_enabled"}
-STAGING_ONLY_OUTPUTS = {"instance_enabled", "public_ip"}
+STAGING_ONLY_OUTPUTS = {"instance_enabled"}
 STAGING_ONLY_MODULE_ARGUMENTS = {"instance_enabled", "enable_lightsail_connect"}
 
 
@@ -59,7 +59,7 @@ class TestProductionIsReadyBeforeItCanBeSelected(unittest.TestCase):
         options = re.search(r"environment:\n\s+type: choice\n\s+options: \[([^\]]*)\]", workflow)
         self.assertIsNotNone(options, "Could not find the environment choices in infrastructure.yml")
         if "prod" in [name.strip() for name in options.group(1).split(",")]:
-            for path in ("infra/ansible/inventory.prod.yml", "infra/environments/prod/terraform.tfvars",
+            for path in ("infra/ansible/inventory.prod.yml", "infra/environments/prod/terraform.tfvars.json",
                          "infra/environments/prod/.terraform.lock.hcl"):
                 self.assertTrue((ROOT / path).exists(), f"{path} is read by the prod path of the CI scripts")
 
@@ -82,12 +82,8 @@ class TestStagingPlanPolicy(unittest.TestCase):
                     self.assertRegex(module_text, rf'(?m)^\s+{re.escape(key.strip(chr(34)))}\s*=')
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestEnvironmentConfiguration(unittest.TestCase):
-    """terraform.tfvars is the reviewed configuration: every key must be a declared variable, and nothing required may be missing."""
+    """terraform.tfvars.json is the reviewed configuration: every key must be a declared variable, and nothing required may be missing."""
 
     FROM_THE_ENVIRONMENT = {"ssh_cidrs", "https_cidrs"}  # *_ALLOWED_CIDRS repository variable, as TF_VAR_*
 
@@ -97,18 +93,47 @@ class TestEnvironmentConfiguration(unittest.TestCase):
             declared = re.findall(r'^variable "(\w+)"', (root / "variables.tf").read_text(), re.M)
             required = {name for name in declared
                         if not re.search(rf'variable "{name}" \{{[^}}]*?\n\s*default\s*=', (root / "variables.tf").read_text(), re.S)}
-            keys = set(re.findall(r"^(\w+)\s*=", (root / "terraform.tfvars").read_text(), re.M))
+            keys = set(json.loads((root / "terraform.tfvars.json").read_text()))
             with self.subTest(environment=env):
-                self.assertFalse(keys - set(declared), "terraform.tfvars sets undeclared variables")
+                self.assertFalse(keys - set(declared), "terraform.tfvars.json sets undeclared variables")
                 self.assertFalse(required - keys - self.FROM_THE_ENVIRONMENT, "required variables are not set anywhere")
                 self.assertFalse(keys & self.FROM_THE_ENVIRONMENT, "the allowed CIDRs come from the repository variable, not the file")
                 self.assertTrue(self.FROM_THE_ENVIRONMENT <= required, "the allowed CIDRs must have no default")
 
+    def test_bootstrap_is_committed_configuration_with_the_literal_state_backend(self):
+        root = ROOT / "infra/bootstrap"
+        tfvars = (root / "terraform.tfvars").read_text()
+        declared = re.findall(r'^variable "(\w+)"', (root / "variables.tf").read_text(), re.M)
+        self.assertFalse(set(re.findall(r"^(\w+)\s*=", tfvars, re.M)) - set(declared), "terraform.tfvars sets undeclared variables")
+        account, region, bucket = (re.search(rf'^{key}\s*=\s*"([^"]+)"', tfvars, re.M).group(1)
+                                   for key in ("aws_account_id", "aws_region", "state_bucket_name"))
+        backend = (root / "versions.tf").read_text()
+        self.assertEqual(bucket, f"bmh-terraform-state-{account}-{region}")
+        self.assertIn(f'bucket              = "{bucket}"', backend)
+        self.assertIn('key                 = "bmh/bootstrap/terraform.tfstate"', backend)
+        self.assertIn(f'allowed_account_ids = ["{account}"]', backend)
+        # No ignored side files: a fresh checkout must be able to init and plan.
+        for name in ("backend.tf", "backend.hcl", "terraform.tfvars.json"):
+            self.assertFalse((root / name).exists(), f"{name} replaced by the committed configuration")
+
+    def test_scripts_read_json_and_never_parse_terraform_files(self):
+        # Machine-read values live in terraform.tfvars.json; the state bucket is computed from them, so nothing regexes HCL.
+        for name in ("terraform.sh", "host.sh"):
+            text = (ROOT / "scripts/ci" / name).read_text()
+            with self.subTest(script=name):
+                self.assertNotIn("versions.tf", text)
+                self.assertNotIn("terraform.tfvars\"", text)
+                self.assertNotRegex(text, r"sed -n .*tfvars")
+
     def test_backend_bucket_is_the_account_state_bucket_named_in_the_configuration(self):
-        tfvars = (ROOT / "infra/environments/staging/terraform.tfvars").read_text()
-        account, region = (re.search(rf'^{key}\s*=\s*"([^"]+)"', tfvars, re.M).group(1) for key in ("aws_account_id", "aws_region"))
+        tfvars = json.loads((ROOT / "infra/environments/staging/terraform.tfvars.json").read_text())
+        account, region = tfvars["aws_account_id"], tfvars["aws_region"]
         for env in ("staging", "prod"):
             backend = (ROOT / "infra/environments" / env / "versions.tf").read_text()
             with self.subTest(environment=env):
                 self.assertIn(f'bucket       = "bmh-terraform-state-{account}-{region}"', backend)
                 self.assertIn(f'key          = "bmh/{env}/terraform.tfstate"', backend)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -22,9 +22,6 @@ module "environment" {
   log_retention_days       = var.log_retention_days
   enable_backup_monitoring = var.enable_backup_monitoring
   metric_server            = var.metric_server
-  alert_email              = var.alert_email
   dns_record               = var.dns_record
   app_parameters           = var.app_parameters
-  secret_versions          = var.secret_versions
-  secret_values            = var.secret_values
 }
