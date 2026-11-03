@@ -57,7 +57,6 @@ args = sys.argv[1:]
 with open(os.environ['SETUP_LOG'], 'a') as stream:
     stream.write(json.dumps([name, *args]) + '\n')
 if name == 'sudo':
-    if args == ['-v']: sys.exit(0)
     if args[0] == '-n':
         if os.getenv('NO_SUDO'): sys.exit(1)
         args = args[1:]
@@ -256,6 +255,15 @@ if name == 'systemctl':
         self.assertFalse(self.commands('python3'))
         self.assertFalse(self.commands('aws'))
         self.assertFalse(self.commands('docker'))
+
+    def test_first_setup_stops_at_once_when_sudo_would_ask_for_a_password(self):
+        self.env['NO_SUDO'] = '1'
+        result = self.run_setup()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Passwordless sudo is required for backup setup; nothing was changed.', result.stderr)
+        self.assertFalse(self.commands('install'))
+        self.assertFalse(any(c[0] in ('start', 'enable') for c in self.commands('systemctl')))
+        self.assertFalse(any(c[:1] == ['-v'] for c in self.commands('sudo')))
 
     def test_refresh_skips_identical_units_without_requiring_sudo(self):
         self.prepare_refresh()

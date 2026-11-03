@@ -25,6 +25,9 @@
     executable: /bin/bash
   become_user: "{{ bmh_user }}"
   register: bmh_backup_configuration
+  # The first run makes a real backup: fail after 20 minutes instead of holding the deploy until the job limit.
+  async: 1200
+  poll: 15
   changed_when: "'BMH_BACKUP_CHANGED=1' in bmh_backup_configuration.stdout_lines"
   when: bmh_enable_backups | bool
 # Initial commissioning already checks health before enabling timers.

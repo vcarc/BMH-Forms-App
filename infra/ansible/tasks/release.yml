@@ -73,8 +73,14 @@
     BMH_NGINX_IMAGE: "{{ bmh_nginx_image }}"
     BMH_MIN_AVAILABLE_MB: "{{ bmh_min_available_mb | default('') }}"
   become_user: "{{ bmh_user }}"
+  register: bmh_deployment
   when: bmh_current_image.stdout != bmh_image or bmh_current_proxy.stdout != bmh_nginx_image or (bmh_running_release.rc | default(10)) == 10
   changed_when: true
+# Ansible hides the output of a task that succeeds; show it, so the free-memory line of a rolling deploy is in the log.
+- name: Show the deployment output
+  ansible.builtin.debug:
+    var: bmh_deployment.stdout_lines
+  when: bmh_deployment is not skipped
 - name: Configure application HTTPS
   ansible.builtin.import_tasks: https.yml
 - name: Check trusted HTTPS and the deployed release

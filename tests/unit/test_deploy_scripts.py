@@ -167,13 +167,15 @@ class TestDeployCommands(unittest.TestCase):
         (app / ".deploy/lock/pid").write_text("99999999\n")
         (app / ".deploy/last-failed-deploy.log").write_text("Not enough memory\n")
         self.stub("docker", 'echo "docker $*" >> "$CALLS"\ncase "$1" in stats) exit 1;; ps) echo bmh-web-1; echo bmh-nginx-1; echo bmh-db-1;; logs) echo "log of $4";; esac\n')
+        self.stub("journalctl", 'echo "backup journal line"\n')
         result = self.run_script("diagnose_host", APP_DIR=str(app), SECRET_VALUE="s3cret-value-123", GHCR_TOKEN="ghp_token_value")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(result.stdout.startswith("::group::Server diagnostics for staging\n"))
         self.assertTrue(result.stdout.rstrip().endswith("::endgroup::"))
         self.assertIn("--timeout 180 -- bash -c", self.log.read_text())
         self.assertNotIn("--https", self.log.read_text())
-        for expected in ("Not enough memory", "pid is not running", "lock pid: 99999999", "log of bmh-web-1", "log of bmh-nginx-1"):
+        for expected in ("Not enough memory", "pid is not running", "lock pid: 99999999", "log of bmh-web-1", "log of bmh-nginx-1",
+                         "--- backup setup", "--- backup services", "backup journal line"):
             self.assertIn(expected, result.stdout)
         self.assertNotIn("bmh-db-1", "".join(line for line in self.calls() if line.startswith("docker logs")))
         self.assertIn("docker stats --no-stream", self.log.read_text())
@@ -185,11 +187,13 @@ class TestDeployCommands(unittest.TestCase):
         (app / ".deploy/last-failed-deploy.log").write_text("web log line with personal data\n")
         (app / "migrations.log").write_text("migration row with personal data\n")
         self.stub("docker", 'echo "docker $*" >> "$CALLS"\ncase "$1" in ps) echo bmh-web-1;; logs) echo "personal data";; esac\n')
+        self.stub("journalctl", 'echo "backup journal line"\n')
         result = self.run_script("diagnose_host", APP_DIR=str(app), ENVIRONMENT="prod")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("personal data", result.stdout)
         self.assertIn("lock", result.stdout)  # the non-sensitive facts are still printed
         self.assertNotIn("docker logs", self.log.read_text())
+        self.assertNotIn("backup journal line", result.stdout)
 
     def test_diagnostics_use_no_inspect_environment_or_compose_commands(self):
         script = (ROOT / "scripts/ci/host.sh").read_text().split("diagnose_host() {")[1].split("\n}\n")[0]
