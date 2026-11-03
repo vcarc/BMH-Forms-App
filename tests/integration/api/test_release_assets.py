@@ -34,13 +34,6 @@ def test_every_response_names_the_serving_release(release_client):
     assert release_client.get('/static/releases/missing/x.js').headers['X-BMH-Release'] == 'release-test'
 
 
-def test_release_assets_are_exempt_from_the_default_daily_limit(app, release_client):
-    assert app.config['RATELIMIT_DEFAULT'] == '1000 per day'
-    statuses = {release_client.get(f'/static/releases/release-test/{ASSET}').status_code
-                for _ in range(1001)}
-    assert statuses == {200}
-
-
 @pytest.mark.parametrize("versioned,expected", [(False, "/static/js/pages/login.js?v=release-test"), (True, "/static/releases/release-test/js/pages/login.js")])
 def test_static_assets_retain_release_urls(app, monkeypatch, versioned, expected):
     monkeypatch.setenv("BMH_VERSIONED_ASSETS", str(versioned).lower())

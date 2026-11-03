@@ -17,15 +17,20 @@ class TestRateLimitProxy(unittest.TestCase):
 
     def make_app(self, **overrides):
         app = Flask(__name__)
-        app.config.update(TESTING=True, RATELIMIT_STORAGE_URI='memory://',
-                          RATELIMIT_DEFAULT='2 per hour', RATELIMIT_HEADERS_ENABLED=True)
+        app.config.update(TESTING=True, RATELIMIT_STORAGE_URI='memory://', RATELIMIT_HEADERS_ENABLED=True)
         app.config.update(overrides)
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1,
                                  x_host=0, x_port=0, x_prefix=0)
 
+        # Like production, there is no application-wide default: only routes that name a limit are limited.
         @app.route('/normal')
+        @self.limiter.limit('2 per hour')
         def normal():
             return {'ip': request.remote_addr, 'scheme': request.scheme}
+
+        @app.route('/unlimited')
+        def unlimited():
+            return 'ok'
 
         @app.route('/sensitive')
         @self.limiter.limit('1 per minute')
@@ -68,11 +73,12 @@ class TestRateLimitProxy(unittest.TestCase):
         response = client.get('/normal', environ_overrides={'REMOTE_ADDR': '127.0.0.1'})
         self.assertEqual(response.json['ip'], '127.0.0.1')
 
-    def test_sensitive_limit_still_overrides_default(self):
+    def test_route_limits_are_independent_and_other_routes_are_unlimited(self):
         client = self.make_app().test_client()
         self.assertEqual(client.get('/sensitive').status_code, 200)
         self.assertEqual(client.get('/sensitive').status_code, 429)
         self.assertEqual(client.get('/normal').status_code, 200)
+        self.assertEqual({client.get('/unlimited').status_code for _ in range(5)}, {200})
 
     def test_backend_error_does_not_block_requests(self):
         client = self.make_app(
