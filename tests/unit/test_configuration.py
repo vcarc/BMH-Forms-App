@@ -138,7 +138,7 @@ class TestConfiguration(unittest.TestCase):
         cases = [
             ("production", None, {"SECRET_KEY": "explicit-test-key"}, "testing"),
             ("production", None, {}, "testing"),
-            ("production", "testing", {"RATELIMIT_DEFAULT": "3 per hour"}, "testing"),
+            ("production", "testing", {"RATELIMIT_ENABLED": False}, "testing"),
             (
                 "testing",
                 "production",
@@ -187,6 +187,8 @@ class TestConfiguration(unittest.TestCase):
         # These were development-only; inheritance must not change production fallbacks.
         self.assertNotIn("DEFAULT_RATE_LIMIT_CONFIGS", app.config)
         self.assertNotIn("DEFAULT_PASSWORD_POLICY", app.config)
+        # Only routes that name a limit are limited; there is no application-wide daily cap.
+        self.assertNotIn("RATELIMIT_DEFAULT", app.config)
 
     def test_mutable_settings_are_isolated_between_applications(self):
         with patch("dotenv.load_dotenv"):

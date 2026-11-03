@@ -15,8 +15,8 @@ from sqlalchemy.engine import URL
 class BaseConfig:
     """Settings shared without changing environment-specific behavior."""
 
+    # Only routes that name a limit are limited. Nginx limits request rates before they reach the application.
     RATELIMIT_ENABLED = True
-    RATELIMIT_DEFAULT = "1000 per day"
     RECAPTCHA_VERIFY_URL = "https://www.google.com/recaptcha/api/siteverify"
     RECAPTCHA_BYPASS = False
     MAIL_USE_SSL = False

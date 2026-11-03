@@ -133,6 +133,7 @@ def create_app(test_config=None):
     
     # Health check endpoint for Docker and load balancers (internal only)
     @app.route('/health')
+    @limiter.exempt
     def health_check():
         """Health check endpoint for monitoring"""
         payload = {
@@ -273,6 +274,7 @@ def create_app(test_config=None):
 
     # Error page routes: same template for all errors (used when nginx redirects 403/404/502/503 here)
     @app.route('/errors/<code>')
+    @limiter.exempt
     def error_page(code):
         allowed = ('400', '403', '404', '429', '500', '502', '503')
         if code not in allowed:
