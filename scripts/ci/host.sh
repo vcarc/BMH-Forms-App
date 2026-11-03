@@ -158,6 +158,8 @@ if [ -d .deploy/lock ]; then
   if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then echo "pid $pid is alive"; else echo "pid is not running"; fi
   echo "retain note: $(cat .deploy/lock/retain 2>/dev/null || echo none)"
 else echo "no lock"; fi
+step "backup setup"; ls -la .deploy/backup-setup* 2>&1 || true
+step "backup services"; systemctl list-units "bmh-backup*" --all --no-pager 2>&1 | head -n 12 || true
 true'
   # These logs hold application output and can contain personal data: copy them into the job log for staging only.
   if [ "${ENVIRONMENT:-}" = staging ]; then
@@ -165,6 +167,7 @@ true'
     remote+='
 step "last failed deploy"; tail -n 50 .deploy/last-failed-deploy.log || true
 step migrations; tail -n 30 migrations.log || true
+step "backup journal"; journalctl -u "bmh-backup*" --no-pager -n 30 2>&1 | tail -n 30 || true
 for name in $(docker ps -a --format "{{.Names}}" 2>/dev/null | grep -E "web|nginx" | head -n 4); do
   step "logs $name"; docker logs --tail 30 "$name" 2>&1 || true
 done'

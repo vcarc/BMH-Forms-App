@@ -80,8 +80,8 @@ refresh_installed_backup_units() (
     printf 'BMH_BACKUP_CHANGED=1\n'
 )
 
-# Callers hold the setup lock. Noninteractive sudo also works for future runners;
-# explicit setup obtains authorization with sudo -v before calling this helper.
+# Callers hold the setup lock. Every sudo call is noninteractive (-n): setup runs without a terminal,
+# so a password prompt would wait forever (sudo -v asks for one even when commands need none).
 install_backup_unit_files() {
     local state="$PROJECT_ROOT/.deploy"
     local units=("$PROJECT_ROOT"/deploy/systemd/bmh-backup*.service "$PROJECT_ROOT"/deploy/systemd/bmh-backup*.timer)
@@ -136,20 +136,20 @@ configure_backup_scheduling() (
     [ -f "$state/environment" ] && [ ! -L "$state/environment" ] || {
         echo 'Run Ansible configuration before commissioning backup scheduling.' >&2; exit 1;
     }
-    sudo -v
+    sudo -n true || { echo 'Passwordless sudo is required for backup setup; nothing was changed.' >&2; exit 1; }
     install_backup_unit_files || exit 1
     echo 'Running the first daily backup; observe MySQL memory and application responsiveness in another session.'
     if systemctl is-failed --quiet "bmh-backup@$user.service"; then
-        sudo systemctl reset-failed "bmh-backup@$user.service"
+        sudo -n systemctl reset-failed "bmh-backup@$user.service"
     fi
-    if ! sudo systemctl start "bmh-backup@$user.service"; then
-        sudo systemctl stop "bmh-backup@$user.service"
+    if ! sudo -n systemctl start "bmh-backup@$user.service"; then
+        sudo -n systemctl stop "bmh-backup@$user.service"
         echo 'Backup failed; timers remain disabled. Inspect the service journal before retrying.' >&2
         exit 1
     fi
     "$python" "$PROJECT_ROOT/scripts/backup_health.py"
-    if ! sudo systemctl enable --now "bmh-backup@$user.timer" "bmh-backup-monitor@$user.timer"; then
-        sudo systemctl disable --now "bmh-backup@$user.timer" "bmh-backup-monitor@$user.timer"
+    if ! sudo -n systemctl enable --now "bmh-backup@$user.timer" "bmh-backup-monitor@$user.timer"; then
+        sudo -n systemctl disable --now "bmh-backup@$user.timer" "bmh-backup-monitor@$user.timer"
         echo 'Timer enablement failed; scheduling disabled. Retry setup after inspection.' >&2
         exit 1
     fi
