@@ -84,6 +84,21 @@ run "alert_recipient_is_read_only_and_environment_scoped" {
     error_message = "The plan role lists parameter names and types: that is how the preflight finds missing hand-made parameters."
   }
 }
+run "plan_role_reads_every_setting_terraform_refreshes" {
+  command = plan
+  assert {
+    condition     = contains(one([for s in jsondecode(aws_iam_role_policy.infra_plan["staging"].policy).Statement : s.Action if s.Sid == "ReadEnvironmentBucketSettings"]), "s3:ListBucket") && contains(one([for s in jsondecode(aws_iam_role_policy.infra_plan["staging"].policy).Statement : s.Action if s.Sid == "ReadEnvironmentBucketSettings"]), "s3:GetEncryptionConfiguration") && contains(one([for s in jsondecode(aws_iam_role_policy.infra_plan["staging"].policy).Statement : s.Action if s.Sid == "ReadEnvironmentBucketSettings"]), "s3:GetLifecycleConfiguration")
+    error_message = "The plan role needs ListBucket, GetEncryptionConfiguration and GetLifecycleConfiguration on the backup bucket: without them a refresh reports the bucket as deleted."
+  }
+  assert {
+    condition     = one([for s in jsondecode(aws_iam_role_policy.infra_plan["staging"].policy).Statement : s.Resource if s.Sid == "ReadEnvironmentInstances"]) == "*" && one([for s in jsondecode(aws_iam_role_policy.runner_access["staging"].policy).Statement : s.Resource if s.Sid == "InspectServer"]) == "*"
+    error_message = "Lightsail checks GetInstance and GetInstancePortStates against the wildcard resource, so only these two reads use Resource *, limited by region."
+  }
+  assert {
+    condition     = alltrue([for s in jsondecode(aws_iam_role_policy.runner_access["staging"].policy).Statement : s.Resource != "*" && s.Condition.StringEquals["aws:ResourceTag/Project"] == "BMH" if s.Sid == "ConnectToEnvironment"])
+    error_message = "Connecting to an instance and changing its ports stay limited to instances tagged for this project and environment."
+  }
+}
 run "service_policies_are_static_least_privilege" {
   command = plan
   assert {

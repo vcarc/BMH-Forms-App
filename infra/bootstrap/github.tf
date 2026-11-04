@@ -64,7 +64,7 @@ resource "aws_iam_role_policy" "infra_plan" {
   role     = aws_iam_role.infra_plan[each.key].id
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
+    Statement = concat([
       {
         Sid      = "ReadEnvironmentState"
         Effect   = "Allow"
@@ -91,15 +91,13 @@ resource "aws_iam_role_policy" "infra_plan" {
         Resource = aws_s3_bucket.state.arn
       },
       {
-        Sid      = "ReadEnvironmentInstances"
-        Effect   = "Allow"
-        Action   = ["lightsail:GetInstance", "lightsail:GetInstancePortStates"]
-        Resource = "arn:aws:lightsail:${var.aws_region}:${var.aws_account_id}:Instance/*"
-        Condition = { StringEquals = {
-          "aws:RequestedRegion"         = var.aws_region
-          "aws:ResourceTag/Project"     = "BMH"
-          "aws:ResourceTag/Environment" = each.key
-        } }
+        # Lightsail checks these two reads against the wildcard resource, so an Instance ARN or
+        # tag condition can never allow them. Everything that changes or connects stays tag-limited.
+        Sid       = "ReadEnvironmentInstances"
+        Effect    = "Allow"
+        Action    = ["lightsail:GetInstance", "lightsail:GetInstancePortStates"]
+        Resource  = "*"
+        Condition = { StringEquals = { "aws:RequestedRegion" = var.aws_region } }
       },
       {
         Sid       = "ReadLightsailMetadata"
@@ -176,7 +174,15 @@ resource "aws_iam_role_policy" "infra_plan" {
         Resource  = "*"
         Condition = { StringEquals = { "aws:RequestedRegion" = var.ssm_region } }
       }
-    ]
+      ], var.provisioning[each.key].backups ? [
+      # The existence check and the settings whose action names do not start with GetBucket.
+      {
+        Sid      = "ReadEnvironmentBucketSettings"
+        Effect   = "Allow"
+        Action   = ["s3:ListBucket", "s3:GetEncryptionConfiguration", "s3:GetLifecycleConfiguration", "s3:GetAccelerateConfiguration", "s3:GetReplicationConfiguration"]
+        Resource = ["arn:aws:s3:::${local.names[each.key].bucket}"]
+      }
+    ] : [])
   })
 }
 resource "aws_iam_role_policy" "runner_access" {
@@ -202,15 +208,12 @@ resource "aws_iam_role_policy" "runner_access" {
         Condition = { StringEquals = { "s3:prefix" = local.state_keys[each.key] } }
       },
       {
-        Sid      = "InspectServer"
-        Effect   = "Allow"
-        Action   = ["lightsail:GetInstance", "lightsail:GetInstancePortStates"]
-        Resource = "arn:aws:lightsail:${var.aws_region}:${var.aws_account_id}:Instance/*"
-        Condition = { StringEquals = {
-          "aws:RequestedRegion"         = var.aws_region
-          "aws:ResourceTag/Project"     = "BMH"
-          "aws:ResourceTag/Environment" = each.key
-        } }
+        # Same rule as the Plan role: these two reads cannot be tag-limited in Lightsail.
+        Sid       = "InspectServer"
+        Effect    = "Allow"
+        Action    = ["lightsail:GetInstance", "lightsail:GetInstancePortStates"]
+        Resource  = "*"
+        Condition = { StringEquals = { "aws:RequestedRegion" = var.aws_region } }
       },
       {
         Sid      = "ConnectToEnvironment"
