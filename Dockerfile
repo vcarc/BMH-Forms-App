@@ -1,3 +1,5 @@
+# check=skip=InvalidDefaultArgInFrom
+# The image versions come from versions.env through Compose, which stops if one is missing.
 # Build CSS, then build the development or production app image.
 # Load the Python and Node versions from versions.env.
 ARG PYTHON_VERSION
