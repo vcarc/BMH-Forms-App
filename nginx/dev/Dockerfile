@@ -1,3 +1,5 @@
+# check=skip=InvalidDefaultArgInFrom
+# The image versions come from versions.env through Compose, which stops if one is missing.
 # Build the local web server for development HTTPS.
 ARG NGINX_VERSION
 FROM nginx:${NGINX_VERSION}

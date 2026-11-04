@@ -1,3 +1,5 @@
+# check=skip=InvalidDefaultArgInFrom
+# The image versions come from versions.env through Compose, which stops if one is missing.
 # Build the web server for staging and production HTTPS.
 # Deployment supplies the static files from the application image.
 ARG NGINX_VERSION
