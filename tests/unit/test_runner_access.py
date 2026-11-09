@@ -92,6 +92,11 @@ class TestRunnerAccess(unittest.TestCase):
         self.assertEqual(self.aws.call_count, 1)
 
     def test_missing_host_keys_and_expired_keys_never_open_ports(self):
+        # Missing host keys are retried until the 600 s startup deadline; a fake clock
+        # replaces the real sleeps so the test proves the same give-up in no time.
+        clock = SimpleNamespace(now=0.0)
+        def sleep(seconds): clock.now += seconds
+        patch.object(runner, 'time', SimpleNamespace(monotonic=lambda: clock.now, sleep=sleep)).start()
         for field, value in [('hostKeys', []), ('expiresAt', '2000-01-01T00:00:00Z')]:
             with self.subTest(field=field):
                 original = self.details[field]
@@ -99,6 +104,7 @@ class TestRunnerAccess(unittest.TestCase):
                 with self.assertRaises(runner.AccessError):
                     with runner.access(self.args): self.fail('Unexpected access')
                 self.details[field] = original
+        self.assertEqual(clock.now, 600)
         self.assertFalse(self.operations('open-instance-public-ports'))
 
     def test_uncertain_open_is_closed_and_cleanup_failure_is_reported(self):
