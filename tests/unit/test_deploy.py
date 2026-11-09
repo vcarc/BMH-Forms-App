@@ -145,6 +145,20 @@ class TestDeploy(DeployHarness):
         self.assertEqual(self.running('web')[0]['image'], R1)
         self.assertEqual(self.running('nginx')[0]['image'], previous)
 
+    def test_changed_proxy_image_without_a_healthcheck_does_not_fail_the_deploy(self):
+        self.live(R1)
+        previous = 'ghcr.io/bmh/proxy@sha256:' + 'a' * 64
+        candidate = 'ghcr.io/bmh/proxy@sha256:' + 'b' * 64
+        self.env.update(BMH_NGINX_IMAGE=candidate, BMH_READY_TIMEOUT='6')
+        self.state['images'][previous] = image('proxy', labels=[], nocheck=True)
+        self.state['images'][candidate] = image('proxy', labels=[], nocheck=True)
+        self.state['registry'][R2] = image('r2')
+        self.running('nginx')[0]['image'] = previous
+        (self.root / '.deploy/current-nginx-image').write_text(previous + '\n')
+        result = self.deploy(R2)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.running('nginx')[0]['image'], candidate)
+
     def test_rolling_deploy_swaps_web_without_stopping_the_proxy(self):
         self.live(R1)
         self.state['registry'][R2] = image('r2')

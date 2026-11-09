@@ -137,9 +137,16 @@ def run(state, args):
             return 1
         if '.Name' in fmt:
             print('/' + c.get('name', c['id']))
+        elif '.State.Status' in fmt and 'Health' not in fmt:
+            print('running' if c['running'] else 'exited')
         elif 'Health' in fmt:
-            healthy = (find_image(state, c['image']) or {}).get('healthy', True)
-            print(('healthy' if healthy else 'unhealthy') if c['running'] else 'exited')
+            found = find_image(state, c['image']) or {}
+            if not c['running']:
+                print('nocheck-exited' if found.get('nocheck') else 'exited')
+            elif found.get('nocheck'):
+                print('nocheck-running')  # container without a healthcheck
+            else:
+                print('healthy' if found.get('healthy', True) else 'unhealthy')
         else:
             print(c['image'])
     elif command == 'exec':

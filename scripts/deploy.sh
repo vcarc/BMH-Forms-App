@@ -103,10 +103,16 @@ trap 'exit 143' TERM
 wait_healthy() {
     local container=$1 status= waited
     for ((waited = 0; waited < ${BMH_READY_TIMEOUT:-180}; waited += 2)); do
-        status=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$container") || return 1
+        status=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}nocheck-{{.State.Status}}{{end}}' "$container") || return 1
         case "$status" in
             healthy) return 0 ;;
-            unhealthy|exited|dead) break ;;
+            # No healthcheck defined: nothing to wait for, so a container that
+            # stays running for a moment counts as ready instead of timing out.
+            nocheck-running)
+                sleep 2
+                [ "$(docker inspect -f '{{.State.Status}}' "$container")" = running ] && return 0
+                break ;;
+            unhealthy|exited|dead|nocheck-exited|nocheck-dead) break ;;
         esac
         sleep 2
     done
