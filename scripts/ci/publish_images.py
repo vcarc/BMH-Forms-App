@@ -77,7 +77,7 @@ def status(revision, repository, runner=run):
 def resolve(revision, repository, runner=run):
     digests = lookup(revision, repository, runner)
     if None in digests:
-        raise PublishError(f'The images for {revision} are not published. Run Docker Publish & Ansible Deploy for this commit first.')
+        raise PublishError(f'The images for {revision} are not published. Run Build & Deploy for this commit first.')
     return outputs(revision, repository, digests)
 
 

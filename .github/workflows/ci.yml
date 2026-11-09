@@ -247,7 +247,7 @@ jobs:
         if-no-files-found: warn
   # Check the real deployment and recovery procedures on their own disposable containers.
   recovery:
-    name: Deploy & Recovery Tests
+    name: Deployment & Recovery Tests
     needs: select
     if: ${{ needs.select.outputs.app_checks == 'true' }}
     permissions:
