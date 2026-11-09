@@ -58,7 +58,7 @@ open(sys.argv[sys.argv.index('-D') + 1], 'w').write(f'HTTP/2 200\\r\\nx-bmh-rele
 """)
         self.env = dict(os.environ, PATH=f'{self.bin}{os.pathsep}{os.environ["PATH"]}',
                         BMH_FAKE_STATE=str(self.state_file), BMH_COMMAND_LOG=str(self.log),
-                        BMH_MIGRATION_LOG=str(self.migrations), BMH_MIN_AVAILABLE_MB='1',
+                        BMH_MIGRATION_LOG=str(self.migrations),
                         BMH_READY_TIMEOUT='6')
         self.env.pop('BMH_APP_IMAGE', None)
         self.env.pop('BMH_SMOKE_INSECURE', None)

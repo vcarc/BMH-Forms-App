@@ -46,10 +46,6 @@ run-name: '${{ inputs.environment || ''staging'' }}: ${{ inputs.action || ''Dock
         default: compatible-migrations
         required: true
         description: compatible-migrations keeps the site up during database migrations; maintenance takes it down for them.
-      min_available_mb:
-        type: string
-        required: false
-        description: Temporary, staging only - lower the free-memory check (MiB, default 768) to measure the real peak of a rolling deploy. Leave empty normally.
 permissions:
   contents: read
 concurrency:
@@ -232,7 +228,6 @@ jobs:
       TF_INPUT: 'false'
       REVISION: ${{ inputs.action == 'Ansible Deploy' && (inputs.revision || 'missing') || github.sha }}
       MIGRATION_MODE: ${{ inputs.migration_mode || 'compatible-migrations' }}
-      MIN_AVAILABLE_MB: ${{ inputs.min_available_mb }}
     steps:
     # Full history, so the revision can be checked against main. The workflow's own scripts run until the revision is checked out.
     - name: Check out source and history

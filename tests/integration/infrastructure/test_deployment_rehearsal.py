@@ -87,7 +87,7 @@ class TestDeploymentRehearsal(unittest.TestCase):
             AWS_SECRET_ACCESS_KEY='synthetic', BMH_FAKE_S3=str(self.work / 's3'),
             BMH_APP_IMAGE=self.images[0], BMH_NGINX_IMAGE=os.getenv('BMH_REHEARSAL_NGINX_IMAGE', 'bmh-verify-nginx:test'),
             BMH_SMOKE_INSECURE='1', PYTHONDONTWRITEBYTECODE='1',
-            GUNICORN_WORKERS='1', GUNICORN_THREADS='2', BMH_MIN_AVAILABLE_MB='1')
+            GUNICORN_WORKERS='1', GUNICORN_THREADS='2')
         self.environment.update(line.split('=', 1) for line in (ROOT / 'versions.env').read_text().splitlines()
                                 if line and not line.startswith('#'))
         # No shell-sourced live host credentials and no production bind mounts.

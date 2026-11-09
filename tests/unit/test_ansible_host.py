@@ -89,6 +89,17 @@ class TestHostConfiguration(unittest.TestCase):
         self.assertEqual(values['SSM_PARAMETER_PREFIX'], '/bmh/staging')
         self.assertNotIn('AWS_SECRET_ACCESS_KEY', values)
 
+    def test_swapfile_is_private_persistent_and_skipped_when_swap_exists(self):
+        import yaml
+        tasks = yaml.safe_load((ANSIBLE / 'tasks/swap.yml').read_text())
+        guarded = [task for task in tasks if task.get('when') == 'ansible_swaptotal_mb | int == 0']
+        self.assertEqual(len(guarded), 5)
+        by_name = {task['name']: task for task in tasks}
+        self.assertEqual(by_name['Restrict the swapfile to root']['ansible.builtin.file']['mode'], '0600')
+        self.assertIn('fallocate -l 2G /swapfile', by_name['Create the swapfile']['ansible.builtin.command']['cmd'])
+        self.assertEqual(by_name['Keep the swapfile across reboots']['ansible.builtin.lineinfile']['line'],
+                         '/swapfile none swap sw 0 0')
+
     def test_agent_filters_only_owned_logs_without_managing_retention(self):
         config = json.loads(self.render('cloudwatch.json.j2'))
         streams = config['logs']['logs_collected']['journald']['collect_list']
