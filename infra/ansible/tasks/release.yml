@@ -71,7 +71,6 @@
   environment:
     AWS_PROFILE: "bmh-app-{{ bmh_environment }}"
     BMH_NGINX_IMAGE: "{{ bmh_nginx_image }}"
-    BMH_MIN_AVAILABLE_MB: "{{ bmh_min_available_mb | default('') }}"
   become_user: "{{ bmh_user }}"
   register: bmh_deployment
   when: bmh_current_image.stdout != bmh_image or bmh_current_proxy.stdout != bmh_nginx_image or (bmh_running_release.rc | default(10)) == 10

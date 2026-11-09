@@ -36,6 +36,8 @@
   tasks:
     - name: Install host dependencies
       ansible.builtin.import_tasks: tasks/packages.yml
+    - name: Add swap
+      ansible.builtin.import_tasks: tasks/swap.yml
     - name: Configure directories and environment settings
       ansible.builtin.import_tasks: tasks/configuration.yml
     - name: Configure log collection

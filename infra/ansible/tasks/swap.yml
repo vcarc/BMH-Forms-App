@@ -1,0 +1,31 @@
+---
+# A 2 GiB swapfile, like production. Skipped when the host already has swap, so it is safe to re-run.
+- name: Create the swapfile
+  ansible.builtin.command:
+    cmd: fallocate -l 2G /swapfile
+    creates: /swapfile
+  when: ansible_swaptotal_mb | int == 0
+- name: Restrict the swapfile to root
+  ansible.builtin.file:
+    path: /swapfile
+    owner: root
+    group: root
+    mode: '0600'
+  when: ansible_swaptotal_mb | int == 0
+- name: Format the swapfile
+  ansible.builtin.command:
+    cmd: mkswap /swapfile
+  register: bmh_mkswap
+  changed_when: bmh_mkswap.rc == 0
+  when: ansible_swaptotal_mb | int == 0
+- name: Turn the swapfile on
+  ansible.builtin.command:
+    cmd: swapon /swapfile
+  changed_when: true
+  when: ansible_swaptotal_mb | int == 0
+- name: Keep the swapfile across reboots
+  ansible.builtin.lineinfile:
+    path: /etc/fstab
+    regexp: '^/swapfile\s'
+    line: /swapfile none swap sw 0 0
+  when: ansible_swaptotal_mb | int == 0

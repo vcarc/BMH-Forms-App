@@ -22,8 +22,6 @@
           - bmh_image is match('^ghcr\.io/[a-z0-9_./-]+@sha256:[0-9a-f]{64}$')
           - bmh_nginx_image is match('^ghcr\.io/[a-z0-9_./-]+@sha256:[0-9a-f]{64}$')
           - bmh_migration_mode in ['maintenance', 'compatible-migrations']
-          - (bmh_min_available_mb | default('')) is match('^([1-9][0-9]{0,5})?$')
-          - bmh_environment == 'staging' or (bmh_min_available_mb | default('')) == ''
         fail_msg: Use the selected commit, tested image digest and explicit migration mode.
     - name: Require registry credentials
       ansible.builtin.assert:

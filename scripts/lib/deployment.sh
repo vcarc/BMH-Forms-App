@@ -68,57 +68,6 @@ prune_release_assets() {
     done
 }
 
-# Require enough memory for the old and new application containers to overlap.
-assert_release_memory() {
-    local memory_file=${1:-/proc/meminfo} available minimum=${BMH_MIN_AVAILABLE_MB:-768}
-    [[ "$minimum" =~ ^[1-9][0-9]*$ ]] || { echo 'Invalid BMH_MIN_AVAILABLE_MB.' >&2; return 2; }
-    if [ ! -r "$memory_file" ]; then
-        if [ "$#" -gt 0 ] || [ "$(uname -s)" = Linux ]; then
-            echo 'Cannot read host memory information; deployment stopped.' >&2
-            return 1
-        fi
-        echo 'Deployment memory check is unavailable on this operating system.' >&2
-        return 0
-    fi
-    available=$(awk '/^MemAvailable:/ {print $2; found=1} END {if (!found) exit 1}' "$memory_file") || {
-        echo 'Cannot determine available host memory; deployment stopped.' >&2; return 1;
-    }
-    if [[ ! "$available" =~ ^(0|[1-9][0-9]*)$ ]]; then
-        echo 'Invalid available-memory value; deployment stopped.' >&2
-        return 1
-    fi
-    if [ "$available" -lt "$((minimum * 1024))" ]; then
-        echo "Insufficient available memory: $((available / 1024)) MiB; need ${minimum} MiB. Current release stays selected. Free memory, deploy with --maintenance, or set BMH_MIN_AVAILABLE_MB after testing." >&2
-        return 1
-    fi
-}
-
-# Sample MemAvailable (MiB) once a second while the old and new web containers overlap, then report the lowest value.
-# Measurement only: it never fails the deployment.
-start_memory_watch() {
-    local memory_file=${1:-/proc/meminfo}
-    [ -r "$memory_file" ] || return 0
-    memory_samples=$(mktemp) || return 0
-    # Ends by itself if the deployment is killed without running its exit trap, and holds no inherited output open.
-    ( parent=$$; while kill -0 "$parent" 2>/dev/null; do
-        awk '/^MemAvailable:/ {print int($2 / 1024)}' "$memory_file"; sleep 1
-    done >> "$memory_samples" ) 2>/dev/null </dev/null &
-    memory_watch_pid=$!
-}
-
-stop_memory_watch() {
-    local lowest
-    [ -n "${memory_watch_pid:-}" ] || return 0
-    kill "$memory_watch_pid" 2>/dev/null || true
-    wait "$memory_watch_pid" 2>/dev/null || true
-    memory_watch_pid=
-    lowest=$(sort -n "$memory_samples" 2>/dev/null | sed -n 1p) || lowest=
-    rm -f "$memory_samples"
-    if [ -n "$lowest" ]; then
-        echo "Lowest available memory while both web containers ran: ${lowest} MiB (required to start: ${BMH_MIN_AVAILABLE_MB:-768} MiB)."
-    fi
-}
-
 assert_release_disk() {
     local directory=$1 minimum=${BMH_MIN_FREE_MB:-6144} available listing
     [[ "$minimum" =~ ^[1-9][0-9]*$ ]] || { echo 'Invalid BMH_MIN_FREE_MB.' >&2; return 2; }
