@@ -18,6 +18,9 @@ class TestRuntimeDependencies(unittest.TestCase):
         self.assertFalse((ROOT / 'Dockerfile.prod').exists())
         for key in ('PYTHON_VERSION', 'NODE_VERSION', 'DB_VERSION', 'NGINX_VERSION'):
             self.assertTrue(versions[key])
+        # A floating tag gets a new digest upstream, which rebuilds every layer and changes the pushed image.
+        for key in ('PYTHON_VERSION', 'NODE_VERSION', 'NGINX_VERSION'):
+            self.assertRegex(versions[key], r'^[\w.-]+@sha256:[0-9a-f]{64}$', key + ' must pin a tag and digest')
         production = dockerfile.split('FROM base AS prod', 1)[1]
         self.assertNotIn('requirements/dev.txt', production)
         self.assertIn('USER appuser', production)

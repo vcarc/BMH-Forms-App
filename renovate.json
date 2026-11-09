@@ -35,7 +35,7 @@
         "/^versions\\.env$/"
       ],
       "matchStrings": [
-        "PYTHON_VERSION=(?<currentValue>[^\\s]+)"
+        "PYTHON_VERSION=(?<currentValue>[^\\s@]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
       ],
       "depNameTemplate": "python",
       "datasourceTemplate": "docker",
@@ -47,7 +47,7 @@
         "/^versions\\.env$/"
       ],
       "matchStrings": [
-        "NODE_VERSION=(?<currentValue>[^\\s]+)"
+        "NODE_VERSION=(?<currentValue>[^\\s@]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
       ],
       "depNameTemplate": "node",
       "datasourceTemplate": "docker",
@@ -83,7 +83,7 @@
         "/^versions\\.env$/"
       ],
       "matchStrings": [
-        "NGINX_VERSION=(?<currentValue>[^\\s]+)"
+        "NGINX_VERSION=(?<currentValue>[^\\s@]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
       ],
       "depNameTemplate": "nginx",
       "datasourceTemplate": "docker",

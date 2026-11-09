@@ -48,7 +48,7 @@ if os.getenv('BMH_FAIL_LOCK') == output:
         # Execute the actual embedded shell with fake pip/pip-compile commands.
         self.stub("docker", '''import os, subprocess, sys
 args = sys.argv[1:]
-assert 'python:3.12-slim-bookworm' in args
+assert any(arg.startswith('python:3.12-slim-bookworm@sha256:') for arg in args)
 mount = args[args.index('--mount') + 1]
 directory = mount.split('source=', 1)[1].split(',target=', 1)[0]
 environment = os.environ.copy()
