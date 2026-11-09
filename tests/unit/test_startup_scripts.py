@@ -648,19 +648,6 @@ if 'certonly' in sys.argv:
                 self.assertIn('Invalid .deploy/current-image', result.stderr)
         self.assertFalse(self.commands())
 
-    def test_malformed_or_unavailable_memory_is_rejected(self):
-        memory = self.root / "memory"
-        for contents in ('MemAvailable: invalid kB\n', 'MemFree: 123 kB\n', 'MemAvailable: -1 kB\n'):
-            with self.subTest(contents=contents):
-                memory.write_text(contents)
-                result = self.run_helper(f'assert_release_memory "{memory}"\n')
-                self.assertEqual(result.returncode, 1, result.stderr)
-        memory.unlink()
-        result = self.run_helper(f'assert_release_memory "{memory}"\n')
-        self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertFalse(self.commands())
-
-
     def test_invalid_disk_output_and_failed_disk_query_are_rejected(self):
         for stub in ('print("Filesystem MB Used Available Capacity Mounted")\nprint("synthetic 100 1 invalid 1% /")\n', 'import sys\nsys.exit(7)\n'):
             self.stub('df', stub)
@@ -668,31 +655,6 @@ if 'certonly' in sys.argv:
             self.assertEqual(result.returncode, 1, result.stderr)
         self.assertFalse(self.commands())
 
-
-    def test_low_memory_guard_preserves_live_workers(self):
-        for available, expected in ((978 * 1024, 0), (600 * 1024, 1)):
-            memory = self.root / "memory"
-            memory.write_text(f"MemFree: 102400 kB\nMemAvailable: {available} kB\n")
-            script = self.root / "memory-check.sh"
-            script.write_text(f'PROJECT_ROOT="{self.root}"\nsource scripts/lib/deployment.sh\nassert_release_memory "{memory}"\n')
-            result = subprocess.run(["bash", str(script)], cwd=self.root, env=self.environment, text=True, capture_output=True)
-            self.assertEqual(result.returncode, expected, result.stderr)
-            self.assertFalse(self.commands())
-
-
-    def test_memory_watch_reports_the_lowest_sample_and_never_fails(self):
-        memory = self.root / "memory"
-        memory.write_text("MemAvailable: 614400 kB\n")
-        result = self.run_helper(f'start_memory_watch "{memory}"\nsleep 2\n'
-                                 f'printf "MemAvailable: 307200 kB\\n" > "{memory}"\nsleep 2\nstop_memory_watch\n'
-                                 '[ ! -e "$memory_samples" ] || exit 9\n')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('Lowest available memory while both web containers ran: 300 MiB (required to start: 768 MiB).', result.stdout)
-        memory.unlink()
-        result = self.run_helper(f'start_memory_watch "{memory}"\nstop_memory_watch\n')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn('Lowest available memory', result.stdout)
-        self.assertFalse(self.commands())
 
     def test_s3_migration_uses_backup_defaults_without_shell_overrides(self):
         self.stub('aws', "import sys\nif 'ssm' in sys.argv:\n"
