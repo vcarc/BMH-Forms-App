@@ -370,50 +370,6 @@ class TestFirstDeployment(DeployHarness):
         super().setUp()
         self.stub('openssl', "import sys\nfrom pathlib import Path\nfor flag in ('-keyout', '-out'):\n    Path(sys.argv[sys.argv.index(flag) + 1]).write_text('synthetic certificate')\n")
 
-    def test_legacy_cutover_preserves_recovery_containers_and_assets(self):
-        self.state['registry'][R2] = image('r2')
-        self.state['images']['legacy-image'] = image('legacy')
-        self.state['containers'] = [{'id': 'legacy-web', 'service': 'release', 'image': 'legacy-image', 'running': True}]
-        state = self.root / '.deploy'
-        (state / 'assets/legacy').mkdir(parents=True)
-        (state / 'assets/legacy/cold.js').write_text('legacy asset')
-        (state / 'active').write_text('legacy legacy-image legacy-web\n')
-        result = self.deploy(R2, '--maintenance')
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        legacy = next(c for c in self.state['containers'] if c['id'] == 'legacy-web')
-        self.assertFalse(legacy['running'])
-        self.assertIn('legacy-image', self.state['images'])
-        self.assertEqual((state / 'assets/legacy/cold.js').read_text(), 'legacy asset')
-        self.assertTrue((state / 'legacy-recovery/active').exists())
-        self.assertEqual(self.record('current-image'), R2)
-        self.assert_unlocked()
-
-    def test_invalid_candidate_never_stops_legacy_services(self):
-        self.state['registry'][R2] = image('dev')
-        (self.root / '.deploy').mkdir()
-        (self.root / '.deploy/active').write_text('legacy old-image old-container\n')
-        result = self.deploy(R2, '--maintenance')
-        self.assertNotEqual(result.returncode, 0)
-        self.assertFalse(any(a[0] in ('stop', 'rm') for a in self.calls()))
-        self.assertTrue((self.root / '.deploy/active').exists())
-        self.assert_unlocked()
-
-    def test_failed_cutover_keeps_legacy_recovery_material(self):
-        self.state['registry'][R2] = image('r2')
-        self.state['images']['legacy-image'] = image('legacy')
-        self.state['containers'] = [{'id': 'legacy-web', 'service': 'release', 'image': 'legacy-image', 'running': True}]
-        state = self.root / '.deploy'
-        (state / 'assets/legacy').mkdir(parents=True)
-        (state / 'assets/legacy/cold.js').write_text('legacy asset')
-        (state / 'active').write_text('legacy legacy-image legacy-web\n')
-        self.env['BMH_FAIL_MIGRATION'] = '1'
-        result = self.deploy(R2, '--maintenance')
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('legacy-image', self.state['images'])
-        self.assertTrue(any(c['id'] == 'legacy-web' for c in self.state['containers']))
-        self.assertEqual((state / 'assets/legacy/cold.js').read_text(), 'legacy asset')
-        self.assertTrue((state / 'active').exists())
-
     def test_existing_managed_certificate_is_preserved(self):
         self.state['registry'][R2] = image('r2')
         live = self.root / 'nginx/ssl/live/synthetic.example.test'

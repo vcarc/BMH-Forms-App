@@ -166,7 +166,6 @@ previous_image= current_release= previous_release=
 [ ! -f "$STATE/current-release" ] || read -r current_release < "$STATE/current-release"
 [ ! -f "$STATE/previous-release" ] || read -r previous_release < "$STATE/previous-release"
 if [ -z "$current_release" ] && [ -n "$current_image" ]; then current_release=$(image_release "$current_image"); fi
-if [ -z "$current_release" ] && [ -f "$STATE/active" ]; then read -r current_release _ < "$STATE/active"; fi
 if [ -z "$previous_release" ] && [ -n "$previous_image" ]; then previous_release=$(image_release "$previous_image"); fi
 
 case "$source_arg" in
@@ -188,7 +187,7 @@ if [ -n "${BMH_NGINX_IMAGE:-}" ]; then
     fi
     docker image inspect "$BMH_NGINX_IMAGE" >/dev/null 2>&1 || docker pull "$BMH_NGINX_IMAGE"
 fi
-if [ ! -f "$STATE/current-image" ] || [ -f "$STATE/active" ]; then
+if [ ! -f "$STATE/current-image" ]; then
     engine=$(docker version -f '{{.Server.Version}}')
     [ "${engine%%.*}" -ge 25 ] || { echo 'Docker Engine 25 or newer is required.' >&2; exit 1; }
     mkdir -p logs backups nginx/ssl
@@ -205,29 +204,6 @@ if [ ! -f "$STATE/current-image" ] || [ -f "$STATE/active" ]; then
     if [ "$certificate_state" = temporary ]; then temporary_certificate=true; fi
     mkdir -p "$STATE/assets"
     chmod 755 "$STATE/assets"
-    # Keep the legacy proxy image and routing files available for recovery.
-    if [ -f "$STATE/active" ] && [ ! -f "$STATE/legacy-recovery/proxy-image" ]; then
-        legacy_proxy=$(dc ps -a -q nginx)
-        if [ -n "$legacy_proxy" ]; then
-            mkdir -p "$STATE/legacy-recovery"
-            docker image tag "$(docker inspect -f '{{.Image}}' "$legacy_proxy")" bmh-legacy-proxy:recovery
-            printf '%s\n' bmh-legacy-proxy:recovery > "$STATE/legacy-recovery/proxy-image"
-        fi
-    fi
-
-    # Planned downtime may stop legacy services, but never destroy their recovery
-    # resources before the replacement has passed its public smoke check.
-    if [ -f "$STATE/active" ]; then
-        echo 'Pausing the previous release layout; recovery images, records and assets are retained.'
-        for record in active previous; do
-            [ -f "$STATE/$record" ] || continue
-            read -r _ _ container < "$STATE/$record"
-            [ -z "${container:-}" ] || docker stop --time 150 "$container" >/dev/null
-        done
-        # Recreate only the proxy to attach the new asset mount. Keep legacy app
-        # containers/images and routing files for supervised recovery if cutover fails.
-        dc rm -s -f nginx
-    fi
     if [ "$temporary_certificate" = true ]; then export BMH_SMOKE_INSECURE=1; fi
 fi
 echo "Deploying $image (release $release)"
@@ -370,14 +346,4 @@ for id in $(docker image ls -q --no-trunc --filter label=io.bmh.app=true | sort 
 done
 
 prune_release_assets "$release" "$previous_release"
-# Archive legacy metadata only after the new release has passed verification.
-# Stopped legacy containers, proxy routing and images remain for operator recovery;
-# retirement is an explicit post-cutover task, not part of bootstrap failure cleanup.
-if [ -f "$STATE/active" ]; then
-    mkdir -p "$STATE/legacy-recovery"
-    for record in active previous; do
-        [ ! -f "$STATE/$record" ] || mv "$STATE/$record" "$STATE/legacy-recovery/$record"
-    done
-fi
-
 echo "Deployed release $release ($image). Previous: ${previous_image:-none}."
