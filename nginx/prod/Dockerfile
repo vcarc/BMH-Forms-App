@@ -5,14 +5,14 @@
 ARG NGINX_VERSION
 FROM nginx:${NGINX_VERSION}
 
-# Install certbot, openssl, and gettext (for envsubst)
-RUN apk add --no-cache certbot openssl gettext
+# Install openssl and gettext (for envsubst). Renewal runs in the certbot container.
+RUN apk add --no-cache openssl gettext
 
 # Copy the server configuration used after deployment.
 COPY nginx/prod/nginx.conf /etc/nginx/nginx.conf
 COPY nginx/prod/default-upstream.conf /etc/nginx/default-upstream.conf
 
-# Create directories for SSL certificates and certbot
+# Create directories for SSL certificates and ACME challenge files
 RUN mkdir -p /etc/nginx/ssl /var/www/certbot
 
 # Copy the script that prepares HTTPS and starts Nginx.
