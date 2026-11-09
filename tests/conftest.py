@@ -14,6 +14,18 @@ import json
 import socket
 
 
+@pytest.fixture(scope='session', autouse=True)
+def coverage_only_in_test_processes():
+    """Measure coverage in the test processes, not in helper scripts that tests start.
+
+    pytest-cov 4 exports COV_CORE_* so every Python subprocess (hundreds of fake
+    docker/aws commands) would start coverage and write its own data file.
+    """
+    for name in ('COV_CORE_SOURCE', 'COV_CORE_CONFIG', 'COV_CORE_DATAFILE',
+                 'COV_CORE_BRANCH', 'COV_CORE_CONTEXT'):
+        os.environ.pop(name, None)
+
+
 @pytest.fixture(autouse=True)
 def isolated_network(monkeypatch):
     """Tests cannot silently contact AWS, SMTP or arbitrary external services."""

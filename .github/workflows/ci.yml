@@ -120,16 +120,15 @@ jobs:
         git diff --check
         for script in scripts/*.sh scripts/lib/*.sh scripts/ci/*.sh; do bash -n "$script"; done
         docker run --rm --network none -v "$PWD:/workspace:ro" -w /workspace bmh-verify-tools:test python scripts/ci/check_syntax.py
+    # One worker per CPU, each test file kept on one worker; the 30 slowest tests are listed in the log.
     - name: Run Python unit and Flask tests
       run: |
         docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 -e COVERAGE_FILE=/artifacts/.coverage \
           -v "$PWD:/workspace:ro" -v "$PWD/test-artifacts/verification:/artifacts" -w /workspace \
-          bmh-verify-tools:test python -m coverage run --branch --source=app -m pytest tests/unit tests/integration tests/frontend \
+          bmh-verify-tools:test python -m pytest tests/unit tests/integration tests/frontend \
           -m "not (needs_mysql or needs_redis or needs_docker or needs_host or needs_browser)" \
-          --no-cov -p no:cacheprovider -p tests.support.verification_plugin --junitxml=/artifacts/python.xml
-        docker run --rm --network none -e COVERAGE_FILE=/artifacts/.coverage -v "$PWD:/workspace:ro" \
-          -v "$PWD/test-artifacts/verification:/artifacts" -w /workspace bmh-verify-tools:test \
-          python -m coverage json -o /artifacts/coverage.json
+          -n auto --dist loadfile --durations=30 --cov=app --cov-report=json:/artifacts/coverage.json \
+          -p no:cacheprovider -p tests.support.verification_plugin --junitxml=/artifacts/python.xml
     - name: Test CSS rebuilds and JavaScript
       run: |
         docker run --rm --network none -v "$PWD/tests/frontend:/app/tests/frontend:ro" bmh-verify-tools:test npm run test:css
