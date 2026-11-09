@@ -154,7 +154,7 @@ class TestInfrastructureWorkflow(unittest.TestCase):
         ci, trigger = load_workflow("ci.yml")
         self.assertEqual([job["name"] for job in ci["jobs"].values()], [
             "Select Checks", "Infra Lint & Test", "Unit Tests", "Integration & Browser Tests",
-            "Deploy & Recovery Tests", "Visual Tests", "Required Checks"])
+            "Deployment & Recovery Tests", "Visual Tests", "Required Checks"])
         self.assertEqual(set(ci["jobs"]["required"]["needs"]), set(ci["jobs"]) - {"required"})
         self.assertTrue(ci["concurrency"]["cancel-in-progress"])
         granted = [ci.get("permissions", {})] + [job.get("permissions", {}) for job in ci["jobs"].values()]
@@ -215,8 +215,8 @@ class TestCdWorkflow(unittest.TestCase):
         inputs = self.trigger["workflow_dispatch"]["inputs"]
         self.assertEqual(list(inputs), ["environment", "action", "revision", "migration_mode"])
         self.assertEqual(inputs["environment"]["options"], ["staging"])
-        self.assertEqual(inputs["action"]["options"], ["Docker Publish & Ansible Deploy", "Ansible Deploy"])
-        self.assertEqual(inputs["action"]["default"], "Docker Publish & Ansible Deploy")
+        self.assertEqual(inputs["action"]["options"], ["Build & Deploy", "Deploy Existing Image"])
+        self.assertEqual(inputs["action"]["default"], "Build & Deploy")
         self.assertEqual(inputs["revision"]["type"], "string")
         self.assertEqual(inputs["migration_mode"]["options"], ["compatible-migrations", "maintenance"])
         self.assertEqual(inputs["migration_mode"]["default"], "compatible-migrations")
@@ -224,11 +224,11 @@ class TestCdWorkflow(unittest.TestCase):
     def test_run_title_is_environment_and_action(self):
         self.assertEqual(
             self.workflow["run-name"],
-            "${{ inputs.environment || 'staging' }}: ${{ inputs.action || 'Docker Publish & Ansible Deploy' }}")
+            "${{ inputs.environment || 'staging' }}: ${{ inputs.action || 'Build & Deploy' }}")
 
     def test_job_names_and_order(self):
         self.assertEqual(list(self.jobs), ["publish", "host", "deploy"])
-        self.assertEqual([job["name"] for job in self.jobs.values()], ["Docker Publish", "Terraform Read Host", "Ansible Deploy"])
+        self.assertEqual([job["name"] for job in self.jobs.values()], ["Docker Build, Test & Push Images To GHCR", "Terraform Reads Remote State In S3", "Ansible Deploy"])
         self.assertNotIn("needs", self.jobs["publish"])
         self.assertNotIn("needs", self.jobs["host"])
         self.assertEqual(self.deploy["needs"], ["publish", "host"])
@@ -244,17 +244,17 @@ class TestCdWorkflow(unittest.TestCase):
         group = self.workflow["concurrency"]["group"]
         self.assertEqual(
             group,
-            "${{ github.ref == 'refs/heads/main' && format('cd-{0}', inputs.environment || 'staging') || format('cd-other-{0}', github.run_id) }}")
-        # Main pushes and main dispatches share cd-staging; a dispatch from another ref gets a unique group.
-        match = re.fullmatch(r"\$\{\{ github\.ref == '(refs/heads/main)' && format\('(cd-\{0\})', inputs\.environment \|\| 'staging'\) \|\| format\('(cd-other-\{0\})', github\.run_id\) \}\}", group)
+            "${{ github.ref == 'refs/heads/main' && format('{0}-deploy', inputs.environment || 'staging') || format('other-deploy-{0}', github.run_id) }}")
+        # Main pushes and main dispatches share staging-deploy; a dispatch from another ref gets a unique group.
+        match = re.fullmatch(r"\$\{\{ github\.ref == '(refs/heads/main)' && format\('(\{0\}-deploy)', inputs\.environment \|\| 'staging'\) \|\| format\('(other-deploy-\{0\})', github\.run_id\) \}\}", group)
         self.assertIsNotNone(match, group)
 
         def resolve(ref, run_id, environment=None):
             main, shared, other = match.groups()
             return shared.format(environment or "staging") if ref == main else other.format(run_id)
 
-        self.assertEqual(resolve("refs/heads/main", 1), "cd-staging")
-        self.assertEqual(resolve("refs/heads/main", 2, "staging"), "cd-staging")
+        self.assertEqual(resolve("refs/heads/main", 1), "staging-deploy")
+        self.assertEqual(resolve("refs/heads/main", 2, "staging"), "staging-deploy")
         self.assertNotEqual(resolve("refs/heads/feature", 3), resolve("refs/heads/main", 3))
         self.assertNotEqual(resolve("refs/heads/feature", 3), resolve("refs/heads/feature", 4))
         self.assertFalse(self.workflow["concurrency"]["cancel-in-progress"])
@@ -353,7 +353,7 @@ class TestCdWorkflow(unittest.TestCase):
         self.assertTrue(self.jobs["publish"]["if"].startswith("${{ github.ref == 'refs/heads/main' && ("))
         self.assertRegex(self.deploy["if"], r"^!cancelled\(\) && github\.ref == 'refs/heads/main' &&")
         self.assertNotIn("if", self.jobs["host"])
-        self.assertIn("inputs.action == 'Docker Publish & Ansible Deploy'", self.jobs["publish"]["if"])
+        self.assertIn("inputs.action == 'Build & Deploy'", self.jobs["publish"]["if"])
         self.assertIn("github.event_name == 'push'", self.jobs["publish"]["if"])
         condition = self.deploy["if"]
         self.assertIn("needs.host.outputs.active == 'true'", condition)
@@ -369,9 +369,9 @@ class TestCdWorkflow(unittest.TestCase):
         by_name = {step["name"]: step for step in steps}
         for name in ("Build the application, Nginx and test tools", "Start disposable application, MySQL, Redis and SMTP",
                      "Check fresh database startup", "Smoke-test login, PDF/email sharing and CSRF/AJAX",
-                     "Publish the tested application and Nginx images"):
+                     "Push the tested images to GHCR"):
             self.assertEqual(by_name[name]["if"], skipped, name)
-        self.assertEqual(by_name["Publish the tested application and Nginx images"]["run"],
+        self.assertEqual(by_name["Push the tested images to GHCR"]["run"],
                          'python3 scripts/ci/publish_images.py publish >> "$GITHUB_OUTPUT"')
         self.assertEqual(self.jobs["publish"]["env"]["REVISION"], "${{ github.sha }}")
 
@@ -423,7 +423,7 @@ class TestWorkflowNamingConvention(unittest.TestCase):
         self.assertEqual(titles, {
             "ci.yml": "${{ github.event_name == 'pull_request' && format('PR #{0}', "
                       "github.event.pull_request.number) || github.ref_name }}: Lint & Test",
-            "cd.yml": "${{ inputs.environment || 'staging' }}: ${{ inputs.action || 'Docker Publish & Ansible Deploy' }}",
+            "cd.yml": "${{ inputs.environment || 'staging' }}: ${{ inputs.action || 'Build & Deploy' }}",
             "infra.yml": "${{ inputs.environment }}: ${{ inputs.action }}",
             "update-screenshots.yml": "${{ github.ref_name }}: Update Screenshots"})
 
@@ -431,7 +431,7 @@ class TestWorkflowNamingConvention(unittest.TestCase):
         options = {name: self.workflows[name][1]["workflow_dispatch"]["inputs"]["action"]["options"]
                    for name in ("cd.yml", "infra.yml")}
         self.assertEqual(options, {
-            "cd.yml": ["Docker Publish & Ansible Deploy", "Ansible Deploy"],
+            "cd.yml": ["Build & Deploy", "Deploy Existing Image"],
             "infra.yml": ["Terraform Plan", "Terraform Apply & Ansible Configure", "Terraform Destroy",
                           "Ansible Configure"]})
 

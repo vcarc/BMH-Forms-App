@@ -1,13 +1,13 @@
 # Purpose: Publish the application images after a merge and deploy them to staging with Ansible. Production is not deployed here (Phase 2).
 # Trigger: Every push to main except documentation and Terraform-only changes; a manual dispatch (only main can publish or deploy).
-# Flow: Docker Publish (build once, smoke-test, push; skipped when both sha-<commit> images exist) and Terraform Read Host (is there a staging server?)
+# Flow: Docker Build, Test & Push Images To GHCR (build once, smoke-test, push; skipped when both sha-<commit> images exist) and Terraform Reads Remote State In S3 (is there a staging server?)
 #   run in parallel → Ansible Deploy (check the secrets, deploy the image digests, check staging over HTTPS).
-# Actions: Docker Publish & Ansible Deploy = publish the checked-out main commit, then deploy it ·
-#   Ansible Deploy = deploy the images already published for the given revision (a full commit on main). No server = a note on push, a failure on a manual run.
+# Actions: Build & Deploy = publish the checked-out main commit, then deploy it ·
+#   Deploy Existing Image = deploy the images already published for the given revision (a full commit on main). No server = a note on push, a failure on a manual run.
 # Prerequisites: the STAGING_ALLOWED_CIDRS repository variable; the staging GitHub Environment; the bmh-staging-plan and bmh-staging-apply roles from infra/bootstrap;
 #   a server created by Infra - Terraform & Ansible. The deploy job shares its concurrency group with that workflow.
 name: CD
-run-name: '${{ inputs.environment || ''staging'' }}: ${{ inputs.action || ''Docker Publish & Ansible Deploy'' }}'
+run-name: '${{ inputs.environment || ''staging'' }}: ${{ inputs.action || ''Build & Deploy'' }}'
 'on':
   push:
     branches:
@@ -29,15 +29,15 @@ run-name: '${{ inputs.environment || ''staging'' }}: ${{ inputs.action || ''Dock
       action:
         type: choice
         options:
-          - 'Docker Publish & Ansible Deploy'
-          - 'Ansible Deploy'
-        default: 'Docker Publish & Ansible Deploy'
+          - 'Build & Deploy'
+          - 'Deploy Existing Image'
+        default: 'Build & Deploy'
         required: true
-        description: Docker Publish & Ansible Deploy builds and publishes the current main commit, then deploys it. Ansible Deploy only deploys an already published revision.
+        description: Build & Deploy builds and publishes the current main commit, then deploys it. Deploy Existing Image only deploys an already published revision.
       revision:
         type: string
         required: false
-        description: Ansible Deploy only (required there) - the full 40-character commit on main to deploy. Ignored by Docker Publish & Ansible Deploy.
+        description: Deploy Existing Image only (required there) - the full 40-character commit on main to deploy. Ignored by Build & Deploy.
       migration_mode:
         type: choice
         options:
@@ -49,8 +49,10 @@ run-name: '${{ inputs.environment || ''staging'' }}: ${{ inputs.action || ''Dock
 permissions:
   contents: read
 concurrency:
-  # Only main runs share the queue; a dispatch from another ref gets its own group, so it cannot replace a pending main run.
-  group: ${{ github.ref == 'refs/heads/main' && format('cd-{0}', inputs.environment || 'staging') || format('cd-other-{0}', github.run_id) }}
+  # Whole-run lock: CD runs for one environment go one after the other. GitHub keeps one waiting run per group, so a newer waiting run
+  # replaces an older one (the newest main commit is the one that matters). `queue: max` would keep them all but actionlint 1.7.12 rejects it.
+  # Only main runs share the lock; a dispatch from another ref gets its own group.
+  group: ${{ github.ref == 'refs/heads/main' && format('{0}-deploy', inputs.environment || 'staging') || format('other-deploy-{0}', github.run_id) }}
   cancel-in-progress: false
 defaults:
   run:
@@ -58,8 +60,8 @@ defaults:
 jobs:
   # Build the application and Nginx images once, run a small set of release tests on them, and push exactly those images.
   publish:
-    name: Docker Publish
-    if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.action == 'Docker Publish & Ansible Deploy') }}
+    name: Docker Build, Test & Push Images To GHCR
+    if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.action == 'Build & Deploy') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -143,7 +145,7 @@ jobs:
       run: |
         docker compose down --volumes --remove-orphans
     # Push the images that passed the release tests; the script checks the registry copy is the tested image.
-    - name: Publish the tested application and Nginx images
+    - name: Push the tested images to GHCR
       if: ${{ steps.status.outputs.exists != 'true' }}
       env:
         BMH_TEST_APP_IMAGE: ${{ steps.candidate.outputs.image_id }}
@@ -159,9 +161,9 @@ jobs:
         path: test-artifacts/verification/
         retention-days: 7
         if-no-files-found: warn
-  # Find out whether the environment has a server, with the read-only plan role. Nothing is deployed here.
+  # Terraform reads the remote state in S3 (read-only plan role): is there a server, its domain, settings and certificate bucket. Nothing is deployed here.
   host:
-    name: Terraform Read Host
+    name: Terraform Reads Remote State In S3
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -190,7 +192,7 @@ jobs:
       uses: ./.github/actions/infra-setup
       with:
         role: plan
-    - name: Find the host in Terraform state
+    - name: Read the staging server and settings from remote state
       id: host
       run: bash scripts/ci/host.sh host_info
     - name: Require an active host for a manual deployment
@@ -226,7 +228,7 @@ jobs:
       ALLOWED_CIDRS: ${{ vars.STAGING_ALLOWED_CIDRS }}
       TF_IN_AUTOMATION: 'true'
       TF_INPUT: 'false'
-      REVISION: ${{ inputs.action == 'Ansible Deploy' && (inputs.revision || 'missing') || github.sha }}
+      REVISION: ${{ inputs.action == 'Deploy Existing Image' && (inputs.revision || 'missing') || github.sha }}
       MIGRATION_MODE: ${{ inputs.migration_mode || 'compatible-migrations' }}
     steps:
     # Full history, so the revision can be checked against main. The workflow's own scripts run until the revision is checked out.
