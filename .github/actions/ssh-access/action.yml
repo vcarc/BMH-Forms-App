@@ -54,6 +54,14 @@ runs:
         done
         jq -e '(.hostKeys // []) | length > 0' "$dir/details.json" > /dev/null \
           || { echo "::error::Lightsail did not publish host keys for $INSTANCE within 5 minutes."; exit 1; }
+        # Check the response without printing it (it holds the private key).
+        jq -e '.privateKey and .certKey and .username and .ipAddress and .expiresAt' "$dir/details.json" > /dev/null \
+          || { echo "::error::Lightsail returned incomplete access details for $INSTANCE."; exit 1; }
+        expires=$(jq -r .expiresAt "$dir/details.json")
+        if [[ "$expires" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then expires_epoch=${expires%.*}; else expires_epoch=$(date -d "$expires" +%s) || expires_epoch=0; fi
+        if [ "$expires_epoch" -lt $(( $(date +%s) + 300 )) ]; then
+          echo "::error::The temporary certificate expires too soon (expiresAt $expires)."; exit 1
+        fi
         ip=$(jq -r .ipAddress "$dir/details.json")
         user=$(jq -r .username "$dir/details.json")
         jq -r .privateKey "$dir/details.json" > "$dir/identity"
@@ -97,12 +105,15 @@ runs:
       run: |
         ip=$(curl -fsS --max-time 10 https://checkip.amazonaws.com | tr -d '[:space:]')
         [[ "$ip" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || { echo "::error::Could not find the runner IPv4 address."; exit 1; }
-        # Saved before opening, so ssh-close still removes the rule if an open call timed out half way.
-        printf 'BMH_SSH_INSTANCE=%s\nBMH_SSH_REGION=%s\nBMH_SSH_PORTS=%s\nBMH_SSH_RUNNER_CIDR=%s/32\n' "$INSTANCE" "$REGION" "$PORTS" "$ip" >> "$GITHUB_ENV"
+        printf 'BMH_SSH_INSTANCE=%s\nBMH_SSH_REGION=%s\nBMH_SSH_RUNNER_CIDR=%s/32\n' "$INSTANCE" "$REGION" "$ip" >> "$GITHUB_ENV"
+        # A port is recorded only after its open call succeeded, so ssh-close closes exactly what was opened.
+        opened=''
         for port in $PORTS; do
           echo "Opening port $port for $ip/32."
           aws lightsail open-instance-public-ports --region "$REGION" --instance-name "$INSTANCE" \
             --port-info "fromPort=$port,toPort=$port,protocol=tcp,cidrs=$ip/32" > /dev/null
+          opened="${opened:+$opened }$port"
+          echo "BMH_SSH_PORTS=$opened" >> "$GITHUB_ENV"
         done
     - name: Wait until the server accepts SSH
       shell: bash
