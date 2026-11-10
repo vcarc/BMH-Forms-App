@@ -127,6 +127,8 @@ class TestSshSteps(unittest.TestCase):
     def run_script(self, script, expires=None, **env):
         details = {"privateKey": SECRET, "certKey": SECRET, "username": "u", "ipAddress": "1.2.3.4", "hostKeys": [{"algorithm": "a", "publicKey": "k"}],
                    "expiresAt": 5000 if expires is None else expires}
+        if expires == "absent":
+            del details["expiresAt"]
         (self.temp / "details").write_text(json.dumps(details))
         base = dict(os.environ, PATH=f"{self.temp / 'bin'}:{os.environ['PATH']}", RUNNER_TEMP=str(self.temp), GITHUB_ENV=str(self.env_file),
                     GITHUB_OUTPUT=str(self.temp / "out"), STUB_LOG=str(self.log), STUB_DETAILS=str(self.temp / "details"),
@@ -174,6 +176,11 @@ class TestSshSteps(unittest.TestCase):
         self.assertEqual(self.run_script(script, expires=1301).returncode, 0)
         late = self.run_script(script, expires="2026-01-01T00:00:00+00:00", STUB_EXPIRES="1100")
         self.assertIn("expires too soon", late.stdout)
+
+    def test_a_response_without_expires_at_is_accepted(self):
+        # Lightsail marks expiresAt optional; OpenSSH then enforces the certificate's own validity.
+        script = action_script("ssh-access", "Get the temporary certificate and host keys")
+        self.assertEqual(self.run_script(script, expires="absent").returncode, 0)
 
 
 @unittest.skipUnless(yaml is not None and shutil.which("jq"), "Requires PyYAML and jq")

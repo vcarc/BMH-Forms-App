@@ -55,19 +55,22 @@ runs:
         jq -e '(.hostKeys // []) | length > 0' "$dir/details.json" > /dev/null \
           || { echo "::error::Lightsail did not publish host keys for $INSTANCE within 5 minutes."; exit 1; }
         # Check the response without printing it (it holds the private key).
-        jq -e '.privateKey and .certKey and .username and .ipAddress and .expiresAt' "$dir/details.json" > /dev/null \
+        jq -e '.privateKey and .certKey and .username and .ipAddress' "$dir/details.json" > /dev/null \
           || { echo "::error::Lightsail returned incomplete access details for $INSTANCE."; exit 1; }
-        expires=$(jq -r .expiresAt "$dir/details.json")
-        if [[ "$expires" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then expires_epoch=${expires%.*}; else expires_epoch=$(date -d "$expires" +%s) || expires_epoch=0; fi
-        if [ "$expires_epoch" -lt $(( $(date +%s) + 300 )) ]; then
-          echo "::error::The temporary certificate expires too soon (expiresAt $expires)."; exit 1
+        # Lightsail may leave expiresAt out; OpenSSH then enforces the validity period inside the certificate itself.
+        expires=$(jq -r '.expiresAt // empty' "$dir/details.json")
+        if [ -n "$expires" ]; then
+          if [[ "$expires" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then expires_epoch=${expires%.*}; else expires_epoch=$(date -d "$expires" +%s) || expires_epoch=0; fi
+          if [ "$expires_epoch" -lt $(( $(date +%s) + 300 )) ]; then
+            echo "::error::The temporary certificate expires too soon (expiresAt $expires)."; exit 1
+          fi
         fi
         ip=$(jq -r .ipAddress "$dir/details.json")
         user=$(jq -r .username "$dir/details.json")
         jq -r .privateKey "$dir/details.json" > "$dir/identity"
         jq -r .certKey "$dir/details.json" > "$dir/identity-cert.pub"
         jq -r '.ipAddress as $ip | .hostKeys[] | "\($ip) \(.algorithm) \(.publicKey)"' "$dir/details.json" > "$dir/known_hosts"
-        echo "expires_at=$(jq -r .expiresAt "$dir/details.json")" >> "$GITHUB_OUTPUT"
+        echo "expires_at=$expires" >> "$GITHUB_OUTPUT"
         rm -f "$dir/details.json"
         cat > "$dir/ssh_config" <<CONFIG
         Host bmh-target
