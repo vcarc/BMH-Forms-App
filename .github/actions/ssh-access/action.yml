@@ -84,7 +84,7 @@ runs:
             ServerAliveInterval 30
             ServerAliveCountMax 10
             ControlMaster auto
-            ControlPersist 60
+            ControlPersist 10m
             ControlPath $dir/control-%C
         CONFIG
         # Ansible reads the same ssh configuration, so every connection is verified against the API host keys.
