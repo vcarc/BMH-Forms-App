@@ -277,6 +277,7 @@ resource "aws_iam_role_policy" "credentials" {
     ] : statement if each.key == "staging"])
   })
 }
+
 resource "aws_iam_role" "deploy" {
   for_each             = local.infrastructure_roles
   name                 = "bmh-${each.key}-deploy"
@@ -295,13 +296,14 @@ resource "aws_iam_role" "deploy" {
     }]
   })
 }
+
 resource "aws_iam_role_policy" "deploy" {
   for_each = local.infrastructure_roles
   name     = "bmh-deploy-access"
   role     = aws_iam_role.deploy[each.key].id
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
+    Statement = concat([
       {
         Sid       = "InspectServer"
         Effect    = "Allow"
@@ -329,12 +331,34 @@ resource "aws_iam_role_policy" "deploy" {
         ]
       },
       {
+        Sid       = "ListParameterNames"
+        Effect    = "Allow"
+        Action    = ["ssm:DescribeParameters"]
+        Resource  = "*"
+        Condition = { StringEquals = { "aws:RequestedRegion" = var.ssm_region } }
+      },
+      {
         Sid       = "DecryptParameters"
         Effect    = "Allow"
         Action    = "kms:Decrypt"
         Resource  = "*"
         Condition = { StringEquals = { "kms:ViaService" = "ssm.${var.ssm_region}.amazonaws.com", "kms:CallerAccount" = var.aws_account_id } }
       }
-    ]
+      # Only staging keeps its certificate state in S3 (same grant as bmh-staging-certificates on the apply role).
+      ], [for statement in [
+        {
+          Sid      = "SaveStagingCertificates"
+          Effect   = "Allow"
+          Action   = ["s3:GetObject", "s3:PutObject"]
+          Resource = "${aws_s3_bucket.state.arn}/bmh/staging/certificates/${try(var.provisioning[each.key].dns_record.name, "")}.tar.gz"
+        },
+        {
+          Sid       = "ListStagingCertificates"
+          Effect    = "Allow"
+          Action    = ["s3:ListBucket"]
+          Resource  = aws_s3_bucket.state.arn
+          Condition = { StringEquals = { "s3:prefix" = "bmh/staging/certificates/${try(var.provisioning[each.key].dns_record.name, "")}.tar.gz" } }
+        }
+    ] : statement if each.key == "staging" && try(var.provisioning[each.key].dns_record, null) != null])
   })
 }
