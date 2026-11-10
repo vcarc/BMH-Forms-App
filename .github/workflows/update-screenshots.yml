@@ -29,11 +29,10 @@ jobs:
         persist-credentials: true
         fetch-depth: 0
     # Use the same browser and fonts as the approved screenshots.
-    - name: Build the screenshot tools
-      uses: ./.github/actions/build-images
+    - name: Build the images
+      uses: ./.github/actions/bake
       with:
-        arch: arm64
-        mode: tools
+        targets: tools
     - name: Generate screenshot references and comparison report
       env:
         CAPTURED_DIR: test-artifacts/visual

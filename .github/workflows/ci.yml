@@ -109,12 +109,10 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
-    - name: Build the test tools
-      id: candidate
-      uses: ./.github/actions/build-images
+    - name: Build the images
+      uses: ./.github/actions/bake
       with:
-        arch: amd64
-        mode: tools
+        targets: tools
     - name: Check Python and shell syntax
       run: |
         git diff --check
@@ -151,7 +149,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
-      css_sha256: ${{ steps.candidate.outputs.css_sha256 }}
+      css_sha256: ${{ steps.css.outputs.css_sha256 }}
     env:
       COMPOSE_PROJECT_NAME: bmh-ci-${{ github.run_id }}-${{ github.run_attempt }}
       COMPOSE_FILE: docker-compose.test.yml
@@ -162,11 +160,15 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
-    - name: Build the application, Nginx and test tools
-      id: candidate
-      uses: ./.github/actions/build-images
+    - name: Build the images
+      uses: ./.github/actions/bake
       with:
-        arch: amd64
+        targets: full
+    - name: Fingerprint the production CSS
+      id: css
+      run: |
+        css=$(docker run --rm --network none --entrypoint sha256sum "$BMH_TEST_APP_IMAGE" /app/app/static/dist/css/output.css)
+        echo "css_sha256=${css%% *}" >> "$GITHUB_OUTPUT"
     - name: Check packaged PDF rendering and screenshot comparator
       run: |
         docker run --rm --network none -e BMH_TEST_PDF_RUNTIME=1 -e BMH_PDF_ARTIFACTS=/artifacts/pdf \
@@ -174,16 +176,10 @@ jobs:
           -w /workspace bmh-verify-tools:test python -m unittest \
           tests.integration.infrastructure.test_pdf_runtime tests.visual.check_comparator -v
     - name: Start disposable application, MySQL, Redis and SMTP
-      env:
-        BMH_TEST_APP_IMAGE: ${{ steps.candidate.outputs.image_id }}
-        BMH_TEST_NGINX_IMAGE: ${{ steps.candidate.outputs.nginx_id }}
       run: |
         docker compose up -d --wait --wait-timeout 180 db redis mail web nginx
         test "$(docker network inspect --format '{{.Internal}}' "$COMPOSE_PROJECT_NAME"_verification)" = true
     - name: Check real MySQL migrations, transactions and Redis
-      env:
-        BMH_TEST_APP_IMAGE: ${{ steps.candidate.outputs.image_id }}
-        BMH_TEST_NGINX_IMAGE: ${{ steps.candidate.outputs.nginx_id }}
       run: |
         docker compose exec -T db mysql -uroot -psynthetic-test-root -e "CREATE DATABASE bmh_transaction_test; GRANT ALL ON bmh_transaction_test.* TO 'bmh_test'@'%'; CREATE DATABASE bmh_migration_test; GRANT ALL ON bmh_migration_test.* TO 'bmh_test'@'%';"
         db=$(docker compose ps -q db)
@@ -196,21 +192,12 @@ jobs:
           -v "$PWD:/workspace:ro" -w /workspace bmh-verify-tools:test python -m pytest \
           tests/integration -m needs_redis -p no:cacheprovider -p tests.support.verification_plugin
     - name: Check SMTP delivery, certificate rejection and timeout
-      env:
-        BMH_TEST_APP_IMAGE: ${{ steps.candidate.outputs.image_id }}
-        BMH_TEST_NGINX_IMAGE: ${{ steps.candidate.outputs.nginx_id }}
       run: |
         docker compose exec -T web python /test-support/assert_smtp_transport.py
     - name: Run every functional browser journey
-      env:
-        BMH_TEST_APP_IMAGE: ${{ steps.candidate.outputs.image_id }}
-        BMH_TEST_NGINX_IMAGE: ${{ steps.candidate.outputs.nginx_id }}
       run: |
         docker compose run --rm --no-deps browser
     - name: Check dependency outage and recovery
-      env:
-        BMH_TEST_APP_IMAGE: ${{ steps.candidate.outputs.image_id }}
-        BMH_TEST_NGINX_IMAGE: ${{ steps.candidate.outputs.nginx_id }}
       run: |
         for service in redis db; do
           docker compose pause "$service"
@@ -219,17 +206,11 @@ jobs:
           docker compose exec -T web python /test-support/assert_health.py 200
         done
     - name: Collect disposable-stack logs
-      env:
-        BMH_TEST_APP_IMAGE: ${{ steps.candidate.outputs.image_id }}
-        BMH_TEST_NGINX_IMAGE: ${{ steps.candidate.outputs.nginx_id }}
       if: ${{ always() }}
       run: |
         docker compose unpause db redis || true
         docker compose logs --no-color > test-artifacts/verification/stack.log || true
     - name: Remove disposable containers and volumes
-      env:
-        BMH_TEST_APP_IMAGE: ${{ steps.candidate.outputs.image_id }}
-        BMH_TEST_NGINX_IMAGE: ${{ steps.candidate.outputs.nginx_id }}
       if: ${{ always() }}
       run: |
         docker compose down --volumes --remove-orphans
@@ -260,30 +241,19 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
-    - name: Build the application and Nginx
-      id: candidate
-      uses: ./.github/actions/build-images
+    - name: Build the images
+      uses: ./.github/actions/bake
       with:
-        arch: amd64
-        mode: runtime
+        targets: runtime
     - name: Check proxy reload, graceful shutdown and Compose configuration
-      env:
-        BMH_TEST_APP_IMAGE: ${{ steps.candidate.outputs.image_id }}
-        BMH_TEST_NGINX_IMAGE: ${{ steps.candidate.outputs.nginx_id }}
       run: |
         BMH_TEST_COMPOSE_CONFIG=1 python3 -m unittest tests.integration.infrastructure.test_compose_startup -v
         BMH_TEST_CONTAINER_RUNTIME=1 BMH_RUNTIME_WEB_IMAGE="$BMH_TEST_APP_IMAGE" BMH_RUNTIME_NGINX_IMAGE="$BMH_TEST_NGINX_IMAGE" \
           python3 -m unittest tests.integration.infrastructure.test_container_runtime -v
     - name: Restore a backup into disposable MySQL
-      env:
-        BMH_TEST_APP_IMAGE: ${{ steps.candidate.outputs.image_id }}
-        BMH_TEST_NGINX_IMAGE: ${{ steps.candidate.outputs.nginx_id }}
       run: |
         BMH_TEST_BACKUP_RESTORE=1 python3 -m unittest tests.integration.database.test_backup_restore -v
     - name: Rehearse deployment and offline rollback
-      env:
-        BMH_TEST_APP_IMAGE: ${{ steps.candidate.outputs.image_id }}
-        BMH_TEST_NGINX_IMAGE: ${{ steps.candidate.outputs.nginx_id }}
       run: |
         BMH_TEST_DEPLOYMENT_REHEARSAL=1 BMH_REHEARSAL_WEB_IMAGE="$BMH_TEST_APP_IMAGE" \
           BMH_REHEARSAL_NGINX_IMAGE="$BMH_TEST_NGINX_IMAGE" python3 -m unittest \
@@ -313,11 +283,10 @@ jobs:
       with:
         persist-credentials: false
     # Use the same browser and fonts as the approved screenshots.
-    - name: Build the screenshot tools
-      uses: ./.github/actions/build-images
+    - name: Build the images
+      uses: ./.github/actions/bake
       with:
-        arch: arm64
-        mode: tools
+        targets: tools
     - name: Compare all approved screenshots
       id: visual
       run: |
