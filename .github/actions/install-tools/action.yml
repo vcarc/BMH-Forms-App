@@ -1,0 +1,20 @@
+name: Install Ansible and the deploy tools
+description: Install the pinned Python packages (Ansible and the app's base requirements) into a virtual environment and put it on PATH.
+inputs:
+  browser:
+    description: true also installs Chromium for the staging acceptance test.
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Install the packages with their hashes checked
+      shell: bash
+      run: |
+        python3 -m venv "$RUNNER_TEMP/tools"
+        "$RUNNER_TEMP/tools/bin/pip" install --quiet --require-hashes -r requirements/base.txt
+        "$RUNNER_TEMP/tools/bin/pip" install --quiet --require-hashes -r infra/ansible/requirements.txt
+        printf '%s\n' "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+    - name: Install Chromium
+      if: ${{ inputs.browser == 'true' }}
+      shell: bash
+      run: '"$RUNNER_TEMP/tools/bin/playwright" install --with-deps chromium'

@@ -2,7 +2,7 @@
 """Commission environment secrets and deliver host credentials over verified SSH.
 
 External values are preseeded in SSM for CI. Legacy operator input can arrive as
-JSON on stdin, never CLI arguments. Run commissioning through runner_access.py;
+JSON on stdin, never CLI arguments. Run commissioning with the ssh-access action active (it sets BMH_SSH_*);
 --check-only is a read-only preflight that requires no host connection;
 with --complete it is the pre-deploy gate that every parameter the environment needs exists.
 """
@@ -227,7 +227,7 @@ finally:
 def deliver(pair, environment, region=None):
     config = os.environ.get('BMH_SSH_CONFIG')
     if not config or os.environ.get('BMH_SSH_HOST') != 'bmh-target' or os.environ.get('BMH_SSH_ENVIRONMENT') != environment:
-        raise SetupError('Run credential setup through runner_access.py')
+        raise SetupError('Run credential setup after the ssh-access action (BMH_SSH_* are not set)')
     import shlex
     payload = dict(profile='bmh-app-' + environment, access=pair[0], secret=pair[1])
     if region is not None:
@@ -292,7 +292,7 @@ def main(argv=None):
     try:
         if not args.check_only and (not os.environ.get('BMH_SSH_CONFIG') or os.environ.get('BMH_SSH_HOST') != 'bmh-target'
                 or os.environ.get('BMH_SSH_ENVIRONMENT') != args.environment):
-            raise SetupError('Run credential setup through runner_access.py')
+            raise SetupError('Run credential setup after the ssh-access action (BMH_SSH_* are not set)')
         import boto3
         from botocore.config import Config
         session = boto3.Session()

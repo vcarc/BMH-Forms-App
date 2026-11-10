@@ -1,45 +1,17 @@
 #!/usr/bin/env bash
-# Server steps of the infrastructure and CD workflows: find the host Terraform created,
-# reach it through temporary runner access, configure it with Ansible, and deploy a release to it.
-# Run after the infra-setup action (it reads the configuration and runs `terraform init`).
+# Server steps of the CD workflow: deploy a release to the host through temporary runner access.
+# Run after the infra-setup and host-info actions.
 #
-# Reads:  ENVIRONMENT, TF_DIR, AWS_ACCOUNT_ID, AWS_REGION (the state bucket is bmh-terraform-state-<account>-<region>)
+# Reads:  ENVIRONMENT, TF_DIR, AWS_ACCOUNT_ID, HOST_ACTIVE, HOST_INSTANCE, HOST_REGION and $RUNNER_TEMP/configuration.json (from host-info)
 #         deploy commands also: REVISION, GITHUB_REPOSITORY, MIGRATION_MODE (maintenance or compatible-migrations),
 #         GHCR_USERNAME and GHCR_TOKEN (registry sign-in, also used on the host)
-# Writes: HOST_ACTIVE, HOST_INSTANCE and HOST_REGION to GITHUB_ENV (and active/instance/region as step outputs),
-#         $RUNNER_TEMP/{infra-outputs,host,configuration}.json
 set -euo pipefail
 umask 077
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 
-# The shared state bucket (also the certificate cache) is named from the account and region; the layout test checks it against each backend block.
-state_bucket() { printf 'bmh-terraform-state-%s-%s' "${AWS_ACCOUNT_ID:?}" "${AWS_REGION:?}"; }
-
-host_info() {
-  terraform -chdir="${TF_DIR:?}" output -json > "$RUNNER_TEMP/infra-outputs.json"
-  local active instance='' region=''
-  # An environment that was never applied has no outputs at all: treat it as having no host.
-  active=$(jq -er '.instance_enabled.value as $enabled | if . == {} then "false" elif $enabled == true or $enabled == false then ($enabled | tostring) else error("Invalid instance_enabled output") end' "$RUNNER_TEMP/infra-outputs.json")
-  if [ "$active" = true ]; then
-    jq -e --arg environment "$ENVIRONMENT" --arg account "${AWS_ACCOUNT_ID:?}" '
-      .host_configuration.value.bmh_environment == $environment and
-      .host_configuration.value.bmh_account_id == $account
-    ' "$RUNNER_TEMP/infra-outputs.json" >/dev/null || fail "Terraform host outputs do not match the configured $ENVIRONMENT environment."
-    jq '.host_configuration.value' "$RUNNER_TEMP/infra-outputs.json" > "$RUNNER_TEMP/host.json"
-    jq --arg bucket "$(state_bucket)" --arg region "$AWS_REGION" \
-      --arg domain "$(jq -r '.domain.value | rtrimstr(".")' "$RUNNER_TEMP/infra-outputs.json")" \
-      '. + {bmh_certificate_bucket:$bucket,bmh_certificate_region:$region,bmh_domain:$domain}' \
-      "$RUNNER_TEMP/host.json" > "$RUNNER_TEMP/configuration.json"
-    instance=$(jq -r .instance_name.value "$RUNNER_TEMP/infra-outputs.json")
-    region=$(jq -r .host_configuration.value.bmh_region "$RUNNER_TEMP/infra-outputs.json")
-  fi
-  printf 'HOST_ACTIVE=%s\nHOST_INSTANCE=%s\nHOST_REGION=%s\n' "$active" "$instance" "$region" >> "$GITHUB_ENV"
-  printf 'active=%s\ninstance=%s\nregion=%s\n' "$active" "$instance" "$region" >> "$GITHUB_OUTPUT"
-}
-
 require_active() {
-  [ "${HOST_ACTIVE:-}" = true ] || fail "There is no active $ENVIRONMENT host. Run Infra - Terraform & Ansible with the action Terraform Apply & Ansible Configure first."
+  [ "${HOST_ACTIVE:-}" = true ] || fail "There is no active $ENVIRONMENT host. Run Infra - Terraform & Ansible with the action Apply, then Configure, first."
 }
 
 # With "browser" the acceptance check's Chromium is installed too.
@@ -57,27 +29,6 @@ runner_access() {
   if [ "${1:-}" = --https ]; then options+=(--https); shift; fi
   python scripts/runner_access.py --environment "$ENVIRONMENT" --instance "${HOST_INSTANCE:?}" \
     --region "${HOST_REGION:?}" --timeout "$timeout" ${options[@]+"${options[@]}"} -- "$@"
-}
-
-wait_for_host() {
-  # shellcheck disable=SC2016 # expanded by the remote shell, not here
-  runner_access 600 bash -ec 'for attempt in {1..6}; do if ssh -F "$BMH_SSH_CONFIG" -o ConnectTimeout=15 bmh-target true; then exec ssh -F "$BMH_SSH_CONFIG" bmh-target cloud-init status --wait; fi; sleep 5; done; exit 1'
-}
-
-setup_credentials() {
-  local options=() backup
-  backup=$(jq -r '.backup_user_name.value // empty' "$RUNNER_TEMP/infra-outputs.json")
-  [ -z "$backup" ] || options+=(--backup-user "$backup")
-  runner_access 600 python scripts/setup_credentials.py --environment "$ENVIRONMENT" --existing-parameters-only \
-    --aws-region "$(jq -r .bmh_region "$RUNNER_TEMP/host.json")" \
-    --ssm-region "$(jq -r .bmh_ssm_region "$RUNNER_TEMP/host.json")" \
-    --account-id "$(jq -r .bmh_account_id "$RUNNER_TEMP/host.json")" \
-    --host-user "$(jq -r .host_user_name.value "$RUNNER_TEMP/infra-outputs.json")" "${options[@]}"
-}
-
-run_ansible() {
-  runner_access 1200 ansible-playbook -i infra/ansible/inventory.example.yml infra/ansible/configure.yml \
-    --extra-vars "@$RUNNER_TEMP/configuration.json"
 }
 
 # Deploys come only from main: an input revision that is not part of origin/main is refused.
@@ -180,7 +131,7 @@ exit 0'
 
 command="${1:-}"
 case "$command" in
-  host_info|require_active|install_tools|wait_for_host|setup_credentials|run_ansible) ;;
+  require_active|install_tools) ;;
   require_main_revision|check_secrets|prepare_release|check_playbook|deploy_release|check_release|diagnose_host) ;;
   *) fail "Unknown command: $command" ;;
 esac

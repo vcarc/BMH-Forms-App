@@ -1,6 +1,6 @@
 # Purpose: Preview, apply, destroy, and configure an environment's infrastructure. This file only decides what runs and in what order.
 # Trigger: Manual dispatch from any branch; only main can apply, destroy or configure.
-# Flow: Terraform (reusable-terraform.yml: plan, policy check, then apply or destroy the saved plan) or Ansible (reusable-ansible.yml).
+# Flow: Terraform (reusable-terraform.yml: plan, policy check, then apply or destroy the saved plan) or the Configure job below (Ansible over temporary SSH access).
 # Lint and tests are not repeated here: the CI workflow (job Infra Lint & Test) gates every infrastructure pull request
 #   and can be run on its own.
 # Actions: Plan = preview only · Apply = create and update, never delete · Destroy = remove the disposable server (only what plan-policy.json lists) ·
@@ -43,13 +43,78 @@ jobs:
     permissions:
       contents: read
       id-token: write
-  # Set up the server on its own. The work is in reusable-ansible.yml.
+  # Set up the server on its own. It uses the apply role, not the deploy role: creating the server's own AWS keys needs IAM,
+  # which the deploy role does not have.
   configure:
     name: Ansible Configure Server
     if: ${{ inputs.action == 'Configure' && github.ref == 'refs/heads/main' }}
-    uses: ./.github/workflows/reusable-ansible.yml
-    with:
-      environment: ${{ inputs.environment }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    environment: ${{ inputs.environment }}
     permissions:
       contents: read
       id-token: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      ENVIRONMENT: ${{ inputs.environment }}
+      TF_DIR: infra/environments/${{ inputs.environment }}
+      ALLOWED_CIDRS: ${{ vars.STAGING_ALLOWED_CIDRS }}
+      TF_IN_AUTOMATION: 'true'
+      TF_INPUT: 'false'
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Record the start time
+        run: echo "STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+      - name: Set up Terraform with the apply role
+        uses: ./.github/actions/infra-setup
+        with:
+          role: apply
+      - name: Read the server from Terraform state
+        id: host
+        uses: ./.github/actions/host-info
+      - name: Require an active server
+        if: ${{ steps.host.outputs.active != 'true' }}
+        run: |
+          echo "::error::There is no active $ENVIRONMENT server. Run this workflow with the action Apply first."
+          exit 1
+      - name: Install Ansible
+        uses: ./.github/actions/install-tools
+      - name: Open temporary SSH access
+        id: ssh
+        uses: ./.github/actions/ssh-access
+        with:
+          environment: ${{ inputs.environment }}
+          instance: ${{ steps.host.outputs.instance }}
+          region: ${{ steps.host.outputs.region }}
+      - name: Wait for the server's first boot to finish
+        run: ssh -F "$BMH_SSH_CONFIG" bmh-target cloud-init status --wait
+      # Creates the server's own AWS access keys (existing ones are kept) and installs them on the server over SSH.
+      - name: Install the server's AWS credentials
+        run: |
+          backup_user=$(jq -r '.backup_user_name.value // empty' "$RUNNER_TEMP/infra-outputs.json")
+          python scripts/setup_credentials.py --environment "$ENVIRONMENT" --existing-parameters-only \
+            --aws-region "$(jq -r .bmh_region "$RUNNER_TEMP/configuration.json")" \
+            --ssm-region "$(jq -r .bmh_ssm_region "$RUNNER_TEMP/configuration.json")" \
+            --account-id "$(jq -r .bmh_account_id "$RUNNER_TEMP/configuration.json")" \
+            --host-user "$(jq -r .host_user_name.value "$RUNNER_TEMP/infra-outputs.json")" \
+            ${backup_user:+--backup-user "$backup_user"}
+      - name: Configure the server with Ansible
+        run: ansible-playbook -i infra/ansible/inventory.example.yml infra/ansible/configure.yml --extra-vars "@$RUNNER_TEMP/configuration.json"
+      - name: Close temporary SSH access
+        if: ${{ always() }}
+        uses: ./.github/actions/ssh-close
+      - name: Summarize the configuration run
+        if: ${{ always() }}
+        env:
+          JOB_STATUS: ${{ job.status }}
+          EXPIRES_AT: ${{ steps.ssh.outputs.expires_at }}
+        run: |
+          echo "Server configuration finished with status $JOB_STATUS in $(( $(date +%s) - STARTED_AT )) seconds. The temporary SSH certificate expired or expires at ${EXPIRES_AT:-unknown}." >> "$GITHUB_STEP_SUMMARY"
+      - name: Remove temporary files
+        if: ${{ always() }}
+        run: rm -f "$RUNNER_TEMP/infra-outputs.json" "$RUNNER_TEMP/configuration.json"
