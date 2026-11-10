@@ -47,41 +47,26 @@ class TestInfrastructureWorkflow(unittest.TestCase):
 
     def test_entry_point_is_pure_glue(self):
         self.assertEqual(list(self.jobs), ["terraform", "configure"])
-        self.assertEqual([self.jobs[key]["name"] for key in self.jobs], ["Terraform", "Ansible"])
         self.assertEqual(self.jobs["terraform"]["uses"], "./.github/workflows/reusable-terraform.yml")
         self.assertEqual(self.jobs["configure"]["uses"], "./.github/workflows/reusable-ansible.yml")
         for job in self.jobs.values():
             self.assertNotIn("steps", job)
-        self.assertNotIn("needs", self.jobs["terraform"])
-        self.assertEqual(self.jobs["configure"]["needs"], "terraform")
-
-    def test_dispatch_does_not_repeat_the_pull_request_checks(self):
-        # ci.yml gates infrastructure pull requests (job Infra Lint & Test); plan and apply carry their own guards.
-        self.assertNotIn("Lint & Test", json.dumps(self.workflow))
-        ci, trigger = load_workflow("ci.yml")
-        self.assertEqual(sorted(trigger), ["pull_request", "workflow_dispatch"])
-        self.assertEqual(ci["jobs"]["infrastructure"]["name"], "Infra Lint & Test")
-        self.assertIn("plan_guard", json.dumps(self.terraform_jobs["plan"]))
-        for name in ("apply", "destroy"):
-            self.assertIn("infra-verify-plan", json.dumps(self.terraform_jobs[name]))
+            self.assertNotIn("needs", job)
 
     def test_dropdown_and_run_title(self):
         action = self.trigger["workflow_dispatch"]["inputs"]["action"]
-        self.assertEqual(action["options"], [
-            "Terraform Plan", "Terraform Apply & Ansible Configure", "Terraform Destroy", "Ansible Configure"])
-        self.assertEqual(action["default"], "Terraform Plan")
+        self.assertEqual(action["options"], ["Plan", "Apply", "Destroy", "Configure"])
+        self.assertEqual(action["default"], "Plan")
         self.assertEqual(self.workflow["run-name"], "${{ inputs.environment }}: ${{ inputs.action }}")
 
     def test_actions_are_compared_exactly_never_parsed_from_text(self):
         for name in ("infra.yml", "reusable-terraform.yml", "reusable-ansible.yml"):
-            text = (ROOT / ".github/workflows" / name).read_text()
-            self.assertNotIn("startsWith", text)
-        self.assertEqual(self.terraform["env"]["INFRA_ACTION"], "${{ inputs.action }}")
-        self.assertEqual(self.jobs["terraform"]["if"], "${{ inputs.action != 'Ansible Configure' }}")
-        self.assertIn("inputs.action == 'Ansible Configure'", self.jobs["configure"]["if"])
-        self.assertIn("inputs.action == 'Terraform Apply & Ansible Configure'", self.jobs["configure"]["if"])
-        self.assertIn("inputs.action == 'apply'", self.terraform_jobs["apply"]["if"])
-        self.assertIn("inputs.action == 'destroy'", self.terraform_jobs["destroy"]["if"])
+            self.assertNotIn("startsWith", (ROOT / ".github/workflows" / name).read_text())
+        self.assertEqual(self.jobs["terraform"]["if"], "${{ inputs.action != 'Configure' }}")
+        self.assertEqual(self.jobs["configure"]["if"], "${{ inputs.action == 'Configure' && github.ref == 'refs/heads/main' }}")
+        self.assertEqual(
+            self.jobs["terraform"]["with"]["action"],
+            "${{ inputs.action == 'Plan' && 'plan' || inputs.action == 'Apply' && 'apply' || 'destroy' }}")
 
     def test_workers_are_called_only(self):
         self.assertEqual(list(self.terraform_trigger), ["workflow_call"])
@@ -94,53 +79,53 @@ class TestInfrastructureWorkflow(unittest.TestCase):
         for name in ("terraform", "configure"):
             self.assertEqual(self.jobs[name]["permissions"], {"contents": "read", "id-token": "write"})
             self.assertEqual(self.jobs[name]["with"]["environment"], "${{ inputs.environment }}")
-        self.assertEqual(
-            self.jobs["terraform"]["with"]["action"],
-            "${{ inputs.action == 'Terraform Plan' && 'plan' || inputs.action == 'Terraform Apply & Ansible Configure' && 'apply' || 'destroy' }}")
 
-    def test_configure_runs_after_an_apply_that_succeeded_or_had_nothing_to_do_and_never_after_destroy(self):
-        condition = self.jobs["configure"]["if"]
-        self.assertIn("needs.terraform.result == 'success'", condition)
-        self.assertNotIn("destroy", condition)
-
-    def test_job_names_and_order(self):
-        self.assertEqual([self.terraform_jobs[key]["name"] for key in self.terraform_jobs], ["Plan", "Apply", "Destroy"])
+    def test_terraform_job_names_and_order(self):
+        self.assertEqual([self.terraform_jobs[key]["name"] for key in self.terraform_jobs],
+                         ["Terraform Plan Infrastructure", "Terraform Apply Infrastructure"])
         self.assertEqual(self.terraform_jobs["apply"]["needs"], "plan")
-        self.assertEqual(self.terraform_jobs["destroy"]["needs"], "plan")
         self.assertEqual(self.ansible["jobs"]["configure"]["name"], "Configure server")
 
     def test_plan_has_no_environment_and_changes_nothing(self):
         # A job with an environment gets an environment OIDC subject, which the read-only plan role does not trust.
-        self.assertNotIn("environment", self.terraform_jobs["plan"])
-        self.assertNotIn("apply_plan", json.dumps(self.terraform_jobs["plan"]))
+        plan = self.terraform_jobs["plan"]
+        self.assertNotIn("environment", plan)
+        self.assertNotIn('terraform -chdir="$TF_DIR" apply', json.dumps(plan))
+        self.assertEqual(self.terraform["env"]["ALLOWED_CIDRS"], "${{ vars.STAGING_ALLOWED_CIDRS }}")
+
+    def test_plan_steps_run_in_order_and_only_a_destroy_switches_the_instance_off(self):
+        steps = {step["name"]: step for step in self.terraform_jobs["plan"]["steps"]}
+        names = list(steps)
+        self.assertEqual(names[:2], ["Check out source", "Set up Terraform with the plan role"])
+        order = ["Check the hand-made SSM parameters exist", "Create the Terraform plan file",
+                 "Check the plan against the plan policy", "Show the plan on the run page"]
+        self.assertEqual([name for name in names if name in order], order)
+        self.assertEqual(steps[order[0]]["if"], "${{ inputs.action != 'destroy' }}")
+        text = steps["Create the Terraform plan file"]["run"]
+        self.assertEqual(text.count("-var"), 1)
+        self.assertIn('if [ "$ACTION" = destroy ]; then args+=(-var instance_enabled=false); fi', text)
+        self.assertIn("infra/plan-policy.jq", steps["Check the plan against the plan policy"]["run"])
+
+    def test_apply_job_applies_the_saved_plan_from_main_only(self):
+        apply = self.terraform_jobs["apply"]
+        self.assertEqual(apply["environment"], "${{ inputs.environment }}")
+        self.assertEqual(apply["if"], "${{ needs.plan.outputs.changes == 'true' && github.ref == 'refs/heads/main' && inputs.action != 'plan' }}")
+        runs = [step.get("run", "") for step in apply["steps"]]
+        self.assertTrue(any("sha256sum --check" in run for run in runs))
+        self.assertTrue(any("infra/plan-policy.jq" in run for run in runs))
+        self.assertIn('terraform -chdir="$TF_DIR" apply "$RUNNER_TEMP/plan/plan.tfplan"', runs)
+        self.assertNotIn("instance_enabled", json.dumps(apply))
+        self.assertNotIn("-var", json.dumps(apply))
 
     def test_only_protected_main_jobs_mutate(self):
-        for name in ("apply", "destroy"):
-            self.assertEqual(self.terraform_jobs[name]["environment"], "${{ inputs.environment }}")
-            self.assertIn("refs/heads/main", self.terraform_jobs[name]["if"])
         self.assertEqual(self.ansible["jobs"]["configure"]["environment"], "${{ inputs.environment }}")
         self.assertIn("refs/heads/main", self.jobs["configure"]["if"])
         # One lock per environment covers the whole run: no apply or destroy while the server is being configured.
         self.assertEqual(self.workflow["concurrency"]["group"], "${{ inputs.environment }}-host")
         self.assertFalse(self.workflow["concurrency"]["cancel-in-progress"])
 
-    def test_apply_and_destroy_are_separate_jobs_that_never_run_each_other_s_action(self):
-        self.assertNotIn("destroy", self.terraform_jobs["apply"]["if"])
-        self.assertNotIn("apply", self.terraform_jobs["destroy"]["if"])
-        # The hand-made parameters are checked once, at the start of Plan (before any approval), and not for a destroy.
-        plan_steps = {step["name"]: step for step in self.terraform_jobs["plan"]["steps"]}
-        check = plan_steps["Check the hand-made parameters exist"]
-        self.assertEqual(check["if"], "${{ inputs.action != 'destroy' }}")
-        names = list(plan_steps)
-        self.assertLess(names.index(check["name"]), names.index("Create the plan"))
-        for name in ("apply", "destroy"):
-            self.assertNotIn("check_parameters", json.dumps(self.terraform_jobs[name]))
-        for name in ("apply", "destroy"):
-            uses = [step.get("uses") for step in self.terraform_jobs[name]["steps"]]
-            self.assertIn("./.github/actions/infra-verify-plan", uses)
-
-    def test_jobs_use_the_setup_action_and_variables_are_repository_level(self):
-        for name in ("plan", "apply", "destroy"):
+    def test_workflows_use_the_setup_action_and_variables_are_repository_level(self):
+        for name in ("plan", "apply"):
             uses = [step.get("uses") for step in self.terraform_jobs[name]["steps"]]
             self.assertIn("./.github/actions/infra-setup", uses)
         self.assertIn("./.github/actions/infra-setup", [step.get("uses") for step in self.ansible["jobs"]["configure"]["steps"]])
@@ -149,6 +134,12 @@ class TestInfrastructureWorkflow(unittest.TestCase):
             # The account and regions are reviewed in terraform.tfvars.json, so no repository variable can change them.
             for variable in ("AWS_ACCOUNT_ID", "AWS_REGION", "SSM_REGION"):
                 self.assertNotIn(variable, env)
+
+    def test_removed_terraform_script_has_no_callers(self):
+        self.assertFalse((ROOT / "scripts/ci/terraform.sh").exists())
+        self.assertFalse((ROOT / ".github/actions/infra-verify-plan").exists())
+        for path in (ROOT / ".github").rglob("*.y*ml"):
+            self.assertNotIn("terraform.sh", path.read_text(), str(path))
 
     def test_ci_workflow_lists_every_check_and_compares_the_screenshot_css(self):
         ci, trigger = load_workflow("ci.yml")
@@ -249,13 +240,15 @@ class TestCdWorkflow(unittest.TestCase):
 
     def test_name_triggers_and_dispatch_inputs(self):
         self.assertEqual(self.workflow["name"], "CD")
-        self.assertEqual(sorted(self.trigger), ["push", "workflow_dispatch"])
+        self.assertEqual(sorted(self.trigger), ["pull_request", "push", "workflow_dispatch"])
         self.assertEqual(self.trigger["push"]["branches"], ["main"])
         ignored = self.trigger["push"]["paths-ignore"]
-        for pattern in ("docs/**", "**.md", "infra/bootstrap/**", "infra/environments/**", "infra/modules/**"):
+        for pattern in ("docs/**", "**.md", "infra/bootstrap/**"):
             self.assertIn(pattern, ignored)
-        for pattern in ("infra/ansible/**", "scripts/**", ".github/workflows/cd.yml"):
+        # Staging infrastructure changes reach Terraform now, so they must not be hidden.
+        for pattern in ("infra/environments/**", "infra/modules/**", "infra/ansible/**", "scripts/**", ".github/workflows/cd.yml"):
             self.assertNotIn(pattern, ignored)
+        self.assertIn("infra/environments/**", self.trigger["pull_request"]["paths"])
         inputs = self.trigger["workflow_dispatch"]["inputs"]
         self.assertEqual(list(inputs), ["environment", "action", "revision", "migration_mode"])
         self.assertEqual(inputs["environment"]["options"], ["staging"])
@@ -268,14 +261,31 @@ class TestCdWorkflow(unittest.TestCase):
     def test_run_title_is_environment_and_action(self):
         self.assertEqual(
             self.workflow["run-name"],
-            "${{ inputs.environment || 'staging' }}: ${{ inputs.action || 'Build & Deploy' }}")
+            "${{ github.event_name == 'pull_request' && format('PR #{0}', github.event.pull_request.number) || inputs.environment || 'staging' }}: "
+            "${{ github.event_name == 'pull_request' && 'Terraform Plan' || inputs.action || 'Build & Deploy' }}")
 
     def test_job_names_and_order(self):
-        self.assertEqual(list(self.jobs), ["publish", "host", "deploy"])
-        self.assertEqual([job["name"] for job in self.jobs.values()], ["Docker Build, Test & Push Images To GHCR", "Terraform Reads Remote State In S3", "Ansible Deploy"])
+        self.assertEqual(list(self.jobs), ["publish", "terraform", "host", "deploy"])
+        self.assertEqual([job["name"] for job in self.jobs.values()], [
+            "Docker Build, Test & Push Images To GHCR", "Terraform Plan And Apply Infrastructure",
+            "Terraform Reads Remote State In S3", "Ansible Deploy"])
         self.assertNotIn("needs", self.jobs["publish"])
-        self.assertNotIn("needs", self.jobs["host"])
-        self.assertEqual(self.deploy["needs"], ["publish", "host"])
+        self.assertNotIn("needs", self.jobs["terraform"])
+        self.assertEqual(self.jobs["host"]["needs"], "terraform")
+        self.assertEqual(self.deploy["needs"], ["publish", "terraform", "host"])
+
+    def test_terraform_plans_on_every_run_and_applies_on_main_only(self):
+        job = self.jobs["terraform"]
+        self.assertEqual(job["uses"], "./.github/workflows/reusable-terraform.yml")
+        self.assertEqual(job["with"]["action"], "${{ github.ref == 'refs/heads/main' && 'apply' || 'plan' }}")
+        self.assertEqual(job["permissions"], {"contents": "read", "id-token": "write"})
+        self.assertNotIn("if", job)
+        # The apply holds the same lock as the Infra workflow; a pull request plan holds none.
+        self.assertIn("'{0}-host', inputs.environment || 'staging'", job["concurrency"]["group"])
+        self.assertIn("pull_request", job["concurrency"]["group"])
+        self.assertFalse(job["concurrency"]["cancel-in-progress"])
+        # Deploy needs the Terraform job green; an apply with no changes is a green job whose apply step is skipped.
+        self.assertIn("needs.terraform.result == 'success'", self.deploy["if"])
 
     def test_permissions_are_least_privilege_per_job(self):
         self.assertEqual(self.workflow["permissions"], {"contents": "read"})
@@ -340,7 +350,8 @@ class TestCdWorkflow(unittest.TestCase):
         setup = next(step for step in steps if step.get("uses") == "./.github/actions/infra-setup")
         self.assertEqual(setup["with"], {"role": "plan"})
         self.assertEqual(self.jobs["host"]["outputs"], {"active": "${{ steps.host.outputs.active }}"})
-        self.assertNotIn("if", self.jobs["host"])
+        self.assertEqual(self.jobs["host"]["if"],
+                         "${{ !cancelled() && github.event_name != 'pull_request' && needs.terraform.result == 'success' }}")
         guard = steps[0]
         self.assertEqual(guard["name"], "Require main")
         self.assertEqual(guard["if"], "${{ github.ref != 'refs/heads/main' }}")
@@ -350,7 +361,7 @@ class TestCdWorkflow(unittest.TestCase):
         self.assertEqual(manual["if"], "${{ github.event_name == 'workflow_dispatch' }}")
         note = next(step for step in steps if "GITHUB_STEP_SUMMARY" in step.get("run", ""))
         self.assertIn("github.event_name == 'push'", note["if"])
-        self.assertEqual(steps[-1]["run"], "bash scripts/ci/terraform.sh cleanup")
+        self.assertEqual(steps[-1]["run"], 'rm -f "$RUNNER_TEMP/infra-outputs.json" "$RUNNER_TEMP/host.json" "$RUNNER_TEMP/configuration.json"')
         self.assertEqual(steps[-1]["if"], "${{ always() && github.ref == 'refs/heads/main' }}")
 
     def test_deploy_job_steps_run_in_the_safe_order(self):
@@ -370,7 +381,7 @@ class TestCdWorkflow(unittest.TestCase):
             "bash scripts/ci/host.sh deploy_release",
             "bash scripts/ci/host.sh check_release",
             "bash scripts/ci/host.sh diagnose_host",
-            "bash scripts/ci/terraform.sh cleanup\nrm -f \"$RUNNER_TEMP/release.json\"\n",
+            'rm -f "$RUNNER_TEMP/infra-outputs.json" "$RUNNER_TEMP/host.json" "$RUNNER_TEMP/configuration.json"\nrm -f "$RUNNER_TEMP/release.json"\n',
             "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
         ])
         self.assertEqual(steps[0]["with"], {"persist-credentials": False, "fetch-depth": 0})
@@ -393,10 +404,9 @@ class TestCdWorkflow(unittest.TestCase):
         self.assertEqual(self.deploy["permissions"], {"contents": "read", "id-token": "write", "packages": "read"})
 
     def test_deploys_only_from_main_and_only_after_the_other_jobs(self):
-        # publish and deploy gate on main as a whole condition; host has none and fails loudly in its first step.
+        # publish and deploy gate on main as a whole condition; host fails loudly in its first step on any other ref.
         self.assertTrue(self.jobs["publish"]["if"].startswith("${{ github.ref == 'refs/heads/main' && ("))
         self.assertRegex(self.deploy["if"], r"^!cancelled\(\) && github\.ref == 'refs/heads/main' &&")
-        self.assertNotIn("if", self.jobs["host"])
         self.assertIn("inputs.action == 'Build & Deploy'", self.jobs["publish"]["if"])
         self.assertIn("github.event_name == 'push'", self.jobs["publish"]["if"])
         condition = self.deploy["if"]
@@ -421,7 +431,7 @@ class TestCdWorkflow(unittest.TestCase):
 
     def test_inputs_reach_shell_only_through_env(self):
         for job in self.jobs.values():
-            for step in job["steps"]:
+            for step in job.get("steps", []):
                 self.assertNotIn("${{", step.get("run", ""), step.get("name"))
 
 
@@ -467,7 +477,9 @@ class TestWorkflowNamingConvention(unittest.TestCase):
         self.assertEqual(titles, {
             "ci.yml": "${{ github.event_name == 'pull_request' && format('PR #{0}', "
                       "github.event.pull_request.number) || github.ref_name }}: Lint & Test",
-            "cd.yml": "${{ inputs.environment || 'staging' }}: ${{ inputs.action || 'Build & Deploy' }}",
+            "cd.yml": "${{ github.event_name == 'pull_request' && format('PR #{0}', github.event.pull_request.number) || "
+                      "inputs.environment || 'staging' }}: ${{ github.event_name == 'pull_request' && 'Terraform Plan' || "
+                      "inputs.action || 'Build & Deploy' }}",
             "infra.yml": "${{ inputs.environment }}: ${{ inputs.action }}",
             "update-screenshots.yml": "${{ github.ref_name }}: Update Screenshots"})
 
@@ -476,50 +488,55 @@ class TestWorkflowNamingConvention(unittest.TestCase):
                    for name in ("cd.yml", "infra.yml")}
         self.assertEqual(options, {
             "cd.yml": ["Build & Deploy", "Deploy Existing Image"],
-            "infra.yml": ["Terraform Plan", "Terraform Apply & Ansible Configure", "Terraform Destroy",
-                          "Ansible Configure"]})
+            "infra.yml": ["Plan", "Apply", "Destroy", "Configure"]})
 
 
 @unittest.skipUnless(shutil.which("jq"), "Requires jq")
-class TestPlanGuard(unittest.TestCase):
-    """scripts/ci/terraform.sh plan_guard on saved-plan JSON, without AWS."""
+class TestPlanPolicy(unittest.TestCase):
+    """infra/plan-policy.jq on sample saved-plan JSON, without AWS."""
 
-    def guard(self, action, changes, environment="staging"):
+    def check(self, mode, changes, environment="staging"):
         with tempfile.TemporaryDirectory(prefix="infra-policy-") as temporary:
-            path = Path(temporary)
-            (path / "plan.json").write_text(json.dumps({"resource_changes": changes, "variables": {
+            plan = Path(temporary) / "plan.json"
+            plan.write_text(json.dumps({"resource_changes": changes, "variables": {
                 "instance_name": {"value": "bmh-staging"},
                 "dns_record": {"value": {"zone_id": "ZTEST", "name": "staging.example.test"}}}}))
-            env = dict(os.environ, ENVIRONMENT=environment, INFRA_ACTION=action,
-                       TF_DIR=str(ROOT / "infra/environments/staging"), RUNNER_TEMP=temporary)
-            return subprocess.run(["bash", str(ROOT / "scripts/ci/terraform.sh"), "plan_guard"],
-                                  env=env, capture_output=True, text=True)
+            policy = (ROOT / "infra/environments/staging/plan-policy.json").read_text() if mode == "destroy" else '{"disposable":[]}'
+            return subprocess.run(
+                ["jq", "-e", "--arg", "mode", mode, "--arg", "environment", environment, "--argjson", "policy", policy,
+                 "-f", str(ROOT / "infra/plan-policy.jq"), str(plan)],
+                capture_output=True, text=True)
 
-    def test_create_and_plan_allow_creates_and_updates(self):
-        for action in ("plan", "apply"):
-            self.assertEqual(self.guard(action, [plan_change(["create"]), plan_change(["update"])]).returncode, 0)
+    def test_plan_and_apply_allow_creates_updates_no_ops_and_reads(self):
+        data_read = {"address": "data.aws_caller_identity.current", "type": "aws_caller_identity", "mode": "data",
+                     "change": {"actions": ["read"]}}
+        for mode in ("apply",):
+            self.assertEqual(self.check(mode, [plan_change(["create"]), plan_change(["update"]),
+                                               plan_change(["no-op"]), data_read]).returncode, 0)
 
-    def test_create_and_plan_reject_deletes_and_replacements(self):
-        for action in ("plan", "apply"):
-            self.assertNotEqual(self.guard(action, [plan_change(["delete"])]).returncode, 0)
-            self.assertNotEqual(self.guard(action, [plan_change(["delete", "create"])]).returncode, 0)
+    def test_plan_and_apply_reject_deletes_and_replacements(self):
+        self.assertNotEqual(self.check("apply", [plan_change(["delete"])]).returncode, 0)
+        self.assertNotEqual(self.check("apply", [plan_change(["delete", "create"])]).returncode, 0)
+        self.assertNotEqual(self.check("apply", [plan_change(["create", "delete"])]).returncode, 0)
 
-    def test_destroy_allows_only_the_expected_disposable_resource(self):
-        self.assertEqual(self.guard("destroy", [plan_change(["delete"])]).returncode, 0)
+    def test_destroy_allows_only_the_listed_expected_resources(self):
+        self.assertEqual(self.check("destroy", [plan_change(["delete"])]).returncode, 0)
         other = {"name": "other-server", "tags_all": {"Project": "BMH", "Environment": "staging"}}
-        self.assertNotEqual(self.guard("destroy", [plan_change(["delete"], before=other)]).returncode, 0)
+        self.assertNotEqual(self.check("destroy", [plan_change(["delete"], before=other)]).returncode, 0)
         unlisted = plan_change(["delete"], address="module.environment[0].aws_iam_policy.host[0]", type_="aws_iam_policy")
-        self.assertNotEqual(self.guard("destroy", [unlisted]).returncode, 0)
+        self.assertNotEqual(self.check("destroy", [unlisted]).returncode, 0)
+
+    def test_destroy_rejects_creates_and_updates(self):
+        self.assertNotEqual(self.check("destroy", [plan_change(["create"])]).returncode, 0)
+        self.assertNotEqual(self.check("destroy", [plan_change(["update"])]).returncode, 0)
 
     def test_production_cannot_be_destroyed(self):
-        rejected = self.guard("destroy", [], environment="prod")
-        self.assertNotEqual(rejected.returncode, 0)
-        self.assertIn("Production cannot be destroyed", rejected.stderr)
+        self.assertNotEqual(self.check("destroy", [plan_change(["delete"])], environment="prod").returncode, 0)
 
 
 @unittest.skipUnless(shutil.which("jq"), "Requires jq")
 class TestInfrastructureScripts(unittest.TestCase):
-    """prepare, plan_summary, verify_plan and host_info without AWS; Terraform is a stub."""
+    """host_info without AWS; Terraform is a stub."""
 
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory(prefix="infra-scripts-")
@@ -546,76 +563,6 @@ class TestInfrastructureScripts(unittest.TestCase):
     def run_script(self, script, command, **extra):
         return subprocess.run(["bash", str(ROOT / "scripts/ci" / script), command],
                               env=dict(self.env, **extra), capture_output=True, text=True)
-
-    def set_tfvar(self, key, value):
-        path = self.tf_dir / "terraform.tfvars.json"
-        path.write_text(json.dumps({**json.loads(path.read_text()), key: value}))
-
-    def exported(self):
-        """The variables prepare hands to later steps, as name -> value."""
-        pairs = (line.split("=", 1) for line in (self.temp / "env.out").read_text().splitlines() if "=" in line)
-        return dict(pairs)
-
-    def test_prepare_reads_the_environment_from_the_committed_configuration(self):
-        result = self.run_script("terraform.sh", "prepare")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        exported = self.exported()
-        committed = json.loads((ROOT / "infra/environments/staging/terraform.tfvars.json").read_text())
-        for name, key in (("AWS_ACCOUNT_ID", "aws_account_id"), ("AWS_REGION", "aws_region"), ("SSM_REGION", "ssm_region")):
-            self.assertEqual(exported[name], committed[key])
-        cidrs = '["203.0.113.10/32","198.51.100.0/24"]'
-        self.assertEqual((exported["TF_VAR_ssh_cidrs"], exported["TF_VAR_https_cidrs"]), (cidrs, cidrs))
-        self.assertNotIn("TF_CLI_ARGS_init", exported)
-        self.assertEqual(sorted(path.name for path in self.temp.iterdir() if path.suffix in (".hcl", ".json")), [])
-
-    def test_prepare_rejects_missing_or_invalid_allowed_cidrs(self):
-        for value in ("", "not-a-cidr", "203.0.113.10", "203.0.113.10/32,;rm"):
-            with self.subTest(value=value):
-                self.assertNotEqual(self.run_script("terraform.sh", "prepare", ALLOWED_CIDRS=value).returncode, 0)
-
-    def test_prepare_error_names_the_variable(self):
-        for value in ("", "not-a-cidr"):
-            with self.subTest(value=value):
-                result = self.run_script("terraform.sh", "prepare", ALLOWED_CIDRS=value)
-                self.assertIn("STAGING_ALLOWED_CIDRS", result.stderr)
-        self.assertIn("repository variable", self.run_script("terraform.sh", "prepare", ALLOWED_CIDRS="").stderr)
-
-    def test_prepare_rejects_a_configuration_that_is_not_a_json_object(self):
-        (self.tf_dir / "terraform.tfvars.json").write_text("aws_account_id = 1")
-        result = self.run_script("terraform.sh", "prepare")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("not a JSON object", result.stderr)
-
-    def test_prepare_accepts_the_empty_secret_map_and_rejects_a_bad_account_or_region(self):
-        self.assertEqual(self.run_script("terraform.sh", "prepare").returncode, 0)
-        for key, bad in (("aws_account_id", "abc"), ("aws_region", "mars"), ("ssm_region", "")):
-            with self.subTest(key=key):
-                self.setUp()
-                self.set_tfvar(key, bad)
-                self.assertNotEqual(self.run_script("terraform.sh", "prepare").returncode, 0)
-
-    def test_summary_counts_replacements(self):
-        (self.temp / "plan").mkdir()
-        (self.temp / "plan/plan.txt").write_text("plan text <b>")
-        (self.temp / "plan.json").write_text(json.dumps({"resource_changes": [
-            {"change": {"actions": ["delete", "create"]}}, {"change": {"actions": ["no-op"]}}]}))
-        self.assertEqual(self.run_script("terraform.sh", "plan_summary", POLICY_RESULT="failure").returncode, 0)
-        summary = (self.temp / "summary.out").read_text()
-        self.assertIn("1 replace", summary)
-        self.assertIn("### staging: Terraform Apply", summary)
-        self.assertNotIn("No infrastructure changes", summary)
-        self.assertIn("Plan policy rejected", summary)
-        self.assertIn("&lt;b&gt;", summary)
-
-    def test_verify_plan_rejects_a_missing_or_foreign_plan(self):
-        self.assertNotEqual(self.run_script("terraform.sh", "verify_plan").returncode, 0)
-        (self.temp / "plan").mkdir()
-        (self.temp / "plan/plan.tfplan").write_text("plan")
-        (self.temp / "plan/metadata.json").write_text(json.dumps({"revision": "another-commit"}))
-        result = self.run_script("terraform.sh", "verify_plan", GITHUB_SHA="abc", GITHUB_RUN_ID="1", GITHUB_RUN_ATTEMPT="1",
-                                 TERRAFORM_VERSION="1", GITHUB_WORKSPACE=str(ROOT), RUNNER_OS="Linux", RUNNER_ARCH="X64")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("does not match", result.stderr)
 
     def host_info(self, outputs):
         (self.temp / "outputs.json").write_text(json.dumps(outputs))

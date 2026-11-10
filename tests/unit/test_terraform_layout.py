@@ -118,7 +118,7 @@ class TestEnvironmentConfiguration(unittest.TestCase):
 
     def test_scripts_read_json_and_never_parse_terraform_files(self):
         # Machine-read values live in terraform.tfvars.json; the state bucket is computed from them, so nothing regexes HCL.
-        for name in ("terraform.sh", "host.sh"):
+        for name in ("host.sh",):
             text = (ROOT / "scripts/ci" / name).read_text()
             with self.subTest(script=name):
                 self.assertNotIn("versions.tf", text)
