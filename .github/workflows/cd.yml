@@ -199,7 +199,7 @@ jobs:
         role: plan
     - name: Read the staging server and settings from remote state
       id: host
-      run: bash scripts/ci/host.sh host_info
+      uses: ./.github/actions/host-info
     - name: Require an active host for a manual deployment
       if: ${{ github.event_name == 'workflow_dispatch' }}
       run: bash scripts/ci/host.sh require_active
@@ -248,7 +248,7 @@ jobs:
       with:
         role: apply
     - name: Find the host in Terraform state
-      run: bash scripts/ci/host.sh host_info
+      uses: ./.github/actions/host-info
     - name: Require an active host
       run: bash scripts/ci/host.sh require_active
     - name: Require a revision on main
