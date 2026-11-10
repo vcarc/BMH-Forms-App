@@ -158,7 +158,7 @@ variable "dns_record" {
 }
 
 variable "instance_enabled" {
-  description = "Keep durable configuration while creating or removing the staging server."
+  description = "Whether the staging server and its DNS record, ports and alarms exist. True is the real state; only the Destroy action passes false to keep durable configuration while removing the server."
   type        = bool
-  default     = false
+  default     = true
 }
