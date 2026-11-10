@@ -37,6 +37,7 @@ resource "aws_iam_role_policy" "operator_security" {
       "arn:aws:iam::${var.aws_account_id}:role/bmh-infra-staging",
       "arn:aws:iam::${var.aws_account_id}:role/bmh-staging-plan",
       "arn:aws:iam::${var.aws_account_id}:role/bmh-staging-apply",
+      "arn:aws:iam::${var.aws_account_id}:role/bmh-staging-deploy",
       "arn:aws:iam::${var.aws_account_id}:policy/bmh-staging-infrastructure"
       ], [for policy in [local.names["staging"].app_policy, local.names["staging"].backup_policy, local.names["staging"].restore_policy] :
       "arn:aws:iam::${var.aws_account_id}:policy/${policy}"

@@ -47,8 +47,8 @@ run "staging_trust_and_permissions" {
     error_message = "Apply must trust only the exact staging GitHub Environment and the STS audience."
   }
   assert {
-    condition     = jsondecode(aws_iam_role.infra_plan["staging"].assume_role_policy).Statement[0].Condition.StringLike["token.actions.githubusercontent.com:sub"] == "repo:synthetic-owner/synthetic-repo:ref:refs/heads/*" && jsondecode(aws_iam_role.infra_plan["staging"].assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:aud"] == "sts.amazonaws.com"
-    error_message = "Plan must trust repository branches, not a GitHub Environment."
+    condition     = jsondecode(aws_iam_role.infra_plan["staging"].assume_role_policy).Statement[0].Condition.StringLike["token.actions.githubusercontent.com:sub"] == ["repo:synthetic-owner/synthetic-repo:ref:refs/heads/*", "repo:synthetic-owner/synthetic-repo:pull_request"] && jsondecode(aws_iam_role.infra_plan["staging"].assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:aud"] == "sts.amazonaws.com"
+    error_message = "Plan must trust repository branches and pull requests, not a GitHub Environment."
   }
   assert {
     condition     = jsondecode(aws_iam_role_policy.runner_access["staging"].policy).Statement[0].Resource == "arn:aws:s3:::synthetic-state/bmh/staging/terraform.tfstate" && jsondecode(aws_iam_role_policy.runner_access["staging"].policy).Statement[3].Condition.StringEquals["aws:ResourceTag/Environment"] == "staging"
@@ -152,4 +152,33 @@ run "credential_setup_requires_bounded_foundation" {
     enable_credential_setup = true
   }
   expect_failures = [var.enable_credential_setup]
+}
+run "deploy_role_is_exact_environment_and_narrow" {
+  command = plan
+  variables {
+    github_repository = "synthetic-owner/synthetic-repo"
+    provisioning = {
+      staging = {
+      }
+    }
+  }
+  assert {
+    condition = tomap(jsondecode(aws_iam_role.deploy["staging"].assume_role_policy).Statement[0].Condition.StringEquals) == tomap({
+      "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
+      "token.actions.githubusercontent.com:sub" = "repo:synthetic-owner/synthetic-repo:environment:staging"
+    }) && !can(jsondecode(aws_iam_role.deploy["staging"].assume_role_policy).Statement[0].Condition.StringLike)
+    error_message = "Deploy must trust only the exact staging GitHub Environment."
+  }
+  assert {
+    condition     = length(regexall("(Create|Delete|Put|iam:)", join(",", flatten([for statement in jsondecode(aws_iam_role_policy.deploy["staging"].policy).Statement : statement.Action])))) == 0
+    error_message = "Deploy policy must not create, delete, put or touch IAM."
+  }
+  assert {
+    condition     = jsondecode(aws_iam_role_policy.deploy["staging"].policy).Statement[1].Condition.StringEquals["aws:ResourceTag/Environment"] == "staging" && jsondecode(aws_iam_role_policy.deploy["staging"].policy).Statement[2].Resource[0] == "arn:aws:ssm:sa-east-1:000000000000:parameter/bmh/staging/*"
+    error_message = "Deploy must be limited to its own environment servers and parameters."
+  }
+  assert {
+    condition     = jsondecode(aws_iam_role.infra_plan["staging"].assume_role_policy).Statement[0].Condition.StringLike["token.actions.githubusercontent.com:sub"][1] == "repo:synthetic-owner/synthetic-repo:pull_request"
+    error_message = "Plan must trust pull requests."
+  }
 }

@@ -5,8 +5,9 @@ output "state_bucket_name" {
 output "infrastructure_role_arns" {
   description = "Use plan roles for Terraform planning and apply roles only from protected GitHub Environments."
   value = {
-    plan  = { for name, role in aws_iam_role.infra_plan : name => role.arn }
-    apply = { for name, role in aws_iam_role.infra_apply : name => role.arn }
+    plan   = { for name, role in aws_iam_role.infra_plan : name => role.arn }
+    apply  = { for name, role in aws_iam_role.infra_apply : name => role.arn }
+    deploy = { for name, role in aws_iam_role.deploy : name => role.arn }
   }
 }
 output "environment_bootstrap" {
