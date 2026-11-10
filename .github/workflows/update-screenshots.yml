@@ -29,14 +29,11 @@ jobs:
         persist-credentials: true
         fetch-depth: 0
     # Use the same browser and fonts as the approved screenshots.
-    - name: Build the images
+    - name: Build Screenshot Tools
       uses: ./.github/actions/bake
       with:
         targets: tools
     - name: Generate screenshot references and comparison report
-      env:
-        CAPTURED_DIR: test-artifacts/visual
-        BASELINE_DIR: tests/visual/baseline
       run: |
         mkdir -p test-artifacts
         docker run --rm --network none -e PYTHONPATH=/workspace -v "$PWD:/workspace:ro" \
@@ -46,8 +43,12 @@ jobs:
         docker run --rm --network none -e PYTHONPATH=/workspace -v "$PWD:/workspace:ro" \
           -v "$PWD/test-artifacts:/artifacts" -w /workspace bmh-verify-tools:test \
           python tests/visual/tailwind_regression.py --compare-only --output /artifacts/visual --baseline tests/visual/baseline || test "$?" = 1
-        find tests/visual/baseline -maxdepth 1 -name '*.png' -delete
-        python3 scripts/ci/update_references.py
+    - name: Replace approved screenshots with the new ones
+      working-directory: test-artifacts/visual
+      run: |
+        find ../../tests/visual/baseline -maxdepth 1 -name '*.png' -delete
+        jq -r '.[].image' report.json | xargs cp -t ../../tests/visual/baseline
+        cp environment.json report.json ../../tests/visual/baseline
     - name: Save visual review artifacts
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:

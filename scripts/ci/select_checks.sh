@@ -22,7 +22,7 @@ classify() {
         app_checks=true
         infra_checks=true
         ;;
-      infra/*|scripts/ci/*|.github/workflows/infra.yml|.github/workflows/reusable-*|.github/actions/infra-*|tests/unit/test_infrastructure_workflow.py|tests/unit/test_terraform_layout.py|tests/unit/test_ansible_host.py|tests/unit/test_select_checks.py|tests/unit/test_require_checks.py|tests/unit/test_publish_images.py|tests/unit/test_deploy_scripts.py|tests/unit/test_check_syntax.py|tests/unit/test_update_references.py|versions.env|requirements/base.txt)
+      infra/*|scripts/ci/*|.github/workflows/infra.yml|.github/workflows/reusable-*|.github/actions/infra-*|tests/unit/test_infrastructure_workflow.py|tests/unit/test_terraform_layout.py|tests/unit/test_ansible_host.py|tests/unit/test_select_checks.py|tests/unit/test_require_checks.py|tests/unit/test_publish_images.py|tests/unit/test_deploy_scripts.py|tests/unit/test_check_syntax.py|versions.env|requirements/base.txt)
         infra_checks=true
         ;;
       docs/*|README.md|CONTRIBUTING.md|CHANGELOG.md)
