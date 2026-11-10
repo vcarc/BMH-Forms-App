@@ -56,7 +56,7 @@ jobs:
           - '!tests/unit/test_terraform_layout.py'
           - '!tests/unit/test_ansible_host.py'
           - '!tests/unit/test_publish_images.py'
-          - '!tests/unit/test_deploy_scripts.py'
+          - '!tests/unit/test_deploy_steps.py'
           - '!versions.env'
           - '!requirements/base.txt'
           # The parameter table in the infrastructure guide is tested with the app checks (an exclusion above cannot be undone, so it is listed here).
@@ -72,9 +72,8 @@ jobs:
           - 'tests/unit/test_terraform_layout.py'
           - 'tests/unit/test_ansible_host.py'
           - 'tests/unit/test_publish_images.py'
-          - 'tests/unit/test_deploy_scripts.py'
+          - 'tests/unit/test_deploy_steps.py'
           - 'scripts/setup_credentials.py'
-          - 'scripts/runner_access.py'
           - 'tests/staging/acceptance.py'
           - 'versions.env'
           - 'requirements/base.txt'
@@ -126,7 +125,7 @@ jobs:
     - name: Check Playbook Syntax
       run: ansible-playbook -i infra/ansible/inventory.example.yml infra/ansible/configure.yml infra/ansible/deploy.yml --syntax-check
     - name: Run Pipeline Unit Tests
-      run: sudo -E "$RUNNER_TEMP/ansible/bin/python" -m unittest tests.unit.test_ansible_host tests.unit.test_infrastructure_workflow tests.unit.test_terraform_layout tests.unit.test_publish_images tests.unit.test_deploy_scripts -v
+      run: sudo -E "$RUNNER_TEMP/ansible/bin/python" -m unittest tests.unit.test_ansible_host tests.unit.test_infrastructure_workflow tests.unit.test_terraform_layout tests.unit.test_publish_images tests.unit.test_deploy_steps -v
   # Run the source tests and frontend checks without starting application services.
   unit:
     name: Unit Tests
