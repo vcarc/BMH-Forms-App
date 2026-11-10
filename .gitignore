@@ -33,6 +33,7 @@ node_modules/
 # Application data, database dumps and host deployment state
 /backups/
 *.sql
+!/tests/stack/init-databases.sql
 *.dump
 *.bak
 *.backup

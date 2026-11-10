@@ -1,5 +1,5 @@
 # Run integration and browser tests using temporary services and synthetic data.
-# No AWS access or host ports. The pipeline removes these containers and volumes afterwards.
+# No AWS access or host ports. The CI runner is thrown away after the job, so nothing is cleaned up.
 x-app: &app
   image: ${BMH_TEST_APP_IMAGE:-bmh-verify-web:test}
   environment:
@@ -29,6 +29,7 @@ services:
       MYSQL_USER: bmh_test
       MYSQL_PASSWORD: synthetic-test-user
     tmpfs: [/var/lib/mysql]
+    volumes: [./tests/stack/init-databases.sql:/docker-entrypoint-initdb.d/init-databases.sql:ro]
     healthcheck:
       test: [CMD, mysql, -ubmh_test, -psynthetic-test-user, bmh_db, -e, 'SELECT 1']
       interval: 2s
@@ -132,6 +133,31 @@ services:
     depends_on:
       nginx: {condition: service_healthy}
     networks: [verification]
+
+  # Run the MySQL tests inside the database's own network namespace: the tests connect to 127.0.0.1.
+  mysql-tests:
+    image: bmh-verify-tools:test
+    network_mode: 'service:db'
+    working_dir: /workspace
+    environment:
+      BMH_TEST_MYSQL_PORT: '3306'
+      PYTHONDONTWRITEBYTECODE: '1'
+    volumes: [.:/workspace:ro]
+    command: [python, -m, pytest, tests/integration, -m, needs_mysql, -p, 'no:cacheprovider', -p, tests.support.verification_plugin]
+    depends_on:
+      db: {condition: service_healthy}
+  # Run the Redis tests inside Redis's own network namespace: the tests connect to 127.0.0.1.
+  redis-tests:
+    image: bmh-verify-tools:test
+    network_mode: 'service:redis'
+    working_dir: /workspace
+    environment:
+      BMH_TEST_REDIS_PORT: '6379'
+      PYTHONDONTWRITEBYTECODE: '1'
+    volumes: [.:/workspace:ro]
+    command: [python, -m, pytest, tests/integration, -m, needs_redis, -p, 'no:cacheprovider', -p, tests.support.verification_plugin]
+    depends_on:
+      redis: {condition: service_healthy}
 
 volumes:
   assets:
