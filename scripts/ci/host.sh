@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Server steps of the infrastructure and CD workflows: find the host Terraform created,
 # reach it through temporary runner access, configure it with Ansible, and deploy a release to it.
-# Run after scripts/ci/terraform.sh prepare and `terraform init` (the infra-setup action does both).
+# Run after the infra-setup action (it reads the configuration and runs `terraform init`).
 #
 # Reads:  ENVIRONMENT, TF_DIR, AWS_ACCOUNT_ID, AWS_REGION (the state bucket is bmh-terraform-state-<account>-<region>)
 #         deploy commands also: REVISION, GITHUB_REPOSITORY, MIGRATION_MODE (maintenance or compatible-migrations),

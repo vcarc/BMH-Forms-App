@@ -56,7 +56,7 @@ jobs:
         if: always()
         env:
           JOB_STATUS: ${{ job.status }}
-        run: bash scripts/ci/terraform.sh job_summary 'Server configured.' 'Server configuration failed.'
+        run: echo "Server configuration finished, job status is $JOB_STATUS." >> "$GITHUB_STEP_SUMMARY"
       - name: Remove temporary files
         if: always()
-        run: bash scripts/ci/terraform.sh cleanup
+        run: rm -f "$RUNNER_TEMP/infra-outputs.json" "$RUNNER_TEMP/host.json" "$RUNNER_TEMP/configuration.json"
