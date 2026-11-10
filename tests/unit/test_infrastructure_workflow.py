@@ -267,7 +267,7 @@ class TestCdWorkflow(unittest.TestCase):
     def test_job_names_and_order(self):
         self.assertEqual(list(self.jobs), ["publish", "terraform", "host", "deploy"])
         self.assertEqual([job["name"] for job in self.jobs.values()], [
-            "Docker Build, Test & Push Images To GHCR", "Terraform Plan And Apply Infrastructure",
+            "Docker Build, Test & Push Images To GHCR", "Terraform Sync Infrastructure",
             "Terraform Reads Remote State In S3", "Ansible Deploy"])
         self.assertNotIn("needs", self.jobs["publish"])
         self.assertNotIn("needs", self.jobs["terraform"])

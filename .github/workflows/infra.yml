@@ -34,7 +34,7 @@ concurrency:
 jobs:
   # The work is in reusable-terraform.yml.
   terraform:
-    name: Terraform Plan, Apply Or Destroy Infrastructure
+    name: Terraform Run Infrastructure Action
     if: ${{ inputs.action != 'Configure' }}
     uses: ./.github/workflows/reusable-terraform.yml
     with:
