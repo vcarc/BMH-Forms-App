@@ -177,6 +177,17 @@ class TestSshSteps(unittest.TestCase):
         late = self.run_script(script, expires="2026-01-01T00:00:00+00:00", STUB_EXPIRES="1100")
         self.assertIn("expires too soon", late.stdout)
 
+    def test_an_incomplete_response_names_the_missing_field_but_never_a_value(self):
+        script = action_script("ssh-access", "Get the temporary certificate and host keys")
+        (self.temp / "details").write_text(json.dumps({"privateKey": SECRET, "certKey": SECRET, "ipAddress": "1.2.3.4", "hostKeys": [{"algorithm": "a", "publicKey": "k"}]}))
+        result = subprocess.run(["bash", "-eo", "pipefail", "-c", script], capture_output=True, text=True, env=dict(
+            os.environ, PATH=f"{self.temp / 'bin'}:{os.environ['PATH']}", RUNNER_TEMP=str(self.temp), GITHUB_ENV=str(self.env_file),
+            GITHUB_OUTPUT=str(self.temp / "out"), STUB_LOG=str(self.log), STUB_DETAILS=str(self.temp / "details"),
+            INSTANCE="i", REGION="r", ENVIRONMENT="staging"))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("missing: username", result.stdout + result.stderr)
+        self.assertNotIn(SECRET, result.stdout + result.stderr)
+
     def test_a_response_without_expires_at_is_accepted(self):
         # Lightsail marks expiresAt optional; OpenSSH then enforces the certificate's own validity.
         script = action_script("ssh-access", "Get the temporary certificate and host keys")

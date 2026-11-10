@@ -55,8 +55,12 @@ runs:
         jq -e '(.hostKeys // []) | length > 0' "$dir/details.json" > /dev/null \
           || { echo "::error::Lightsail did not publish host keys for $INSTANCE within 5 minutes."; exit 1; }
         # Check the response without printing it (it holds the private key).
-        jq -e '.privateKey and .certKey and .username and .ipAddress' "$dir/details.json" > /dev/null \
-          || { echo "::error::Lightsail returned incomplete access details for $INSTANCE."; exit 1; }
+        jq -e '.privateKey and .certKey and .username and .ipAddress' "$dir/details.json" > /dev/null || {
+          missing=$(jq -r '. as $d | ["privateKey","certKey","username","ipAddress"] | map(select($d[.] == null)) | join(", ")' "$dir/details.json")
+          rm -f "$dir/details.json"
+          echo "::error::Lightsail returned incomplete access details for $INSTANCE (missing: $missing)."
+          exit 1
+        }
         # Lightsail may leave expiresAt out; OpenSSH then enforces the validity period inside the certificate itself.
         expires=$(jq -r '.expiresAt // empty' "$dir/details.json")
         if [ -n "$expires" ]; then
