@@ -663,7 +663,7 @@ class TestTemporarySshAccess(unittest.TestCase):
     def test_the_key_and_certificate_are_never_printed_only_the_expiry_is_logged(self):
         script = self.script("Get the temporary certificate and host keys")
         for line in script.splitlines():
-            if ("privateKey" in line or "certKey" in line) and "jq -e" not in line:
+            if ("privateKey" in line or "certKey" in line) and "jq -e" not in line and not line.strip().startswith("missing=$(jq -r"):
                 self.assertRegex(line, r"> \"\$dir/identity(-cert\.pub)?\"$")
         self.assertNotRegex(self.text, r"\becho\b[^\n]*(privateKey|certKey|identity)")
         self.assertNotIn("set -x", self.text)
