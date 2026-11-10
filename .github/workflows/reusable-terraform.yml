@@ -5,6 +5,8 @@
 #   which applies the very plan file the plan job saved.
 # Actions: plan = preview only · apply = create and update, never delete · destroy = remove only the disposable server
 #   (destroy plans with instance_enabled=false; plan and apply use terraform.tfvars.json).
+# Server rule: with keep_server_as_is (cd.yml) the plan first reads the state to see whether the server exists; when it does not,
+#   the plan uses instance_enabled=false so nothing creates it, and the output server_exists tells the caller. Only infra.yml creates the server.
 # Prerequisites: the STAGING_ALLOWED_CIDRS repository variable; the GitHub Environment named like the
 #   environment (apply and destroy); the bmh-<environment>-plan and -apply roles from infra/bootstrap.
 name: Terraform
@@ -19,6 +21,15 @@ name: Terraform
         type: string
         required: true
         description: plan, apply or destroy.
+      keep_server_as_is:
+        type: boolean
+        required: false
+        default: false
+        description: true = never create the server; a missing server stays missing (used by cd.yml).
+    outputs:
+      server_exists:
+        description: true when the state says the server exists, false otherwise; only set when keep_server_as_is is true.
+        value: ${{ jobs.plan.outputs.server_exists }}
 permissions:
   contents: read
 defaults:
@@ -27,6 +38,7 @@ defaults:
 env:
   ENVIRONMENT: ${{ inputs.environment }}
   ACTION: ${{ inputs.action }}
+  KEEP_SERVER: ${{ inputs.keep_server_as_is }}
   MODE: ${{ inputs.action == 'destroy' && 'destroy' || 'apply' }}
   TF_DIR: infra/environments/${{ inputs.environment }}
   ALLOWED_CIDRS: ${{ vars.STAGING_ALLOWED_CIDRS }}
@@ -43,6 +55,7 @@ jobs:
     outputs:
       changes: ${{ steps.plan.outputs.changes }}
       plan_sha256: ${{ steps.plan.outputs.plan_sha256 }}
+      server_exists: ${{ steps.exists.outputs.server_exists }}
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -61,12 +74,25 @@ jobs:
           "$RUNNER_TEMP/bmh-parameters/bin/python" scripts/setup_credentials.py --check-only \
             --environment "$ENVIRONMENT" --configuration "$TF_DIR/terraform.tfvars.json" \
             --ssm-region "$SSM_REGION" --account-id "$AWS_ACCOUNT_ID"
-      # Only a destroy switches the staging server off; plan and apply use the value in terraform.tfvars.json.
+      # Read-only: instance_enabled in the state is true only while the server exists; no outputs at all or false mean it does not.
+      - name: Check Whether Staging Server Exists
+        id: exists
+        if: ${{ inputs.keep_server_as_is }}
+        run: |
+          exists=$(terraform -chdir="$TF_DIR" output -json | jq -r '(.instance_enabled.value // false) | tostring')
+          echo "server_exists=$exists" >> "$GITHUB_OUTPUT"
+          if [ "$exists" != true ]; then
+            echo "Staging is off. Run Infra - Terraform & Ansible with action Apply to create it." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      # Only a destroy, or a run that must keep a missing server missing, switches the staging server off; plan and apply use the value in terraform.tfvars.json.
       - name: Create the Terraform plan file
         id: plan
+        env:
+          SERVER_EXISTS: ${{ steps.exists.outputs.server_exists }}
         run: |
           args=()
           if [ "$ACTION" = destroy ] && [ "$ENVIRONMENT" = staging ]; then args+=(-var instance_enabled=false); fi
+          if [ "$KEEP_SERVER" = true ] && [ "$SERVER_EXISTS" != true ]; then args+=(-var instance_enabled=false); fi
           mkdir -p "$RUNNER_TEMP/plan"
           exit_code=0
           terraform -chdir="$TF_DIR" plan -detailed-exitcode "${args[@]}" -out="$RUNNER_TEMP/plan/plan.tfplan" || exit_code=$?

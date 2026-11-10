@@ -2,10 +2,11 @@
 # Trigger: Every push to main except documentation and bootstrap changes; a manual dispatch (only main can publish, apply or deploy); a pull request that changes
 #   the staging infrastructure (Terraform plan only, nothing is changed).
 # Flow: Docker Build, Test & Push Images To GHCR (build once, smoke-test, push; skipped when both sha-<commit> images exist) and Terraform Plan And Apply Infrastructure
-#   (plan on every run; apply on main only when the plan has changes) run in parallel → Terraform Reads Remote State In S3 (is there a staging server?)
-#   → Ansible Deploy (check the secrets, deploy the image digests, check staging over HTTPS).
+#   (first checks whether the staging server exists; plan on every run; apply on main only when the plan has changes) run in parallel
+#   → Terraform Reads Remote State In S3 (server settings) → Ansible Deploy (check the secrets, deploy the image digests, check staging over HTTPS).
 # Actions: Build & Deploy = publish the checked-out main commit, then deploy it ·
-#   Deploy Existing Image = deploy the images already published for the given revision (a full commit on main). No server = a note on push, a failure on a manual run.
+#   Deploy Existing Image = deploy the images already published for the given revision (a full commit on main). CD never creates or deletes the server: when staging is off the
+#   plan keeps it off, the run says so in its summary, and the host and deploy jobs are skipped (the run stays green). Only Infra - Terraform & Ansible creates it.
 # Prerequisites: the STAGING_ALLOWED_CIDRS repository variable; the staging GitHub Environment; the bmh-staging-plan and bmh-staging-apply roles from infra/bootstrap;
 #   a server created by Infra - Terraform & Ansible. The deploy job shares its concurrency group with that workflow.
 name: CD
@@ -156,6 +157,7 @@ jobs:
     with:
       environment: ${{ inputs.environment || 'staging' }}
       action: ${{ github.ref == 'refs/heads/main' && 'apply' || 'plan' }}
+      keep_server_as_is: true
     permissions:
       contents: read
       id-token: write
@@ -166,7 +168,7 @@ jobs:
   host:
     name: Terraform Reads Remote State In S3
     needs: terraform
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.terraform.result == 'success' }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.terraform.result == 'success' && needs.terraform.outputs.server_exists == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -213,7 +215,7 @@ jobs:
     needs: [publish, terraform, host]
     if: >-
       !cancelled() && github.ref == 'refs/heads/main' &&
-      needs.terraform.result == 'success' &&
+      needs.terraform.result == 'success' && needs.terraform.outputs.server_exists == 'true' &&
       contains(fromJSON('["success","skipped"]'), needs.publish.result) &&
       needs.host.result == 'success' && needs.host.outputs.active == 'true'
     runs-on: ubuntu-24.04
