@@ -54,7 +54,8 @@ class TestClassify(unittest.TestCase):
             (["infra/environments/staging/README.md"], "false", "true"),
             ([".github/workflows/ci.yml"], "true", "true"),
             ([".github/workflows/infra.yml"], "false", "true"),
-            ([".github/actions/build-images/action.yml"], "true", "true"),
+            (["docker-bake.hcl"], "true", "true"),
+            ([".github/actions/bake/action.yml"], "true", "true"),
             (["app/models.py", "infra/README.md"], "true", "true"),
         ]
         for paths, app, infra in table:

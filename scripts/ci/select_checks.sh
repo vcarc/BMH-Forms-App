@@ -33,7 +33,7 @@ classify() {
     esac
     # Workflows, actions and shared build inputs affect every environment, so they also select the infrastructure checks.
     case "$path" in
-      .github/workflows/*|.github/actions/*)
+      .github/workflows/*|.github/actions/*|docker-bake.hcl)
         infra_checks=true
         ;;
     esac

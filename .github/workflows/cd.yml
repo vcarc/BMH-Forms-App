@@ -90,38 +90,26 @@ jobs:
     - name: Build the application, Nginx and test tools
       id: candidate
       if: ${{ steps.status.outputs.exists != 'true' }}
-      uses: ./.github/actions/build-images
+      uses: ./.github/actions/bake
       with:
-        arch: amd64
+        targets: full
     # Start a temporary copy of the app with its database, cache and email server.
     - name: Start disposable application, MySQL, Redis and SMTP
       if: ${{ steps.status.outputs.exists != 'true' }}
-      env:
-        BMH_TEST_APP_IMAGE: ${{ steps.candidate.outputs.image_id }}
-        BMH_TEST_NGINX_IMAGE: ${{ steps.candidate.outputs.nginx_id }}
       run: |
         docker compose up -d --wait --wait-timeout 180 db redis mail web nginx
         test "$(docker network inspect --format '{{.Internal}}' "$COMPOSE_PROJECT_NAME"_verification)" = true
     - name: Check fresh database startup
       if: ${{ steps.status.outputs.exists != 'true' }}
-      env:
-        BMH_TEST_APP_IMAGE: ${{ steps.candidate.outputs.image_id }}
-        BMH_TEST_NGINX_IMAGE: ${{ steps.candidate.outputs.nginx_id }}
       run: |
         docker compose exec -T web \
           python -c 'from application import configure_test_secrets; configure_test_secrets(); from app.database import main; raise SystemExit(main(["--validate-only"]))'
     - name: Check SMTP delivery, certificate rejection and timeout
       if: ${{ steps.status.outputs.exists != 'true' }}
-      env:
-        BMH_TEST_APP_IMAGE: ${{ steps.candidate.outputs.image_id }}
-        BMH_TEST_NGINX_IMAGE: ${{ steps.candidate.outputs.nginx_id }}
       run: |
         docker compose exec -T web python /test-support/assert_smtp_transport.py
     - name: Smoke-test login, PDF/email sharing and CSRF/AJAX
       if: ${{ steps.status.outputs.exists != 'true' }}
-      env:
-        BMH_TEST_APP_IMAGE: ${{ steps.candidate.outputs.image_id }}
-        BMH_TEST_NGINX_IMAGE: ${{ steps.candidate.outputs.nginx_id }}
       run: |
         docker compose run --rm --no-deps browser python -m pytest \
           tests/browser/test_journeys.py::test_login_dashboard_secure_cookie_and_logout \
@@ -131,25 +119,17 @@ jobs:
     # Save the service logs and remove the temporary services, even if a test failed.
     - name: Collect disposable-stack logs
       if: ${{ always() && steps.candidate.outcome != 'skipped' }}
-      env:
-        BMH_TEST_APP_IMAGE: ${{ steps.candidate.outputs.image_id }}
-        BMH_TEST_NGINX_IMAGE: ${{ steps.candidate.outputs.nginx_id }}
       run: |
         docker compose unpause db redis || true
         docker compose logs --no-color > test-artifacts/verification/stack.log || true
     - name: Remove disposable containers and volumes
       if: ${{ always() && steps.candidate.outcome != 'skipped' }}
-      env:
-        BMH_TEST_APP_IMAGE: ${{ steps.candidate.outputs.image_id }}
-        BMH_TEST_NGINX_IMAGE: ${{ steps.candidate.outputs.nginx_id }}
       run: |
         docker compose down --volumes --remove-orphans
     # Push the images that passed the release tests; the script checks the registry copy is the tested image.
     - name: Push the tested images to GHCR
       if: ${{ steps.status.outputs.exists != 'true' }}
       env:
-        BMH_TEST_APP_IMAGE: ${{ steps.candidate.outputs.image_id }}
-        BMH_TEST_NGINX_IMAGE: ${{ steps.candidate.outputs.nginx_id }}
         GHCR_USER: ${{ github.actor }}
         GHCR_TOKEN: ${{ github.token }}
       run: python3 scripts/ci/publish_images.py publish >> "$GITHUB_OUTPUT"
