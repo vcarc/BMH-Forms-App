@@ -1,5 +1,5 @@
 # Test every pull request to main (and manual runs) before it can merge. Tests only: this workflow never deploys or publishes.
-# Select Checks decides which groups a change needs; Required Checks fails unless every selected group passed.
+# Detect Changed Files decides which groups a change needs; Compare Screenshot CSS checks the screenshots used the app's CSS.
 # Infrastructure-only changes run just the infra checks, documentation-only changes run none.
 name: CI
 run-name: "${{ github.event_name == 'pull_request' && format('PR #{0}', github.event.pull_request.number) || github.ref_name }}: Lint & Test"
@@ -18,33 +18,72 @@ defaults:
     shell: bash
 jobs:
   # Decide which checks are relevant while keeping this workflow present on every PR.
-  select:
-    name: Select Checks
+  # A pull request is read through the GitHub API, so no checkout is needed; a manual run selects everything.
+  changes:
+    name: Detect Changed Files
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
+      pull-requests: read
     outputs:
-      app_checks: ${{ steps.classify.outputs.app_checks }}
-      infra_checks: ${{ steps.classify.outputs.infra_checks }}
+      app: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.app == 'true' || steps.filter.outputs.app_shared == 'true' }}
+      infra: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.infra == 'true' }}
     steps:
-    - name: Check out source and history
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - name: List which check groups the changed files need
+      id: filter
+      if: ${{ github.event_name == 'pull_request' }}
+      uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
       with:
-        fetch-depth: 0
-        persist-credentials: false
-    - name: Classify changed files
-      id: classify
-      env:
-        BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        HEAD_SHA: ${{ github.sha }}
-        EVENT_NAME: ${{ github.event_name }}
-      run: bash scripts/ci/select_checks.sh >> "$GITHUB_OUTPUT"
+        predicate-quantifier: some-with-excludes
+        filters: |
+          # App checks: every file except documentation and the files only the infrastructure checks use (unknown files run the app checks).
+          app:
+          - '**'
+          - '!docs/**'
+          - '!README.md'
+          - '!CONTRIBUTING.md'
+          - '!CHANGELOG.md'
+          - '!infra/**'
+          - '!scripts/ci/**'
+          - '!.github/workflows/infra.yml'
+          - '!.github/workflows/reusable-*'
+          - '!.github/actions/infra-*/**'
+          - '!tests/unit/test_infrastructure_workflow.py'
+          - '!tests/unit/test_terraform_layout.py'
+          - '!tests/unit/test_ansible_host.py'
+          - '!tests/unit/test_publish_images.py'
+          - '!tests/unit/test_deploy_scripts.py'
+          - '!tests/unit/test_check_syntax.py'
+          - '!tests/unit/test_update_references.py'
+          - '!versions.env'
+          - '!requirements/base.txt'
+          # The parameter table in the infrastructure guide is tested with the app checks (an exclusion above cannot be undone, so it is listed here).
+          app_shared:
+          - 'infra/README.md'
+          # Infrastructure checks: the infrastructure, its scripts and tests, pinned tool versions, and every workflow and action.
+          infra:
+          - 'infra/**'
+          - 'scripts/ci/**'
+          - '.github/workflows/**'
+          - '.github/actions/**'
+          - 'tests/unit/test_infrastructure_workflow.py'
+          - 'tests/unit/test_terraform_layout.py'
+          - 'tests/unit/test_ansible_host.py'
+          - 'tests/unit/test_publish_images.py'
+          - 'tests/unit/test_deploy_scripts.py'
+          - 'tests/unit/test_check_syntax.py'
+          - 'tests/unit/test_update_references.py'
+          - 'scripts/setup_credentials.py'
+          - 'scripts/runner_access.py'
+          - 'tests/staging/acceptance.py'
+          - 'versions.env'
+          - 'requirements/base.txt'
   # Check the infrastructure and server setup files without changing AWS.
   infrastructure:
     name: Infra Lint & Test
-    needs: select
-    if: ${{ needs.select.outputs.infra_checks == 'true' }}
+    needs: changes
+    if: ${{ needs.changes.outputs.infra == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -92,12 +131,12 @@ jobs:
       run: |
         ansible-playbook -i infra/ansible/inventory.example.yml infra/ansible/configure.yml --syntax-check
         ansible-playbook -i infra/ansible/inventory.example.yml infra/ansible/deploy.yml --syntax-check
-        sudo -E "$RUNNER_TEMP/ansible/bin/python" -m unittest tests.unit.test_ansible_host tests.unit.test_infrastructure_workflow tests.unit.test_terraform_layout tests.unit.test_select_checks tests.unit.test_require_checks tests.unit.test_publish_images tests.unit.test_deploy_scripts tests.unit.test_check_syntax tests.unit.test_update_references -v
+        sudo -E "$RUNNER_TEMP/ansible/bin/python" -m unittest tests.unit.test_ansible_host tests.unit.test_infrastructure_workflow tests.unit.test_terraform_layout tests.unit.test_publish_images tests.unit.test_deploy_scripts tests.unit.test_check_syntax tests.unit.test_update_references -v
   # Run the source tests and frontend checks without starting application services.
   unit:
     name: Unit Tests
-    needs: select
-    if: ${{ needs.select.outputs.app_checks == 'true' }}
+    needs: changes
+    if: ${{ needs.changes.outputs.app == 'true' }}
     permissions:
       contents: read
     runs-on: ubuntu-24.04
@@ -142,8 +181,8 @@ jobs:
   # Check the built app against real MySQL, Redis and SMTP, then complete all browser journeys.
   integration:
     name: Integration & Browser Tests
-    needs: select
-    if: ${{ needs.select.outputs.app_checks == 'true' }}
+    needs: changes
+    if: ${{ needs.changes.outputs.app == 'true' }}
     permissions:
       contents: read
     runs-on: ubuntu-24.04
@@ -228,8 +267,8 @@ jobs:
   # Check the real deployment and recovery procedures on their own disposable containers.
   recovery:
     name: Deployment & Recovery Tests
-    needs: select
-    if: ${{ needs.select.outputs.app_checks == 'true' }}
+    needs: changes
+    if: ${{ needs.changes.outputs.app == 'true' }}
     permissions:
       contents: read
     runs-on: ubuntu-24.04
@@ -269,8 +308,8 @@ jobs:
   # Take screenshots and compare them with the approved images in the repository.
   visual:
     name: Visual Tests
-    needs: select
-    if: ${{ needs.select.outputs.app_checks == 'true' }}
+    needs: changes
+    if: ${{ needs.changes.outputs.app == 'true' }}
     permissions:
       contents: read
     runs-on: ubuntu-24.04-arm
@@ -306,29 +345,16 @@ jobs:
         name: visual-${{ github.run_attempt }}
         path: test-artifacts/visual/
         retention-days: 7
-  # Keep one required PR result and require exactly the check groups selected above.
-  required:
-    name: Required Checks
-    if: ${{ always() }}
-    needs:
-    - select
-    - unit
-    - integration
-    - recovery
-    - visual
-    - infrastructure
+  # Fail when the screenshots were taken with different CSS than the tested app image.
+  css:
+    name: Compare Screenshot CSS
+    needs: [changes, integration, visual]
+    if: ${{ needs.changes.outputs.app == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    permissions:
-      contents: read
     steps:
-    - name: Check out source
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        persist-credentials: false
-    - name: Require the selected checks and the screenshot CSS
+    - name: Fail unless both CSS fingerprints are the same
       env:
-        CHECK_RESULTS: ${{ toJSON(needs) }}
-        APP_CHECKS: ${{ needs.select.outputs.app_checks }}
-        INFRA_CHECKS: ${{ needs.select.outputs.infra_checks }}
-      run: python3 scripts/ci/require_checks.py
+        APP: ${{ needs.integration.outputs.css_sha256 }}
+        SCREENSHOTS: ${{ needs.visual.outputs.css_sha256 }}
+      run: '[[ "$APP" =~ ^[0-9a-f]{64}$ && "$APP" == "$SCREENSHOTS" ]] || { echo "The screenshot CSS differs from the app image CSS."; exit 1; }'

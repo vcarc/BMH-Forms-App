@@ -150,17 +150,62 @@ class TestInfrastructureWorkflow(unittest.TestCase):
             for variable in ("AWS_ACCOUNT_ID", "AWS_REGION", "SSM_REGION"):
                 self.assertNotIn(variable, env)
 
-    def test_ci_workflow_lists_every_check_and_gates_on_all_of_them(self):
+    def test_ci_workflow_lists_every_check_and_compares_the_screenshot_css(self):
         ci, trigger = load_workflow("ci.yml")
         self.assertEqual([job["name"] for job in ci["jobs"].values()], [
-            "Select Checks", "Infra Lint & Test", "Unit Tests", "Integration & Browser Tests",
-            "Deployment & Recovery Tests", "Visual Tests", "Required Checks"])
-        self.assertEqual(set(ci["jobs"]["required"]["needs"]), set(ci["jobs"]) - {"required"})
+            "Detect Changed Files", "Infra Lint & Test", "Unit Tests", "Integration & Browser Tests",
+            "Deployment & Recovery Tests", "Visual Tests", "Compare Screenshot CSS"])
+        self.assertEqual(set(ci["jobs"]["css"]["needs"]), {"changes", "integration", "visual"})
+        for name in ("unit", "integration", "recovery", "visual"):
+            self.assertEqual(ci["jobs"][name]["if"], "${{ needs.changes.outputs.app == 'true' }}")
+        self.assertEqual(ci["jobs"]["infrastructure"]["if"], "${{ needs.changes.outputs.infra == 'true' }}")
+        self.assertEqual(ci["jobs"]["changes"]["permissions"], {"contents": "read", "pull-requests": "read"})
         self.assertTrue(ci["concurrency"]["cancel-in-progress"])
         granted = [ci.get("permissions", {})] + [job.get("permissions", {}) for job in ci["jobs"].values()]
         for permissions in granted:
             self.assertNotIn("write", permissions.values())
             self.assertNotIn("id-token", permissions)
+
+    def test_changed_files_select_the_same_check_groups_as_before(self):
+        ci, trigger = load_workflow("ci.yml")
+        step = ci["jobs"]["changes"]["steps"][0]
+        self.assertEqual(step["with"]["predicate-quantifier"], "some-with-excludes")
+        filters = yaml.safe_load(step["with"]["filters"])
+
+        def matches(rules, path):
+            def regex(rule):
+                glob = re.escape(rule.lstrip("!")).replace(r"\*\*", ".*").replace(r"\*", "[^/]*")
+                return re.fullmatch(glob, path) is not None
+            included = any(regex(rule) for rule in rules if not rule.startswith("!"))
+            return included and not any(regex(rule) for rule in rules if rule.startswith("!"))
+
+        def classify(*paths):
+            app = any(matches(filters["app"], p) or matches(filters["app_shared"], p) for p in paths)
+            return app, any(matches(filters["infra"], p) for p in paths)
+
+        table = [
+            (["docs/TESTING.md", "README.md"], False, False), ([], False, False),
+            (["app/models.py"], True, False), (["tests/unit/test_backup_health.py"], True, False),
+            (["Dockerfile"], True, False), (["infra/modules/environment/main.tf"], False, True),
+            (["scripts/ci/host.sh"], False, True), (["versions.env"], False, True),
+            (["tests/unit/test_publish_images.py"], False, True), (["tests/unit/test_deploy_scripts.py"], False, True),
+            (["tests/unit/test_check_syntax.py"], False, True), (["tests/unit/test_update_references.py"], False, True),
+            (["scripts/ci/check_syntax.py"], False, True), (["scripts/setup_credentials.py"], True, True),
+            (["scripts/runner_access.py"], True, True), (["tests/staging/acceptance.py"], True, True),
+            (["requirements/base.txt"], False, True), (["infra/README.md"], True, True),
+            (["docs/AWS_SETUP.md"], False, False), (["infra/environments/staging/README.md"], False, True),
+            ([".github/workflows/ci.yml"], True, True), ([".github/workflows/infra.yml"], False, True),
+            ([".github/workflows/reusable-ansible.yml"], False, True),
+            ([".github/actions/build-images/action.yml"], True, True),
+            ([".github/actions/infra-setup/action.yml"], False, True),
+            (["app/models.py", "infra/README.md"], True, True),
+        ]
+        for paths, app, infra in table:
+            with self.subTest(paths=paths):
+                self.assertEqual(classify(*paths), (app, infra))
+        outputs = ci["jobs"]["changes"]["outputs"]
+        for value in outputs.values():
+            self.assertIn("github.event_name == 'workflow_dispatch'", value)
 
     def test_infrastructure_checks_are_aws_free(self):
         job = load_workflow("ci.yml")[0]["jobs"]["infrastructure"]
