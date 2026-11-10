@@ -372,7 +372,7 @@ class TestCdWorkflow(unittest.TestCase):
             "active": "${{ steps.host.outputs.active }}", "instance": "${{ steps.host.outputs.instance }}",
             "region": "${{ steps.host.outputs.region }}", "configuration": "${{ steps.host.outputs.configuration }}"})
         self.assertEqual(self.jobs["host"]["if"],
-                         "${{ !cancelled() && github.event_name != 'pull_request' && needs.terraform.result == 'success' && needs.terraform.outputs.server_exists == 'true' }}")
+                         "${{ !cancelled() && github.event_name != 'pull_request' && needs.terraform.result == 'success' && (needs.terraform.outputs.server_exists == 'true' || github.event_name == 'workflow_dispatch') }}")
         guard = steps[0]
         self.assertEqual(guard["name"], "Require main")
         self.assertEqual(guard["if"], "${{ github.ref != 'refs/heads/main' }}")
