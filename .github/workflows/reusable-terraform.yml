@@ -4,7 +4,7 @@
 #   Terraform Apply Infrastructure (only on main, only when the plan has changes, approval on protected environments),
 #   which applies the very plan file the plan job saved.
 # Actions: plan = preview only · apply = create and update, never delete · destroy = remove only the disposable server
-#   (the plan runs with instance_enabled=false; the other actions use the value in terraform.tfvars.json).
+#   (destroy plans with instance_enabled=false; plan and apply use terraform.tfvars.json).
 # Prerequisites: the STAGING_ALLOWED_CIDRS repository variable; the GitHub Environment named like the
 #   environment (apply and destroy); the bmh-<environment>-plan and -apply roles from infra/bootstrap.
 name: Terraform
@@ -66,7 +66,7 @@ jobs:
         id: plan
         run: |
           args=()
-          if [ "$ACTION" = destroy ]; then args+=(-var instance_enabled=false); fi
+          if [ "$ACTION" = destroy ] && [ "$ENVIRONMENT" = staging ]; then args+=(-var instance_enabled=false); fi
           mkdir -p "$RUNNER_TEMP/plan"
           exit_code=0
           terraform -chdir="$TF_DIR" plan -detailed-exitcode "${args[@]}" -out="$RUNNER_TEMP/plan/plan.tfplan" || exit_code=$?
