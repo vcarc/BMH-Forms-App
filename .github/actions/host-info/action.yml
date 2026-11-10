@@ -35,7 +35,9 @@ runs:
           jq --arg bucket "bmh-terraform-state-$AWS_ACCOUNT_ID-$AWS_REGION" --arg region "$AWS_REGION" \
             '.host_configuration.value + {bmh_certificate_bucket: $bucket, bmh_certificate_region: $region, bmh_domain: (.domain.value | rtrimstr("."))}' \
             "$outputs" > "$RUNNER_TEMP/configuration.json"
-          configuration=$(jq -c 'del(.bmh_account_id)' "$RUNNER_TEMP/configuration.json")
+          # Without the account ID and the bucket name that contains it; the deploy job rebuilds the bucket from its own settings.
+          configuration=$(jq -c 'del(.bmh_account_id, .bmh_certificate_bucket)' "$RUNNER_TEMP/configuration.json")
+          case "$configuration" in *"$AWS_ACCOUNT_ID"*) echo "::error::The host configuration still contains the AWS account ID."; exit 1 ;; esac
           instance=$(jq -r .instance_name.value "$outputs")
           region=$(jq -r .host_configuration.value.bmh_region "$outputs")
         fi

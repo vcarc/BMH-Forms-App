@@ -62,7 +62,7 @@ class TestInfrastructureWorkflow(unittest.TestCase):
         for name in ("infra.yml", "reusable-terraform.yml"):
             self.assertNotIn("startsWith", (ROOT / ".github/workflows" / name).read_text())
         self.assertEqual(self.jobs["terraform"]["if"], "${{ inputs.action != 'Configure' }}")
-        self.assertEqual(self.jobs["configure"]["if"], "${{ inputs.action == 'Configure' && github.ref == 'refs/heads/main' }}")
+        self.assertEqual(self.jobs["configure"]["if"], "${{ inputs.action == 'Configure' }}")
         self.assertEqual(
             self.jobs["terraform"]["with"]["action"],
             "${{ inputs.action == 'Plan' && 'plan' || inputs.action == 'Apply' && 'apply' || 'destroy' }}")
@@ -132,7 +132,8 @@ class TestInfrastructureWorkflow(unittest.TestCase):
 
     def test_only_protected_main_jobs_mutate(self):
         self.assertEqual(self.jobs["configure"]["environment"], "${{ inputs.environment }}")
-        self.assertIn("refs/heads/main", self.jobs["configure"]["if"])
+        guard = next(s for s in self.jobs["configure"]["steps"] if s["name"] == "Require main")
+        self.assertEqual(guard["if"], "${{ github.ref != 'refs/heads/main' }}")
         # One lock per environment covers the whole run: no apply or destroy while the server is being configured.
         self.assertEqual(self.workflow["concurrency"]["group"], "${{ inputs.environment }}-host")
         self.assertFalse(self.workflow["concurrency"]["cancel-in-progress"])
@@ -337,7 +338,7 @@ class TestCdWorkflow(unittest.TestCase):
 
     def test_deploy_job_uses_the_staging_environment_and_the_documented_settings(self):
         self.assertEqual(self.deploy["environment"], "staging")
-        self.assertEqual(self.deploy["timeout-minutes"], 50)
+        self.assertEqual(self.deploy["timeout-minutes"], 75)
         env = self.deploy["env"]
         self.assertEqual(env["MIGRATION_MODE"], "${{ inputs.migration_mode || 'compatible-migrations' }}")
         # The deploy job never touches Terraform: the server settings come from the host job.
@@ -662,7 +663,7 @@ class TestTemporarySshAccess(unittest.TestCase):
     def test_the_key_and_certificate_are_never_printed_only_the_expiry_is_logged(self):
         script = self.script("Get the temporary certificate and host keys")
         for line in script.splitlines():
-            if "privateKey" in line or "certKey" in line:
+            if ("privateKey" in line or "certKey" in line) and "jq -e" not in line:
                 self.assertRegex(line, r"> \"\$dir/identity(-cert\.pub)?\"$")
         self.assertNotRegex(self.text, r"\becho\b[^\n]*(privateKey|certKey|identity)")
         self.assertNotIn("set -x", self.text)

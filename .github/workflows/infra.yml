@@ -47,7 +47,7 @@ jobs:
   # which the deploy role does not have.
   configure:
     name: Ansible Configure Server
-    if: ${{ inputs.action == 'Configure' && github.ref == 'refs/heads/main' }}
+    if: ${{ inputs.action == 'Configure' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     environment: ${{ inputs.environment }}
@@ -64,6 +64,12 @@ jobs:
       TF_IN_AUTOMATION: 'true'
       TF_INPUT: 'false'
     steps:
+      # Fails instead of silently skipping when run from another ref.
+      - name: Require main
+        if: ${{ github.ref != 'refs/heads/main' }}
+        run: |
+          echo "::error::Configure only runs from main."
+          exit 1
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -108,6 +114,7 @@ jobs:
       - name: Close temporary SSH access
         if: ${{ always() }}
         uses: ./.github/actions/ssh-close
+        timeout-minutes: 5
       - name: Summarize the configuration run
         if: ${{ always() }}
         env:
