@@ -1,5 +1,5 @@
 name: Set up infrastructure job
-description: Read the environment configuration, sign in to AWS with the plan or apply role, install Terraform, and initialize state.
+description: Read the environment configuration, check the allowed addresses, sign in to AWS with the plan or apply role, install Terraform, and initialize state.
 # Needs, from the calling job or workflow: ENVIRONMENT, TF_DIR, ALLOWED_CIDRS. The account and regions come from the environment's terraform.tfvars.json.
 # The repository must already be checked out.
 inputs:
@@ -12,9 +12,30 @@ runs:
     - name: Load pinned versions
       shell: bash
       run: grep -E '^[A-Z_]+=' versions.env >> "$GITHUB_ENV"
-    - name: Read the environment configuration
+    - name: Read the account and regions from the environment configuration
       shell: bash
-      run: bash scripts/ci/terraform.sh prepare
+      run: |
+        tfvars="$TF_DIR/terraform.tfvars.json"
+        jq -e 'type == "object"' "$tfvars" > /dev/null || { echo "::error::$tfvars is not a JSON object."; exit 1; }
+        account=$(jq -r '.aws_account_id // empty' "$tfvars")
+        region=$(jq -r '.aws_region // empty' "$tfvars")
+        ssm_region=$(jq -r '.ssm_region // empty' "$tfvars")
+        [[ "$account" =~ ^[0-9]{12}$ ]] || { echo "::error::aws_account_id in $tfvars must be a 12-digit account ID."; exit 1; }
+        [[ "$region" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]+$ ]] || { echo "::error::aws_region in $tfvars must be a valid AWS region."; exit 1; }
+        [[ "$ssm_region" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]+$ ]] || { echo "::error::ssm_region in $tfvars must be a valid AWS region."; exit 1; }
+        printf 'AWS_ACCOUNT_ID=%s\nAWS_REGION=%s\nSSM_REGION=%s\n' "$account" "$region" "$ssm_region" >> "$GITHUB_ENV"
+    # Terraform's own variable validation also rejects world-open SSH.
+    - name: Check the allowed addresses (STAGING_ALLOWED_CIDRS)
+      shell: bash
+      run: |
+        if [ -z "$ALLOWED_CIDRS" ]; then
+          echo "::error::Set the STAGING_ALLOWED_CIDRS repository variable (Settings > Secrets and variables > Actions > Variables) to the CIDRs allowed to reach the server, such as 203.0.113.10/32."
+          exit 1
+        fi
+        cidrs=$(printf '%s' "$ALLOWED_CIDRS" | tr -d ' ' | jq -Rc 'split(",")')
+        jq -e 'all(.[]; test("^([0-9]{1,3}[.]){3}[0-9]{1,3}/[0-9]{1,2}$"))' <<< "$cidrs" > /dev/null \
+          || { echo "::error::STAGING_ALLOWED_CIDRS must be a comma-separated list of IPv4 CIDRs."; exit 1; }
+        printf 'TF_VAR_ssh_cidrs=%s\nTF_VAR_https_cidrs=%s\n' "$cidrs" "$cidrs" >> "$GITHUB_ENV"
     - name: Sign in to AWS
       uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
       with:

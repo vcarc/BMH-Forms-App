@@ -1,13 +1,15 @@
-# Purpose: Publish the application images after a merge and deploy them to staging with Ansible. Production is not deployed here (Phase 2).
-# Trigger: Every push to main except documentation and Terraform-only changes; a manual dispatch (only main can publish or deploy).
-# Flow: Docker Build, Test & Push Images To GHCR (build once, smoke-test, push; skipped when both sha-<commit> images exist) and Terraform Reads Remote State In S3 (is there a staging server?)
-#   run in parallel → Ansible Deploy (check the secrets, deploy the image digests, check staging over HTTPS).
+# Purpose: Publish the application images after a merge, bring the staging infrastructure up to date with Terraform and deploy to staging with Ansible. Production is not deployed here (Phase 2).
+# Trigger: Every push to main except documentation and bootstrap changes; a manual dispatch (only main can publish, apply or deploy); a pull request that changes
+#   the staging infrastructure (Terraform plan only, nothing is changed).
+# Flow: Docker Build, Test & Push Images To GHCR (build once, smoke-test, push; skipped when both sha-<commit> images exist) and Terraform Plan And Apply Infrastructure
+#   (plan on every run; apply on main only when the plan has changes) run in parallel → Terraform Reads Remote State In S3 (is there a staging server?)
+#   → Ansible Deploy (check the secrets, deploy the image digests, check staging over HTTPS).
 # Actions: Build & Deploy = publish the checked-out main commit, then deploy it ·
 #   Deploy Existing Image = deploy the images already published for the given revision (a full commit on main). No server = a note on push, a failure on a manual run.
 # Prerequisites: the STAGING_ALLOWED_CIDRS repository variable; the staging GitHub Environment; the bmh-staging-plan and bmh-staging-apply roles from infra/bootstrap;
 #   a server created by Infra - Terraform & Ansible. The deploy job shares its concurrency group with that workflow.
 name: CD
-run-name: '${{ inputs.environment || ''staging'' }}: ${{ inputs.action || ''Build & Deploy'' }}'
+run-name: '${{ github.event_name == ''pull_request'' && format(''PR #{0}'', github.event.pull_request.number) || inputs.environment || ''staging'' }}: ${{ github.event_name == ''pull_request'' && ''Terraform Plan'' || inputs.action || ''Build & Deploy'' }}'
 'on':
   push:
     branches:
@@ -16,8 +18,14 @@ run-name: '${{ inputs.environment || ''staging'' }}: ${{ inputs.action || ''Buil
       - 'docs/**'
       - '**.md'
       - 'infra/bootstrap/**'
+  pull_request:
+    paths:
       - 'infra/environments/**'
       - 'infra/modules/**'
+      - 'infra/plan-policy.jq'
+      - '.github/workflows/cd.yml'
+      - '.github/workflows/reusable-terraform.yml'
+      - '.github/actions/infra-setup/**'
   workflow_dispatch:
     inputs:
       environment:
@@ -141,9 +149,24 @@ jobs:
         path: test-artifacts/verification/
         retention-days: 7
         if-no-files-found: warn
+  # Plan on every run. On main, apply the saved plan when it has changes (staging needs no approval). A pull request only plans.
+  terraform:
+    name: Terraform Plan And Apply Infrastructure
+    uses: ./.github/workflows/reusable-terraform.yml
+    with:
+      environment: ${{ inputs.environment || 'staging' }}
+      action: ${{ github.ref == 'refs/heads/main' && 'apply' || 'plan' }}
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && format('plan-{0}', github.run_id) || format('{0}-host', inputs.environment || 'staging') }}
+      cancel-in-progress: false
   # Terraform reads the remote state in S3 (read-only plan role): is there a server, its domain, settings and certificate bucket. Nothing is deployed here.
   host:
     name: Terraform Reads Remote State In S3
+    needs: terraform
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.terraform.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -183,13 +206,14 @@ jobs:
       run: echo "⏭️ There is no $ENVIRONMENT server; the images were published without a deployment." >> "$GITHUB_STEP_SUMMARY"
     - name: Remove temporary files
       if: ${{ always() && github.ref == 'refs/heads/main' }}
-      run: bash scripts/ci/terraform.sh cleanup
+      run: rm -f "$RUNNER_TEMP/infra-outputs.json" "$RUNNER_TEMP/host.json" "$RUNNER_TEMP/configuration.json"
   # Deploy the published image digests of REVISION to the existing server, then check HTTPS, page assets and the running version.
   deploy:
     name: Ansible Deploy
-    needs: [publish, host]
+    needs: [publish, terraform, host]
     if: >-
       !cancelled() && github.ref == 'refs/heads/main' &&
+      needs.terraform.result == 'success' &&
       contains(fromJSON('["success","skipped"]'), needs.publish.result) &&
       needs.host.result == 'success' && needs.host.outputs.active == 'true'
     runs-on: ubuntu-24.04
@@ -256,7 +280,7 @@ jobs:
     - name: Remove temporary files
       if: ${{ always() }}
       run: |
-        bash scripts/ci/terraform.sh cleanup
+        rm -f "$RUNNER_TEMP/infra-outputs.json" "$RUNNER_TEMP/host.json" "$RUNNER_TEMP/configuration.json"
         rm -f "$RUNNER_TEMP/release.json"
     - name: Upload staging acceptance results
       if: ${{ always() }}
