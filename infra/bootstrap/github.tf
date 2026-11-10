@@ -29,7 +29,7 @@ resource "aws_iam_role" "infra_plan" {
       Principal = { Federated = var.create_github_oidc_provider ? aws_iam_openid_connect_provider.github[0].arn : local.github_provider_arn }
       Condition = {
         StringEquals = { "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com" }
-        StringLike   = { "token.actions.githubusercontent.com:sub" = "${local.github_subject_base}:ref:refs/heads/*" }
+        StringLike   = { "token.actions.githubusercontent.com:sub" = ["${local.github_subject_base}:ref:refs/heads/*", "${local.github_subject_base}:pull_request"] }
       }
     }]
   })
@@ -275,5 +275,66 @@ resource "aws_iam_role_policy" "credentials" {
           Resource = flatten([for prefix in ["/bmh/staging", "/bmh/backup/staging"] : [for name in ["aws-access-key", "aws-secret-key"] : "arn:aws:ssm:${var.ssm_region}:${var.aws_account_id}:parameter${prefix}/${name}"]])
         }
     ] : statement if each.key == "staging"])
+  })
+}
+resource "aws_iam_role" "deploy" {
+  for_each             = local.infrastructure_roles
+  name                 = "bmh-${each.key}-deploy"
+  description          = "GitHub Actions deploy role for ${each.key}: server access and parameters only."
+  max_session_duration = 3600
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Action    = "sts:AssumeRoleWithWebIdentity"
+      Principal = { Federated = var.create_github_oidc_provider ? aws_iam_openid_connect_provider.github[0].arn : local.github_provider_arn }
+      Condition = { StringEquals = {
+        "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
+        "token.actions.githubusercontent.com:sub" = "${local.github_subject_base}:environment:${each.key}"
+      } }
+    }]
+  })
+}
+resource "aws_iam_role_policy" "deploy" {
+  for_each = local.infrastructure_roles
+  name     = "bmh-deploy-access"
+  role     = aws_iam_role.deploy[each.key].id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid       = "InspectServer"
+        Effect    = "Allow"
+        Action    = ["lightsail:GetInstance", "lightsail:GetInstancePortStates"]
+        Resource  = "*"
+        Condition = { StringEquals = { "aws:RequestedRegion" = var.aws_region } }
+      },
+      {
+        Sid      = "ConnectToEnvironment"
+        Effect   = "Allow"
+        Action   = ["lightsail:GetInstanceAccessDetails", "lightsail:OpenInstancePublicPorts", "lightsail:CloseInstancePublicPorts"]
+        Resource = "arn:aws:lightsail:${var.aws_region}:${var.aws_account_id}:Instance/*"
+        Condition = { StringEquals = {
+          "aws:ResourceTag/Project"     = "BMH"
+          "aws:ResourceTag/Environment" = each.key
+        } }
+      },
+      {
+        Sid    = "ReadEnvironmentParameters"
+        Effect = "Allow"
+        Action = ["ssm:GetParameter", "ssm:GetParameters"]
+        Resource = [
+          "arn:aws:ssm:${var.ssm_region}:${var.aws_account_id}:parameter/bmh/${each.key}/*",
+          "arn:aws:ssm:${var.ssm_region}:${var.aws_account_id}:parameter/bmh/backup/${each.key}/*"
+        ]
+      },
+      {
+        Sid       = "DecryptParameters"
+        Effect    = "Allow"
+        Action    = "kms:Decrypt"
+        Resource  = "*"
+        Condition = { StringEquals = { "kms:ViaService" = "ssm.${var.ssm_region}.amazonaws.com", "kms:CallerAccount" = var.aws_account_id } }
+      }
+    ]
   })
 }
