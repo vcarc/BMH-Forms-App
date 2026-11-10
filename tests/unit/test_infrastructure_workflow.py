@@ -70,7 +70,7 @@ class TestInfrastructureWorkflow(unittest.TestCase):
 
     def test_workers_are_called_only(self):
         self.assertEqual(list(self.terraform_trigger), ["workflow_call"])
-        self.assertEqual(list(self.terraform_trigger["workflow_call"]["inputs"]), ["environment", "action"])
+        self.assertEqual(list(self.terraform_trigger["workflow_call"]["inputs"]), ["environment", "action", "keep_server_as_is"])
         self.assertEqual(list(self.ansible_trigger), ["workflow_call"])
         self.assertEqual(list(self.ansible_trigger["workflow_call"]["inputs"]), ["environment"])
 
@@ -102,9 +102,26 @@ class TestInfrastructureWorkflow(unittest.TestCase):
         self.assertEqual([name for name in names if name in order], order)
         self.assertEqual(steps[order[0]]["if"], "${{ inputs.action != 'destroy' }}")
         text = steps["Create the Terraform plan file"]["run"]
-        self.assertEqual(text.count("-var"), 1)
-        self.assertIn('if [ "$ACTION" = destroy ]; then args+=(-var instance_enabled=false); fi', text)
+        self.assertEqual(text.count("-var"), 2)
+        self.assertIn('[ "$ACTION" = destroy ]', text)
+        self.assertIn('[ "$KEEP_SERVER" = true ] && [ "$SERVER_EXISTS" != true ]', text)
         self.assertIn("infra/plan-policy.jq", steps["Check the plan against the plan policy"]["run"])
+
+    def test_server_existence_is_read_from_state_before_planning_when_asked(self):
+        names = [step["name"] for step in self.terraform_jobs["plan"]["steps"]]
+        self.assertLess(names.index("Check Whether Staging Server Exists"), names.index("Create the Terraform plan file"))
+        step = self.terraform_jobs["plan"]["steps"][names.index("Check Whether Staging Server Exists")]
+        self.assertEqual(step["if"], "${{ inputs.keep_server_as_is }}")
+        self.assertIn("output -json", step["run"])
+        self.assertIn("instance_enabled", step["run"])
+        self.assertIn("Staging is off.", step["run"])
+        self.assertEqual(self.terraform["on"]["workflow_call"]["outputs"]["server_exists"]["value"],
+                         "${{ jobs.plan.outputs.server_exists }}")
+
+    def test_infra_apply_never_passes_instance_enabled_and_does_not_keep_the_server_as_is(self):
+        caller = (ROOT / ".github/workflows/infra.yml").read_text()
+        self.assertNotIn("keep_server_as_is", caller)
+        self.assertNotIn("instance_enabled", caller)
 
     def test_apply_job_applies_the_saved_plan_from_main_only(self):
         apply = self.terraform_jobs["apply"]
@@ -280,12 +297,17 @@ class TestCdWorkflow(unittest.TestCase):
         self.assertEqual(job["with"]["action"], "${{ github.ref == 'refs/heads/main' && 'apply' || 'plan' }}")
         self.assertEqual(job["permissions"], {"contents": "read", "id-token": "write"})
         self.assertNotIn("if", job)
+        self.assertIs(job["with"]["keep_server_as_is"], True)
         # The apply holds the same lock as the Infra workflow; a pull request plan holds none.
         self.assertIn("'{0}-host', inputs.environment || 'staging'", job["concurrency"]["group"])
         self.assertIn("pull_request", job["concurrency"]["group"])
         self.assertFalse(job["concurrency"]["cancel-in-progress"])
         # Deploy needs the Terraform job green; an apply with no changes is a green job whose apply step is skipped.
         self.assertIn("needs.terraform.result == 'success'", self.deploy["if"])
+
+    def test_host_and_deploy_are_skipped_not_failed_when_staging_is_off(self):
+        for job in (self.jobs["host"], self.jobs["deploy"]):
+            self.assertIn("needs.terraform.outputs.server_exists == 'true'", job["if"])
 
     def test_permissions_are_least_privilege_per_job(self):
         self.assertEqual(self.workflow["permissions"], {"contents": "read"})
@@ -351,7 +373,7 @@ class TestCdWorkflow(unittest.TestCase):
         self.assertEqual(setup["with"], {"role": "plan"})
         self.assertEqual(self.jobs["host"]["outputs"], {"active": "${{ steps.host.outputs.active }}"})
         self.assertEqual(self.jobs["host"]["if"],
-                         "${{ !cancelled() && github.event_name != 'pull_request' && needs.terraform.result == 'success' }}")
+                         "${{ !cancelled() && github.event_name != 'pull_request' && needs.terraform.result == 'success' && needs.terraform.outputs.server_exists == 'true' }}")
         guard = steps[0]
         self.assertEqual(guard["name"], "Require main")
         self.assertEqual(guard["if"], "${{ github.ref != 'refs/heads/main' }}")
