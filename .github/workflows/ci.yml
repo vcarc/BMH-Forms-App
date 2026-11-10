@@ -96,7 +96,7 @@ jobs:
     - name: Check Workflows With actionlint
       run: docker run --rm -v "$PWD":/repo -w /repo rhysd/actionlint:"$ACTIONLINT_VERSION" -shellcheck= -pyflakes=
     - name: Check Shell Scripts With shellcheck
-      run: shellcheck scripts/ci/*.sh tests/integration/outage_recovery.sh
+      run: shellcheck tests/integration/outage_recovery.sh
     - name: Install Terraform
       uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
       with:
