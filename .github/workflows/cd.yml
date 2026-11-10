@@ -151,7 +151,7 @@ jobs:
         if-no-files-found: warn
   # Plan on every run. On main, apply the saved plan when it has changes (staging needs no approval). A pull request only plans.
   terraform:
-    name: Terraform Plan And Apply Infrastructure
+    name: Terraform Sync Infrastructure
     uses: ./.github/workflows/reusable-terraform.yml
     with:
       environment: ${{ inputs.environment || 'staging' }}
