@@ -159,6 +159,7 @@ run "deploy_role_is_exact_environment_and_narrow" {
     github_repository = "synthetic-owner/synthetic-repo"
     provisioning = {
       staging = {
+        dns_record = { zone_id = "ZSYNTHETIC", name = "staging.example.test" }
       }
     }
   }
@@ -170,11 +171,16 @@ run "deploy_role_is_exact_environment_and_narrow" {
     error_message = "Deploy must trust only the exact staging GitHub Environment."
   }
   assert {
-    condition     = length(regexall("(Create|Delete|Put|iam:)", join(",", flatten([for statement in jsondecode(aws_iam_role_policy.deploy["staging"].policy).Statement : statement.Action])))) == 0
-    error_message = "Deploy policy must not create, delete, put or touch IAM."
+    condition = toset(flatten([for statement in jsondecode(aws_iam_role_policy.deploy["staging"].policy).Statement : statement.Action])) == toset([
+      "lightsail:GetInstance", "lightsail:GetInstancePortStates",
+      "lightsail:GetInstanceAccessDetails", "lightsail:OpenInstancePublicPorts", "lightsail:CloseInstancePublicPorts",
+      "ssm:GetParameter", "ssm:GetParameters", "ssm:DescribeParameters", "kms:Decrypt",
+      "s3:GetObject", "s3:PutObject", "s3:ListBucket",
+    ])
+    error_message = "Deploy policy must allow exactly server access, parameter reads, decrypt and the certificate cache, nothing else."
   }
   assert {
-    condition     = jsondecode(aws_iam_role_policy.deploy["staging"].policy).Statement[1].Condition.StringEquals["aws:ResourceTag/Environment"] == "staging" && jsondecode(aws_iam_role_policy.deploy["staging"].policy).Statement[2].Resource[0] == "arn:aws:ssm:sa-east-1:000000000000:parameter/bmh/staging/*"
+    condition     = jsondecode(aws_iam_role_policy.deploy["staging"].policy).Statement[1].Condition.StringEquals["aws:ResourceTag/Environment"] == "staging" && join(",", jsondecode(aws_iam_role_policy.deploy["staging"].policy).Statement[2].Resource) == join(",", ["arn:aws:ssm:sa-east-1:000000000000:parameter/bmh/staging/*", "arn:aws:ssm:sa-east-1:000000000000:parameter/bmh/backup/staging/*"])
     error_message = "Deploy must be limited to its own environment servers and parameters."
   }
   assert {
