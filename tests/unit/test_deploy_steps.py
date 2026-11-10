@@ -67,12 +67,13 @@ class TestDeploySteps(unittest.TestCase):
 
     def test_release_settings_add_the_commit_digests_and_mode_to_the_host_configuration(self):
         host = {"bmh_environment": "staging", "bmh_domain": "staging.example.test"}
-        result = self.run_step("Write the release settings", HOST_CONFIGURATION=json.dumps(host), AWS_ACCOUNT_ID="123456789012",
+        result = self.run_step("Write the release settings", HOST_CONFIGURATION=json.dumps(host), AWS_ACCOUNT_ID="123456789012", AWS_REGION="eu-west-1",
                                REVISION=self.main, MIGRATION_MODE="compatible-migrations",
                                IMAGE=f"ghcr.io/owner/repo@{APP_DIGEST}", NGINX_IMAGE=f"ghcr.io/owner/repo-nginx@{NGINX_DIGEST}")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads((self.temp / "release.json").read_text()), {
-            **host, "bmh_account_id": "123456789012", "bmh_commit": self.main,
+            **host, "bmh_account_id": "123456789012", "bmh_certificate_bucket": "bmh-terraform-state-123456789012-eu-west-1",
+            "bmh_certificate_region": "eu-west-1", "bmh_commit": self.main,
             "bmh_image": f"ghcr.io/owner/repo@{APP_DIGEST}", "bmh_nginx_image": f"ghcr.io/owner/repo-nginx@{NGINX_DIGEST}",
             "bmh_migration_mode": "compatible-migrations"})
 
@@ -89,6 +90,116 @@ class TestDeploySteps(unittest.TestCase):
         self.assertEqual(step["if"], "${{ failure() }}")
         self.assertIs(step["continue-on-error"], True)
         self.assertNotIn("env", step)
+
+
+def action_script(action, name):
+    data = yaml.safe_load((ROOT / f".github/actions/{action}/action.yml").read_text())
+    return next(step for step in data["runs"]["steps"] if step.get("name") == name)["run"]
+
+
+STUBS = {
+    "aws": 'echo "aws $*" >> "$STUB_LOG"; case "$*" in *"open-instance-public-ports"*"fromPort=$STUB_FAIL_PORT,"*) exit 1;; '
+           '*get-instance-access-details*) cat "$STUB_DETAILS";; esac',
+    "curl": 'printf "%s" "$STUB_IP"',
+    "ssh": 'echo "ssh $*" >> "$STUB_LOG"',
+    "date": 'if [ "$1" = "-d" ]; then echo "$STUB_EXPIRES"; else echo 1000; fi',
+}
+SECRET = "SECRET-KEY-MATERIAL"
+
+
+@unittest.skipUnless(yaml is not None and shutil.which("jq"), "Requires PyYAML and jq")
+class TestSshSteps(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory(prefix="ssh-steps-")
+        self.addCleanup(self.directory.cleanup)
+        self.temp = Path(self.directory.name)
+        (self.temp / "bin").mkdir()
+        for name, body in STUBS.items():
+            path = self.temp / "bin" / name
+            path.write_text("#!/bin/bash\n" + body + "\n")
+            path.chmod(0o755)
+        (self.temp / "ssh").mkdir()
+        (self.temp / "ssh/identity").write_text(SECRET)
+        self.log, self.env_file = self.temp / "log", self.temp / "env"
+        self.log.touch()
+        self.env_file.touch()
+
+    def run_script(self, script, expires=None, **env):
+        details = {"privateKey": SECRET, "certKey": SECRET, "username": "u", "ipAddress": "1.2.3.4", "hostKeys": [{"algorithm": "a", "publicKey": "k"}],
+                   "expiresAt": 5000 if expires is None else expires}
+        (self.temp / "details").write_text(json.dumps(details))
+        base = dict(os.environ, PATH=f"{self.temp / 'bin'}:{os.environ['PATH']}", RUNNER_TEMP=str(self.temp), GITHUB_ENV=str(self.env_file),
+                    GITHUB_OUTPUT=str(self.temp / "out"), STUB_LOG=str(self.log), STUB_DETAILS=str(self.temp / "details"),
+                    STUB_IP="9.9.9.9", INSTANCE="i", REGION="r", PORTS="22 443", ENVIRONMENT="staging", GITHUB_WORKSPACE=str(self.temp))
+        return subprocess.run(["bash", "-eo", "pipefail", "-c", script], env=dict(base, **env), capture_output=True, text=True)
+
+    def open_ports(self, **env):
+        return self.run_script(action_script("ssh-access", "Open the ports for this runner only"), **env)
+
+    def test_a_missing_or_garbage_runner_address_opens_nothing(self):
+        for ip in ("", "<html>oops</html>"):
+            with self.subTest(ip=ip):
+                self.assertNotEqual(self.open_ports(STUB_IP=ip).returncode, 0)
+                self.assertNotIn("open-instance-public-ports", self.log.read_text())
+                self.assertEqual(self.env_file.read_text(), "")
+
+    def test_a_failed_second_open_records_and_closes_only_the_first_port(self):
+        self.assertNotEqual(self.open_ports(STUB_FAIL_PORT="443").returncode, 0)
+        recorded = dict(line.split("=", 1) for line in self.env_file.read_text().split())
+        self.assertEqual(recorded["BMH_SSH_PORTS"], "22")
+        self.log.write_text("")
+        closed = self.run_script(action_script("ssh-close", "Close the ports for this runner"), **{k: v for k, v in recorded.items()})
+        self.assertEqual(closed.returncode, 0, closed.stderr)
+        calls = self.log.read_text()
+        self.assertEqual(calls.count("close-instance-public-ports"), 1)
+        self.assertIn("fromPort=22,", calls)
+        self.assertFalse((self.temp / "ssh").exists())
+
+    def test_close_with_nothing_opened_is_a_no_op_that_removes_the_key_directory(self):
+        result = self.run_script(action_script("ssh-close", "Close the ports for this runner"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.log.read_text(), "")
+        self.assertFalse((self.temp / "ssh").exists())
+
+    def test_key_material_never_reaches_the_output(self):
+        script = action_script("ssh-access", "Get the temporary certificate and host keys")
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        bad = self.run_script(script, expires=1100)
+        self.assertNotIn(SECRET, result.stdout + result.stderr + bad.stdout + bad.stderr)
+
+    def test_a_certificate_that_expires_within_five_minutes_is_refused(self):
+        script = action_script("ssh-access", "Get the temporary certificate and host keys")
+        self.assertNotEqual(self.run_script(script, expires=1299).returncode, 0)
+        self.assertEqual(self.run_script(script, expires=1301).returncode, 0)
+        late = self.run_script(script, expires="2026-01-01T00:00:00+00:00", STUB_EXPIRES="1100")
+        self.assertIn("expires too soon", late.stdout)
+
+
+@unittest.skipUnless(yaml is not None and shutil.which("jq"), "Requires PyYAML and jq")
+class TestHostInfoOutput(unittest.TestCase):
+    def test_the_configuration_output_has_no_account_id_but_the_release_still_gets_the_bucket(self):
+        with tempfile.TemporaryDirectory(prefix="host-info-") as directory:
+            temp = Path(directory)
+            (temp / "bin").mkdir()
+            outputs = {"instance_enabled": {"value": True}, "instance_name": {"value": "i"}, "domain": {"value": "s.example.test."},
+                       "host_configuration": {"value": {"bmh_environment": "staging", "bmh_account_id": "123456789012", "bmh_region": "eu-west-1"}}}
+            (temp / "outputs.json").write_text(json.dumps(outputs))
+            terraform = temp / "bin/terraform"
+            terraform.write_text(f"#!/bin/bash\ncat {temp / 'outputs.json'}\n")
+            terraform.chmod(0o755)
+            env = dict(os.environ, PATH=f"{temp / 'bin'}:{os.environ['PATH']}", RUNNER_TEMP=str(temp), GITHUB_OUTPUT=str(temp / "out"),
+                       GITHUB_ENV=str(temp / "genv"), TF_DIR="x", ENVIRONMENT="staging", AWS_ACCOUNT_ID="123456789012", AWS_REGION="eu-west-1")
+            script = action_script("host-info", "Read the Terraform outputs")
+            result = subprocess.run(["bash", "-eo", "pipefail", "-c", script], env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            configuration = next(line for line in (temp / "out").read_text().splitlines() if line.startswith("configuration="))
+            self.assertNotRegex(configuration, r"\d{12}")
+            self.assertEqual(json.loads(configuration.split("=", 1)[1])["bmh_domain"], "s.example.test")
+            release = subprocess.run(["bash", "-eo", "pipefail", "-c", deploy_step("Write the release settings")["run"]], capture_output=True, text=True,
+                                     env=dict(env, HOST_CONFIGURATION=configuration.split("=", 1)[1], REVISION="a" * 40, MIGRATION_MODE="m", IMAGE="i", NGINX_IMAGE="n"))
+            self.assertEqual(release.returncode, 0, release.stderr)
+            self.assertEqual(json.loads((temp / "release.json").read_text())["bmh_certificate_bucket"], "bmh-terraform-state-123456789012-eu-west-1")
 
 
 if __name__ == "__main__":

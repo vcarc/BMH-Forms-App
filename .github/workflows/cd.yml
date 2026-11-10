@@ -9,7 +9,8 @@
 #   Deploy Existing Image = deploy the images already published for the given revision (a full commit on main). CD never creates or deletes the server: when staging is off the
 #   plan keeps it off, the run says so in its summary, and the host and deploy jobs are skipped (the run stays green). Only Infra - Terraform & Ansible creates it.
 # Prerequisites: the STAGING_ALLOWED_CIDRS repository variable; the staging GitHub Environment; the bmh-staging-plan, bmh-staging-apply and bmh-staging-deploy roles from infra/bootstrap (the deploy role also needs ssm:DescribeParameters for the secrets check);
-#   a server created by Infra - Terraform & Ansible. The deploy job shares its concurrency group with that workflow.
+#   a server created by Infra - Terraform & Ansible. The deploy job shares its concurrency group with that workflow
+#   (<env>-host): a newer waiting run replaces an older waiting one in that group.
 name: CD
 run-name: '${{ github.event_name == ''pull_request'' && format(''PR #{0}'', github.event.pull_request.number) || inputs.environment || ''staging'' }}: ${{ github.event_name == ''pull_request'' && ''Terraform Plan'' || inputs.action || ''Build & Deploy'' }}'
 'on':
@@ -225,7 +226,7 @@ jobs:
       contains(fromJSON('["success","skipped"]'), needs.publish.result) &&
       needs.host.result == 'success' && needs.host.outputs.active == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 75
     environment: staging
     permissions:
       contents: read
@@ -277,7 +278,8 @@ jobs:
           { printf '### %s secrets check failed\n\n```\n' "$ENVIRONMENT"; cat "$report"; printf '```\n'; } >> "$GITHUB_STEP_SUMMARY"
           exit 1
         fi
-    # The revision goes into its own folder: the playbooks and the acceptance test of that revision run from there.
+    # The revision goes into its own folder: the playbooks and the acceptance tests come from the revision being deployed,
+    # while the workflow code and the actions come from the current main checkout.
     - name: Check out the revision to deploy
       run: git worktree add --detach "$RUNNER_TEMP/release" "$REVISION"
     - name: Check the deploy playbook
@@ -295,9 +297,10 @@ jobs:
         IMAGE: ${{ steps.images.outputs.image }}
         NGINX_IMAGE: ${{ steps.images.outputs.nginx_image }}
       run: |
-        jq -n --argjson host "$HOST_CONFIGURATION" --arg account "$AWS_ACCOUNT_ID" --arg revision "$REVISION" \
+        # The host job output has no account ID (GitHub drops outputs that contain it), so the bucket is rebuilt here.
+        jq -n --argjson host "$HOST_CONFIGURATION" --arg account "$AWS_ACCOUNT_ID" --arg region "$AWS_REGION" --arg revision "$REVISION" \
           --arg image "$IMAGE" --arg nginx "$NGINX_IMAGE" --arg mode "$MIGRATION_MODE" \
-          '$host + {bmh_account_id: $account, bmh_commit: $revision, bmh_image: $image, bmh_nginx_image: $nginx, bmh_migration_mode: $mode}' \
+          '$host + {bmh_account_id: $account, bmh_certificate_bucket: "bmh-terraform-state-\($account)-\($region)", bmh_certificate_region: $region, bmh_commit: $revision, bmh_image: $image, bmh_nginx_image: $nginx, bmh_migration_mode: $mode}' \
           > "$RUNNER_TEMP/release.json"
     # HTTPS is opened as well: the deploy and the acceptance test both check the site from this runner.
     - name: Open temporary SSH and HTTPS access
@@ -360,6 +363,7 @@ jobs:
     - name: Close temporary SSH and HTTPS access
       if: ${{ always() }}
       uses: ./.github/actions/ssh-close
+      timeout-minutes: 5
     - name: Remove temporary files
       if: ${{ always() }}
       run: rm -f "$RUNNER_TEMP/release.json"
