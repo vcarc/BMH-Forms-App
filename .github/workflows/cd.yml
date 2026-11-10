@@ -3,7 +3,7 @@
 #   the staging infrastructure (Terraform plan only, nothing is changed).
 # Flow: Docker Build, Test & Push Images To GHCR (build once, smoke-test, push; skipped when both sha-<commit> images exist) and Terraform Sync Infrastructure
 #   (first checks whether the staging server exists; plan on every run; apply on main only when the plan has changes) run in parallel
-#   → Terraform Reads Remote State In S3 (server settings) → Ansible Deploy Release (check the secrets, open temporary SSH and HTTPS access for the runner,
+#   → Terraform Reads S3 Remote State (server settings) → Ansible Deploy Release (check the secrets, open temporary SSH and HTTPS access for the runner,
 #   deploy the image digests, check staging over HTTPS, close the access).
 # Actions: Build & Deploy = publish the checked-out main commit, then deploy it ·
 #   Deploy Existing Image = deploy the images already published for the given revision (a full commit on main). CD never creates or deletes the server: when staging is off the
@@ -168,7 +168,7 @@ jobs:
       cancel-in-progress: false
   # Terraform reads the remote state in S3 (read-only plan role): is there a server, its domain, settings and certificate bucket. Nothing is deployed here.
   host:
-    name: Terraform Reads Remote State In S3
+    name: Terraform Reads S3 Remote State
     needs: terraform
     if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.terraform.result == 'success' && (needs.terraform.outputs.server_exists == 'true' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-24.04

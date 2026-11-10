@@ -282,7 +282,7 @@ class TestCdWorkflow(unittest.TestCase):
         self.assertEqual(list(self.jobs), ["publish", "terraform", "host", "deploy"])
         self.assertEqual([job["name"] for job in self.jobs.values()], [
             "Docker Build, Test & Push Images To GHCR", "Terraform Sync Infrastructure",
-            "Terraform Reads Remote State In S3", "Ansible Deploy Release"])
+            "Terraform Reads S3 Remote State", "Ansible Deploy Release"])
         self.assertNotIn("needs", self.jobs["publish"])
         self.assertNotIn("needs", self.jobs["terraform"])
         self.assertEqual(self.jobs["host"]["needs"], "terraform")
