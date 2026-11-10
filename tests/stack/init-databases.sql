@@ -1,0 +1,5 @@
+-- Two extra empty databases for the MySQL integration tests; the db container runs this once, on first start.
+CREATE DATABASE bmh_transaction_test;
+GRANT ALL ON bmh_transaction_test.* TO 'bmh_test'@'%';
+CREATE DATABASE bmh_migration_test;
+GRANT ALL ON bmh_migration_test.* TO 'bmh_test'@'%';
