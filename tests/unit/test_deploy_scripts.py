@@ -124,7 +124,7 @@ class TestDeployCommands(unittest.TestCase):
     def test_require_active_names_the_workflow_and_the_apply_action(self):
         result = self.run_script("require_active", HOST_ACTIVE="false")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Run Infra - Terraform & Ansible with the action Terraform Apply & Ansible Configure first.", result.stderr)
+        self.assertIn("Run Infra - Terraform & Ansible with the action Apply, then Configure, first.", result.stderr)
 
     def test_prepare_release_refuses_a_bad_migration_mode_or_unpublished_images(self):
         for mode in ("", "full", "maintenance; rm"):

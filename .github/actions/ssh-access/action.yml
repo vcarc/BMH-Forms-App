@@ -1,0 +1,116 @@
+name: Open temporary SSH access to the server
+description: Check the server tags, fetch a short-lived SSH certificate and the host keys from Lightsail, open the firewall only for this runner, and set up ssh and Ansible to use them.
+# The caller must already be signed in to AWS with a role that can use the server, and must add an `if: always()` step
+# using ./.github/actions/ssh-close after its last use of the server. Nothing here is stored beyond the job: the key,
+# certificate and known_hosts are files in $RUNNER_TEMP/ssh (mode 0600) and are removed by ssh-close.
+# Sets for later steps: BMH_SSH_CONFIG, BMH_SSH_HOST, BMH_SSH_ENVIRONMENT, ANSIBLE_CONFIG, ANSIBLE_SSH_ARGS, ANSIBLE_HOST_KEY_CHECKING.
+inputs:
+  environment:
+    description: staging or prod. The server must be tagged Project=BMH and Environment=<this>.
+    required: true
+  instance:
+    description: The Lightsail server name.
+    required: true
+  region:
+    description: The Lightsail region.
+    required: true
+  ports:
+    description: Ports to open for this runner, separated by spaces. 22 for SSH; add 443 only for the live acceptance test.
+    default: '22'
+outputs:
+  expires_at:
+    description: When the temporary certificate expires.
+    value: ${{ steps.credentials.outputs.expires_at }}
+runs:
+  using: composite
+  steps:
+    - name: Check the server belongs to this environment
+      shell: bash
+      env:
+        ENVIRONMENT: ${{ inputs.environment }}
+        INSTANCE: ${{ inputs.instance }}
+        REGION: ${{ inputs.region }}
+      run: |
+        aws lightsail get-instance --region "$REGION" --instance-name "$INSTANCE" --query 'instance.tags' --output json \
+          | jq -e --arg environment "$ENVIRONMENT" 'map({(.key): .value}) | add // {} | .Project == "BMH" and .Environment == $environment' > /dev/null \
+          || { echo "::error::$INSTANCE is not tagged Project=BMH and Environment=$ENVIRONMENT."; exit 1; }
+    # No trust on first use: the host keys come from the AWS API. A brand-new server may not have published them yet, so wait up to 5 minutes.
+    - name: Get the temporary certificate and host keys
+      id: credentials
+      shell: bash
+      env:
+        ENVIRONMENT: ${{ inputs.environment }}
+        INSTANCE: ${{ inputs.instance }}
+        REGION: ${{ inputs.region }}
+      run: |
+        umask 077
+        dir="$RUNNER_TEMP/ssh"
+        mkdir -p "$dir"
+        for attempt in $(seq 1 30); do
+          aws lightsail get-instance-access-details --region "$REGION" --instance-name "$INSTANCE" --protocol ssh --query accessDetails --output json > "$dir/details.json"
+          if jq -e '(.hostKeys // []) | length > 0' "$dir/details.json" > /dev/null; then break; fi
+          echo "The server has not published its host keys yet (attempt $attempt of 30)."
+          sleep 10
+        done
+        jq -e '(.hostKeys // []) | length > 0' "$dir/details.json" > /dev/null \
+          || { echo "::error::Lightsail did not publish host keys for $INSTANCE within 5 minutes."; exit 1; }
+        ip=$(jq -r .ipAddress "$dir/details.json")
+        user=$(jq -r .username "$dir/details.json")
+        jq -r .privateKey "$dir/details.json" > "$dir/identity"
+        jq -r .certKey "$dir/details.json" > "$dir/identity-cert.pub"
+        jq -r '.ipAddress as $ip | .hostKeys[] | "\($ip) \(.algorithm) \(.publicKey)"' "$dir/details.json" > "$dir/known_hosts"
+        echo "expires_at=$(jq -r .expiresAt "$dir/details.json")" >> "$GITHUB_OUTPUT"
+        rm -f "$dir/details.json"
+        cat > "$dir/ssh_config" <<CONFIG
+        Host bmh-target
+            HostName $ip
+            User $user
+            IdentityFile $dir/identity
+            CertificateFile $dir/identity-cert.pub
+            UserKnownHostsFile $dir/known_hosts
+            StrictHostKeyChecking yes
+            IdentitiesOnly yes
+            BatchMode yes
+            ConnectTimeout 10
+            ConnectionAttempts 3
+            ServerAliveInterval 30
+            ServerAliveCountMax 10
+            ControlMaster auto
+            ControlPersist 60
+            ControlPath $dir/control-%C
+        CONFIG
+        # Ansible reads the same ssh configuration, so every connection is verified against the API host keys.
+        {
+          echo "BMH_SSH_CONFIG=$dir/ssh_config"
+          echo "BMH_SSH_HOST=bmh-target"
+          echo "BMH_SSH_ENVIRONMENT=$ENVIRONMENT"
+          echo "ANSIBLE_CONFIG=$GITHUB_WORKSPACE/infra/ansible/ansible.cfg"
+          echo "ANSIBLE_SSH_ARGS=-F $dir/ssh_config"
+          echo "ANSIBLE_HOST_KEY_CHECKING=True"
+        } >> "$GITHUB_ENV"
+    - name: Open the ports for this runner only
+      shell: bash
+      env:
+        INSTANCE: ${{ inputs.instance }}
+        REGION: ${{ inputs.region }}
+        PORTS: ${{ inputs.ports }}
+      run: |
+        ip=$(curl -fsS --max-time 10 https://checkip.amazonaws.com | tr -d '[:space:]')
+        [[ "$ip" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || { echo "::error::Could not find the runner IPv4 address."; exit 1; }
+        # Saved before opening, so ssh-close still removes the rule if an open call timed out half way.
+        printf 'BMH_SSH_INSTANCE=%s\nBMH_SSH_REGION=%s\nBMH_SSH_PORTS=%s\nBMH_SSH_RUNNER_CIDR=%s/32\n' "$INSTANCE" "$REGION" "$PORTS" "$ip" >> "$GITHUB_ENV"
+        for port in $PORTS; do
+          echo "Opening port $port for $ip/32."
+          aws lightsail open-instance-public-ports --region "$REGION" --instance-name "$INSTANCE" \
+            --port-info "fromPort=$port,toPort=$port,protocol=tcp,cidrs=$ip/32" > /dev/null
+        done
+    - name: Wait until the server accepts SSH
+      shell: bash
+      run: |
+        for attempt in $(seq 1 30); do
+          ssh -F "$BMH_SSH_CONFIG" bmh-target true && exit 0
+          echo "SSH is not ready yet (attempt $attempt of 30)."
+          sleep 10
+        done
+        echo "::error::The server did not accept SSH within 5 minutes."
+        exit 1

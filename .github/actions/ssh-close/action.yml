@@ -1,0 +1,26 @@
+name: Close the temporary SSH access
+description: Close the SSH connection, close the ports opened for this runner, and delete the key, certificate and known_hosts.
+# Use it in a step with `if: always()` after the last use of the server. It does nothing when ssh-access never got as far as opening a port.
+runs:
+  using: composite
+  steps:
+    - name: Close the SSH connection
+      shell: bash
+      run: |
+        if [ -n "${BMH_SSH_CONFIG:-}" ] && [ -f "$BMH_SSH_CONFIG" ]; then
+          ssh -F "$BMH_SSH_CONFIG" -O exit bmh-target 2> /dev/null || true
+        fi
+    - name: Close the ports for this runner
+      shell: bash
+      run: |
+        failed=0
+        for port in ${BMH_SSH_PORTS:-}; do
+          echo "Closing port $port for $BMH_SSH_RUNNER_CIDR."
+          aws lightsail close-instance-public-ports --region "$BMH_SSH_REGION" --instance-name "$BMH_SSH_INSTANCE" \
+            --port-info "fromPort=$port,toPort=$port,protocol=tcp,cidrs=$BMH_SSH_RUNNER_CIDR" > /dev/null || failed=1
+        done
+        rm -rf "$RUNNER_TEMP/ssh"
+        if [ "$failed" = 1 ]; then
+          echo "::error::Could not close a port for $BMH_SSH_RUNNER_CIDR on $BMH_SSH_INSTANCE. Check the server firewall."
+          exit 1
+        fi
