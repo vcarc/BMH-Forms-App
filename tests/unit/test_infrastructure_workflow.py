@@ -191,8 +191,8 @@ class TestInfrastructureWorkflow(unittest.TestCase):
             (["docs/TESTING.md", "README.md"], False, False), ([], False, False),
             (["app/models.py"], True, False), (["tests/unit/test_backup_health.py"], True, False),
             (["Dockerfile"], True, False), (["infra/modules/environment/main.tf"], False, True),
-            (["scripts/ci/host.sh"], False, True), (["versions.env"], False, True),
-            (["tests/unit/test_publish_images.py"], False, True), (["tests/unit/test_deploy_scripts.py"], False, True),
+            (["scripts/ci/publish_images.py"], False, True), (["versions.env"], False, True),
+            (["tests/unit/test_publish_images.py"], False, True), (["tests/unit/test_deploy_steps.py"], False, True),
             (["scripts/setup_credentials.py"], True, True),
             (["tests/staging/acceptance.py"], True, True),
             (["requirements/base.txt"], False, True), (["infra/README.md"], True, True),
@@ -281,7 +281,7 @@ class TestCdWorkflow(unittest.TestCase):
         self.assertEqual(list(self.jobs), ["publish", "terraform", "host", "deploy"])
         self.assertEqual([job["name"] for job in self.jobs.values()], [
             "Docker Build, Test & Push Images To GHCR", "Terraform Sync Infrastructure",
-            "Terraform Reads Remote State In S3", "Ansible Deploy"])
+            "Terraform Reads Remote State In S3", "Ansible Deploy Release"])
         self.assertNotIn("needs", self.jobs["publish"])
         self.assertNotIn("needs", self.jobs["terraform"])
         self.assertEqual(self.jobs["host"]["needs"], "terraform")
@@ -339,23 +339,23 @@ class TestCdWorkflow(unittest.TestCase):
         self.assertEqual(self.deploy["environment"], "staging")
         self.assertEqual(self.deploy["timeout-minutes"], 50)
         env = self.deploy["env"]
-        self.assertEqual(env["ALLOWED_CIDRS"], "${{ vars.STAGING_ALLOWED_CIDRS }}")
-        self.assertEqual(env["TF_IN_AUTOMATION"], "true")
-        self.assertEqual(env["TF_INPUT"], "false")
         self.assertEqual(env["MIGRATION_MODE"], "${{ inputs.migration_mode || 'compatible-migrations' }}")
+        # The deploy job never touches Terraform: the server settings come from the host job.
+        for name in ("TF_IN_AUTOMATION", "ALLOWED_CIDRS"):
+            self.assertNotIn(name, env)
         # The registry token is visible only to the steps that talk to the registry.
         self.assertNotIn("GHCR_TOKEN", env)
         self.assertNotIn("GHCR_USERNAME", env)
         self.assertNotIn("GHCR_TOKEN", self.jobs["publish"]["env"])
         self.assertNotIn("GHCR_USER", self.jobs["publish"]["env"])
-        for job, user, commands in (
-                ("deploy", "GHCR_USERNAME", ("prepare_release", "deploy_release")),
-                ("publish", "GHCR_USER", ("publish_images.py status", "publish_images.py publish"))):
+        for job, user, names in (
+                ("deploy", "GHCR_USER", ["Find the image digests of the revision"]),
+                ("publish", "GHCR_USER", ["Check whether the images are already published", "Push the tested images to GHCR"])):
             with_token = [step for step in self.jobs[job]["steps"] if "GHCR_TOKEN" in step.get("env", {})]
-            self.assertEqual(len(with_token), 2, job)
-            for step, command in zip(with_token, commands):
-                self.assertIn(command, step["run"])
-                self.assertEqual(step["env"][user], "${{ github.actor }}")
+            deploying = [step["name"] for step in with_token]
+            self.assertEqual(deploying, names if job == "publish" else names + ["Deploy the release with Ansible"], job)
+            for step in with_token:
+                self.assertEqual(step["env"].get(user, step["env"].get("GHCR_USERNAME")), "${{ github.actor }}")
                 self.assertEqual(step["env"]["GHCR_TOKEN"], "${{ github.token }}")
         self.assertIn("inputs.revision", env["REVISION"])
         self.assertIn("github.sha", env["REVISION"])
@@ -363,11 +363,13 @@ class TestCdWorkflow(unittest.TestCase):
         self.assertNotIn("environment", self.jobs["host"])
         self.assertNotIn("environment", self.jobs["publish"])
 
-    def test_host_job_reads_state_with_the_plan_role_and_reports_active(self):
+    def test_host_job_reads_state_with_the_plan_role_and_reports_the_server(self):
         steps = self.jobs["host"]["steps"]
         setup = next(step for step in steps if step.get("uses") == "./.github/actions/infra-setup")
         self.assertEqual(setup["with"], {"role": "plan"})
-        self.assertEqual(self.jobs["host"]["outputs"], {"active": "${{ steps.host.outputs.active }}"})
+        self.assertEqual(self.jobs["host"]["outputs"], {
+            "active": "${{ steps.host.outputs.active }}", "instance": "${{ steps.host.outputs.instance }}",
+            "region": "${{ steps.host.outputs.region }}", "configuration": "${{ steps.host.outputs.configuration }}"})
         self.assertEqual(self.jobs["host"]["if"],
                          "${{ !cancelled() && github.event_name != 'pull_request' && needs.terraform.result == 'success' && needs.terraform.outputs.server_exists == 'true' }}")
         guard = steps[0]
@@ -375,49 +377,56 @@ class TestCdWorkflow(unittest.TestCase):
         self.assertEqual(guard["if"], "${{ github.ref != 'refs/heads/main' }}")
         self.assertIn("::error::CD only publishes and deploys from main.", guard["run"])
         self.assertIn("exit 1", guard["run"])
-        manual = next(step for step in steps if step.get("run") == "bash scripts/ci/host.sh require_active")
         self.assertEqual(next(step for step in steps if step.get("id") == "host")["uses"], "./.github/actions/host-info")
-        self.assertEqual(manual["if"], "${{ github.event_name == 'workflow_dispatch' }}")
+        manual = next(step for step in steps if step["name"] == "Require an active host for a manual deployment")
+        self.assertIn("github.event_name == 'workflow_dispatch'", manual["if"])
         note = next(step for step in steps if "GITHUB_STEP_SUMMARY" in step.get("run", ""))
         self.assertIn("github.event_name == 'push'", note["if"])
-        self.assertEqual(steps[-1]["run"], 'rm -f "$RUNNER_TEMP/infra-outputs.json" "$RUNNER_TEMP/host.json" "$RUNNER_TEMP/configuration.json"')
         self.assertEqual(steps[-1]["if"], "${{ always() && github.ref == 'refs/heads/main' }}")
 
     def test_deploy_job_steps_run_in_the_safe_order(self):
         steps = self.deploy["steps"]
-        order = [step.get("run", step.get("uses")) for step in steps]
-        self.assertEqual(order, [
-            "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-            "./.github/actions/infra-setup",
-            "./.github/actions/host-info",
-            "bash scripts/ci/host.sh require_active",
-            "bash scripts/ci/host.sh require_main_revision",
-            "bash scripts/ci/host.sh install_tools browser",
-            'git checkout --detach "$REVISION"',
-            "bash scripts/ci/host.sh check_playbook",
-            "bash scripts/ci/host.sh check_secrets",
-            "bash scripts/ci/host.sh prepare_release",
-            "bash scripts/ci/host.sh deploy_release",
-            "bash scripts/ci/host.sh check_release",
-            "bash scripts/ci/host.sh diagnose_host",
-            'rm -f "$RUNNER_TEMP/infra-outputs.json" "$RUNNER_TEMP/host.json" "$RUNNER_TEMP/configuration.json"\nrm -f "$RUNNER_TEMP/release.json"\n',
-            "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
-        ])
+        names = [step["name"] for step in steps]
+        self.assertEqual(names, [
+            "Check out source and history", "Require main", "Read the account and regions from the environment configuration",
+            "Sign in to AWS with the deploy role", "Install Ansible, the checks and the browser", "Check the required secrets",
+            "Check out the revision to deploy", "Check the deploy playbook", "Find the image digests of the revision",
+            "Write the release settings", "Open temporary SSH and HTTPS access", "Deploy the release with Ansible",
+            "Check staging HTTPS, assets and deployed version", "Collect server diagnostics",
+            "Close temporary SSH and HTTPS access", "Remove temporary files", "Upload staging acceptance results"])
         self.assertEqual(steps[0]["with"], {"persist-credentials": False, "fetch-depth": 0})
-        self.assertEqual(steps[1]["with"], {"role": "apply"})
-        for step in steps[-2:]:
-            self.assertEqual(step["if"], "${{ always() }}")
-        self.assertEqual(steps[-1]["with"]["path"], "test-artifacts/staging/")
+        by_name = dict(zip(names, steps))
+        # The deploy role, never the apply role, and no Terraform in this job.
+        self.assertIn("-deploy", by_name["Sign in to AWS with the deploy role"]["with"]["role-to-assume"])
+        self.assertNotIn("infra-setup", yaml.safe_dump(self.deploy))
+        self.assertNotIn("terraform -chdir", yaml.safe_dump(self.deploy))
+        self.assertEqual(by_name["Open temporary SSH and HTTPS access"]["with"]["ports"], "22 443")
+        # Everything that talks to the server sits between opening and closing; the close always runs.
+        opened, closed = names.index("Open temporary SSH and HTTPS access"), names.index("Close temporary SSH and HTTPS access")
+        for name in ("Deploy the release with Ansible", "Check staging HTTPS, assets and deployed version", "Collect server diagnostics"):
+            self.assertLess(opened, names.index(name))
+            self.assertLess(names.index(name), closed)
+        self.assertEqual(steps[closed]["uses"], "./.github/actions/ssh-close")
+        self.assertEqual(steps[closed]["if"], "${{ always() }}")
+        self.assertEqual(steps[-1]["if"], "${{ always() }}")
+        # The revision is deployed from its own folder, so an old revision cannot remove this workflow's actions.
+        self.assertIn("git worktree add", by_name["Check out the revision to deploy"]["run"])
+        for name in ("Check the deploy playbook", "Deploy the release with Ansible", "Check staging HTTPS, assets and deployed version"):
+            self.assertEqual(by_name[name]["working-directory"], "${{ runner.temp }}/release")
+        self.assertIn("--syntax-check", by_name["Check the deploy playbook"]["run"])
+        self.assertIn("publish_images.py resolve", by_name["Find the image digests of the revision"]["run"])
+        self.assertIn("acceptance.py", by_name["Check staging HTTPS, assets and deployed version"]["run"])
+        self.assertLess(names.index("Check the required secrets"), names.index("Check out the revision to deploy"))
+        self.assertLess(names.index("Check the required secrets"), opened)
 
     def test_a_failed_deploy_prints_server_diagnostics_without_the_registry_token(self):
         steps = self.deploy["steps"]
         names = [step.get("name") for step in steps]
         step = steps[names.index("Collect server diagnostics")]
         self.assertEqual(names.index("Check staging HTTPS, assets and deployed version") + 1, names.index("Collect server diagnostics"))
-        self.assertEqual(names.index("Collect server diagnostics") + 1, names.index("Remove temporary files"))
+        self.assertEqual(names.index("Collect server diagnostics") + 1, names.index("Close temporary SSH and HTTPS access"))
         self.assertEqual(step["if"], "${{ failure() }}")
         self.assertIs(step["continue-on-error"], True)
-        self.assertEqual(step["run"], "bash scripts/ci/host.sh diagnose_host")
         self.assertNotIn("env", step)
         self.assertNotIn("GHCR_TOKEN", yaml.safe_dump(step))
         self.assertEqual(self.deploy["permissions"], {"contents": "read", "id-token": "write", "packages": "read"})
@@ -697,9 +706,11 @@ class TestTemporarySshAccess(unittest.TestCase):
 
     def test_no_workflow_or_action_refers_to_the_removed_files(self):
         for path in [*(ROOT / ".github").rglob("*.y*ml"), ROOT / "scripts/setup_credentials.py"]:
-            for removed in ("reusable-ansible", "wait_for_host"):
-                self.assertNotIn(removed, path.read_text(), str(path))
-        self.assertFalse((ROOT / ".github/workflows/reusable-ansible.yml").exists())
+            for removed in ("runner_access", "host.sh", "reusable-ansible", "wait_for_host"):
+                if path.name != "test_infrastructure_workflow.py":
+                    self.assertNotIn(removed, path.read_text(), str(path))
+        for removed in ("scripts/runner_access.py", "scripts/ci/host.sh", ".github/workflows/reusable-ansible.yml"):
+            self.assertFalse((ROOT / removed).exists(), removed)
 
 
 class TestCertificateArchive(unittest.TestCase):
