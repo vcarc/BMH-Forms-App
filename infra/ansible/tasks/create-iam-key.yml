@@ -1,0 +1,52 @@
+---
+# One server IAM user (item is its aws-access-key entry). Needs bmh_region, bmh_environment and bmh_existing from create-secrets.yml.
+- name: Work out the user and the two parameter names
+  ansible.builtin.set_fact:
+    bmh_user: "bmh-{{ 'app' if item.path == 'app' else 'backup' }}-{{ bmh_environment }}"
+    bmh_access_name: "{{ item.full }}"
+    bmh_secret_name: "{{ item.full | replace('aws-access-key', 'aws-secret-key') }}"
+    bmh_created: {}
+
+- name: Stop when only one half of the pair is in Parameter Store
+  ansible.builtin.assert:
+    that: (bmh_access_name in (bmh_existing.stdout | from_json)) == (bmh_secret_name in (bmh_existing.stdout | from_json))
+    fail_msg: "Only one of {{ bmh_access_name }} and {{ bmh_secret_name }} exists. Recover the pair by hand; nothing was changed for {{ bmh_user }}."
+
+- name: Create the key and store both halves, only when SSM has neither
+  when: bmh_access_name not in (bmh_existing.stdout | from_json)
+  block:
+    - name: List the existing access keys of the user
+      ansible.builtin.command: "aws iam list-access-keys --user-name {{ bmh_user }} --query AccessKeyMetadata[].AccessKeyId --output text"
+      register: bmh_keys
+      changed_when: false
+
+    - name: Stop when the user already has a key that is not in Parameter Store
+      ansible.builtin.assert:
+        that: bmh_keys.stdout | trim == ''
+        fail_msg: "{{ bmh_user }} already has an access key but SSM has none. Recover it by hand; it is never replaced automatically."
+
+    - name: Create the access key
+      ansible.builtin.command: "aws iam create-access-key --user-name {{ bmh_user }} --output json"
+      register: bmh_created
+      no_log: true
+
+    - name: Store both halves
+      ansible.builtin.command:
+        argv: [aws, ssm, put-parameter, --region, "{{ bmh_region }}", --cli-input-json, file:///dev/stdin, --no-overwrite]
+        stdin: "{{ {'Name': item.name, 'Type': item.type, 'Value': item.value} | to_json }}"
+      loop:
+        - {name: "{{ bmh_access_name }}", type: String, value: "{{ (bmh_created.stdout | from_json).AccessKey.AccessKeyId }}"}
+        - {name: "{{ bmh_secret_name }}", type: SecureString, value: "{{ (bmh_created.stdout | from_json).AccessKey.SecretAccessKey }}"}
+      loop_control: {label: "{{ item.name }}"}
+      no_log: true
+  rescue:
+    - name: Remove the half-stored parameters and the new key
+      ansible.builtin.shell: |
+        aws ssm delete-parameters --region {{ bmh_region }} --names {{ bmh_access_name }} {{ bmh_secret_name }} || true
+        aws iam delete-access-key --user-name {{ bmh_user }} --access-key-id {{ (bmh_created.stdout | from_json).AccessKey.AccessKeyId }}
+      when: bmh_created.rc | default(1) == 0
+      no_log: true
+
+    - name: Stop, the new key was removed
+      ansible.builtin.fail:
+        msg: "Creating the key for {{ bmh_user }} failed; any new key and stored parameter was removed. Fix the cause and run again."
