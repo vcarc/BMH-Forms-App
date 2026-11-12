@@ -333,7 +333,7 @@ class TestHostConfiguration(unittest.TestCase):
             # A release cannot commission an empty host or change its environment.
             refused = run(success=False)
             self.assertIn('This server was never configured', refused)
-            self.assertIn('Terraform Apply & Ansible Configure', refused)
+            self.assertIn('which runs configure.yml before the deploy', refused)
             self.assertFalse((target / '.git').exists())
             run(configure)
             self.assertFalse((target / '.git').exists())

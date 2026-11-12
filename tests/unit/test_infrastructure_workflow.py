@@ -381,7 +381,7 @@ class TestCdWorkflow(unittest.TestCase):
         self.assertEqual(names, [
             "Check out source and history", "Require main", "Read the account and regions from the environment configuration",
             "Sign in to AWS with the deploy role", "Install Ansible, the checks and the browser",
-            "Check out the revision to deploy", "Check the deploy playbook", "Find the image digests of the revision",
+            "Check out the revision to deploy", "Check the configure and deploy playbooks", "Find the image digests of the revision",
             "Write the release settings", "Open temporary SSH and HTTPS access", "Configure the server with Ansible",
             "Deploy the release with Ansible",
             "Check staging HTTPS, assets and deployed version", "Collect server diagnostics",
@@ -403,9 +403,10 @@ class TestCdWorkflow(unittest.TestCase):
         self.assertEqual(steps[-1]["if"], "${{ always() }}")
         # The revision is deployed from its own folder, so an old revision cannot remove this workflow's actions.
         self.assertIn("git worktree add", by_name["Check out the revision to deploy"]["run"])
-        for name in ("Check the deploy playbook", "Deploy the release with Ansible", "Check staging HTTPS, assets and deployed version"):
+        for name in ("Check the configure and deploy playbooks", "Deploy the release with Ansible", "Check staging HTTPS, assets and deployed version"):
             self.assertEqual(by_name[name]["working-directory"], "${{ runner.temp }}/release")
-        self.assertIn("--syntax-check", by_name["Check the deploy playbook"]["run"])
+        for playbook in ("configure.yml", "deploy.yml"):
+            self.assertIn(f"--syntax-check -i infra/ansible/inventory.example.yml infra/ansible/{playbook}", by_name["Check the configure and deploy playbooks"]["run"])
         self.assertIn("publish_images.py resolve", by_name["Find the image digests of the revision"]["run"])
         self.assertIn("acceptance.py", by_name["Check staging HTTPS, assets and deployed version"]["run"])
         # Configure (its first play checks the secrets with the deploy role) runs from the revision, after SSH opens and before the deploy.
