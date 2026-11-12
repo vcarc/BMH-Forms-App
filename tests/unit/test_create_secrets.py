@@ -34,10 +34,12 @@ elif action == 'put-parameter':
     if os.path.exists(path):
         sys.exit(254)
     open(path, 'w').write(body['Value'])
+elif action == 'get-caller-identity':
+    print(os.environ.get('FAKE_ACCOUNT', '128902946203'))
 elif action == 'list-access-keys':
     print(os.environ.get('USER_KEYS', ''))
 elif action in ('delete-parameters', 'delete-access-key'):
-    pass
+    sys.exit(1 if os.environ.get('FAIL_DELETE') else 0)
 elif action == 'create-access-key':
     print(json.dumps({'AccessKey': {'AccessKeyId': 'AKIAFAKEKEY', 'SecretAccessKey': 'fake-secret-value'}}))
 '''
@@ -96,7 +98,7 @@ class TestCreateSecretsRun(unittest.TestCase):
 
     def run_playbook(self, environment='staging', **env):
         return subprocess.run(
-            ['ansible-playbook', str(ANSIBLE / 'create-secrets.yml'), '-e', f'bmh_environment={environment}'],
+            ['ansible-playbook', str(ANSIBLE / 'create-secrets.yml')] + (['-e', f'bmh_environment={environment}'] if environment is not None else []),
             capture_output=True, text=True, cwd=self.home,
             env={**os.environ, 'PATH': self.home + '/bin:' + os.environ['PATH'], 'FAKE_AWS': self.home,
                  'ANSIBLE_LOCALHOST_WARNING': 'False', **env})
@@ -107,7 +109,7 @@ class TestCreateSecretsRun(unittest.TestCase):
     def test_refuses_prod(self):
         result = self.run_playbook('prod')
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn('Production is refused', result.stdout)
+        self.assertIn('production is refused', result.stdout)
         self.assertEqual(self.stored(), [])
 
     def test_creates_what_is_missing_then_changes_nothing(self):
@@ -139,9 +141,34 @@ class TestCreateSecretsRun(unittest.TestCase):
     def test_deletes_the_new_key_when_storing_it_fails(self):
         result = self.run_playbook(FAIL_PUT='1')
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn('new key and stored parameter was removed', result.stdout)
+        self.assertIn('The new key and the stored parameters were removed', result.stdout)
         self.assertIn('iam delete-access-key --user-name bmh-app-staging --access-key-id AKIAFAKEKEY', Path(self.home, 'calls').read_text())
         self.assertNotIn('fake-secret-value', result.stdout + result.stderr)
+
+    def test_says_to_delete_by_hand_when_the_cleanup_fails(self):
+        result = self.run_playbook(FAIL_PUT='1', FAIL_DELETE='1')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Cleanup FAILED: delete by hand', result.stdout)
+        self.assertNotIn('were removed', result.stdout)
+
+    def test_keeps_the_original_reason_when_nothing_was_removed(self):
+        result = self.run_playbook(USER_KEYS='AKIAEXISTING')
+        self.assertIn('already has an access key', result.stdout)
+        self.assertNotIn('were removed', result.stdout)
+        self.assertNotIn('Cleanup FAILED', result.stdout)
+
+    def test_refuses_anything_but_staging(self):
+        for name in ('Prod', ' prod', 'production', None):
+            result = self.run_playbook(name)
+            self.assertNotEqual(result.returncode, 0, name)
+            self.assertIn('Only staging is allowed', result.stdout, name)
+        self.assertFalse(Path(self.home, 'calls').exists())
+
+    def test_refuses_another_aws_account(self):
+        result = self.run_playbook(FAKE_ACCOUNT='111111111111')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('lives in 128902946203', result.stdout)
+        self.assertNotIn('put-parameter', Path(self.home, 'calls').read_text())
 
 
 if __name__ == '__main__':
