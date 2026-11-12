@@ -13,7 +13,7 @@
     bmh_enable_backups: false
     bmh_enable_backup_monitoring: false
   pre_tasks:
-    - name: Check the target identity and host credentials
+    - name: Check the target identity
       ansible.builtin.import_tasks: tasks/validate.yml
     - name: Validate the selected release
       ansible.builtin.assert:

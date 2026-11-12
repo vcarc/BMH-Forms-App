@@ -1,11 +1,52 @@
 ---
-# Run after Terraform and host credential setup. No application release is needed.
+# Run after Terraform. No application release is needed.
+# Step 1 reads Parameter Store on the runner with the AWS CLI (already installed there, so no new dependency).
+- name: Check Parameter Store has every parameter the server needs
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    bmh_declared: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../parameters.yml') | from_yaml }}"
+    bmh_features: >-
+      {{ ['always'] + (['backups'] if bmh_enable_backups | default(false) | bool else [])
+      + (['monitoring'] if bmh_enable_backup_monitoring | default(false) | bool else []) }}
+    bmh_wanted: >-
+      {% set out = [] %}{% for p in bmh_declared if p.needed in bmh_features %}{% set _ = out.append({'path': ('/bmh/' ~ bmh_environment ~ '/' if p.path == 'app' else '/bmh/backup/' ~ bmh_environment ~ '/') ~ p.name, 'type': p.type}) %}{% endfor %}{{ out }}
+  tasks:
+    - name: Read the parameters from Parameter Store
+      ansible.builtin.command:
+        argv: "{{ ['aws', 'ssm', 'get-parameters', '--with-decryption', '--output', 'json', '--region', bmh_ssm_region, '--names'] + item }}"
+      loop: "{{ bmh_wanted | map(attribute='path') | batch(10) | list }}"
+      register: bmh_read
+      changed_when: false
+      failed_when: false
+      no_log: true
+    - name: Stop when Parameter Store could not be read
+      ansible.builtin.assert:
+        that: bmh_read.results | map(attribute='rc') | select('ne', 0) | list | length == 0
+        fail_msg: "Parameter Store could not be read in {{ bmh_ssm_region }} (check the role and the region): {{ bmh_read.results | map(attribute='stderr') | join(' ') | truncate(300) }}"
+    - name: Keep the values for the server files
+      ansible.builtin.set_fact:
+        bmh_ssm_json: >-
+          {% set out = {} %}{% for r in bmh_read.results %}{% for p in (r.stdout | from_json).Parameters %}{% set _ = out.update({p.Name: {'Type': p.Type, 'Value': p.Value}}) %}{% endfor %}{% endfor %}{{ out | to_json }}
+      no_log: true
+    - name: List everything missing, of the wrong type or empty
+      ansible.builtin.set_fact:
+        bmh_problems: >-
+          {% set found = bmh_ssm_json | from_json %}{% set out = [] %}{% for p in bmh_wanted %}{% if p.path not in found %}{% set _ = out.append(p.path ~ ' (missing, must be ' ~ p.type ~ ')') %}{% elif found[p.path].Type != p.type %}{% set _ = out.append(p.path ~ ' (is ' ~ found[p.path].Type ~ ', must be ' ~ p.type ~ ')') %}{% elif found[p.path].Value | trim == '' %}{% set _ = out.append(p.path ~ ' (empty)') %}{% endif %}{% endfor %}{{ out }}
+      no_log: true
+    - name: Fail once with the full list
+      ansible.builtin.fail:
+        msg: "Parameter Store check failed for {{ bmh_environment }}. Fix these ({{ bmh_problems | length }}): {{ bmh_problems | join(', ') }}"
+      when: bmh_problems | length > 0
+
 - name: Configure the BMH server
   hosts: all
   become: true
   gather_facts: false
   serial: 1
   vars:
+    bmh_ssm: "{{ hostvars['localhost'].bmh_ssm_json | from_json }}"
     bmh_root: /opt/bmh-forms-app
     bmh_user: ubuntu
     bmh_home: /home/ubuntu
@@ -24,7 +65,7 @@
       ansible.builtin.command: cloud-init status --wait
       changed_when: false
       timeout: 300
-    - name: Check the target identity and host credentials
+    - name: Check the target identity
       ansible.builtin.import_tasks: tasks/validate.yml
     - name: Validate backup commissioning settings
       ansible.builtin.assert:
@@ -43,11 +84,18 @@
     - name: Configure log collection
       ansible.builtin.import_tasks: tasks/logging.yml
       when: bmh_enable_logging | bool
-    - name: Restore staging certificates when a cache is configured
+    - name: Look for an existing certificate
+      ansible.builtin.stat:
+        path: "{{ bmh_root }}/nginx/ssl/live/{{ bmh_domain }}/fullchain.pem"
+      register: bmh_certificate_present
+      when: bmh_environment == 'staging' and bmh_certificate_bucket is defined
+    - name: Restore staging certificates when none exists on the host
       ansible.builtin.include_tasks: tasks/certificates.yml
       vars:
         bmh_certificate_operation: restore
-      when: bmh_environment == 'staging' and bmh_certificate_bucket is defined
+      when:
+        - bmh_environment == 'staging' and bmh_certificate_bucket is defined
+        - not bmh_certificate_present.stat.exists
   handlers:
     - name: Load CloudWatch configuration
       ansible.builtin.command:
