@@ -17,6 +17,29 @@
     group: "{{ bmh_user }}"
     mode: '0755'
   loop: [.deploy, logs, backups, nginx/ssl, nginx/certbot]
+- name: Create the AWS credentials directory
+  ansible.builtin.file:
+    path: "{{ bmh_home }}/.aws"
+    state: directory
+    owner: "{{ bmh_user }}"
+    group: "{{ bmh_user }}"
+    mode: '0700'
+- name: Write the server's AWS credentials
+  ansible.builtin.template:
+    src: aws-credentials.j2
+    dest: "{{ bmh_home }}/.aws/credentials"
+    owner: "{{ bmh_user }}"
+    group: "{{ bmh_user }}"
+    mode: '0600'
+  no_log: true
+- name: Write the Compose settings
+  ansible.builtin.template:
+    src: env.j2
+    dest: "{{ bmh_root }}/.env"
+    owner: "{{ bmh_user }}"
+    group: "{{ bmh_user }}"
+    mode: '0600'
+  no_log: true
 - name: Write environment selection
   ansible.builtin.template:
     src: environment.j2

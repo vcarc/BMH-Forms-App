@@ -24,10 +24,14 @@ ROOT = Path(__file__).resolve().parents[2]
 ANSIBLE = ROOT / 'infra/ansible'
 
 
+SYNTHETIC_PARAMETERS = {'/bmh/staging/' + name: {'Type': 'String', 'Value': 'synthetic-' + name} for name in [
+    'aws-access-key', 'aws-secret-key', 'db-user', 'db-password', 'db-root-password', 'redis-password', 'domain']}
+
+
 class TestHostConfiguration(unittest.TestCase):
     def setUp(self):
         self.engine = Environment(loader=FileSystemLoader(str(ANSIBLE / 'templates')), undefined=StrictUndefined)
-        self.values = dict(bmh_environment='staging', bmh_server='synthetic-staging',
+        self.values = dict(bmh_ssm=SYNTHETIC_PARAMETERS, bmh_environment='staging', bmh_server='synthetic-staging',
                           bmh_user='ubuntu', bmh_home='/home/ubuntu',
                           bmh_region='us-east-1', bmh_ssm_region='sa-east-1',
                           bmh_account_id='000000000000')
@@ -88,6 +92,21 @@ class TestHostConfiguration(unittest.TestCase):
         self.assertEqual(values['AWS_PROFILE'], 'bmh-app-staging')
         self.assertEqual(values['SSM_PARAMETER_PREFIX'], '/bmh/staging')
         self.assertNotIn('AWS_SECRET_ACCESS_KEY', values)
+
+    def test_compose_settings_hold_what_load_secrets_exports(self):
+        values = dict(line.split('=', 1) for line in self.render('env.j2').splitlines() if line)
+        for name in ['AWS_REGION', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'DB_USER', 'DB_PASSWORD',
+                     'DB_ROOT_PASSWORD', 'REDIS_PASSWORD', 'DOMAIN', 'BMH_ENVIRONMENT', 'SSM_PARAMETER_PREFIX',
+                     'BMH_BACKUP_PARAMETER_PREFIX']:
+            self.assertIn(name, values)
+        self.assertEqual(values['DB_PASSWORD'], 'synthetic-db-password')
+        self.assertEqual(values['AWS_REGION'], 'sa-east-1')
+
+    def test_credentials_file_has_the_environment_profile(self):
+        text = self.render('aws-credentials.j2')
+        self.assertEqual(text.splitlines()[0], '[bmh-app-staging]')
+        self.assertIn('aws_access_key_id = synthetic-aws-access-key', text)
+        self.assertIn('region = us-east-1', text)
 
     def test_swapfile_is_private_persistent_and_skipped_when_swap_exists(self):
         import yaml
@@ -268,6 +287,8 @@ class TestHostConfiguration(unittest.TestCase):
                        ANSIBLE_LOCAL_TEMP=str(folder / 'local'), ANSIBLE_REMOTE_TEMP=str(folder / 'remote'))
             configuration = (ANSIBLE / 'tasks/configuration.yml').read_text().replace(
                 'src: environment.j2', 'src: ' + str(ANSIBLE / 'templates/environment.j2')).replace(
+                'src: env.j2', 'src: ' + str(ANSIBLE / 'templates/env.j2')).replace(
+                'src: aws-credentials.j2', 'src: ' + str(ANSIBLE / 'templates/aws-credentials.j2')).replace(
                 'import_tasks: validate_installation.yml', 'import_tasks: ' + str(ANSIBLE / 'tasks/validate_installation.yml'))
             configuration_tasks = folder / 'configuration.yml'
             configuration_tasks.write_text(configuration)
@@ -276,7 +297,7 @@ class TestHostConfiguration(unittest.TestCase):
             configure.write_text(yaml.safe_dump([dict(
                 name='Configure an empty host', hosts='localhost', gather_facts=False,
                 vars=dict(self.values, bmh_root=str(target), bmh_home=str(home),
-                          bmh_user=getpass.getuser()),
+                          bmh_user=getpass.getuser(), bmh_ssm=SYNTHETIC_PARAMETERS),
                 environment={'PATH': str(tools) + ':' + os.environ['PATH']},
                 tasks=[{'ansible.builtin.import_tasks': str(configuration_tasks)}])]))
 
