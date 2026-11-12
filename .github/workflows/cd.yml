@@ -3,8 +3,8 @@
 #   the staging infrastructure (Terraform plan only, nothing is changed).
 # Flow: Docker Build, Test & Push Images To GHCR (build once, smoke-test, push; skipped when both sha-<commit> images exist) and Terraform Sync Infrastructure
 #   (first checks whether the staging server exists; plan on every run; apply on main only when the plan has changes) run in parallel
-#   → Terraform Reads S3 Remote State (server settings) → Ansible Deploy Release (check the secrets, open temporary SSH and HTTPS access for the runner,
-#   deploy the image digests, check staging over HTTPS, close the access).
+#   → Terraform Reads S3 Remote State (server settings) → Ansible Configure Server & Deploy App (open temporary SSH and HTTPS access for the runner,
+#   check the secrets and configure the server, deploy the image digests, check staging over HTTPS, close the access).
 # Actions: Build & Deploy = publish the checked-out main commit, then deploy it ·
 #   Deploy Existing Image = deploy the images already published for the given revision (a full commit on main). CD never creates or deletes the server: when staging is off the
 #   plan keeps it off, the run says so in its summary, and a push run skips the host and deploy jobs (it stays green); a manual run fails loudly instead. The Terraform job also runs before Deploy Existing Image, so if an infrastructure change is what is broken, revert that change first (a rollback that skips Terraform comes with M5). Only Infra - Terraform & Ansible creates it.
@@ -208,7 +208,7 @@ jobs:
     - name: Require an active host for a manual deployment
       if: ${{ github.event_name == 'workflow_dispatch' && steps.host.outputs.active != 'true' }}
       run: |
-        echo "::error::There is no active $ENVIRONMENT host. Run Infra - Terraform & Ansible with the action Apply, then Configure, first."
+        echo "::error::There is no active $ENVIRONMENT host. Run Infra - Terraform & Ansible with the action Apply first."
         exit 1
     - name: Skip automatic deployment when there is no host
       if: ${{ github.event_name == 'push' && steps.host.outputs.active == 'false' }}
@@ -218,7 +218,7 @@ jobs:
       run: rm -f "$RUNNER_TEMP/infra-outputs.json" "$RUNNER_TEMP/configuration.json"
   # Deploy the published image digests of REVISION to the existing server with the deploy role, then check HTTPS, page assets and the running version.
   deploy:
-    name: Ansible Deploy Release
+    name: Ansible Configure Server & Deploy App
     needs: [publish, terraform, host]
     if: >-
       !cancelled() && github.ref == 'refs/heads/main' &&
@@ -268,16 +268,6 @@ jobs:
       uses: ./.github/actions/install-tools
       with:
         browser: 'true'
-    # Every SSM parameter the environment needs exists, has the right type and a value, before any container is touched.
-    - name: Check the required secrets
-      run: |
-        report="$RUNNER_TEMP/secrets-check.txt"
-        if ! python scripts/setup_credentials.py --check-only --complete --environment "$ENVIRONMENT" \
-            --configuration "$TF_DIR/terraform.tfvars.json" --ssm-region "$SSM_REGION" --account-id "$AWS_ACCOUNT_ID" 2> "$report"; then
-          cat "$report" >&2
-          { printf '### %s secrets check failed\n\n```\n' "$ENVIRONMENT"; cat "$report"; printf '```\n'; } >> "$GITHUB_STEP_SUMMARY"
-          exit 1
-        fi
     # The revision goes into its own folder: the playbooks and the acceptance tests come from the revision being deployed,
     # while the workflow code and the actions come from the current main checkout.
     - name: Check out the revision to deploy
@@ -310,6 +300,11 @@ jobs:
         instance: ${{ needs.host.outputs.instance }}
         region: ${{ needs.host.outputs.region }}
         ports: '22 443'
+    # The first play checks every SSM parameter with the deploy role; the second writes the server's settings and installs its software.
+    - name: Configure the server with Ansible
+      working-directory: ${{ runner.temp }}/release
+      timeout-minutes: 20
+      run: ansible-playbook -i infra/ansible/inventory.example.yml infra/ansible/configure.yml --extra-vars "@$RUNNER_TEMP/release.json"
     - name: Deploy the release with Ansible
       working-directory: ${{ runner.temp }}/release
       timeout-minutes: 45

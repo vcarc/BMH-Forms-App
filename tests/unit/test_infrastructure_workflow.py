@@ -36,7 +36,7 @@ def load_workflow(name):
 
 @unittest.skipUnless(yaml is not None, "Requires PyYAML on the workflow runner")
 class TestInfrastructureWorkflow(unittest.TestCase):
-    """infra.yml only decides what runs and when; reusable-terraform.yml does the Terraform work and the configure job does the Ansible work."""
+    """infra.yml only decides what runs and when; reusable-terraform.yml does the Terraform work and CD does the Ansible work."""
 
     def setUp(self):
         self.workflow, self.trigger = load_workflow("infra.yml")
@@ -44,25 +44,23 @@ class TestInfrastructureWorkflow(unittest.TestCase):
         self.terraform, self.terraform_trigger = load_workflow("reusable-terraform.yml")
         self.terraform_jobs = self.terraform["jobs"]
 
-    def test_entry_point_has_one_terraform_call_and_one_configure_job(self):
-        self.assertEqual(list(self.jobs), ["terraform", "configure"])
+    def test_entry_point_has_one_terraform_call_and_no_configure_action(self):
+        self.assertEqual(list(self.jobs), ["terraform"])
         self.assertEqual(self.jobs["terraform"]["uses"], "./.github/workflows/reusable-terraform.yml")
-        self.assertNotIn("uses", self.jobs["configure"])
-        self.assertEqual(self.jobs["configure"]["name"], "Ansible Configure Server")
+        self.assertNotIn("Configure", (ROOT / ".github/workflows/infra.yml").read_text())
         for job in self.jobs.values():
             self.assertNotIn("needs", job)
 
     def test_dropdown_and_run_title(self):
         action = self.trigger["workflow_dispatch"]["inputs"]["action"]
-        self.assertEqual(action["options"], ["Plan", "Apply", "Destroy", "Configure"])
+        self.assertEqual(action["options"], ["Plan", "Apply", "Destroy"])
         self.assertEqual(action["default"], "Plan")
         self.assertEqual(self.workflow["run-name"], "${{ inputs.environment }}: ${{ inputs.action }}")
 
     def test_actions_are_compared_exactly_never_parsed_from_text(self):
         for name in ("infra.yml", "reusable-terraform.yml"):
             self.assertNotIn("startsWith", (ROOT / ".github/workflows" / name).read_text())
-        self.assertEqual(self.jobs["terraform"]["if"], "${{ inputs.action != 'Configure' }}")
-        self.assertEqual(self.jobs["configure"]["if"], "${{ inputs.action == 'Configure' }}")
+        self.assertNotIn("if", self.jobs["terraform"])
         self.assertEqual(
             self.jobs["terraform"]["with"]["action"],
             "${{ inputs.action == 'Plan' && 'plan' || inputs.action == 'Apply' && 'apply' || 'destroy' }}")
@@ -74,8 +72,7 @@ class TestInfrastructureWorkflow(unittest.TestCase):
     def test_callers_pass_the_environment_and_grant_the_oidc_token(self):
         # A called workflow can only keep or lower the caller's permissions, so the caller must grant the OIDC token.
         self.assertEqual(self.jobs["terraform"]["with"]["environment"], "${{ inputs.environment }}")
-        for name in ("terraform", "configure"):
-            self.assertEqual(self.jobs[name]["permissions"], {"contents": "read", "id-token": "write"})
+        self.assertEqual(self.jobs["terraform"]["permissions"], {"contents": "read", "id-token": "write"})
 
     def test_terraform_job_names_and_order(self):
         self.assertEqual([self.terraform_jobs[key]["name"] for key in self.terraform_jobs],
@@ -93,10 +90,8 @@ class TestInfrastructureWorkflow(unittest.TestCase):
         steps = {step["name"]: step for step in self.terraform_jobs["plan"]["steps"]}
         names = list(steps)
         self.assertEqual(names[:2], ["Check out source", "Set up Terraform with the plan role"])
-        order = ["Check the hand-made SSM parameters exist", "Create the Terraform plan file",
-                 "Check the plan against the plan policy", "Show the plan on the run page"]
+        order = ["Create the Terraform plan file", "Check the plan against the plan policy", "Show the plan on the run page"]
         self.assertEqual([name for name in names if name in order], order)
-        self.assertEqual(steps[order[0]]["if"], "${{ inputs.action != 'destroy' }}")
         text = steps["Create the Terraform plan file"]["run"]
         self.assertEqual(text.count("-var"), 2)
         self.assertIn('[ "$ACTION" = destroy ]', text)
@@ -131,10 +126,7 @@ class TestInfrastructureWorkflow(unittest.TestCase):
         self.assertNotIn("-var", json.dumps(apply))
 
     def test_only_protected_main_jobs_mutate(self):
-        self.assertEqual(self.jobs["configure"]["environment"], "${{ inputs.environment }}")
-        guard = next(s for s in self.jobs["configure"]["steps"] if s["name"] == "Require main")
-        self.assertEqual(guard["if"], "${{ github.ref != 'refs/heads/main' }}")
-        # One lock per environment covers the whole run: no apply or destroy while the server is being configured.
+        # One lock per environment covers the whole run.
         self.assertEqual(self.workflow["concurrency"]["group"], "${{ inputs.environment }}-host")
         self.assertFalse(self.workflow["concurrency"]["cancel-in-progress"])
 
@@ -142,12 +134,11 @@ class TestInfrastructureWorkflow(unittest.TestCase):
         for name in ("plan", "apply"):
             uses = [step.get("uses") for step in self.terraform_jobs[name]["steps"]]
             self.assertIn("./.github/actions/infra-setup", uses)
-        self.assertIn("./.github/actions/infra-setup", [step.get("uses") for step in self.jobs["configure"]["steps"]])
-        for env in (self.terraform["env"], self.jobs["configure"]["env"]):
-            self.assertEqual(env["ALLOWED_CIDRS"], "${{ vars.STAGING_ALLOWED_CIDRS }}")
-            # The account and regions are reviewed in terraform.tfvars.json, so no repository variable can change them.
-            for variable in ("AWS_ACCOUNT_ID", "AWS_REGION", "SSM_REGION"):
-                self.assertNotIn(variable, env)
+        env = self.terraform["env"]
+        self.assertEqual(env["ALLOWED_CIDRS"], "${{ vars.STAGING_ALLOWED_CIDRS }}")
+        # The account and regions are reviewed in terraform.tfvars.json, so no repository variable can change them.
+        for variable in ("AWS_ACCOUNT_ID", "AWS_REGION", "SSM_REGION"):
+            self.assertNotIn(variable, env)
 
     def test_removed_terraform_script_has_no_callers(self):
         self.assertFalse((ROOT / "scripts/ci/terraform.sh").exists())
@@ -194,7 +185,6 @@ class TestInfrastructureWorkflow(unittest.TestCase):
             (["Dockerfile"], True, False), (["infra/modules/environment/main.tf"], False, True),
             (["scripts/ci/publish_images.py"], False, True), (["versions.env"], False, True),
             (["tests/unit/test_publish_images.py"], False, True), (["tests/unit/test_deploy_steps.py"], False, True),
-            (["scripts/setup_credentials.py"], True, True),
             (["tests/staging/acceptance.py"], True, True),
             (["requirements/base.txt"], False, True), (["infra/README.md"], True, True),
             (["docs/AWS_SETUP.md"], False, False), (["infra/environments/staging/README.md"], False, True),
@@ -282,7 +272,7 @@ class TestCdWorkflow(unittest.TestCase):
         self.assertEqual(list(self.jobs), ["publish", "terraform", "host", "deploy"])
         self.assertEqual([job["name"] for job in self.jobs.values()], [
             "Docker Build, Test & Push Images To GHCR", "Terraform Sync Infrastructure",
-            "Terraform Reads S3 Remote State", "Ansible Deploy Release"])
+            "Terraform Reads S3 Remote State", "Ansible Configure Server & Deploy App"])
         self.assertNotIn("needs", self.jobs["publish"])
         self.assertNotIn("needs", self.jobs["terraform"])
         self.assertEqual(self.jobs["host"]["needs"], "terraform")
@@ -390,9 +380,10 @@ class TestCdWorkflow(unittest.TestCase):
         names = [step["name"] for step in steps]
         self.assertEqual(names, [
             "Check out source and history", "Require main", "Read the account and regions from the environment configuration",
-            "Sign in to AWS with the deploy role", "Install Ansible, the checks and the browser", "Check the required secrets",
+            "Sign in to AWS with the deploy role", "Install Ansible, the checks and the browser",
             "Check out the revision to deploy", "Check the deploy playbook", "Find the image digests of the revision",
-            "Write the release settings", "Open temporary SSH and HTTPS access", "Deploy the release with Ansible",
+            "Write the release settings", "Open temporary SSH and HTTPS access", "Configure the server with Ansible",
+            "Deploy the release with Ansible",
             "Check staging HTTPS, assets and deployed version", "Collect server diagnostics",
             "Close temporary SSH and HTTPS access", "Remove temporary files", "Upload staging acceptance results"])
         self.assertEqual(steps[0]["with"], {"persist-credentials": False, "fetch-depth": 0})
@@ -404,7 +395,7 @@ class TestCdWorkflow(unittest.TestCase):
         self.assertEqual(by_name["Open temporary SSH and HTTPS access"]["with"]["ports"], "22 443")
         # Everything that talks to the server sits between opening and closing; the close always runs.
         opened, closed = names.index("Open temporary SSH and HTTPS access"), names.index("Close temporary SSH and HTTPS access")
-        for name in ("Deploy the release with Ansible", "Check staging HTTPS, assets and deployed version", "Collect server diagnostics"):
+        for name in ("Configure the server with Ansible", "Deploy the release with Ansible", "Check staging HTTPS, assets and deployed version", "Collect server diagnostics"):
             self.assertLess(opened, names.index(name))
             self.assertLess(names.index(name), closed)
         self.assertEqual(steps[closed]["uses"], "./.github/actions/ssh-close")
@@ -417,8 +408,15 @@ class TestCdWorkflow(unittest.TestCase):
         self.assertIn("--syntax-check", by_name["Check the deploy playbook"]["run"])
         self.assertIn("publish_images.py resolve", by_name["Find the image digests of the revision"]["run"])
         self.assertIn("acceptance.py", by_name["Check staging HTTPS, assets and deployed version"]["run"])
-        self.assertLess(names.index("Check the required secrets"), names.index("Check out the revision to deploy"))
-        self.assertLess(names.index("Check the required secrets"), opened)
+        # Configure (its first play checks the secrets with the deploy role) runs from the revision, after SSH opens and before the deploy.
+        configure = by_name["Configure the server with Ansible"]
+        self.assertEqual(configure["working-directory"], "${{ runner.temp }}/release")
+        self.assertIn('configure.yml --extra-vars "@$RUNNER_TEMP/release.json"', configure["run"])
+        self.assertLess(names.index("Write the release settings"), names.index("Configure the server with Ansible"))
+        self.assertLess(opened, names.index("Configure the server with Ansible"))
+        self.assertLess(names.index("Configure the server with Ansible"), names.index("Deploy the release with Ansible"))
+        self.assertEqual(steps[names.index("Collect server diagnostics")]["if"], "${{ failure() }}")
+        self.assertNotIn("setup_credentials", (ROOT / ".github/workflows/cd.yml").read_text())
 
     def test_a_failed_deploy_prints_server_diagnostics_without_the_registry_token(self):
         steps = self.deploy["steps"]
@@ -517,7 +515,7 @@ class TestWorkflowNamingConvention(unittest.TestCase):
                    for name in ("cd.yml", "infra.yml")}
         self.assertEqual(options, {
             "cd.yml": ["Build & Deploy", "Deploy Existing Image"],
-            "infra.yml": ["Plan", "Apply", "Destroy", "Configure"]})
+            "infra.yml": ["Plan", "Apply", "Destroy"]})
 
 
 @unittest.skipUnless(shutil.which("jq"), "Requires jq")
@@ -633,7 +631,6 @@ class TestTemporarySshAccess(unittest.TestCase):
         self.access = action_steps("ssh-access")
         self.close = action_steps("ssh-close")
         self.text = (ROOT / ".github/actions/ssh-access/action.yml").read_text()
-        self.configure = load_workflow("infra.yml")[0]["jobs"]["configure"]
 
     def script(self, name):
         return next(step["run"] for step in self.access if step["name"] == name)
@@ -691,22 +688,8 @@ class TestTemporarySshAccess(unittest.TestCase):
         self.assertIn("pipelining = True", config)
         self.assertIn("host_key_checking = True", config)
 
-    def test_configure_uses_ssh_access_and_always_closes_it_afterwards(self):
-        steps = self.configure["steps"]
-        uses = [step.get("uses") for step in steps]
-        opened, closed = uses.index("./.github/actions/ssh-access"), uses.index("./.github/actions/ssh-close")
-        self.assertLess(opened, closed)
-        self.assertEqual(steps[closed]["if"], "${{ always() }}")
-        runs = {step["name"]: step.get("run", "") for step in steps}
-        for name in ("Install the server's AWS credentials", "Configure the server with Ansible"):
-            self.assertLess(opened, [step["name"] for step in steps].index(name))
-            self.assertLess([step["name"] for step in steps].index(name), closed)
-        self.assertIn("infra/ansible/configure.yml", runs["Configure the server with Ansible"])
-        self.assertIn("scripts/setup_credentials.py", runs["Install the server's AWS credentials"])
-        self.assertEqual(next(step for step in steps if step.get("uses") == "./.github/actions/infra-setup")["with"], {"role": "apply"})
-
     def test_no_workflow_or_action_refers_to_the_removed_files(self):
-        for path in [*(ROOT / ".github").rglob("*.y*ml"), ROOT / "scripts/setup_credentials.py"]:
+        for path in (ROOT / ".github").rglob("*.y*ml"):
             for removed in ("runner_access", "host.sh", "reusable-ansible", "wait_for_host"):
                 if path.name != "test_infrastructure_workflow.py":
                     self.assertNotIn(removed, path.read_text(), str(path))

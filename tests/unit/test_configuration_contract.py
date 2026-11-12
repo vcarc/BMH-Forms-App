@@ -13,14 +13,14 @@ class TestConfigurationContract(unittest.TestCase):
         parameters = next(ast.literal_eval(node.value) for node in tree.body
                           if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == 'PARAMETERS' for t in node.targets))
         example = (ROOT / '.env.example').read_text()
-        commissioning = (ROOT / 'scripts/setup_credentials.py').read_text()
+        declared = (ROOT / 'infra/parameters.yml').read_text()
         # AWS_ACCESS_KEY/AWS_SECRET_KEY are Flask aliases for runtime AWS credentials, not dotenv inputs.
         aliases = {'AWS_ACCESS_KEY', 'AWS_SECRET_KEY'}
         for key, suffix, _, _ in parameters:
             if key in aliases:
                 continue
             self.assertRegex(example, r'(?m)^#?\s*' + re.escape(key) + '=', key + ' needs documentation')
-            self.assertIn(repr(suffix), commissioning, suffix + ' needs host provisioning support')
+            self.assertIn('name: ' + suffix + ',', declared, suffix + ' needs a line in infra/parameters.yml')
 
     def test_host_template_uses_only_supported_nonsecret_selectors(self):
         template = (ROOT / 'infra/ansible/templates/environment.j2').read_text()
