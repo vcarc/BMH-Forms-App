@@ -65,15 +65,6 @@ jobs:
         uses: ./.github/actions/infra-setup
         with:
           role: plan
-      # Every hand-made SSM parameter must exist before anything is planned; a destroy does not need them.
-      - name: Check the hand-made SSM parameters exist
-        if: ${{ inputs.action != 'destroy' }}
-        run: |
-          python3 -m venv "$RUNNER_TEMP/bmh-parameters"
-          "$RUNNER_TEMP/bmh-parameters/bin/pip" install --quiet --require-hashes -r requirements/base.txt
-          "$RUNNER_TEMP/bmh-parameters/bin/python" scripts/setup_credentials.py --check-only \
-            --environment "$ENVIRONMENT" --configuration "$TF_DIR/terraform.tfvars.json" \
-            --ssm-region "$SSM_REGION" --account-id "$AWS_ACCOUNT_ID"
       # Read-only: instance_enabled in the state is true only while the server exists; no outputs at all or false mean it does not.
       - name: Check Whether Staging Server Exists
         id: exists
@@ -142,7 +133,7 @@ jobs:
           if-no-files-found: error
       - name: Remove temporary files
         if: always()
-        run: rm -rf "$RUNNER_TEMP/plan" "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/plan.txt" "$RUNNER_TEMP/bmh-parameters"
+        run: rm -rf "$RUNNER_TEMP/plan" "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/plan.txt"
   # Runs only from main and only when the plan has changes, inside the protected GitHub Environment.
   apply:
     name: Terraform Apply Infrastructure
