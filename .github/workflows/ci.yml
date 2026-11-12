@@ -73,7 +73,6 @@ jobs:
           - 'tests/unit/test_ansible_host.py'
           - 'tests/unit/test_publish_images.py'
           - 'tests/unit/test_deploy_steps.py'
-          - 'scripts/setup_credentials.py'
           - 'tests/staging/acceptance.py'
           - 'versions.env'
           - 'requirements/base.txt'
