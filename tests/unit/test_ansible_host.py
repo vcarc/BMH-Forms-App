@@ -99,8 +99,29 @@ class TestHostConfiguration(unittest.TestCase):
                      'DB_ROOT_PASSWORD', 'REDIS_PASSWORD', 'DOMAIN', 'BMH_ENVIRONMENT', 'SSM_PARAMETER_PREFIX',
                      'BMH_BACKUP_PARAMETER_PREFIX']:
             self.assertIn(name, values)
-        self.assertEqual(values['DB_PASSWORD'], 'synthetic-db-password')
+        self.assertEqual(values['DB_PASSWORD'], "'synthetic-db-password'")
         self.assertEqual(values['AWS_REGION'], 'sa-east-1')
+
+    def test_compose_settings_quote_values_so_compose_reads_them_back_unchanged(self):
+        # Compose .env rule: single quotes are literal (no $ interpolation, no escapes, no ' #' comment, spaces kept);
+        # inside double quotes only backslash, double quote and dollar need a backslash.
+        cases = {'ab$cd': "'ab$cd'", 'p #1': "'p #1'", ' lead and trail ': "' lead and trail '",
+                 'say "hi"': "'say \"hi\"'", 'back\\slash': "'back\\slash'",
+                 "it's $x": '"it\'s \\$x"', 'a\'b"c\\d': '"a\'b\\"c\\\\d"'}
+        for value, expected in cases.items():
+            self.values['bmh_ssm'] = dict(SYNTHETIC_PARAMETERS, **{
+                '/bmh/staging/db-password': {'Type': 'SecureString', 'Value': value}})
+            lines = [line for line in self.render('env.j2').splitlines() if line.startswith('DB_PASSWORD=')]
+            self.assertEqual(lines, ['DB_PASSWORD=' + expected], value)
+
+    def test_compose_settings_refuse_a_line_break_without_printing_the_value(self):
+        from jinja2.exceptions import UndefinedError
+        self.values['bmh_ssm'] = dict(SYNTHETIC_PARAMETERS, **{
+            '/bmh/staging/db-password': {'Type': 'SecureString', 'Value': 'secret\nvalue'}})
+        with self.assertRaises(UndefinedError) as raised:
+            self.render('env.j2')
+        self.assertIn('DB_PASSWORD', str(raised.exception))
+        self.assertNotIn('secret', str(raised.exception))
 
     def test_credentials_file_has_the_environment_profile(self):
         text = self.render('aws-credentials.j2')
