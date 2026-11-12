@@ -151,7 +151,7 @@ class TestMain(unittest.TestCase):
         self.assertEqual((code, out), (1, ""))
         self.assertIn("GHCR_TOKEN", err)
         self.assertIn("GHCR_USER", err)
-        self.assertIn("GHCR_USERNAME", err)
+        self.assertIn("Set GHCR_USER", err)
         self.assertNotIn("secret-token", err)
         self.assertEqual(docker.calls, [])
 

@@ -123,7 +123,7 @@ def main(argv=None, environ=None, runner=run):
         names(revision, repository)
         if environ.get('GHCR_TOKEN'):
             if not environ.get('GHCR_USER'):
-                raise PublishError('GHCR_TOKEN is set but GHCR_USER is empty (host.sh passes GHCR_USERNAME as GHCR_USER). Set the registry user name.')
+                raise PublishError('GHCR_TOKEN is set but GHCR_USER is empty. Set GHCR_USER to the registry user name.')
             checked(runner, ['docker', 'login', 'ghcr.io', '--username', environ['GHCR_USER'], '--password-stdin'], environ['GHCR_TOKEN'])
             signed_in = True
         if argv[0] == 'status':
