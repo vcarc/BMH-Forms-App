@@ -3,7 +3,10 @@ import ast
 from pathlib import Path
 import unittest
 
-import yaml
+try:
+    import yaml
+except ImportError:
+    yaml = None
 
 ROOT = Path(__file__).resolve().parents[2]
 ANSIBLE = ROOT / 'infra/ansible'
@@ -20,6 +23,7 @@ def walk(tasks):
             yield from walk(task.get(key, []))
 
 
+@unittest.skipUnless(yaml is not None, "Requires PyYAML on the workflow runner")
 class TestParametersDeclaration(unittest.TestCase):
     def test_every_entry_is_well_formed_and_unique(self):
         seen = set()
