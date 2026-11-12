@@ -10,7 +10,10 @@ import subprocess
 import tempfile
 import unittest
 
-import yaml
+try:
+    import yaml
+except ImportError:
+    yaml = None
 
 ROOT = Path(__file__).resolve().parents[2]
 ANSIBLE = ROOT / 'infra/ansible'
@@ -56,6 +59,7 @@ def all_tasks():
     return list(tasks(yaml.safe_load(FILES[0].read_text())[0]['tasks'])) + list(tasks(yaml.safe_load(FILES[1].read_text())))
 
 
+@unittest.skipUnless(yaml is not None, "Requires PyYAML on the workflow runner")
 class TestCreateSecretsStatic(unittest.TestCase):
     def test_parses_and_is_a_localhost_playbook(self):
         play = yaml.safe_load(FILES[0].read_text())[0]
@@ -85,6 +89,7 @@ class TestCreateSecretsStatic(unittest.TestCase):
         self.assertIn("replace('aws-access-key', 'aws-secret-key')", iam)
 
 
+@unittest.skipUnless(yaml is not None, "Requires PyYAML on the workflow runner")
 @unittest.skipUnless(shutil.which('ansible-playbook'), 'needs ansible-playbook')
 class TestCreateSecretsRun(unittest.TestCase):
     def setUp(self):
