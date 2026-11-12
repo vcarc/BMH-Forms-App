@@ -6,6 +6,7 @@
     bmh_access_name: "{{ item.full }}"
     bmh_secret_name: "{{ item.full | replace('aws-access-key', 'aws-secret-key') }}"
     bmh_created: {}
+    bmh_removed: {}
 
 - name: Stop when only one half of the pair is in Parameter Store
   ansible.builtin.assert:
@@ -33,20 +34,28 @@
     - name: Store both halves
       ansible.builtin.command:
         argv: [aws, ssm, put-parameter, --region, "{{ bmh_region }}", --cli-input-json, file:///dev/stdin, --no-overwrite]
-        stdin: "{{ {'Name': item.name, 'Type': item.type, 'Value': item.value} | to_json }}"
+        stdin: "{{ {'Name': part.name, 'Type': part.type, 'Value': part.value} | to_json }}"
       loop:
         - {name: "{{ bmh_access_name }}", type: String, value: "{{ (bmh_created.stdout | from_json).AccessKey.AccessKeyId }}"}
         - {name: "{{ bmh_secret_name }}", type: SecureString, value: "{{ (bmh_created.stdout | from_json).AccessKey.SecretAccessKey }}"}
-      loop_control: {label: "{{ item.name }}"}
+      loop_control: {loop_var: part, label: "{{ part.name }}"}
       no_log: true
   rescue:
-    - name: Remove the half-stored parameters and the new key
+    - name: Remove the half-stored parameters and the new key, only when a key was created
       ansible.builtin.shell: |
-        aws ssm delete-parameters --region {{ bmh_region }} --names {{ bmh_access_name }} {{ bmh_secret_name }} || true
+        aws ssm delete-parameters --region {{ bmh_region }} --names {{ bmh_access_name }} {{ bmh_secret_name }}
+        parameters=$?
         aws iam delete-access-key --user-name {{ bmh_user }} --access-key-id {{ (bmh_created.stdout | from_json).AccessKey.AccessKeyId }}
+        key=$?
+        [ $parameters = 0 ] && [ $key = 0 ]
+      register: bmh_removed
+      failed_when: false
       when: bmh_created.rc | default(1) == 0
       no_log: true
 
-    - name: Stop, the new key was removed
+    - name: Stop with the original reason, and say what was removed or must be deleted by hand
       ansible.builtin.fail:
-        msg: "Creating the key for {{ bmh_user }} failed; any new key and stored parameter was removed. Fix the cause and run again."
+        msg: >-
+          {{ ansible_failed_result.msg | default('A step failed') }}
+          {% if bmh_removed.rc is defined and bmh_removed.rc == 0 %}The new key and the stored parameters were removed.
+          {% elif bmh_removed.rc is defined %}Cleanup FAILED: delete by hand {{ bmh_access_name }}, {{ bmh_secret_name }} and the newest access key of {{ bmh_user }}.{% endif %}
