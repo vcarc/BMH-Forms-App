@@ -271,15 +271,14 @@ with app.app_context():
         self.assertEqual(self.running_image(), self.images[1])
 
         # With the app stopped, Nginx itself answers every URL with the static maintenance page.
+        # This is the last step and the app stays stopped: a web container that is still starting ignores the
+        # stop signal of the clean-up for its whole grace period.
         self.compose('stop', 'web')
-        try:
-            for path in ('/login', '/anything'):
-                with self.assertRaises(urllib.error.HTTPError) as raised:
-                    urllib.request.urlopen(base + path, context=context, timeout=10)
-                response = raised.exception
-                self.assertEqual(response.code, 503)
-                self.assertEqual(response.headers['Retry-After'], '120')
-                self.assertIn('no-store', response.headers['Cache-Control'])
-                self.assertIn('Serviço temporariamente indisponível', response.read().decode())
-        finally:
-            self.compose('start', 'web')
+        for path in ('/login', '/anything'):
+            with self.assertRaises(urllib.error.HTTPError) as raised:
+                urllib.request.urlopen(base + path, context=context, timeout=10)
+            response = raised.exception
+            self.assertEqual(response.code, 503)
+            self.assertEqual(response.headers['Retry-After'], '120')
+            self.assertIn('no-store', response.headers['Cache-Control'])
+            self.assertIn('Serviço temporariamente indisponível', response.read().decode())
