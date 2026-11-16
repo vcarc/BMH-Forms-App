@@ -11,6 +11,8 @@ RUN apk add --no-cache openssl gettext
 # Copy the server configuration used after deployment.
 COPY nginx/prod/nginx.conf /etc/nginx/nginx.conf
 COPY nginx/prod/default-upstream.conf /etc/nginx/default-upstream.conf
+# Copy the page Nginx serves itself while the application is unreachable.
+COPY nginx/prod/maintenance.html /usr/share/nginx/maintenance/maintenance.html
 
 # Create directories for SSL certificates and ACME challenge files
 RUN mkdir -p /etc/nginx/ssl /var/www/certbot

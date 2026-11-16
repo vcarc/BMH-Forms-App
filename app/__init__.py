@@ -272,7 +272,7 @@ def create_app(test_config=None):
     from app.error_handlers import register_error_handlers, get_error_config
     register_error_handlers(app)
 
-    # Error page routes: same template for all errors (used when nginx redirects 403/404/502/503 here)
+    # Error page routes: same template for all errors (used when nginx sends 403 here; dev nginx also redirects 502/503)
     @app.route('/errors/<code>')
     @limiter.exempt
     def error_page(code):
