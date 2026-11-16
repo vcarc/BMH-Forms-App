@@ -3,6 +3,13 @@ import ast
 from pathlib import Path
 import unittest
 
+# Keep direct unittest execution available on hosts without pytest.
+try:
+    import pytest
+    pytestmark = pytest.mark.needs_host
+except ImportError:
+    pass
+
 try:
     import yaml
 except ImportError:
