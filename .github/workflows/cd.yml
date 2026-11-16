@@ -7,7 +7,7 @@
 #   check the secrets and configure the server, deploy the image digests, check staging over HTTPS, close the access).
 # Actions: Build & Deploy = publish the checked-out main commit, then deploy it ·
 #   Deploy Existing Image = deploy the images already published for the given revision (a full commit on main). CD never creates or deletes the server: when staging is off the
-#   plan keeps it off, the run says so in its summary, and a push run skips the host and deploy jobs (it stays green); a manual run fails loudly instead. The Terraform job also runs before Deploy Existing Image, so if an infrastructure change is what is broken, revert that change first (a rollback that skips Terraform comes with M5). Only Infra - Terraform & Ansible creates it.
+#   plan keeps it off, the run says so in its summary, and a push run skips the host and deploy jobs (it stays green); a manual run fails loudly instead. Deploy Existing Image skips the Terraform job (the host job still reads the state, read-only), so it also works as a manual rollback. When the live-site check fails after a deploy, the deploy job puts the previous release back and still ends red. Only Infra - Terraform & Ansible creates it.
 # Prerequisites: the STAGING_ALLOWED_CIDRS repository variable; the staging GitHub Environment; the bmh-staging-plan, bmh-staging-apply and bmh-staging-deploy roles from infra/bootstrap (the deploy role also needs ssm:DescribeParameters for the secrets check);
 #   a server created by Infra - Terraform & Ansible. The deploy job shares its concurrency group with that workflow
 #   (<env>-host): a newer waiting run replaces an older waiting one in that group.
@@ -44,7 +44,7 @@ run-name: '${{ github.event_name == ''pull_request'' && format(''PR #{0}'', gith
           - 'Deploy Existing Image'
         default: 'Build & Deploy'
         required: true
-        description: Build & Deploy builds and publishes the current main commit, then deploys it. Deploy Existing Image only deploys an already published revision.
+        description: Build & Deploy builds and publishes the current main commit, then deploys it. Deploy Existing Image only deploys an already published revision, without Terraform (use it to roll back or when an infrastructure change is broken).
       revision:
         type: string
         required: false
@@ -147,6 +147,8 @@ jobs:
   # Plan on every run. On main, apply the saved plan when it has changes (staging needs no approval). A pull request only plans.
   terraform:
     name: Terraform Sync Infrastructure
+    # Deploy Existing Image (also the manual rollback) skips Terraform, so a broken infrastructure change cannot block it.
+    if: ${{ inputs.action != 'Deploy Existing Image' }}
     uses: ./.github/workflows/reusable-terraform.yml
     with:
       environment: ${{ inputs.environment || 'staging' }}
@@ -162,7 +164,7 @@ jobs:
   host:
     name: Terraform Reads S3 Remote State
     needs: terraform
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.terraform.result == 'success' && (needs.terraform.outputs.server_exists == 'true' || github.event_name == 'workflow_dispatch') }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && (needs.terraform.result == 'success' || (inputs.action == 'Deploy Existing Image' && needs.terraform.result == 'skipped')) && (needs.terraform.outputs.server_exists == 'true' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -214,7 +216,8 @@ jobs:
     needs: [publish, terraform, host]
     if: >-
       !cancelled() && github.ref == 'refs/heads/main' &&
-      needs.terraform.result == 'success' && needs.terraform.outputs.server_exists == 'true' &&
+      ((needs.terraform.result == 'success' && needs.terraform.outputs.server_exists == 'true') ||
+      (inputs.action == 'Deploy Existing Image' && needs.terraform.result == 'skipped')) &&
       contains(fromJSON('["success","skipped"]'), needs.publish.result) &&
       needs.host.result == 'success' && needs.host.outputs.active == 'true'
     runs-on: ubuntu-24.04
@@ -306,9 +309,24 @@ jobs:
         GHCR_TOKEN: ${{ github.token }}
       run: ansible-playbook -i infra/ansible/inventory.example.yml infra/ansible/deploy.yml --extra-vars "@$RUNNER_TEMP/release.json"
     - name: Check staging HTTPS, assets and deployed version
+      id: acceptance
       working-directory: ${{ runner.temp }}/release
       timeout-minutes: 5
       run: python tests/staging/acceptance.py --url "https://$(jq -r .bmh_domain "$RUNNER_TEMP/release.json")" --revision "$REVISION"
+    # The run stays red (the acceptance step failed); this puts the previous release back. deploy.sh refuses it when the older image no longer fits the database schema.
+    - name: Roll back to the previous release
+      if: ${{ failure() && steps.acceptance.outcome == 'failure' }}
+      working-directory: ${{ runner.temp }}/release
+      timeout-minutes: 45
+      env:
+        GHCR_USERNAME: ${{ github.actor }}
+        GHCR_TOKEN: ${{ github.token }}
+      run: |
+        image=$(jq -r .image "$RUNNER_TEMP/previous-images.json")
+        nginx=$(jq -r .nginx_image "$RUNNER_TEMP/previous-images.json")
+        digest='^ghcr\.io/[a-z0-9_./-]+@sha256:[0-9a-f]{64}$'
+        [[ "$image" =~ $digest && "$nginx" =~ $digest ]] || { echo "::warning::No previous release by digest was recorded (first deploy?); the site stays on the new release."; exit 0; }
+        ansible-playbook -i infra/ansible/inventory.example.yml infra/ansible/deploy.yml --extra-vars "@$RUNNER_TEMP/release.json" --extra-vars "bmh_image=$image bmh_nginx_image=$nginx"
     # Read-only server facts in the job log when the deploy or the acceptance check failed; needs no registry token.
     # No compose (it needs the secrets), no inspect, no environment, no credentials, no .env. Application logs can hold personal data, so staging only.
     - name: Collect server diagnostics
@@ -354,7 +372,7 @@ jobs:
       timeout-minutes: 5
     - name: Remove temporary files
       if: ${{ always() }}
-      run: rm -f "$RUNNER_TEMP/release.json"
+      run: rm -f "$RUNNER_TEMP/release.json" "$RUNNER_TEMP/previous-images.json"
     - name: Upload staging acceptance results
       if: ${{ always() }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
