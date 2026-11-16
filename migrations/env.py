@@ -97,6 +97,10 @@ def run_migrations_online():
     connectable = get_engine()
 
     with connectable.connect() as connection:
+        if connection.dialect.name == "mysql":
+            # Fail after 10 s instead of freezing the site behind a long query.
+            connection.exec_driver_sql("SET SESSION lock_wait_timeout = 10")
+            connection.commit()
         context.configure(
             connection=connection,
             target_metadata=get_metadata(),
