@@ -19,6 +19,9 @@ THIRD_PARTY = {'db': 'mysql:8.0', 'redis': 'redis:7-alpine', 'nginx': 'bmh-produ
                'mysql-slowlog-rotator': 'alpine:3.20'}
 
 
+NGINX = THIRD_PARTY['nginx']
+
+
 def image(release, schema=1, **extra):
     return {'id': 'sha256:' + release, 'release': release, 'schema': schema,
             'labels': ['io.bmh.app'], **extra}
@@ -48,6 +51,8 @@ class DeployHarness(unittest.TestCase):
         self.log = self.root / 'commands.jsonl'
         self.stub('docker', (ROOT / 'tests/support/fake_docker.py').read_text())
         self.stub('sleep', 'pass\n')
+        self.stub('df', 'import os\nprint("Filesystem MB Used Available Capacity Mounted")\n'
+                        'print("synthetic 100000 1 " + os.environ.get("BMH_FREE_MB", "100000") + " 1% /")\n')
         self.stub('openssl', "import sys\nfrom pathlib import Path\nfor flag in ('-keyout', '-out'):\n    Path(sys.argv[sys.argv.index(flag) + 1]).write_text('synthetic certificate')\n")
         # Backups are recorded; every other python3 call runs for real.
         self.stub('python3', """import json, os, sys
@@ -72,9 +77,11 @@ open(sys.argv[sys.argv.index('-D') + 1], 'w').write(f'HTTP/2 200\\r\\nx-bmh-rele
         self.env = dict(os.environ, PATH=f'{self.bin}{os.pathsep}{os.environ["PATH"]}',
                         BMH_FAKE_STATE=str(self.state_file), BMH_COMMAND_LOG=str(self.log),
                         BMH_READY_TIMEOUT='6')
-        for name in ('BMH_APP_IMAGE', 'BMH_NGINX_IMAGE', 'BMH_SMOKE_INSECURE', 'DB_VERSION', 'REDIS_VERSION'):
+        for name in ('BMH_APP_IMAGE', 'BMH_SMOKE_INSECURE', 'DB_VERSION', 'REDIS_VERSION'):
             self.env.pop(name, None)
-        self.state = {'images': {}, 'registry': {}, 'containers': [], 'schema': 0, 'next': 0}
+        self.env['BMH_NGINX_IMAGE'] = NGINX
+        self.state = {'images': {NGINX: image('proxy', labels=[])}, 'registry': {}, 'containers': [],
+                      'schema': 0, 'next': 0}
 
     def write_versions(self, **changes):
         values = dict(VERSIONS, **changes)
@@ -138,7 +145,7 @@ class TestRollingDeploy(DeployHarness):
         self.assertEqual(self.web_images(), [R2])
         self.assertEqual(self.running('scheduler')[0]['image'], R2)
         self.assertEqual(self.running('nginx')[0]['id'], 'nginx-old')
-        self.assertEqual(sorted(self.state['images']), [R1, R2])
+        self.assertEqual(sorted(self.state['images']), [NGINX, R1, R2])
         self.assertFalse(self.ran(lambda a: a[:1] == ['backup']))
         self.assertFalse(self.ran(lambda a: 'scripts/init_database.py' in a and '--check' not in a))
         scale = self.index(lambda a: '--scale' in a)
@@ -314,6 +321,7 @@ class TestSchema(DeployHarness):
         result = self.deploy(R2)
         self.assertEqual(result.returncode, 1)
         self.assertIn('could not be checked', result.stderr)
+        self.assertFalse(self.ran(lambda a: '--rollback' in a))
         self.assertEqual(self.web_images(), [R1])
         self.assertFalse(self.ran(lambda a: a[:1] == ['backup'] or compose_command(a)[:1] in (['stop'], ['up'])))
 
@@ -357,6 +365,13 @@ class TestMaintenanceAndDataServices(DeployHarness):
         self.assertFalse(self.ran(lambda a: '--scale' in a))
         self.assertEqual(self.web_images(), [R2])
         self.assertEqual(self.state['schema'], 2)
+        self.assertIn('--allow-risky', self.calls()[self.migrate_index()])
+
+    def test_the_risky_flag_is_never_passed_outside_maintenance(self):
+        self.live(R1)
+        self.state['registry'][R2] = image('r2', schema=2)
+        self.assertEqual(self.deploy(R2).returncode, 0)
+        self.assertFalse(self.ran(lambda a: '--allow-risky' in a))
 
     def test_maintenance_without_pending_migration_still_backs_up(self):
         self.live(R1)
@@ -387,16 +402,33 @@ class TestMaintenanceAndDataServices(DeployHarness):
         self.assertEqual(self.running('redis')[0]['image'], 'redis:7.4-alpine')
         self.assertFalse(self.ran(lambda a: a[:1] == ['backup']))
 
-    def test_unhealthy_database_restarts_the_previous_image_and_fails(self):
+    def test_unhealthy_database_that_has_exited_restarts_the_previous_image_and_the_old_app(self):
         self.live(R2)
         self.write_versions(DB_VERSION='8.0.99')
         self.state['unhealthy'] = ['mysql:8.0.99']
+        self.state['exits'] = ['mysql:8.0.99']
         result = self.deploy(R2)
         self.assertEqual(result.returncode, 1)
         self.assertIn('restarting the previous images (mysql:8.0', result.stderr)
         self.assertEqual(self.running('db')[0]['image'], 'mysql:8.0')
         self.assertEqual([c['id'] for c in self.running('web')], ['web-old'])
         self.assertEqual([c['id'] for c in self.running('scheduler')], ['scheduler-old'])
+        # The old web is checked and nginx reloaded, because its address may have changed.
+        self.assertLess(self.index(lambda a: a[:1] == ['start']), self.index(lambda a: a[-2:] == ['-s', 'reload']))
+
+    def test_database_that_is_still_running_unhealthy_is_never_replaced(self):
+        self.live(R2)
+        self.write_versions(DB_VERSION='8.0.99')
+        self.state['unhealthy'] = ['mysql:8.0.99']
+        result = self.deploy(R2)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('still running', result.stderr)
+        self.assertIn('Inspect the MySQL logs', result.stderr)
+        self.assertEqual(self.running('db')[0]['image'], 'mysql:8.0.99')
+        self.assertEqual(self.running('web'), [])
+        up_calls = [a for a in self.calls() if compose_command(a)[:3] == ['up', '-d', '--wait']]
+        self.assertEqual(len(up_calls), 1)
+        self.assertIn('--wait-timeout', up_calls[0])
 
 
 class TestFirstDeployAndGuards(DeployHarness):
@@ -411,6 +443,21 @@ class TestFirstDeployAndGuards(DeployHarness):
         self.assertTrue(any('--insecure' in a for a in self.calls() if a[:1] == ['host-curl']))
         self.assertEqual(self.state['schema'], 1)
         self.assertFalse(self.ran(lambda a: '--scale' in a))
+
+    def test_placeholder_marker_keeps_the_smoke_check_insecure_on_a_retry(self):
+        (self.root / 'nginx/ssl/cert.pem').unlink()
+        self.state['registry'][R1] = image('r1')
+        self.env['BMH_SMOKE_DOWN'] = '1'
+        self.assertNotEqual(self.deploy(R1).returncode, 0)
+        self.assertTrue((self.root / 'nginx/ssl/.placeholder').exists())
+        self.env.pop('BMH_SMOKE_DOWN')
+        self.log.unlink()
+        self.assertEqual(self.deploy(R1).returncode, 0)
+        self.assertTrue(any('--insecure' in a for a in self.calls() if a[:1] == ['host-curl']))
+        (self.root / 'nginx/ssl/.placeholder').unlink()
+        self.log.unlink()
+        self.assertEqual(self.deploy(R1).returncode, 0)
+        self.assertFalse(any('--insecure' in a for a in self.calls() if a[:1] == ['host-curl']))
 
     def test_existing_certificate_is_preserved(self):
         self.state['registry'][R1] = image('r1')
@@ -453,6 +500,105 @@ class TestFirstDeployAndGuards(DeployHarness):
             with self.subTest(args=args):
                 self.assertEqual(self.deploy(*args).returncode, 2)
         self.assertEqual(self.calls(), [])
+
+
+class TestReviewedBehaviour(DeployHarness):
+    def test_same_image_rerun_needs_the_scheduler_too_and_keeps_the_rollback_image(self):
+        self.live(R2)
+        self.state['images'][R1] = image('r1')
+        self.assertEqual(self.deploy(R2).returncode, 0)
+        self.assertIn(R1, self.state['images'])
+        self.live(R2)
+        self.running('scheduler')[0]['image'] = R1
+        self.assertEqual(self.deploy(R2).returncode, 0)
+        self.assertEqual(self.running('scheduler')[0]['image'], R2)
+
+    def test_cancel_while_the_old_container_stops_keeps_the_new_one_live(self):
+        self.live(R1)
+        self.state['registry'][R2] = image('r2')
+        self.env['BMH_INTERRUPT_STOP'] = '1'
+        result = self.deploy(R2)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.web_images(), [R2])
+        self.assertIn('web01:5000', (self.root / '.deploy/routing/web.conf').read_text())
+        self.assertEqual(sum(1 for a in self.calls() if a[-2:] == ['-s', 'reload']), 1)
+
+    def test_a_failed_restart_names_the_real_previous_image(self):
+        self.live(R1)
+        self.state['registry'][R2] = image('r2', healthy=False)
+        result = self.deploy(R2, '--maintenance')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('scripts/deploy.sh ' + R1, result.stderr)
+
+    def test_failed_migration_says_what_is_stopped_and_how_to_inspect(self):
+        self.live(R1)
+        self.state['registry'][R2] = image('r2', schema=2)
+        self.state['fail_migration'] = True
+        rolling = self.deploy(R2)
+        self.assertIn('The old web container keeps serving', rolling.stderr)
+        self.assertIn('scheduler is still stopped', rolling.stderr)
+        self.assertIn('COMPOSE_FILE=docker-compose.prod.yml BMH_APP_IMAGE=' + R2, rolling.stderr)
+        self.assertIn('--env-file versions.env --env-file .env run --rm --no-deps -T web flask', rolling.stderr)
+        self.live(R1)
+        stopped = self.deploy(R2, '--maintenance')
+        self.assertIn('The web container is stopped', stopped.stderr)
+        self.assertNotIn('keeps serving', stopped.stderr)
+
+    def test_manual_rollback_copies_the_running_nginx_image(self):
+        self.live(R2)
+        proxy = 'ghcr.io/bmh/proxy@sha256:' + 'c' * 64
+        self.state['images'][proxy] = image('proxy', labels=[])
+        self.running('nginx')[0]['image'] = proxy
+        self.state['images'][R1] = image('r1')
+        self.env.pop('BMH_NGINX_IMAGE')
+        result = self.deploy(R1)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.web_images(), [R1])
+        self.assertEqual(self.running('nginx')[0]['id'], 'nginx-old')
+
+    def test_no_nginx_image_anywhere_is_refused(self):
+        self.state['registry'][R1] = image('r1')
+        self.env.pop('BMH_NGINX_IMAGE')
+        result = self.deploy(R1)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('BMH_NGINX_IMAGE', result.stderr)
+        self.assertFalse(self.ran(lambda a: a[:1] == ['pull']))
+
+    def test_low_disk_space_stops_before_the_pull(self):
+        self.live(R1)
+        self.state['registry'][R2] = image('r2')
+        self.env['BMH_FREE_MB'] = '500'
+        result = self.deploy(R2)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('500 MB free', result.stderr)
+        self.assertFalse(self.ran(lambda a: a[:1] == ['pull']))
+
+    def test_phpmyadmin_recreation_reloads_nginx(self):
+        self.live(R2)
+        self.write_versions(PHPMYADMIN_VERSION='5.3')
+        self.assertEqual(self.deploy(R2).returncode, 0)
+        self.assertTrue(self.ran(lambda a: a[-2:] == ['-s', 'reload']))
+        self.log.unlink()
+        self.assertEqual(self.deploy(R2).returncode, 0)
+        self.assertFalse(self.ran(lambda a: a[-2:] == ['-s', 'reload']))
+
+    def test_a_running_one_off_container_blocks_a_second_migration(self):
+        self.live(R1)
+        self.state['registry'][R2] = image('r2', schema=2)
+        self.state['containers'].append({'id': 'oneoff-1', 'service': 'migration', 'image': R1, 'running': True, 'oneoff': True})
+        result = self.deploy(R2)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('one-off container', result.stderr)
+        self.assertFalse(self.ran(lambda a: 'scripts/init_database.py' in a and '--check' not in a))
+
+    def test_the_failed_deploy_log_is_private(self):
+        self.live(R1)
+        self.state['registry'][R2] = image('r2', healthy=False)
+        self.assertNotEqual(self.deploy(R2).returncode, 0)
+        self.assertEqual((self.root / '.deploy/last-failed-deploy.log').stat().st_mode & 0o777, 0o600)
+
+    def test_a_dropped_ssh_session_does_not_stop_the_deploy(self):
+        self.assertIn("trap '' HUP PIPE", (ROOT / 'scripts/deploy.sh').read_text())
 
 
 if __name__ == '__main__':
