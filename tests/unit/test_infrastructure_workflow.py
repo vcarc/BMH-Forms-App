@@ -254,13 +254,11 @@ class TestCdWorkflow(unittest.TestCase):
             self.assertNotIn(pattern, ignored)
         self.assertIn("infra/environments/**", self.trigger["pull_request"]["paths"])
         inputs = self.trigger["workflow_dispatch"]["inputs"]
-        self.assertEqual(list(inputs), ["environment", "action", "revision", "migration_mode"])
+        self.assertEqual(list(inputs), ["environment", "action", "revision"])
         self.assertEqual(inputs["environment"]["options"], ["staging"])
         self.assertEqual(inputs["action"]["options"], ["Build & Deploy", "Deploy Existing Image"])
         self.assertEqual(inputs["action"]["default"], "Build & Deploy")
         self.assertEqual(inputs["revision"]["type"], "string")
-        self.assertEqual(inputs["migration_mode"]["options"], ["compatible-migrations", "maintenance"])
-        self.assertEqual(inputs["migration_mode"]["default"], "compatible-migrations")
 
     def test_run_title_is_environment_and_action(self):
         self.assertEqual(
@@ -330,7 +328,6 @@ class TestCdWorkflow(unittest.TestCase):
         self.assertEqual(self.deploy["environment"], "staging")
         self.assertEqual(self.deploy["timeout-minutes"], 75)
         env = self.deploy["env"]
-        self.assertEqual(env["MIGRATION_MODE"], "${{ inputs.migration_mode || 'compatible-migrations' }}")
         # The deploy job never touches Terraform: the server settings come from the host job.
         for name in ("TF_IN_AUTOMATION", "ALLOWED_CIDRS"):
             self.assertNotIn(name, env)

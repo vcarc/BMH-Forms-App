@@ -49,14 +49,6 @@ run-name: '${{ github.event_name == ''pull_request'' && format(''PR #{0}'', gith
         type: string
         required: false
         description: Deploy Existing Image only (required there) - the full 40-character commit on main to deploy. Ignored by Build & Deploy.
-      migration_mode:
-        type: choice
-        options:
-          - compatible-migrations
-          - maintenance
-        default: compatible-migrations
-        required: true
-        description: compatible-migrations keeps the site up during database migrations; maintenance takes it down for them.
 permissions:
   contents: read
 concurrency:
@@ -239,7 +231,6 @@ jobs:
       ENVIRONMENT: ${{ inputs.environment || 'staging' }}
       TF_DIR: infra/environments/${{ inputs.environment || 'staging' }}
       REVISION: ${{ inputs.action == 'Deploy Existing Image' && (inputs.revision || 'missing') || github.sha }}
-      MIGRATION_MODE: ${{ inputs.migration_mode || 'compatible-migrations' }}
     steps:
     # Full history, so the revision can be checked against main. The workflow's own scripts and actions come from this checkout;
     # the revision itself is checked out next to it, so an older revision cannot remove a step of this workflow.
@@ -291,8 +282,8 @@ jobs:
       run: |
         # The host job output has no account ID (GitHub drops outputs that contain it), so the bucket is rebuilt here.
         jq -n --argjson host "$HOST_CONFIGURATION" --arg account "$AWS_ACCOUNT_ID" --arg region "$AWS_REGION" --arg revision "$REVISION" \
-          --arg image "$IMAGE" --arg nginx "$NGINX_IMAGE" --arg mode "$MIGRATION_MODE" \
-          '$host + {bmh_account_id: $account, bmh_certificate_bucket: "bmh-terraform-state-\($account)-\($region)", bmh_certificate_region: $region, bmh_commit: $revision, bmh_image: $image, bmh_nginx_image: $nginx, bmh_migration_mode: $mode}' \
+          --arg image "$IMAGE" --arg nginx "$NGINX_IMAGE" \
+          '$host + {bmh_account_id: $account, bmh_certificate_bucket: "bmh-terraform-state-\($account)-\($region)", bmh_certificate_region: $region, bmh_commit: $revision, bmh_image: $image, bmh_nginx_image: $nginx}' \
           > "$RUNNER_TEMP/release.json"
     # HTTPS is opened as well: the deploy and the acceptance test both check the site from this runner.
     - name: Open temporary SSH and HTTPS access

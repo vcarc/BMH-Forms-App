@@ -9,15 +9,10 @@
     mkdir -p ./nginx/certbot/.well-known/acme-challenge
     prepare_bootstrap_certificate "$DOMAIN" >/dev/null
 
-    # Ensure nginx is running so HTTP-01 challenges can be served
+    # Ensure nginx is running so HTTP-01 challenges can be served. deploy.sh owns the web
+    # containers and their image, so start only these two.
     if ! compose -f docker-compose.prod.yml ps nginx 2>/dev/null | grep -q "Up"; then
-        if [ -f "$PROJECT_ROOT/.deploy/current-image" ]; then
-            # deploy.sh owns the web containers and their image; starting
-            # dependencies here could replace them with a default image.
-            compose -f docker-compose.prod.yml up -d --no-deps phpmyadmin nginx
-        else
-            compose -f docker-compose.prod.yml up -d phpmyadmin nginx
-        fi
+        compose -f docker-compose.prod.yml up -d --no-deps phpmyadmin nginx
     fi
 
     # Override the /bin/sh -c entrypoint set in docker-compose.prod.yml so that
