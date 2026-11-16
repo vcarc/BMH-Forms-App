@@ -8,7 +8,6 @@ PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 cd "$PROJECT_ROOT"
 source "$SCRIPT_DIR/lib/deployment.sh"
-select_active_release
 
 # Check if required arguments provided
 if [ $# -lt 3 ]; then
@@ -32,6 +31,8 @@ if [ $# -lt 3 ]; then
     echo "  $0 admin@example.com 'Admin Name' '123.456.789-00' --cvs-member --skip-confirmation"
     exit 1
 fi
+
+select_active_release
 
 EMAIL="$1"
 NAME="$2"
