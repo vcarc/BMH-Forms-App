@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """Dedicated, signal-aware APScheduler process for production Compose."""
+import os
 from pathlib import Path
 import signal
 import sys
 from threading import Event
 
+# Holds this process's id, so the container healthcheck can find it without assuming it is PID 1.
 READY_FILE = Path('/tmp/bmh-scheduler-ready')
 
 
 def main() -> None:
     stop = Event()
-    # PID 1 needs explicit signal handlers. Finish running jobs before exiting.
+    # Docker's init forwards the stop signal, but a handler is still needed: finish running jobs first.
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())
     READY_FILE.unlink(missing_ok=True)
@@ -25,7 +27,10 @@ def main() -> None:
             sys.exit(1)
 
     try:
-        READY_FILE.touch(mode=0o600)
+        # Created with its final mode, so it is never readable by others, even briefly.
+        descriptor = os.open(READY_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(descriptor, 'w') as ready:
+            ready.write(str(os.getpid()))
         print('Scheduler process running (scheduler started successfully).', flush=True)
         stop.wait()
     finally:

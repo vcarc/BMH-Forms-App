@@ -12,6 +12,9 @@ services:
   redis:
     image: redis:${REDIS_VERSION:?Load versions.env}
   web:
+    # Docker's init (tini) is PID 1 and forwards the stop signal at once. Without it, a container stopped
+    # within a second of starting ignores the signal and is killed after the whole grace period.
+    init: true
     expose: ['5000']
     healthcheck:
       test: [CMD, curl, -f, 'http://localhost:5000/health']

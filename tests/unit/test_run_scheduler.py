@@ -1,4 +1,5 @@
 """Scheduler startup and graceful signals without services or background jobs."""
+import os
 import signal
 from unittest.mock import MagicMock, patch
 import pytest
@@ -16,7 +17,10 @@ def test_signals_finish_running_jobs(process, termination):
     marker, factory, scheduler, event, register = process
     scheduler.running = True
     def stop_when_waiting():
+        # The healthcheck finds the scheduler through the process id in this file.
+        assert marker.read_text() == str(os.getpid())
         assert marker.exists()
+        assert marker.stat().st_mode & 0o777 == 0o600
         dict(call.args for call in register.call_args_list)[termination](termination, None)
     event.wait.side_effect = stop_when_waiting
     run_scheduler.main()

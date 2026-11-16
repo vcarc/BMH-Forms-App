@@ -109,7 +109,8 @@ def create_app():
     @classmethod
     def start_web(cls, name, release, *aliases):
         options = [option for alias in aliases for option in ('--network-alias', alias)]
-        docker('run', '--detach', '--name', name, '--network', cls.network,
+        # --init is what `init: true` in Compose does: PID 1 is Docker's init, gunicorn is its child.
+        docker('run', '--detach', '--init', '--name', name, '--network', cls.network,
                '--network-alias', 'web', *options,
                '--mount', f'type=bind,source={cls.root}/synthetic_app.py,target=/app/app/__init__.py,readonly',
                '--env', 'GUNICORN_WORKERS=1', '--env', 'GUNICORN_THREADS=1',
@@ -201,7 +202,8 @@ print(json.dumps(dict(accepted=statuses.count(200), rejected=statuses.count(429)
     def test_z_gunicorn_finishes_request_during_docker_shutdown(self):
         command = json.loads(docker('image', 'inspect', self.web_image))[0]['Config']['Cmd']
         self.assertEqual(command, ['gunicorn', '--config', 'gunicorn.conf.py', 'app:create_app()'])
-        self.assertIn('gunicorn', docker('exec', self.web, 'cat', '/proc/1/cmdline'))
+        self.assertIn('docker-init', docker('exec', self.web, 'cat', '/proc/1/cmdline'))
+        self.assertIn('gunicorn', docker('exec', self.web, 'sh', '-c', 'cat /proc/[0-9]*/cmdline'))
         client = subprocess.Popen(['docker', 'exec', self.web, 'python', '-c',
             'import urllib.request; r=urllib.request.urlopen("http://127.0.0.1:5000/slow", timeout=15); print(r.status, r.read().decode())'],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -216,6 +218,33 @@ print(json.dumps(dict(accepted=statuses.count(200), rejected=statuses.count(429)
             if client.poll() is None:
                 client.kill()
                 client.communicate()
+
+
+@unittest.skipUnless(os.getenv('BMH_TEST_CONTAINER_RUNTIME') == '1', 'Requires built images and Docker')
+class TestEarlyStop(unittest.TestCase):
+    """A container stopped right after it starts must exit at once, not after its grace period."""
+
+    def test_stop_right_after_start_exits_cleanly_within_seconds(self):
+        image = os.getenv('BMH_RUNTIME_WEB_IMAGE', 'bmh-upgrade-web:test')
+        name = 'bmh-early-stop-' + uuid4().hex[:10]
+        directory = tempfile.TemporaryDirectory(prefix='bmh-early-stop-')
+        self.addCleanup(directory.cleanup)
+        self.addCleanup(subprocess.run, ['docker', 'rm', '--force', name], capture_output=True)
+        app = Path(directory.name) / 'app.py'
+        app.write_text('def create_app():\n    return lambda environ, respond: (respond("200 OK", []), [b"ok"])[1]\n')
+        docker('create', '--init', '--name', name, '--mount', f'type=bind,source={app},target=/app/app/__init__.py,readonly', image)
+        for delay in (0, .3, .6, 1):
+            docker('start', name)
+            time.sleep(delay)
+            started = time.monotonic()
+            # The 25 s limit only bounds the test: a stop that needs it has failed.
+            docker('stop', '--time', '25', name)
+            took = time.monotonic() - started
+            code = json.loads(docker('inspect', name))[0]['State']['ExitCode']
+            self.assertLess(took, 8, f'stop {delay} s after start took {took:.1f} s')
+            # 0: gunicorn drained and exited; 143: stopped by SIGTERM before it installed a handler.
+            # 137 is the failure: killed after the grace period.
+            self.assertIn(code, (0, 143), f'stop {delay} s after start exited {code}')
 
 
 if __name__ == '__main__':
