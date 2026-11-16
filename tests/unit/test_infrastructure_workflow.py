@@ -183,7 +183,7 @@ class TestInfrastructureWorkflow(unittest.TestCase):
             (["docs/TESTING.md", "README.md"], False, False), ([], False, False),
             (["app/models.py"], True, False), (["tests/unit/test_backup_health.py"], True, False),
             (["Dockerfile"], True, False), (["infra/modules/environment/main.tf"], False, True),
-            (["scripts/ci/publish_images.py"], False, True), (["versions.env"], False, True),
+            (["scripts/ci/publish_images.py"], False, True), (["versions.env"], True, True),
             (["tests/unit/test_publish_images.py"], False, True), (["tests/unit/test_deploy_steps.py"], False, True),
             (["tests/staging/acceptance.py"], True, True),
             (["requirements/base.txt"], False, True), (["infra/README.md"], True, True),
