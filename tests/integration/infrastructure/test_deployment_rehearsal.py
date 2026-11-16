@@ -90,8 +90,10 @@ class TestDeploymentRehearsal(unittest.TestCase):
             GUNICORN_WORKERS='1', GUNICORN_THREADS='2')
         self.environment.update(line.split('=', 1) for line in (ROOT / 'versions.env').read_text().splitlines()
                                 if line and not line.startswith('#'))
-        # No shell-sourced live host credentials and no production bind mounts.
-        (self.work / 'load_secrets.sh').write_text(': # isolated credentials supplied by fixture\n')
+        # The settings Ansible Configure writes on a real server; no live host credentials.
+        (self.work / '.env').write_text(''.join(f"{name}='{self.environment[name]}'\n" for name in (
+            'DOMAIN', 'DB_USER', 'DB_PASSWORD', 'DB_ROOT_PASSWORD', 'REDIS_PASSWORD', 'AWS_REGION',
+            'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY')))
         override = self.work / 'rehearsal.yml'
         override.write_text("""services:
   db:
@@ -114,33 +116,22 @@ class TestDeploymentRehearsal(unittest.TestCase):
     networks:
       bmh-network:
         aliases: [phpmyadmin]
-  phpmyadmin:
-    profiles: [unused]
-  certbot:
-    profiles: [unused]
-  mysql-slowlog-rotator:
-    profiles: [unused]
 networks:
   bmh-network:
     internal: false
 """)
         self.compose_command = [self.engine, 'compose', '--project-name', self.project,
             '--env-file', '/dev/null', '-f', 'docker-compose.prod.yml', '-f', str(override)]
-        # Override only fixture Compose selection; the real deployment/migration,
-        # backup, readiness, asset copy, cutover and cleanup code remains unchanged.
-        (self.work / 'scripts/lib/compose.sh').write_text(
-            (ROOT / 'scripts/lib/compose.sh').read_text() + '\n' +
-            'compose() {\n  [ "${1:-}" != -f ] || shift 2\n  '
-            f'"{self.engine}" compose --project-name "{self.project}" --env-file /dev/null '
-            f'-f "{self.work}/docker-compose.prod.yml" -f "{override}" "$@"\n}}\n')
         (self.work / 'bin/python3').symlink_to(sys.executable)
         self.stub('aws', (ROOT / 'tests/support/fake_aws.py').read_text())
-        # Constrain image pruning to this fixture's namespace. Every container,
-        # network, volume and image operation otherwise reaches the real engine.
+        # Add the fixture override to every Compose call of the real deploy script, and constrain
+        # image pruning to this fixture's namespace. Everything else reaches the real engine.
         self.stub('docker', f"""import json, os, subprocess, sys, time
 args = sys.argv[1:]
 with open({str(self.work / 'docker-events.jsonl')!r}, 'a') as stream:
     stream.write(json.dumps([time.time(), args]) + '\\n')
+if args[:1] == ['compose'] and '-f' not in args:
+    args = ['compose', '-f', {str(self.work / 'docker-compose.prod.yml')!r}, '-f', {str(override)!r}, *args[1:]]
 if args[:2] == ['image', 'ls']:
     sys.exit(subprocess.call([{self.engine!r}, *args, {self.project + ':*'!r}]))
 os.execv({self.engine!r}, [{self.engine!r}, *args])
@@ -174,6 +165,9 @@ sys.exit(result.returncode)
         for image in self.images:
             subprocess.run([self.engine, 'image', 'rm', image], capture_output=True, timeout=30, check=False)
 
+    def running_image(self):
+        return self.docker('inspect', '-f', '{{.Config.Image}}', self.compose('ps', '-q', 'web'))
+
     def deploy(self, *args):
         try:
             self.run_command(['bash', str(self.work / 'scripts/deploy.sh'), *args],
@@ -185,8 +179,8 @@ sys.exit(result.returncode)
                 cwd=self.work, env=self.environment, capture_output=True, text=True, timeout=30)
             raise AssertionError(str(error) + '\nHTTPS diagnostics: ' + details[-2000:] + '\n' + logs.stdout[-3000:]) from None
 
-    def test_swap_under_post_load_retained_assets_offline_rollback_and_maintenance(self):
-        self.deploy(self.images[0], '--maintenance')
+    def test_swap_under_post_load_retained_assets_idempotent_rerun_rollback_and_maintenance(self):
+        self.deploy(self.images[0])
         # Build the next candidate only after initial deployment cleanup, just as
         # a registry candidate is pulled immediately before its own deployment.
         recipe = self.work / 'Dockerfile.rehearsal'
@@ -245,7 +239,8 @@ with app.app_context():
                 self.assertEqual(response.read().strip(), b'release-a')
             self.deploy(self.images[1])
             self.docker('image', 'inspect', self.images[0])
-            self.deploy('--rollback')
+            # A rollback is the same command with the older image, still on the server.
+            self.deploy(self.images[0])
         finally:
             stop.set()
             for worker in workers: worker.join(timeout=20)
@@ -257,7 +252,7 @@ with app.app_context():
             changes = [event for event in events if any(part in event[1] for part in ('stop', 'reload', '--scale'))]
             self.fail(str(errors) + '\n' + '\n'.join(relevant[-40:]) + '\nCutovers: ' + str(changes))
         self.assertGreater(len(submissions), 4)
-        self.assertEqual((self.work / '.deploy/current-image').read_text().strip(), self.images[0])
+        self.assertEqual(self.running_image(), self.images[0])
         self.compose('restart', 'nginx')
         # Docker may assign a new ephemeral published port on restart.
         port = self.compose('port', 'nginx', '443').rsplit(':', 1)[1]
@@ -273,5 +268,4 @@ with app.app_context():
                 if time.monotonic() >= deadline: raise
                 time.sleep(.5)
         self.deploy(self.images[1], '--maintenance')
-        self.assertEqual((self.work / '.deploy/current-image').read_text().strip(), self.images[1])
-        self.assertFalse((self.work / '.deploy/lock').exists())
+        self.assertEqual(self.running_image(), self.images[1])

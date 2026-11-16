@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prefer the Compose plugin; retain compatibility with existing legacy hosts.
+# Run Docker Compose with the version tracks and the managed logging override.
 # Sourcing this file performs no Docker operation.
 compose() {
     # Managed hosts opt in to journal collection without changing local Docker.
@@ -22,12 +22,5 @@ compose() {
         fi
         previous=$value
     done
-    if docker compose version >/dev/null 2>&1; then
-        docker compose "${args[@]}"
-    elif command -v docker-compose >/dev/null 2>&1; then
-        docker-compose "${args[@]}"
-    else
-        echo "Docker Compose is required (docker compose or docker-compose)." >&2
-        return 127
-    fi
+    docker compose "${args[@]}"
 }

@@ -1,99 +1,79 @@
 #!/usr/bin/env bash
-# Deploy one application image with a rolling swap of the web container.
+# Deploy one application image. A rollback is the same command with an older image.
 set -euo pipefail
 
 usage() {
     cat <<'EOF'
-Usage: scripts/deploy.sh IMAGE|--rollback [--compatible-migrations|--maintenance]
+Usage: scripts/deploy.sh IMAGE [--maintenance]
 
-  IMAGE        Registry image to deploy (commit tag or @sha256 digest), e.g. from CI.
-  --rollback   Redeploy the previously deployed image.
+  IMAGE          Registry image to deploy (@sha256 digest or tag). The proxy image comes from BMH_NGINX_IMAGE.
+  --maintenance  Manual: stop the application, back up, migrate, start. Allows a risky migration.
 
-Schema changes stop the deploy unless one of these is given:
-  --compatible-migrations  Migrate while the old release keeps serving
-                           (backward-compatible changes only). With --rollback:
-                           confirm the previous release works with the current schema.
-  --maintenance            Stop the application, migrate, then start the new release.
+Rollback: run this script with an older image.
 EOF
 }
 
-source_arg= migrations=
-while [ "$#" -gt 0 ]; do
-    case "$1" in
+image= maintenance=false
+for argument in "$@"; do
+    case "$argument" in
         --help|-h) usage; exit 0 ;;
-        --compatible-migrations|--maintenance)
-            [ -z "$migrations" ] || { usage >&2; exit 2; }
-            migrations=$1 ;;
-        --rollback) [ -z "$source_arg" ] || { usage >&2; exit 2; }; source_arg=$1 ;;
-        -*) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
-        *) [ -z "$source_arg" ] || { usage >&2; exit 2; }; source_arg=$1 ;;
+        --maintenance) maintenance=true ;;
+        -*) echo "Unknown option: $argument" >&2; usage >&2; exit 2 ;;
+        *) [ -z "$image" ] || { usage >&2; exit 2; }; image=$argument ;;
     esac
-    shift
 done
-[ -n "$source_arg" ] || { usage >&2; exit 2; }
-if [ "$source_arg" = --rollback ] && [ "$migrations" = --maintenance ]; then
-    echo 'Rollback never migrates; --maintenance does not apply.' >&2; exit 2
-fi
+[ -n "$image" ] || { usage >&2; exit 2; }
 
-PROJECT_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-cd "$PROJECT_ROOT"
-source scripts/lib/deployment.sh
-STATE=$PROJECT_ROOT/.deploy
-dc() { compose -f docker-compose.prod.yml "$@"; }
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+cd "$ROOT"
+STATE=$ROOT/.deploy
+die() { echo "$*" >&2; exit 1; }
+[ -f .env ] || die 'Missing .env: the server is not configured. Run the Configure step first.'
 
-mkdir -p "$STATE/routing"
-chmod 755 "$STATE/routing"
-if ! mkdir "$STATE/lock" 2>/dev/null; then
-    echo 'Another deployment or backup owns .deploy/lock; inspect it before retrying.' >&2
-    exit 1
-fi
-echo $$ > "$STATE/lock/pid"
+# One deploy at a time. The kernel releases the lock when the script ends, even when it is killed.
+mkdir -p "$STATE/routing" "$STATE/assets"
+chmod 755 "$STATE/routing" "$STATE/assets"
+exec 9> "$STATE/deploy.lock"
+flock -n 9 || die 'Another deploy is running (.deploy/deploy.lock is held); wait for it to finish.'
 
-old_web=
-candidate= candidate_routed=false swapped=false rolling=false current_image=
-scheduler_stopped=false scheduler_restarted=false old_scheduler_image=
-migration_started=false migration_finished=false
-web_start_attempted=false web_before=
+# Compose reads .env itself; versions.env holds the image versions.
+export COMPOSE_FILE=docker-compose.prod.yml
+[ ! -f "$STATE/compose.logging.yml" ] || COMPOSE_FILE+=:.deploy/compose.logging.yml
+dc() { docker compose --env-file versions.env --env-file .env "$@"; }
+DOMAIN=$(sed -n "s/^DOMAIN=[\"']\{0,1\}\([A-Za-z0-9.-]*\)[\"']\{0,1\}$/\1/p" .env)
+[ -n "$DOMAIN" ] || die 'DOMAIN is missing from .env.'
+
+old_web= old_image= old_scheduler= candidate= web_before=
+candidate_routed=false swapped=false start_attempted=false outage=false scheduler_stopped=false migrating=false
 draining_workers=
 cleanup() {
     local status=$?
     trap - EXIT INT TERM
     if [ "$status" -ne 0 ]; then
-        if [ "$web_start_attempted" = true ] && [ "$swapped" != true ]; then
-            # Compose may have created a container before failing or being interrupted.
-            # Discover by set difference, including stopped containers; never remove
-            # a web container that existed before this attempt.
-            safe_cleanup=true
+        if [ "$start_attempted" = true ] && [ "$swapped" != true ]; then
+            # Compose may have created a container before failing or being interrupted: remove only new ones.
             if [ "$candidate_routed" = true ] && [ -n "$old_web" ]; then
-                if ! select_upstream "$old_web" || ! reload_nginx || ! drain_nginx; then
-                    safe_cleanup=false
-                    echo 'Proxy recovery needs inspection; candidate and lock retained.' > "$STATE/lock/retain"
-                fi
+                { select_upstream "$old_web" && reload_nginx && drain_nginx; } ||
+                    echo 'WARNING: could not route back to the old web container; inspect nginx.' >&2
             fi
-            if [ "$safe_cleanup" = true ] && created=$(dc ps -a -q web); then
-                for extra in $created; do
-                    printf '%s\n' "$web_before" | grep -qxF "$extra" && continue
-                    docker logs --tail 200 "$extra" >> "$STATE/last-failed-deploy.log" 2>&1 || true
-                    docker stop --time 30 "$extra" >/dev/null 2>&1 || true
-                    docker rm "$extra" >/dev/null 2>&1 || true
-                done
-            else
-                echo 'Could not inspect partial scale-up; lock retained for container inspection.' > "$STATE/lock/retain"
-            fi
-            if [ "$rolling" != true ] && [ -n "$current_image" ]; then
-                echo "Restore service after inspection: scripts/deploy.sh $current_image" >&2
-            fi
+            for extra in $(dc ps -a -q web); do
+                printf '%s\n' "$web_before" | grep -qxF "$extra" && continue
+                docker logs --tail 200 "$extra" >> "$STATE/last-failed-deploy.log" 2>&1 || true
+                docker stop --time 30 "$extra" >/dev/null 2>&1 || true
+                docker rm "$extra" >/dev/null 2>&1 || true
+            done
         fi
-        if [ "$migration_started" = true ] && [ "$migration_finished" != true ]; then
-            echo 'Migration failed. Nothing was restarted: inspect the migration log and schema first.' >&2
-            echo 'The scheduler stays stopped; with --maintenance the web container does too.' >&2
-        elif [ "$scheduler_stopped" = true ] && [ "$scheduler_restarted" != true ] && [ -n "$old_scheduler_image" ]; then
-            BMH_APP_IMAGE=$old_scheduler_image dc up -d --no-deps --force-recreate scheduler >/dev/null 2>&1 ||
-                echo 'WARNING: could not restart the previous scheduler; start it manually.' >&2
+        if [ "$outage" = true ] && [ "$migrating" != true ]; then
+            echo 'The application is stopped. Fix the cause, or restore the old release with: scripts/deploy.sh <previous image>' >&2
+        fi
+        if [ "$migrating" = true ]; then
+            echo 'Migration failed. Nothing was restarted over it: the old web keeps serving (or is stopped with --maintenance).' >&2
+            echo "Inspect: migrations.log, then: docker compose run --rm --no-deps -T web flask --app app.database:create_migration_app db current" >&2
+        elif [ "$scheduler_stopped" = true ] && [ -n "$old_scheduler" ]; then
+            docker start "$old_scheduler" >/dev/null 2>&1 || echo 'WARNING: could not restart the scheduler; start it manually.' >&2
         fi
         echo 'Deployment FAILED.' >&2
     fi
-    release_deployment_lock "$STATE" || true
     exit "$status"
 }
 trap cleanup EXIT
@@ -106,8 +86,7 @@ wait_healthy() {
         status=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}nocheck-{{.State.Status}}{{end}}' "$container") || return 1
         case "$status" in
             healthy) return 0 ;;
-            # No healthcheck defined: nothing to wait for, so a container that
-            # stays running for a moment counts as ready instead of timing out.
+            # No healthcheck defined: a container that stays running for a moment counts as ready.
             nocheck-running)
                 sleep 2
                 [ "$(docker inspect -f '{{.State.Status}}' "$container")" = running ] && return 0
@@ -131,10 +110,35 @@ check_release() {
     docker exec "$container" curl -fsS -o /dev/null http://127.0.0.1:5000/login
 }
 
+# The release ID is the namespace of the image's static assets.
+image_release() {
+    local version
+    version=$(docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$1" | sed -n 's/^STATIC_FILE_VERSION=//p') || return 1
+    if ! [[ "$version" =~ ^[a-z0-9][a-z0-9_.-]*$ ]] || [ "$version" = dev ]; then
+        echo "Image $1 has no release ID; build with --build-arg BMH_VERSION=<commit>." >&2
+        return 1
+    fi
+    printf '%s\n' "$version"
+}
+
+# Copy before routing traffic; an existing release stays as it is. Touch it: the two newest are kept.
+cache_release_assets() {
+    local target=$STATE/assets/$release staging
+    if [ ! -d "$target" ]; then
+        staging=$(mktemp -d "$STATE/assets/.extract.XXXXXX")
+        if ! { docker cp "$1:/app/app/static/." "$staging/" && chmod -R a+rX "$staging" && mv "$staging" "$target"; }; then
+            rm -rf -- "$staging"
+            return 1
+        fi
+    fi
+    touch "$target"
+}
+
+worker_pids() { dc exec -T nginx ps -o pid,args | awk '$2 == "nginx:" && $3 == "worker" && $4 == "process" {print $1}'; }
+
 reload_nginx() {
-    # Reload is asynchronous: capture the old generation before signalling it.
-    # Looking only for a "shutting down" description can race signal handling.
-    draining_workers=$(dc exec -T nginx ps -o pid,args | awk '$2 == "nginx:" && $3 == "worker" && $4 == "process" {print $1}') || return 1
+    # Reload is asynchronous: capture the old generation of workers before signalling.
+    draining_workers=$(worker_pids) || return 1
     dc exec -T nginx nginx -t && dc exec -T nginx nginx -s reload
 }
 
@@ -149,178 +153,160 @@ select_upstream() {
 }
 
 drain_nginx() {
-    local count workers pid pending
-    for ((count=0; count<330; count++)); do
-        workers=$(dc exec -T nginx ps -o pid,args | awk '$2 == "nginx:" && $3 == "worker" && $4 == "process" {print $1}') || return 1
-        pending=false
+    local count workers pid
+    for ((count = 0; count < 330; count++)); do
+        workers=$(worker_pids) || return 1
         for pid in $draining_workers; do
-            if printf '%s\n' "$workers" | grep -qxF "$pid"; then pending=true; break; fi
+            if printf '%s\n' "$workers" | grep -qxF "$pid"; then sleep 1; continue 2; fi
         done
-        [ "$pending" = true ] || return 0
-        sleep 1
+        return 0
     done
     echo 'Proxy requests are still draining; old app must remain running.' >&2
     return 1
 }
 
-load_secrets
-dc config --quiet
+# Image Compose will use for a service, and the one its running container uses.
+planned_image() { printf '%s\n' "$compose_config" | awk -v s="$1:" '/^  [^ ]/ {on = ($1 == s)} on && $1 == "image:" {print $2}'; }
+running_image() { local c; c=$(dc ps -q "$1"); [ -z "$c" ] || docker inspect -f '{{.Config.Image}}' "$c"; }
+image_changed() { local now; now=$(running_image "$1"); [ -n "$now" ] && [ "$now" != "$(planned_image "$1")" ]; }
 
-previous_image= current_release= previous_release=
-[ ! -f "$STATE/current-image" ] || read -r current_image < "$STATE/current-image"
-[ ! -f "$STATE/previous-image" ] || read -r previous_image < "$STATE/previous-image"
-[ ! -f "$STATE/current-release" ] || read -r current_release < "$STATE/current-release"
-[ ! -f "$STATE/previous-release" ] || read -r previous_release < "$STATE/previous-release"
-if [ -z "$current_release" ] && [ -n "$current_image" ]; then current_release=$(image_release "$current_image"); fi
-if [ -z "$previous_release" ] && [ -n "$previous_image" ]; then previous_release=$(image_release "$previous_image"); fi
+backup_database() {
+    echo 'Backing up the database...'
+    python3 scripts/backup_database.py --container "$(dc ps -q db)" --kind pre-migration --allow-empty-database
+}
 
-case "$source_arg" in
-    --rollback)
-        [ -n "$previous_image" ] || { echo 'No previous image is recorded; nothing to roll back to.' >&2; exit 1; }
-        image=$previous_image ;;
-    *)
-        image=$source_arg ;;
-esac
-if ! docker image inspect "$image" >/dev/null 2>&1; then
-    assert_release_disk "$PROJECT_ROOT"
-    docker pull "$image"
-fi
+migrate_database() {
+    migrating=true
+    touch migrations.log
+    chmod 600 migrations.log
+    BMH_APP_IMAGE=$image dc run --rm --no-deps -T web python scripts/init_database.py 2>&1 | tee migrations.log
+    migrating=false
+}
+
+# MySQL and Redis changed: the only case with a short outage. A MySQL in-place data upgrade
+# (8.0 to 8.4) cannot be undone by starting the old version; that is the manual runbook.
+update_data_services() {
+    local previous_db previous_redis
+    previous_db=$(running_image db)
+    previous_redis=$(running_image redis)
+    echo 'A database or Redis image changed: restarting them behind the maintenance page.'
+    dc up -d --wait --no-deps db redis && return 0
+    echo "MySQL or Redis did not become healthy: restarting the previous images ($previous_db, $previous_redis)." >&2
+    DB_VERSION=${previous_db#mysql:} REDIS_VERSION=${previous_redis#redis:} dc up -d --wait --no-deps db redis ||
+        echo 'The previous images did not start either: inspect the data volumes before anything else.' >&2
+    [ -z "$old_web$old_scheduler" ] || docker start $old_web $old_scheduler >/dev/null 2>&1 || true
+    outage=false
+    return 1
+}
+
+# Decide from the database, always failing closed, before anything is touched.
+check_schema() {
+    local code=0
+    BMH_APP_IMAGE=$image dc run --rm --no-deps -T web python scripts/init_database.py --check || code=$?
+    pending=false
+    case $code in
+        0) echo 'The database already matches this release.' ;;
+        10) pending=true ;;
+        11) [ "$maintenance" = true ] || die 'Refused: a risky migration. Make it safe (expand/contract and state why in BMH_SAFE_REASON) or deploy with --maintenance.'
+            echo 'WARNING: a risky migration runs under --maintenance; the site is down until it finishes.' >&2
+            pending=true ;;
+        # 1 is a database error, or a database newer than this image (an older image is deployed).
+        1) code=0
+           BMH_APP_IMAGE=$image dc run --rm --no-deps -T web python scripts/init_database.py --check --rollback || code=$?
+           case $code in
+               0) echo 'Older image on a newer database: it works with the current tables; no migration.' ;;
+               12) die 'Refused: this image needs tables or columns the database lacks.' ;;
+               *) die "Refused: the database could not be checked (exit $code)." ;;
+           esac ;;
+        *) die "Refused: unexpected schema check result (exit $code)." ;;
+    esac
+}
+
+# ---- Prepare: nothing running is touched yet ----
+if ! docker image inspect "$image" >/dev/null 2>&1; then docker pull "$image"; fi
+[ -z "${BMH_NGINX_IMAGE:-}" ] || docker image inspect "$BMH_NGINX_IMAGE" >/dev/null 2>&1 || docker pull "$BMH_NGINX_IMAGE"
 release=$(image_release "$image")
-if [ -n "${BMH_NGINX_IMAGE:-}" ]; then
-    if [ "$source_arg" = --rollback ] && [ -f "$STATE/previous-nginx-image" ]; then
-        read -r BMH_NGINX_IMAGE < "$STATE/previous-nginx-image"
-        export BMH_NGINX_IMAGE
-    fi
-    docker image inspect "$BMH_NGINX_IMAGE" >/dev/null 2>&1 || docker pull "$BMH_NGINX_IMAGE"
-fi
-if [ ! -f "$STATE/current-image" ]; then
-    engine=$(docker version -f '{{.Server.Version}}')
-    [ "${engine%%.*}" -ge 25 ] || { echo 'Docker Engine 25 or newer is required.' >&2; exit 1; }
-    mkdir -p logs backups nginx/ssl
-    if ! mkdir -p nginx/certbot/.well-known/acme-challenge 2>/dev/null; then
-        # Earlier certbot runs may have left root-owned directories.
-        sudo mkdir -p nginx/certbot/.well-known/acme-challenge
-        sudo chown -R "$(id -un):$(id -gn)" nginx/certbot
-    fi
-    chmod 755 logs backups nginx/ssl nginx/certbot nginx/certbot/.well-known nginx/certbot/.well-known/acme-challenge
-
-    # Inspect Certbot-owned files as root inside its container.
-    certificate_state=$(prepare_bootstrap_certificate "$DOMAIN")
-    temporary_certificate=false
-    if [ "$certificate_state" = temporary ]; then temporary_certificate=true; fi
-    mkdir -p "$STATE/assets"
-    chmod 755 "$STATE/assets"
-    if [ "$temporary_certificate" = true ]; then export BMH_SMOKE_INSECURE=1; fi
-fi
+compose_config=$(dc config)
 echo "Deploying $image (release $release)"
 
 old_web=$(dc ps -q web)
-if [ "$(printf '%s\n' "$old_web" | grep -c .)" -gt 1 ]; then
-    echo 'More than one web container is running; inspect "docker compose -f docker-compose.prod.yml ps" first.' >&2
-    exit 1
+[ "$(printf '%s\n' "$old_web" | grep -c .)" -le 1 ] || die 'More than one web container is running; inspect "docker compose ps" first.'
+if [ -z "$old_web" ]; then
+    engine=$(docker version -f '{{.Server.Version}}')
+    [ "${engine%%.*}" -ge 25 ] || die 'Docker Engine 25 or newer is required.'
 fi
-rolling=true
-if [ -z "$old_web" ] || [ "$migrations" = --maintenance ]; then rolling=false; fi
-
+# Nginx cannot start without a certificate: supply a short-lived one until Certbot issues the real one.
+if [ ! -e nginx/ssl/cert.pem ] && [ ! -L nginx/ssl/cert.pem ]; then
+    (umask 077; openssl req -x509 -nodes -days 1 -newkey rsa:2048 -keyout nginx/ssl/key.pem -out nginx/ssl/cert.pem \
+        -subj "/CN=$DOMAIN" -addext "subjectAltName=DNS:$DOMAIN" >/dev/null 2>&1)
+    chmod 644 nginx/ssl/cert.pem
+    export BMH_SMOKE_INSECURE=1
+fi
 if [ -z "$(dc ps -q --status running db)" ] || [ -z "$(dc ps -q --status running redis)" ]; then
     dc up -d --wait db redis
 fi
+db_changed=false redis_changed=false
+if image_changed db; then db_changed=true; fi
+if image_changed redis; then redis_changed=true; fi
 
-old_scheduler=$(dc ps -q scheduler)
-if [ -n "$old_scheduler" ]; then
-    old_scheduler_image=$(docker inspect -f '{{.Config.Image}}' "$old_scheduler")
-    scheduler_stopped=true
-    dc stop scheduler
+deploy_app=true
+if [ -n "$old_web" ] && [ "$maintenance$db_changed$redis_changed" = falsefalsefalse ] &&
+    [ "$(running_image web)" = "$image" ] &&
+    [ "$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$old_web")" = healthy ]; then
+    echo 'This release is already running and healthy; checking the other services.'
+    deploy_app=false
 fi
 
-if BMH_APP_IMAGE=$image dc run --rm --no-deps -T web python scripts/init_database.py --validate-only; then
-    echo 'Schema already matches this release; no migration needed.'
-elif [ "$source_arg" = --rollback ]; then
-    if [ "$migrations" != --compatible-migrations ]; then
-        echo 'The previous release does not match the current schema. Rollback never undoes migrations.' >&2
-        echo 'If that release is known to work with this schema (expand/contract), rerun with --compatible-migrations.' >&2
-        exit 1
+if [ "$deploy_app" = true ]; then
+    check_schema
+    if [ "$pending" = true ] || [ "$db_changed" = true ] || [ "$maintenance" = true ]; then backup_database; fi
+    old_scheduler=$(dc ps -q scheduler)
+    old_image=$(running_image web)
+    web_before=$(dc ps -a -q web)
+    if [ -z "$old_web" ] || [ "$maintenance" = true ] || [ "$db_changed" = true ] || [ "$redis_changed" = true ]; then
+        # Stop the application (visitors get the maintenance page from Nginx), then start it again.
+        outage=true
+        dc stop web scheduler
+        if [ "$db_changed" = true ] || [ "$redis_changed" = true ]; then update_data_services; fi
+        if [ "$pending" = true ]; then migrate_database; fi
+        start_attempted=true
+        BMH_APP_IMAGE=$image dc up -d --no-deps --force-recreate web
+        candidate=$(dc ps -q web)
+        wait_healthy "$candidate"
+        check_release "$candidate"
+        cache_release_assets "$candidate"
+        select_upstream "$candidate"
+        swapped=true outage=false
+        if [ -n "$(dc ps -q --status running nginx)" ]; then reload_nginx; fi
+    else
+        if [ "$pending" = true ]; then
+            [ -z "$old_scheduler" ] || { scheduler_stopped=true; dc stop scheduler; }
+            migrate_database
+        fi
+        # New web beside the old one; the old one keeps serving until the new one is routed and drained.
+        start_attempted=true
+        BMH_APP_IMAGE=$image dc up -d --no-deps --no-recreate --scale web=2 web
+        candidate=$(dc ps -q web | grep -vxF "$old_web" || true)
+        [ "$(printf '%s\n' "$candidate" | grep -c .)" -eq 1 ] || die 'Could not identify the new web container.'
+        wait_healthy "$candidate"
+        check_release "$candidate"
+        cache_release_assets "$candidate"
+        select_upstream "$candidate"
+        candidate_routed=true
+        reload_nginx
+        drain_nginx
+        echo 'Old proxy requests drained; stopping the previous web container.'
+        docker stop --time 150 "$old_web" >/dev/null
+        swapped=true
+        docker rm "$old_web" >/dev/null
     fi
-    echo 'Rolling back across a schema difference, as confirmed by --compatible-migrations.'
-elif [ -z "$migrations" ]; then
-    echo 'This release needs schema changes (or validation failed; see above).' >&2
-    echo 'Review the migrations, then rerun with --compatible-migrations (old release keeps serving;' >&2
-    echo 'backward-compatible changes only) or --maintenance (planned downtime).' >&2
-    exit 1
-else
-    if [ "$migrations" = --maintenance ] && [ -n "$old_web" ]; then dc stop web; fi
-    migration_started=true
-    BMH_APP_IMAGE=$image BMH_DEPLOY_LOCK_PID=$$ bash scripts/migrate_database.sh
-    migration_finished=true
+    BMH_APP_IMAGE=$image dc up -d --no-deps scheduler
+    wait_healthy "$(dc ps -q scheduler)"
 fi
 
-web_before=$(dc ps -a -q web)
-web_start_attempted=true
-if [ "$rolling" = true ]; then
-    BMH_APP_IMAGE=$image dc up -d --no-deps --no-recreate --scale web=2 web
-    candidate=$(dc ps -q web | grep -vxF "$old_web" || true)
-    [ "$(printf '%s\n' "$candidate" | grep -c .)" -eq 1 ] || { echo 'Could not identify the new web container.' >&2; exit 1; }
-    wait_healthy "$candidate"
-    check_release "$candidate"
-    cache_release_assets "$candidate" "$release"
-    select_upstream "$candidate"
-    candidate_routed=true
-    reload_nginx
-    drain_nginx
-    echo 'Old proxy requests drained; stopping the previous web container.'
-    docker stop --time 150 "$old_web" >/dev/null
-    swapped=true
-    docker rm "$old_web" >/dev/null
-else
-    BMH_APP_IMAGE=$image dc up -d --no-deps --force-recreate web
-    candidate=$(dc ps -q web)
-    wait_healthy "$candidate"
-    check_release "$candidate"
-    cache_release_assets "$candidate" "$release"
-    select_upstream "$candidate"
-    swapped=true
-fi
-
-if [ "$image" != "$current_image" ]; then
-    # Keep the previous app and proxy paired even if the final public check fails.
-    if [ -n "${BMH_NGINX_IMAGE:-}" ] && [ -f "$STATE/current-nginx-image" ]; then
-        cp "$STATE/current-nginx-image" "$STATE/previous-nginx-image"
-    fi
-    if [ -n "$current_image" ]; then
-        previous_image=$current_image
-        printf '%s\n' "$previous_image" > "$STATE/previous-image.new"
-        mv "$STATE/previous-image.new" "$STATE/previous-image"
-    fi
-    if [ -n "$current_release" ]; then
-        previous_release=$current_release
-        printf '%s\n' "$previous_release" > "$STATE/previous-release.new"
-        mv "$STATE/previous-release.new" "$STATE/previous-release"
-    fi
-    printf '%s\n' "$image" > "$STATE/current-image.new"
-    mv "$STATE/current-image.new" "$STATE/current-image"
-fi
-printf '%s\n' "$release" > "$STATE/current-release.new"
-mv "$STATE/current-release.new" "$STATE/current-release"
-
-BMH_APP_IMAGE=$image dc up -d --no-deps --force-recreate scheduler
-scheduler_restarted=true
-wait_healthy "$(dc ps -q scheduler)"
-
-if [ -n "$(dc ps -q --status running nginx)" ]; then
-    [ "$rolling" = true ] || reload_nginx
-else
-    # First start: proxy, certificate renewal and the remaining services.
-    BMH_APP_IMAGE=$image dc up -d --no-recreate
-fi
-
-if [ -n "${BMH_NGINX_IMAGE:-}" ]; then
-    proxy=$(dc ps -q nginx)
-    actual=$(docker inspect -f '{{.Config.Image}}' "$proxy")
-    if [ "$actual" != "$BMH_NGINX_IMAGE" ]; then
-        dc up -d --no-build --no-deps nginx
-        wait_healthy "$(dc ps -q nginx)"
-    fi
-fi
+# Proxy, phpMyAdmin, Certbot and the log rotator: Compose recreates only what changed.
+dc up -d --no-deps nginx phpmyadmin certbot mysql-slowlog-rotator
+wait_healthy "$(dc ps -q nginx)"
 
 smoke_options=(--fail --silent --show-error --connect-timeout 3 --max-time 10)
 [ "${BMH_SMOKE_INSECURE:-}" != 1 ] || smoke_options+=(--insecure)
@@ -335,21 +321,14 @@ for _ in $(seq 1 15); do
     sleep 2
 done
 rm -f "$STATE/smoke.headers"
-if [ "$smoke_ok" != true ]; then
-    echo "Public HTTPS check failed: https://$DOMAIN/login did not serve release $release." >&2
-    echo 'The new release is running. Inspect nginx/web logs, or roll back: scripts/deploy.sh --rollback' >&2
-    exit 1
-fi
+[ "$smoke_ok" = true ] || die "Public HTTPS check failed: https://$DOMAIN/login did not serve release $release. The new release is running; inspect nginx and web logs, or deploy an older image."
 
-if [ -n "${BMH_NGINX_IMAGE:-}" ]; then
-    printf '%s\n' "$BMH_NGINX_IMAGE" > "$STATE/current-nginx-image"
-fi
-
-# Keep only the current and previous application images.
-keep=$(for ref in "$image" "$previous_image"; do [ -z "$ref" ] || docker image inspect -f '{{.Id}}' "$ref" 2>/dev/null || true; done)
+# Keep the image just replaced (for a quick rollback) and delete older application images and assets.
+keep=$(for ref in "$image" "$old_image"; do
+    [ -z "$ref" ] || docker image inspect -f '{{.Id}}' "$ref" 2>/dev/null || true
+done)
 for id in $(docker image ls -q --no-trunc --filter label=io.bmh.app=true | sort -u); do
     printf '%s\n' "$keep" | grep -qxF "$id" || docker image rm "$id" >/dev/null 2>&1 || true
 done
-
-prune_release_assets "$release" "$previous_release"
-echo "Deployed release $release ($image). Previous: ${previous_image:-none}."
+{ ls -1dt "$STATE"/assets/*/ 2>/dev/null || true; } | tail -n +3 | while IFS= read -r directory; do rm -rf -- "$directory"; done
+echo "Deployed release $release ($image)."
