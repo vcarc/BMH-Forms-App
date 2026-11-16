@@ -110,6 +110,22 @@ class TestComposeStartup(unittest.TestCase):
         for name in ("web", "scheduler", "db", "redis"):
             self.assertFalse(services[name].get("ports"))
 
+    def test_init_process_forwards_stop_signal_for_app_and_rotator_only(self):
+        # Without an init process, a container stopped within a second of starting ignores the
+        # stop signal and is killed after its whole grace period.
+        services = self.services()
+        for name in ("web", "scheduler", "mysql-slowlog-rotator"):
+            self.assertIs(services[name].get("init"), True, name)
+        for name in ("db", "redis", "nginx", "phpmyadmin", "certbot"):
+            self.assertNotIn("init", services[name], name)
+
+    def test_scheduler_health_follows_its_own_process_not_pid_one(self):
+        health = self.services()["scheduler"]["healthcheck"]["test"]
+        self.assertEqual(health[0], "CMD-SHELL")
+        self.assertNotIn("/proc/1/", health[1])
+        self.assertIn("/proc/$(cat /tmp/bmh-scheduler-ready)/cmdline", health[1])
+        self.assertIn("run_scheduler.py", health[1])
+
     def test_required_host_variables_fail_before_startup(self):
         for name in ("DOMAIN", "DB_USER", "DB_ROOT_PASSWORD", "DB_PASSWORD", "REDIS_PASSWORD", "AWS_REGION"):
             saved = self.environment.pop(name)

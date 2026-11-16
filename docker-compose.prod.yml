@@ -85,6 +85,7 @@ services:
   # Run scheduled tasks separately from web requests.
   scheduler:
     image: ${BMH_APP_IMAGE:-bmh-production-app:local}
+    init: true  # same reason as web in docker-compose.base.yml
     stop_grace_period: 150s
     # Same env as web so app can connect to DB/Redis and load config; scheduler runs here only
     environment:
@@ -109,8 +110,9 @@ services:
     restart: unless-stopped
     command: ["python", "run_scheduler.py"]
     healthcheck:
-      # Readiness follows successful application and scheduler startup.
-      test: ["CMD-SHELL", "test -f /tmp/bmh-scheduler-ready && grep -aq 'run_scheduler.py' /proc/1/cmdline"]
+      # Healthy while the process named in the ready file is alive and is the scheduler (it is not PID 1).
+      # A dead process makes grep exit 2, which Docker reserves: report 1.
+      test: ["CMD-SHELL", "test -s /tmp/bmh-scheduler-ready && grep -aq run_scheduler.py /proc/$$(cat /tmp/bmh-scheduler-ready)/cmdline 2>/dev/null || exit 1"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -160,6 +162,7 @@ services:
   # Rotate MySQL slow-query logs and remove old copies.
   mysql-slowlog-rotator:
     image: alpine:${ALPINE_VERSION:?Load versions.env}
+    init: true  # a shell as PID 1 ignores the stop signal
     depends_on:
       db:
         condition: service_healthy
