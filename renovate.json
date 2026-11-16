@@ -18,6 +18,19 @@
       "groupName": "weekly dependency updates"
     },
     {
+      "matchDepNames": [
+        "mysql",
+        "redis"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "commitMessagePrefix": "major database update: plan a quiet hour:",
+      "addLabels": [
+        "major-update"
+      ]
+    },
+    {
       "matchManagers": [
         "pip_requirements"
       ],
@@ -59,7 +72,7 @@
         "/^versions\\.env$/"
       ],
       "matchStrings": [
-        "DB_VERSION=(?<currentValue>[^\\s]+)"
+        "DB_VERSION=(?<currentValue>[^\\s@]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
       ],
       "depNameTemplate": "mysql",
       "datasourceTemplate": "docker",
@@ -71,7 +84,7 @@
         "/^versions\\.env$/"
       ],
       "matchStrings": [
-        "REDIS_VERSION=(?<currentValue>[^\\s]+)"
+        "REDIS_VERSION=(?<currentValue>[^\\s@]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
       ],
       "depNameTemplate": "redis",
       "datasourceTemplate": "docker",
