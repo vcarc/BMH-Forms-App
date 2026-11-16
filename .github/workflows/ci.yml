@@ -59,7 +59,6 @@ jobs:
           - '!tests/unit/test_deploy_steps.py'
           - '!tests/unit/test_parameters_declaration.py'
           - '!tests/unit/test_create_secrets.py'
-          - '!versions.env'
           - '!requirements/base.txt'
           # The parameter table in the infrastructure guide is tested with the app checks (an exclusion above cannot be undone, so it is listed here).
           app_shared:
