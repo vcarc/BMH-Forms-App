@@ -157,8 +157,8 @@ def request(_):
         return error.code
 with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
     statuses = list(pool.map(request, range(80)))
-# The production error_page rule serves rejected requests with status 302.
-print(json.dumps(dict(accepted=statuses.count(200), rejected=statuses.count(302))))
+# Rate limited requests are rejected with status 429.
+print(json.dumps(dict(accepted=statuses.count(200), rejected=statuses.count(429))))
 """
         result = json.loads(docker('run', '--rm', '--network', self.network, '--entrypoint', 'python',
                                   self.web_image, '-c', probe, 'https://' + self.nginx + '/login'))
