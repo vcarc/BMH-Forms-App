@@ -346,6 +346,8 @@ if 'certonly' in sys.argv:
         (target / name).write_text('synthetic issued certificate')
 """,
         )
+        (self.root / "nginx/ssl").mkdir(parents=True, exist_ok=True)
+        (self.root / "nginx/ssl/.placeholder").write_text("")
         for _ in range(2):
             result = self.run_script(script, "synthetic.example.test")
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -371,6 +373,8 @@ if 'certonly' in sys.argv:
         self.assertTrue(all(check < reload for check, reload in zip(checks, reloads)))
         self.assertEqual(result.returncode, 0)
         self.assertNotIn("/health", result.stdout)
+        # Installing the real certificate ends the placeholder state that deploy.sh remembers.
+        self.assertFalse((self.root / "nginx/ssl/.placeholder").exists())
 
     def test_incomplete_managed_certificate_is_not_overwritten(self):
         target = self.root / "nginx/ssl/live/synthetic.example.test"

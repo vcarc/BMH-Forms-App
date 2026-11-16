@@ -62,15 +62,21 @@ def create(state, service):
         sys.exit(18)
     state['next'] += 1
     ident = f'{service}{state["next"]:02d}'
-    state['containers'].append({'id': ident, 'service': service, 'image': image, 'running': True})
+    state['containers'].append({'id': ident, 'service': service, 'image': image,
+                                'running': image not in state.get('exits', [])})
 
 
 def init_database(state, rest):
-    """scripts/init_database.py: --check exits 0/10/11/1, --check --rollback 0/12, otherwise migrate."""
+    """scripts/init_database.py: --check exits 0/10/11/13/1, --check --rollback 0/12, otherwise migrate.
+
+    A migrate run applies the schema only when the risk rules allow: a risky image needs --allow-risky.
+    """
     image = find_image(state, os.environ.get('BMH_APP_IMAGE', ''))
     if '--check' not in rest:
         if state.get('fail_migration'):
             return 21
+        if image['schema'] > state['schema'] and image.get('risky') and '--allow-risky' not in rest:
+            return 11
         state['schema'] = image['schema']
         return 0
     if state.get('db_error'):
@@ -81,7 +87,7 @@ def init_database(state, rest):
         return 0
     if image['schema'] > state['schema']:
         return 11 if image.get('risky') else 10
-    return 1
+    return 13
 
 
 def compose(state, args):
@@ -93,7 +99,7 @@ def compose(state, args):
     for a in rest:
         if skip:
             skip = False
-        elif a in ('--scale', '--status'):
+        elif a in ('--scale', '--status', '--wait-timeout'):
             skip = True
         elif not a.startswith('-'):
             services.append(a)
@@ -165,6 +171,11 @@ def run(state, args):
         print(state.get('engine', '27.3.1'))
     elif command in ('info', 'buildx', 'logs'):
         return 0
+    elif command == 'ps':
+        # Containers a Compose "run" left behind carry the one-off label.
+        for c in state['containers']:
+            if c.get('oneoff') and c['running']:
+                print(c['id'])
     elif command == 'start':
         for name in args[1:]:
             container(state, name)['running'] = True
@@ -194,6 +205,9 @@ def run(state, args):
             print(f'HTTP/1.1 200 OK\r\nX-BMH-Release: {find_image(state, c["image"])["release"]}\r\n')
     elif command == 'stop':
         container(state, args[-1])['running'] = False
+        if os.getenv('BMH_INTERRUPT_STOP') and '150' in args:
+            import signal
+            os.kill(os.getppid(), signal.SIGTERM)
     elif command == 'rm':
         names = [a for a in args[1:] if not a.startswith('-')]
         if not any(container(state, n) for n in names):
