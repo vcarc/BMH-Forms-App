@@ -7,6 +7,26 @@
       - not bmh_enable_backups or bmh_enable_backup_monitoring
       - not bmh_enable_backup_monitoring or bmh_enable_backups
     fail_msg: Scheduled backups require Terraform backups and backup monitoring to be enabled together.
+# What runs now is written on the runner, so CD can put it back when the live-site test fails after this deploy (empty on a first deploy).
+- name: Read the images running before this deploy
+  ansible.builtin.shell: |
+    for service in web nginx; do
+      id=$(docker ps -q --filter "label=com.docker.compose.service=$service" --filter status=running | head -n 1)
+      if [ -n "$id" ]; then docker inspect -f '{% raw %}{{.Config.Image}}{% endraw %}' "$id"; else echo; fi
+    done
+  args:
+    executable: /bin/bash
+  become_user: "{{ bmh_user }}"
+  register: bmh_running_images
+  changed_when: false
+- name: Record the images running before this deploy
+  ansible.builtin.copy:
+    content: "{{ {'image': bmh_running_images.stdout_lines[0] | default(''), 'nginx_image': bmh_running_images.stdout_lines[1] | default('')} | to_json }}"
+    dest: "{{ lookup('ansible.builtin.env', 'RUNNER_TEMP') }}/previous-images.json"
+    mode: "0600"
+  delegate_to: localhost
+  become: false
+  changed_when: false
 # deploy.sh skips the swap when this release already runs, and still applies third-party changes.
 - name: Deploy the selected application and proxy
   ansible.builtin.command:

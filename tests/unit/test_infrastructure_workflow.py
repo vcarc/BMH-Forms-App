@@ -281,7 +281,7 @@ class TestCdWorkflow(unittest.TestCase):
         self.assertEqual(job["uses"], "./.github/workflows/reusable-terraform.yml")
         self.assertEqual(job["with"]["action"], "${{ github.ref == 'refs/heads/main' && 'apply' || 'plan' }}")
         self.assertEqual(job["permissions"], {"contents": "read", "id-token": "write"})
-        self.assertNotIn("if", job)
+        self.assertEqual(job["if"], "${{ inputs.action != 'Deploy Existing Image' }}")
         self.assertIs(job["with"]["keep_server_as_is"], True)
         # The apply holds the same lock as the Infra workflow; a pull request plan holds none.
         self.assertIn("'{0}-host', inputs.environment || 'staging'", job["concurrency"]["group"])
@@ -341,7 +341,7 @@ class TestCdWorkflow(unittest.TestCase):
                 ("publish", "GHCR_USER", ["Check whether the images are already published", "Push the tested images to GHCR"])):
             with_token = [step for step in self.jobs[job]["steps"] if "GHCR_TOKEN" in step.get("env", {})]
             deploying = [step["name"] for step in with_token]
-            self.assertEqual(deploying, names if job == "publish" else names + ["Deploy the release with Ansible"], job)
+            self.assertEqual(deploying, names if job == "publish" else names + ["Deploy the release with Ansible", "Roll back to the previous release"], job)
             for step in with_token:
                 self.assertEqual(step["env"].get(user, step["env"].get("GHCR_USERNAME")), "${{ github.actor }}")
                 self.assertEqual(step["env"]["GHCR_TOKEN"], "${{ github.token }}")
@@ -359,7 +359,7 @@ class TestCdWorkflow(unittest.TestCase):
             "active": "${{ steps.host.outputs.active }}", "instance": "${{ steps.host.outputs.instance }}",
             "region": "${{ steps.host.outputs.region }}", "configuration": "${{ steps.host.outputs.configuration }}"})
         self.assertEqual(self.jobs["host"]["if"],
-                         "${{ !cancelled() && github.event_name != 'pull_request' && needs.terraform.result == 'success' && (needs.terraform.outputs.server_exists == 'true' || github.event_name == 'workflow_dispatch') }}")
+                         "${{ !cancelled() && github.event_name != 'pull_request' && (needs.terraform.result == 'success' || (inputs.action == 'Deploy Existing Image' && needs.terraform.result == 'skipped')) && (needs.terraform.outputs.server_exists == 'true' || github.event_name == 'workflow_dispatch') }}")
         guard = steps[0]
         self.assertEqual(guard["name"], "Require main")
         self.assertEqual(guard["if"], "${{ github.ref != 'refs/heads/main' }}")
@@ -381,7 +381,7 @@ class TestCdWorkflow(unittest.TestCase):
             "Check out the revision to deploy", "Check the configure and deploy playbooks", "Find the image digests of the revision",
             "Write the release settings", "Open temporary SSH and HTTPS access", "Configure the server with Ansible",
             "Deploy the release with Ansible",
-            "Check staging HTTPS, assets and deployed version", "Collect server diagnostics",
+            "Check staging HTTPS, assets and deployed version", "Roll back to the previous release", "Collect server diagnostics",
             "Close temporary SSH and HTTPS access", "Remove temporary files", "Upload staging acceptance results"])
         self.assertEqual(steps[0]["with"], {"persist-credentials": False, "fetch-depth": 0})
         by_name = dict(zip(names, steps))
@@ -420,13 +420,51 @@ class TestCdWorkflow(unittest.TestCase):
         steps = self.deploy["steps"]
         names = [step.get("name") for step in steps]
         step = steps[names.index("Collect server diagnostics")]
-        self.assertEqual(names.index("Check staging HTTPS, assets and deployed version") + 1, names.index("Collect server diagnostics"))
+        self.assertEqual(names.index("Roll back to the previous release") + 1, names.index("Collect server diagnostics"))
         self.assertEqual(names.index("Collect server diagnostics") + 1, names.index("Close temporary SSH and HTTPS access"))
         self.assertEqual(step["if"], "${{ failure() }}")
         self.assertIs(step["continue-on-error"], True)
         self.assertNotIn("env", step)
         self.assertNotIn("GHCR_TOKEN", yaml.safe_dump(step))
         self.assertEqual(self.deploy["permissions"], {"contents": "read", "id-token": "write", "packages": "read"})
+
+    def test_a_failed_live_site_check_rolls_back_to_the_recorded_release_and_the_run_stays_red(self):
+        steps = self.deploy["steps"]
+        names = [step["name"] for step in steps]
+        acceptance = steps[names.index("Check staging HTTPS, assets and deployed version")]
+        rollback = steps[names.index("Roll back to the previous release")]
+        self.assertEqual(acceptance["id"], "acceptance")
+        self.assertEqual(names.index(rollback["name"]), names.index(acceptance["name"]) + 1)
+        self.assertEqual(rollback["if"], "${{ failure() && steps.acceptance.outcome == 'failure' }}")
+        # The acceptance step itself is never made green, so the run ends red whatever the rollback does.
+        for step in steps:
+            self.assertNotIn("continue-on-error", step if step["name"] != "Collect server diagnostics" else {})
+        self.assertEqual(rollback["working-directory"], "${{ runner.temp }}/release")
+        self.assertIn("previous-images.json", rollback["run"])
+        self.assertIn("deploy.yml", rollback["run"])
+        self.assertIn('bmh_image=$image bmh_nginx_image=$nginx', rollback["run"])
+        self.assertIn("@sha256:", rollback["run"])
+        self.assertEqual(rollback["env"]["GHCR_TOKEN"], "${{ github.token }}")
+        by_name = dict(zip(names, steps))
+        self.assertEqual(by_name["Close temporary SSH and HTTPS access"]["if"], "${{ always() }}")
+        self.assertEqual(by_name["Collect server diagnostics"]["if"], "${{ failure() }}")
+        self.assertIn("previous-images.json", by_name["Remove temporary files"]["run"])
+        recorder = (ROOT / "infra/ansible/tasks/release.yml").read_text()
+        self.assertIn("previous-images.json", recorder)
+        self.assertLess(recorder.index("Record the images running before this deploy"), recorder.index("Deploy the selected application and proxy"))
+
+    def test_deploy_existing_image_skips_terraform_and_build_and_deploy_still_needs_it(self):
+        self.assertEqual(self.jobs["terraform"]["if"], "${{ inputs.action != 'Deploy Existing Image' }}")
+        self.assertEqual(self.jobs["host"]["needs"], "terraform")
+        self.assertIn("needs.terraform.result == 'success'", self.jobs["host"]["if"])
+        self.assertIn("inputs.action == 'Deploy Existing Image' && needs.terraform.result == 'skipped'", self.jobs["host"]["if"])
+        condition = self.deploy["if"]
+        self.assertIn("needs.terraform.result == 'success' && needs.terraform.outputs.server_exists == 'true'", condition)
+        self.assertIn("inputs.action == 'Deploy Existing Image' && needs.terraform.result == 'skipped'", condition)
+        # A skipped Terraform job is accepted only for Deploy Existing Image; the host job still fails loudly when staging is off.
+        self.assertEqual(condition.count("needs.terraform.result == 'skipped'"), 1)
+        manual = next(step for step in self.jobs["host"]["steps"] if step["name"] == "Require an active host for a manual deployment")
+        self.assertIn("steps.host.outputs.active != 'true'", manual["if"])
 
     def test_deploys_only_from_main_and_only_after_the_other_jobs(self):
         # publish and deploy gate on main as a whole condition; host fails loudly in its first step on any other ref.
