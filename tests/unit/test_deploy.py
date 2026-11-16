@@ -7,15 +7,26 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 R1, R2 = 'ghcr.io/bmh/app:r1', 'ghcr.io/bmh/app:r2'
+VERSIONS = {'DB_VERSION': '8.0', 'REDIS_VERSION': '7-alpine', 'PHPMYADMIN_VERSION': '5.2',
+            'CERTBOT_VERSION': 'v5.8.0', 'ALPINE_VERSION': '3.20'}
+THIRD_PARTY = {'db': 'mysql:8.0', 'redis': 'redis:7-alpine', 'nginx': 'bmh-production-nginx:local',
+               'phpmyadmin': 'phpmyadmin/phpmyadmin:5.2', 'certbot': 'certbot/certbot:v5.8.0',
+               'mysql-slowlog-rotator': 'alpine:3.20'}
 
 
 def image(release, schema=1, **extra):
     return {'id': 'sha256:' + release, 'release': release, 'schema': schema,
             'labels': ['io.bmh.app'], **extra}
+
+
+def compose_command(args):
+    """The Compose subcommand of a logged docker call (without the --env-file options)."""
+    return args[5:] if args[:1] == ['compose'] else args
 
 
 class DeployHarness(unittest.TestCase):
@@ -25,25 +36,27 @@ class DeployHarness(unittest.TestCase):
         self.root = Path(temporary.name).resolve()
         self.bin = self.root / 'bin'
         self.bin.mkdir()
-        (self.root / 'scripts/lib').mkdir(parents=True)
-        for name in ('deploy.sh', 'lib/deployment.sh', 'lib/compose.sh', 'lib/environment.sh'):
-            shutil.copy(ROOT / 'scripts' / name, self.root / 'scripts' / name)
+        (self.root / 'scripts').mkdir()
+        shutil.copy(ROOT / 'scripts/deploy.sh', self.root / 'scripts/deploy.sh')
         (self.root / 'docker-compose.prod.yml').write_text('services: {}\n')
-        (self.root / 'load_secrets.sh').write_text('export DOMAIN=synthetic.example.test\n')
-        (self.root / 'scripts/migrate_database.sh').write_text(
-            'echo "MIGRATE $BMH_APP_IMAGE $BMH_DEPLOY_LOCK_PID $(cat .deploy/lock/pid)" >> "$BMH_MIGRATION_LOG"\n'
-            '[ -z "${BMH_FAIL_MIGRATION:-}" ] || exit 21\n'
-            f'"{sys.executable}" -c "import json,os; p=os.environ[\'BMH_FAKE_STATE\']; s=json.load(open(p)); '
-            's[\'schema\']=next(i[\'schema\'] for r,i in s[\'images\'].items() if r==os.environ[\'BMH_APP_IMAGE\']); '
-            'json.dump(s,open(p,\'w\'))"\n')
+        self.write_versions()
+        (self.root / '.env').write_text("DOMAIN='synthetic.example.test'\nDB_PASSWORD='secret'\n")
+        (self.root / 'nginx/ssl').mkdir(parents=True)
+        (self.root / 'nginx/ssl/cert.pem').write_text('issued')
+        (self.root / '.deploy').mkdir()
         self.state_file = self.root / 'state.json'
         self.log = self.root / 'commands.jsonl'
-        self.migrations = self.root / 'migrations.log'
         self.stub('docker', (ROOT / 'tests/support/fake_docker.py').read_text())
         self.stub('sleep', 'pass\n')
         self.stub('openssl', "import sys\nfrom pathlib import Path\nfor flag in ('-keyout', '-out'):\n    Path(sys.argv[sys.argv.index(flag) + 1]).write_text('synthetic certificate')\n")
-        self.stub('df', 'print("Filesystem MB Used Available Capacity Mounted")\n'
-                        'print("synthetic 102400 10000 92400 10% /")\n')
+        # Backups are recorded; every other python3 call runs for real.
+        self.stub('python3', """import json, os, sys
+if 'scripts/backup_database.py' in sys.argv:
+    with open(os.environ['BMH_COMMAND_LOG'], 'a') as log:
+        log.write(json.dumps({'args': ['backup', *sys.argv[2:]]}) + '\\n')
+    sys.exit(1 if os.getenv('BMH_FAIL_BACKUP') else 0)
+os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
+""")
         self.stub('curl', """import json, os, sys
 state = json.load(open(os.environ['BMH_FAKE_STATE']))
 with open(os.environ['BMH_COMMAND_LOG'], 'a') as log:
@@ -58,120 +71,76 @@ open(sys.argv[sys.argv.index('-D') + 1], 'w').write(f'HTTP/2 200\\r\\nx-bmh-rele
 """)
         self.env = dict(os.environ, PATH=f'{self.bin}{os.pathsep}{os.environ["PATH"]}',
                         BMH_FAKE_STATE=str(self.state_file), BMH_COMMAND_LOG=str(self.log),
-                        BMH_MIGRATION_LOG=str(self.migrations),
                         BMH_READY_TIMEOUT='6')
-        self.env.pop('BMH_APP_IMAGE', None)
-        self.env.pop('BMH_SMOKE_INSECURE', None)
+        for name in ('BMH_APP_IMAGE', 'BMH_NGINX_IMAGE', 'BMH_SMOKE_INSECURE', 'DB_VERSION', 'REDIS_VERSION'):
+            self.env.pop(name, None)
         self.state = {'images': {}, 'registry': {}, 'containers': [], 'schema': 0, 'next': 0}
+
+    def write_versions(self, **changes):
+        values = dict(VERSIONS, **changes)
+        (self.root / 'versions.env').write_text(''.join(f'{k}={v}\n' for k, v in values.items()))
 
     def stub(self, name, source):
         path = self.bin / name
         path.write_text(f'#!{sys.executable}\n' + source)
         path.chmod(0o755)
 
-    def live(self, ref, schema=1, previous=None):
+    def live(self, ref, schema=1):
         """A host serving ref, as left by an earlier deploy."""
         self.state['images'][ref] = image(ref.rsplit(':', 1)[1], schema)
         self.state['schema'] = schema
         self.state['containers'] = [
-            {'id': s + '-old', 'service': s, 'image': ref if s in ('web', 'scheduler') else s, 'running': True}
-            for s in ('db', 'redis', 'web', 'scheduler', 'nginx')]
-        (self.root / '.deploy').mkdir(exist_ok=True)
-        (self.root / '.deploy/current-image').write_text(ref + '\n')
-        if previous:
-            (self.root / '.deploy/previous-image').write_text(previous + '\n')
+            {'id': s + '-old', 'service': s, 'image': ref if s in ('web', 'scheduler') else THIRD_PARTY[s], 'running': True}
+            for s in ('db', 'redis', 'web', 'scheduler', 'nginx', 'phpmyadmin', 'certbot', 'mysql-slowlog-rotator')]
 
-    def deploy(self, *args, script='deploy.sh'):
+    def deploy(self, *args):
         self.state_file.write_text(json.dumps(self.state))
-        result = subprocess.run(['bash', str(self.root / 'scripts' / script), *args], cwd=self.bin,
+        result = subprocess.run(['bash', str(self.root / 'scripts/deploy.sh'), *args], cwd=self.bin,
                                 env=self.env, text=True, capture_output=True, timeout=30)
         self.state = json.loads(self.state_file.read_text())
         return result
 
+    def entries(self):
+        return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
+
     def calls(self):
-        return [c['args'] for c in map(json.loads, self.log.read_text().splitlines())] if self.log.exists() else []
+        return [entry['args'] for entry in self.entries()]
 
     def index(self, predicate):
         return next(i for i, args in enumerate(self.calls()) if predicate(args))
 
+    def compose_index(self, *words, without=()):
+        return self.index(lambda a: compose_command(a)[:len(words)] == list(words) and not set(without) & set(a))
+
+    def backup_index(self):
+        return self.index(lambda a: a[:1] == ['backup'])
+
+    def migrate_index(self):
+        return self.index(lambda a: 'scripts/init_database.py' in a and '--check' not in a)
+
+    def ran(self, predicate):
+        return any(predicate(a) for a in self.calls())
+
     def running(self, service):
         return [c for c in self.state['containers'] if c['service'] == service and c['running']]
 
-    def record(self, name):
-        path = self.root / '.deploy' / name
-        return path.read_text().strip() if path.exists() else None
-
-    def assert_unlocked(self):
-        self.assertFalse((self.root / '.deploy/lock').exists())
+    def web_images(self):
+        return [c['image'] for c in self.running('web')]
 
 
-class TestDeploy(DeployHarness):
-    def test_rollback_keeps_the_proxy_paired_with_the_previous_application(self):
-        self.live(R1)
-        proxy = 'ghcr.io/bmh/proxy@sha256:' + 'a' * 64
-        older_proxy = 'ghcr.io/bmh/proxy@sha256:' + 'b' * 64
-        self.env['BMH_NGINX_IMAGE'] = proxy
-        self.state['images'][proxy] = image('proxy', labels=[])
-        self.state['images'][older_proxy] = image('older-proxy', labels=[])
-        self.state['registry'][R2] = image('r2')
-        self.running('nginx')[0]['image'] = proxy
-        (self.root / '.deploy/current-nginx-image').write_text(proxy + '\n')
-        (self.root / '.deploy/previous-nginx-image').write_text(older_proxy + '\n')
-        result = self.deploy(R2)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(self.record('previous-nginx-image'), proxy)
-        result = self.deploy('--rollback')
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(self.running('web')[0]['image'], R1)
-        self.assertEqual(self.running('nginx')[0]['image'], proxy)
-
-    def test_failed_public_check_preserves_the_previous_app_and_proxy_for_rollback(self):
-        self.live(R1)
-        previous = 'ghcr.io/bmh/proxy@sha256:' + 'a' * 64
-        candidate = 'ghcr.io/bmh/proxy@sha256:' + 'b' * 64
-        self.env.update(BMH_NGINX_IMAGE=candidate, BMH_SMOKE_DOWN='1')
-        for proxy in (previous, candidate):
-            self.state['images'][proxy] = image('proxy', labels=[])
-        self.state['registry'][R2] = image('r2')
-        self.running('nginx')[0]['image'] = previous
-        (self.root / '.deploy/current-nginx-image').write_text(previous + '\n')
-        result = self.deploy(R2)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(self.record('previous-image'), R1)
-        self.assertEqual(self.record('previous-nginx-image'), previous)
-        self.env.pop('BMH_SMOKE_DOWN')
-        result = self.deploy('--rollback')
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(self.running('web')[0]['image'], R1)
-        self.assertEqual(self.running('nginx')[0]['image'], previous)
-
-    def test_changed_proxy_image_without_a_healthcheck_does_not_fail_the_deploy(self):
-        self.live(R1)
-        previous = 'ghcr.io/bmh/proxy@sha256:' + 'a' * 64
-        candidate = 'ghcr.io/bmh/proxy@sha256:' + 'b' * 64
-        self.env.update(BMH_NGINX_IMAGE=candidate, BMH_READY_TIMEOUT='6')
-        self.state['images'][previous] = image('proxy', labels=[], nocheck=True)
-        self.state['images'][candidate] = image('proxy', labels=[], nocheck=True)
-        self.state['registry'][R2] = image('r2')
-        self.running('nginx')[0]['image'] = previous
-        (self.root / '.deploy/current-nginx-image').write_text(previous + '\n')
-        result = self.deploy(R2)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(self.running('nginx')[0]['image'], candidate)
-
+class TestRollingDeploy(DeployHarness):
     def test_rolling_deploy_swaps_web_without_stopping_the_proxy(self):
         self.live(R1)
         self.state['registry'][R2] = image('r2')
         self.state['images']['ghcr.io/bmh/app:r0'] = image('r0')
         result = self.deploy(R2)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        web = self.running('web')
-        self.assertEqual([c['image'] for c in web], [R2])
+        self.assertEqual(self.web_images(), [R2])
         self.assertEqual(self.running('scheduler')[0]['image'], R2)
         self.assertEqual(self.running('nginx')[0]['id'], 'nginx-old')
-        self.assertEqual((self.record('current-image'), self.record('previous-image')), (R2, R1))
         self.assertEqual(sorted(self.state['images']), [R1, R2])
-        self.assertFalse(self.migrations.exists())
+        self.assertFalse(self.ran(lambda a: a[:1] == ['backup']))
+        self.assertFalse(self.ran(lambda a: 'scripts/init_database.py' in a and '--check' not in a))
         scale = self.index(lambda a: '--scale' in a)
         health = self.index(lambda a: a[:1] == ['exec'] and any(x.endswith('/health') for x in a))
         first_reload = self.index(lambda a: a[-2:] == ['-s', 'reload'])
@@ -182,37 +151,38 @@ class TestDeploy(DeployHarness):
         self.assertTrue(generations[0] < first_reload < generations[-1] < stop_old)
         self.assertIn('web01:5000', (self.root / '.deploy/routing/web.conf').read_text())
         smoke = [a for a in self.calls() if a[:1] == ['host-curl']]
-        self.assertTrue(smoke)
         self.assertFalse(any('--insecure' in a for a in smoke))
         self.assertIn('https://synthetic.example.test/login', smoke[-1])
-        self.assert_unlocked()
+        self.assertFalse(any(self.root.glob('.deploy/current-*')) or any(self.root.glob('.deploy/previous-*')))
 
-    def test_same_image_redeploy_keeps_previous_image_and_assets_for_offline_rollback(self):
-        self.live(R2, previous=R1)
-        self.state['images'][R1] = image('r1')
-        assets = self.root / '.deploy/assets/r1'
-        assets.mkdir(parents=True)
-        (assets / 'cold.js').write_text('previous release')
-        result = self.deploy(R2)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn(R1, self.state['images'])
-        self.assertEqual((assets / 'cold.js').read_text(), 'previous release')
-        self.assertEqual(self.record('previous-image'), R1)
-        self.assertEqual(self.deploy('--rollback').returncode, 0)
-        self.assertFalse(any(a == ['pull', R1] for a in self.calls()))
-
-    def test_assets_are_extracted_before_routing_and_keep_only_two_releases(self):
+    def test_compose_is_told_the_images_by_variable_and_files_by_option(self):
         self.live(R1)
         self.state['registry'][R2] = image('r2')
-        for release in ('r0', 'r1'):
-            path = self.root / '.deploy/assets' / release
-            path.mkdir(parents=True)
-            (path / 'cold.js').write_text(release)
+        self.assertEqual(self.deploy(R2).returncode, 0)
+        up_web = next(e for e in self.entries() if '--scale' in e['args'])
+        self.assertEqual(up_web['image'], R2)
+        self.assertEqual(up_web['args'][:5], ['compose', '--env-file', 'versions.env', '--env-file', '.env'])
+
+    def test_same_image_rerun_changes_nothing(self):
+        self.live(R2)
+        before = [dict(c) for c in self.state['containers']]
         result = self.deploy(R2)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(sorted(p.name for p in (self.root / '.deploy/assets').iterdir()), ['r1', 'r2'])
-        self.assertLess(self.index(lambda a: a[:1] == ['cp']),
-                        self.index(lambda a: a[-2:] == ['-s', 'reload']))
+        self.assertIn('already running', result.stdout)
+        self.assertEqual(self.state['containers'], before)
+        self.assertFalse(self.ran(lambda a: '--scale' in a or a[:1] == ['backup'] or 'scripts/init_database.py' in a))
+        self.assertFalse(self.ran(lambda a: a[-2:] == ['-s', 'reload']))
+
+    def test_unhealthy_candidate_is_removed_and_old_release_keeps_serving(self):
+        self.live(R1)
+        self.state['registry'][R2] = image('r2', healthy=False)
+        result = self.deploy(R2)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('did not become healthy', result.stderr)
+        self.assertEqual([c['id'] for c in self.state['containers'] if c['service'] == 'web'], ['web-old'])
+        self.assertEqual(self.running('scheduler')[0]['image'], R1)
+        self.assertFalse(self.ran(lambda a: a[-2:] == ['-s', 'reload']))
+        self.assertTrue((self.root / '.deploy/last-failed-deploy.log').exists())
 
     def test_partial_or_interrupted_scale_up_removes_only_new_containers(self):
         for failure in ('BMH_PARTIAL_SCALE', 'BMH_INTERRUPT_SCALE'):
@@ -224,8 +194,6 @@ class TestDeploy(DeployHarness):
                 self.env.pop(failure)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual([c['id'] for c in self.state['containers'] if c['service'] == 'web'], ['web-old'])
-                self.assertEqual(self.record('current-image'), R1)
-                self.assert_unlocked()
                 self.assertEqual(self.deploy(R2).returncode, 0)
 
     def test_reload_waits_for_old_worker_pid_even_before_its_description_changes(self):
@@ -236,68 +204,20 @@ class TestDeploy(DeployHarness):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertGreaterEqual(self.state['worker_queries'], 3)
         queries = [i for i, a in enumerate(self.calls()) if a[-3:] == ['ps', '-o', 'pid,args']]
-        stop = self.index(lambda a: a == ['stop', '--time', '150', 'web-old'])
-        self.assertLess(queries[2], stop)
+        self.assertLess(queries[2], self.index(lambda a: a == ['stop', '--time', '150', 'web-old']))
 
-    def test_schema_change_requires_an_explicit_migration_mode(self):
+    def test_assets_are_copied_before_routing_and_the_two_newest_releases_stay(self):
         self.live(R1)
-        self.state['registry'][R2] = image('r2', schema=2)
+        self.state['registry'][R2] = image('r2')
+        for age, release in ((300, 'r0'), (200, 'r1'), (100, 'oldest')):
+            path = self.root / '.deploy/assets' / release
+            path.mkdir(parents=True)
+            (path / 'cold.js').write_text(release)
+            os.utime(path, (time.time() - age, time.time() - age))
         result = self.deploy(R2)
-        self.assertEqual(result.returncode, 1)
-        self.assertIn('--compatible-migrations', result.stderr)
-        self.assertEqual([c['id'] for c in self.running('web')], ['web-old'])
-        self.assertEqual(self.running('scheduler')[0]['image'], R1)
-        self.assertEqual(self.record('current-image'), R1)
-        self.assertFalse(self.migrations.exists())
-        self.assert_unlocked()
-
-    def test_compatible_migration_runs_while_the_old_release_serves(self):
-        self.live(R1)
-        self.state['registry'][R2] = image('r2', schema=2)
-        result = self.deploy(R2, '--compatible-migrations')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        migrate, pid, owner = self.migrations.read_text().split()[1:]
-        self.assertEqual((migrate, pid), (R2, owner))
-        self.assertEqual(self.state['schema'], 2)
-        self.assertFalse(any(a == ['compose', '-f', 'docker-compose.prod.yml', 'stop', 'web'] for a in self.calls()))
-        self.assertEqual([c['image'] for c in self.running('web')], [R2])
-
-    def test_maintenance_stops_web_before_migrating(self):
-        self.live(R1)
-        self.state['registry'][R2] = image('r2', schema=2)
-        result = self.deploy(R2, '--maintenance')
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        stop_web = self.index(lambda a: a[-2:] == ['stop', 'web'])
-        start_web = self.index(lambda a: '--force-recreate' in a and a[-1] == 'web')
-        self.assertLess(stop_web, start_web)
-        self.assertFalse(any('--scale' in a for a in self.calls()))
-        self.assertEqual([c['image'] for c in self.running('web')], [R2])
-
-    def test_failed_migration_restarts_nothing(self):
-        self.live(R1)
-        self.state['registry'][R2] = image('r2', schema=2)
-        self.env['BMH_FAIL_MIGRATION'] = '1'
-        result = self.deploy(R2, '--compatible-migrations')
-        self.assertEqual(result.returncode, 21)
-        self.assertIn('Migration failed', result.stderr)
-        self.assertEqual(self.running('scheduler'), [])
-        self.assertEqual([c['id'] for c in self.running('web')], ['web-old'])
-        self.assertEqual(self.record('current-image'), R1)
-        self.assert_unlocked()
-
-    def test_unhealthy_candidate_is_removed_and_old_release_keeps_serving(self):
-        self.live(R1)
-        self.state['registry'][R2] = image('r2', healthy=False)
-        result = self.deploy(R2)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('did not become healthy', result.stderr)
-        self.assertEqual([c['id'] for c in self.state['containers'] if c['service'] == 'web'], ['web-old'])
-        self.assertTrue(self.running('web'))
-        self.assertEqual(self.running('scheduler')[0]['image'], R1)
-        self.assertFalse(any(a[-2:] == ['-s', 'reload'] for a in self.calls()))
-        self.assertTrue((self.root / '.deploy/last-failed-deploy.log').exists())
-        self.assertEqual((self.record('current-image'), self.record('previous-image')), (R1, None))
-        self.assert_unlocked()
+        self.assertEqual(sorted(p.name for p in (self.root / '.deploy/assets').iterdir()), ['oldest', 'r2'])
+        self.assertLess(self.index(lambda a: a[:1] == ['cp']), self.index(lambda a: a[-2:] == ['-s', 'reload']))
 
     def test_image_without_release_id_is_rejected_before_any_change(self):
         self.live(R1)
@@ -305,38 +225,7 @@ class TestDeploy(DeployHarness):
         result = self.deploy(R2)
         self.assertEqual(result.returncode, 1)
         self.assertIn('no release ID', result.stderr)
-        self.assertFalse(any(a[:4] == ['compose', '-f', 'docker-compose.prod.yml', 'stop'] for a in self.calls()))
-
-    def test_rollback_swaps_records_and_never_migrates(self):
-        self.live(R2, previous=R1)
-        self.state['images'][R1] = image('r1')
-        result = self.deploy('--rollback')
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual([c['image'] for c in self.running('web')], [R1])
-        self.assertEqual((self.record('current-image'), self.record('previous-image')), (R1, R2))
-        self.assertFalse(self.migrations.exists())
-
-    def test_rollback_across_schema_change_needs_confirmation(self):
-        self.live(R2, schema=2, previous=R1)
-        self.state['images'][R1] = image('r1', schema=1)
-        result = self.deploy('--rollback')
-        self.assertEqual(result.returncode, 1)
-        self.assertIn('never undoes migrations', result.stderr)
-        self.assertEqual([c['image'] for c in self.running('web')], [R2])
-        result = self.deploy('--rollback', '--compatible-migrations')
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual([c['image'] for c in self.running('web')], [R1])
-        self.assertEqual(self.state['schema'], 2)
-        self.assertFalse(self.migrations.exists())
-
-    def test_first_deploy_starts_the_whole_stack(self):
-        self.state['registry'][R1] = image('r1')
-        result = self.deploy(R1, '--maintenance')
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        for service in ('db', 'redis', 'web', 'scheduler', 'nginx'):
-            self.assertEqual(len(self.running(service)), 1, service)
-        self.assertEqual(self.migrations.read_text().split()[1], R1)
-        self.assertEqual((self.record('current-image'), self.record('previous-image')), (R1, None))
+        self.assertFalse(self.ran(lambda a: compose_command(a)[:1] in (['stop'], ['up'])))
 
     def test_failed_public_check_reports_failure_but_keeps_the_new_release(self):
         self.live(R1)
@@ -344,60 +233,225 @@ class TestDeploy(DeployHarness):
         self.env['BMH_SMOKE_DOWN'] = '1'
         result = self.deploy(R2)
         self.assertEqual(result.returncode, 1)
-        self.assertIn('scripts/deploy.sh --rollback', result.stderr)
-        self.assertEqual([c['image'] for c in self.running('web')], [R2])
-        self.assertEqual(self.record('current-image'), R2)
+        self.assertIn('Public HTTPS check failed', result.stderr)
+        self.assertEqual(self.web_images(), [R2])
         self.assertEqual(self.running('scheduler')[0]['image'], R2)
-        self.assert_unlocked()
 
-    def test_secret_or_config_failure_stops_before_docker_changes(self):
-        self.live(R1)
-        self.state['registry'][R2] = image('r2')
-        (self.root / 'load_secrets.sh').write_text('return 9\n')
-        self.assertEqual(self.deploy(R2).returncode, 9)
-        self.assertEqual(self.calls(), [])
-        (self.root / 'load_secrets.sh').write_text('export DOMAIN=synthetic.example.test\n')
-        self.env['BMH_FAIL'] = 'config --quiet'
-        self.assertEqual(self.deploy(R2).returncode, 19)
-        self.assertFalse(any(a[:1] == ['pull'] or 'stop' in a for a in self.calls()))
-        self.assert_unlocked()
+    def test_changed_proxy_image_is_recreated_even_without_a_healthcheck(self):
+        self.live(R2)
+        candidate = 'ghcr.io/bmh/proxy@sha256:' + 'b' * 64
+        self.env['BMH_NGINX_IMAGE'] = candidate
+        self.state['images'][candidate] = image('proxy', labels=[], nocheck=True)
+        result = self.deploy(R2)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.running('nginx')[0]['image'], candidate)
+        self.assertEqual(self.running('web')[0]['id'], 'web-old')
 
-    def test_existing_lock_blocks_without_touching_docker(self):
+    def test_third_party_version_bumps_reach_the_running_server(self):
+        self.live(R2)
+        self.write_versions(PHPMYADMIN_VERSION='5.3', CERTBOT_VERSION='v5.9.0', ALPINE_VERSION='3.21')
+        result = self.deploy(R2)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.running('phpmyadmin')[0]['image'], 'phpmyadmin/phpmyadmin:5.3')
+        self.assertEqual(self.running('certbot')[0]['image'], 'certbot/certbot:v5.9.0')
+        self.assertEqual(self.running('mysql-slowlog-rotator')[0]['image'], 'alpine:3.21')
+        self.assertEqual(self.running('web')[0]['id'], 'web-old')
+        self.assertEqual(self.running('db')[0]['id'], 'db-old')
+
+
+class TestSchema(DeployHarness):
+    def test_safe_migration_backs_up_then_migrates_while_the_old_release_serves(self):
         self.live(R1)
-        (self.root / '.deploy/lock').mkdir()
-        (self.root / '.deploy/lock/pid').write_text('another-owner')
+        self.state['registry'][R2] = image('r2', schema=2)
+        result = self.deploy(R2)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        check = next(e for e in self.entries() if '--check' in e['args'])
+        self.assertEqual(check['image'], R2)
+        stop_scheduler = self.compose_index('stop', 'scheduler')
+        scale = self.index(lambda a: '--scale' in a)
+        self.assertTrue(self.backup_index() < stop_scheduler < self.migrate_index() < scale)
+        self.assertEqual(self.state['schema'], 2)
+        self.assertFalse(self.ran(lambda a: compose_command(a)[:2] == ['stop', 'web']))
+        self.assertEqual(self.web_images(), [R2])
+        self.assertEqual(self.running('scheduler')[0]['image'], R2)
+        backup = next(a for a in self.calls() if a[:1] == ['backup'])
+        self.assertIn('pre-migration', backup)
+
+    def test_risky_migration_is_refused_before_anything_is_touched(self):
+        self.live(R1)
+        self.state['registry'][R2] = image('r2', schema=2, risky=True)
         result = self.deploy(R2)
         self.assertEqual(result.returncode, 1)
-        self.assertEqual(self.calls(), [])
-        self.assertEqual((self.root / '.deploy/lock/pid').read_text(), 'another-owner')
+        self.assertIn('risky migration', result.stderr)
+        self.assertFalse(self.ran(lambda a: a[:1] == ['backup'] or compose_command(a)[:1] in (['stop'], ['up'])))
+        self.assertFalse(self.ran(lambda a: 'scripts/init_database.py' in a and '--check' not in a))
+        self.assertEqual(self.web_images(), [R1])
+        self.assertEqual(self.running('scheduler')[0]['image'], R1)
 
-    def test_invalid_arguments_stop_before_any_operation(self):
-        for args in ((), ('--rollback', '--maintenance'), (R1, R2), (R1, '--typo'),
-                     (R1, '--maintenance', '--compatible-migrations')):
-            with self.subTest(args=args):
-                self.assertEqual(self.deploy(*args).returncode, 2)
-        self.assertEqual(self.calls(), [])
+    def test_older_image_on_a_newer_schema_proceeds_without_migrating_when_it_fits(self):
+        self.live(R2, schema=2)
+        self.state['images'][R1] = image('r1', schema=1)
+        result = self.deploy(R1)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(self.ran(lambda a: '--check' in a and '--rollback' in a))
+        self.assertEqual(self.web_images(), [R1])
+        self.assertEqual(self.state['schema'], 2)
+        self.assertFalse(self.ran(lambda a: a[:1] == ['backup'] or ('scripts/init_database.py' in a and '--check' not in a)))
+
+    def test_older_image_that_needs_missing_columns_is_refused(self):
+        self.live(R2, schema=2)
+        self.state['images'][R1] = image('r1', schema=1, rollback=12)
+        result = self.deploy(R1)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('needs tables or columns the database lacks', result.stderr)
+        self.assertEqual(self.web_images(), [R2])
+        self.assertFalse(self.ran(lambda a: compose_command(a)[:1] in (['stop'], ['up'])))
+
+    def test_database_error_is_refused_not_guessed(self):
+        self.live(R1)
+        self.state['registry'][R2] = image('r2', schema=2)
+        self.state['db_error'] = True
+        result = self.deploy(R2)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('could not be checked', result.stderr)
+        self.assertEqual(self.web_images(), [R1])
+        self.assertFalse(self.ran(lambda a: a[:1] == ['backup'] or compose_command(a)[:1] in (['stop'], ['up'])))
+
+    def test_failed_backup_stops_before_migrating(self):
+        self.live(R1)
+        self.state['registry'][R2] = image('r2', schema=2)
+        self.env['BMH_FAIL_BACKUP'] = '1'
+        self.assertNotEqual(self.deploy(R2).returncode, 0)
+        self.assertFalse(self.ran(lambda a: 'scripts/init_database.py' in a and '--check' not in a))
+        self.assertEqual(self.web_images(), [R1])
+
+    def test_failed_migration_leaves_the_old_web_serving_and_restarts_nothing(self):
+        self.live(R1)
+        self.state['registry'][R2] = image('r2', schema=2)
+        self.state['fail_migration'] = True
+        result = self.deploy(R2)
+        self.assertEqual(result.returncode, 21)
+        self.assertIn('Migration failed', result.stderr)
+        self.assertEqual(self.running('scheduler'), [])
+        self.assertEqual([c['id'] for c in self.running('web')], ['web-old'])
+        self.assertFalse(self.ran(lambda a: '--scale' in a))
+
+    def test_failure_after_a_migration_restarts_the_old_scheduler(self):
+        self.live(R1)
+        self.state['registry'][R2] = image('r2', schema=2, healthy=False)
+        self.assertNotEqual(self.deploy(R2).returncode, 0)
+        self.assertEqual([c['id'] for c in self.running('web')], ['web-old'])
+        self.assertEqual([c['id'] for c in self.running('scheduler')], ['scheduler-old'])
 
 
-class TestFirstDeployment(DeployHarness):
-    def setUp(self):
-        super().setUp()
-        self.stub('openssl', "import sys\nfrom pathlib import Path\nfor flag in ('-keyout', '-out'):\n    Path(sys.argv[sys.argv.index(flag) + 1]).write_text('synthetic certificate')\n")
-
-    def test_existing_managed_certificate_is_preserved(self):
-        self.state['registry'][R2] = image('r2')
-        live = self.root / 'nginx/ssl/live/synthetic.example.test'
-        live.mkdir(parents=True)
-        for name in ('fullchain.pem', 'privkey.pem'):
-            (live / name).write_text('issued')
+class TestMaintenanceAndDataServices(DeployHarness):
+    def test_maintenance_backs_up_stops_migrates_and_starts(self):
+        self.live(R1)
+        self.state['registry'][R2] = image('r2', schema=2, risky=True)
         result = self.deploy(R2, '--maintenance')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual((live / 'privkey.pem').read_text(), 'issued')
-        self.assertEqual((self.root / 'nginx/ssl/key.pem').stat().st_mode & 0o777, 0o600)
-        self.assertFalse(any('--insecure' in a for a in self.calls()))
+        self.assertIn('WARNING', result.stderr)
+        stop = self.compose_index('stop', 'web', 'scheduler')
+        start = self.index(lambda a: '--force-recreate' in a and a[-1] == 'web')
+        self.assertTrue(self.backup_index() < stop < self.migrate_index() < start)
+        self.assertFalse(self.ran(lambda a: '--scale' in a))
+        self.assertEqual(self.web_images(), [R2])
+        self.assertEqual(self.state['schema'], 2)
 
-    def test_build_option_is_rejected(self):
-        self.assertEqual(self.deploy('--build').returncode, 2)
+    def test_maintenance_without_pending_migration_still_backs_up(self):
+        self.live(R1)
+        self.state['registry'][R2] = image('r2')
+        self.assertEqual(self.deploy(R2, '--maintenance').returncode, 0)
+        self.assertLess(self.backup_index(), self.compose_index('stop', 'web', 'scheduler'))
+        self.assertFalse(self.ran(lambda a: 'scripts/init_database.py' in a and '--check' not in a))
+
+    def test_database_image_change_backs_up_then_restarts_behind_the_maintenance_page(self):
+        self.live(R2)
+        self.write_versions(DB_VERSION='8.0.99')
+        result = self.deploy(R2)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        stop = self.compose_index('stop', 'web', 'scheduler')
+        db = self.index(lambda a: compose_command(a)[:3] == ['up', '-d', '--wait'])
+        start = self.index(lambda a: '--force-recreate' in a and a[-1] == 'web')
+        self.assertTrue(self.backup_index() < stop < db < start)
+        self.assertEqual(self.running('db')[0]['image'], 'mysql:8.0.99')
+        self.assertEqual(self.running('redis')[0]['id'], 'redis-old')
+        self.assertFalse(self.ran(lambda a: '--scale' in a))
+        self.assertEqual(self.web_images(), [R2])
+        self.assertEqual(self.running('scheduler')[0]['image'], R2)
+
+    def test_redis_image_change_restarts_without_a_backup(self):
+        self.live(R2)
+        self.write_versions(REDIS_VERSION='7.4-alpine')
+        self.assertEqual(self.deploy(R2).returncode, 0)
+        self.assertEqual(self.running('redis')[0]['image'], 'redis:7.4-alpine')
+        self.assertFalse(self.ran(lambda a: a[:1] == ['backup']))
+
+    def test_unhealthy_database_restarts_the_previous_image_and_fails(self):
+        self.live(R2)
+        self.write_versions(DB_VERSION='8.0.99')
+        self.state['unhealthy'] = ['mysql:8.0.99']
+        result = self.deploy(R2)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('restarting the previous images (mysql:8.0', result.stderr)
+        self.assertEqual(self.running('db')[0]['image'], 'mysql:8.0')
+        self.assertEqual([c['id'] for c in self.running('web')], ['web-old'])
+        self.assertEqual([c['id'] for c in self.running('scheduler')], ['scheduler-old'])
+
+
+class TestFirstDeployAndGuards(DeployHarness):
+    def test_first_deploy_starts_the_whole_stack_with_a_placeholder_certificate(self):
+        (self.root / 'nginx/ssl/cert.pem').unlink()
+        self.state['registry'][R1] = image('r1')
+        result = self.deploy(R1)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for service in THIRD_PARTY | {'web': 0, 'scheduler': 0}:
+            self.assertEqual(len(self.running(service)), 1, service)
+        self.assertTrue((self.root / 'nginx/ssl/cert.pem').exists())
+        self.assertTrue(any('--insecure' in a for a in self.calls() if a[:1] == ['host-curl']))
+        self.assertEqual(self.state['schema'], 1)
+        self.assertFalse(self.ran(lambda a: '--scale' in a))
+
+    def test_existing_certificate_is_preserved(self):
+        self.state['registry'][R1] = image('r1')
+        self.assertEqual(self.deploy(R1).returncode, 0)
+        self.assertEqual((self.root / 'nginx/ssl/cert.pem').read_text(), 'issued')
+        self.assertFalse(any('--insecure' in a for a in self.calls() if a[:1] == ['host-curl']))
+
+    def test_unconfigured_server_stops_before_docker(self):
+        (self.root / '.env').unlink()
+        result = self.deploy(R1)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('Configure', result.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_second_deploy_fails_fast_while_the_lock_is_held(self):
+        self.live(R1)
+        self.state['registry'][R2] = image('r2')
+        holder = subprocess.Popen(['flock', str(self.root / '.deploy/deploy.lock'), 'sleep', '30'])
+        self.addCleanup(holder.wait)
+        self.addCleanup(holder.kill)
+        deadline = time.time() + 5
+        while time.time() < deadline and subprocess.run(
+                ['flock', '-n', str(self.root / '.deploy/deploy.lock'), 'true']).returncode == 0:
+            time.sleep(0.05)
+        result = self.deploy(R2)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('Another deploy is running', result.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_a_killed_deploy_leaves_no_lock_behind(self):
+        self.live(R1)
+        self.state['registry'][R2] = image('r2')
+        self.env['BMH_INTERRUPT_SCALE'] = '1'
+        self.assertNotEqual(self.deploy(R2).returncode, 0)
+        self.env.pop('BMH_INTERRUPT_SCALE')
+        self.assertEqual(self.deploy(R2).returncode, 0)
+
+    def test_invalid_arguments_stop_before_any_operation(self):
+        for args in ((), ('--rollback',), (R1, R2), (R1, '--typo'), ('--maintenance',)):
+            with self.subTest(args=args):
+                self.assertEqual(self.deploy(*args).returncode, 2)
         self.assertEqual(self.calls(), [])
 
 
