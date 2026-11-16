@@ -114,6 +114,19 @@ class TestHostConfiguration(unittest.TestCase):
             lines = [line for line in self.render('env.j2').splitlines() if line.startswith('DB_PASSWORD=')]
             self.assertEqual(lines, ['DB_PASSWORD=' + expected], value)
 
+    def test_deploy_script_reads_the_domain_from_the_rendered_settings_without_running_them(self):
+        # The script does not source .env (a value with a quote and a backtick would run as a command).
+        line = next(line for line in (ROOT / 'scripts/deploy.sh').read_text().splitlines() if line.startswith('DOMAIN=$(sed'))
+        for domain in ('staging.example.test', 'a-b.example.org'):
+            self.values['bmh_ssm'] = dict(SYNTHETIC_PARAMETERS, **{
+                '/bmh/staging/domain': {'Type': 'String', 'Value': domain},
+                '/bmh/staging/db-password': {'Type': 'SecureString', 'Value': 'it\'s `touch hacked` $(touch hacked)'}})
+            with tempfile.TemporaryDirectory() as folder:
+                (Path(folder) / '.env').write_text(self.render('env.j2'))
+                result = subprocess.run(['bash', '-c', line + '\nprintf %s "$DOMAIN"'], cwd=folder, capture_output=True, text=True)
+                self.assertEqual((result.returncode, result.stdout), (0, domain), result.stderr)
+                self.assertFalse((Path(folder) / 'hacked').exists())
+
     def test_compose_settings_refuse_a_line_break_without_printing_the_value(self):
         from jinja2.exceptions import UndefinedError
         self.values['bmh_ssm'] = dict(SYNTHETIC_PARAMETERS, **{
@@ -178,16 +191,16 @@ class TestHostConfiguration(unittest.TestCase):
             tools.mkdir()
             for name in ['deployment.sh', 'compose.sh', 'environment.sh']:
                 shutil.copyfile(ROOT / 'scripts/lib' / name, target / 'scripts/lib' / name)
-            (target / 'scripts/load_secrets.sh').write_text('[ "${FAIL_SECRET_LOAD:-0}" != 1 ] || return 31\nexport DOMAIN=staging.example.test\n')
+            (target / 'scripts/load_secrets.sh').write_text('export DOMAIN=staging.example.test\n')
             calls = folder / 'calls'
             scripts = {
-                'deploy.sh': 'printf "%s\\n" "$1" > .deploy/current-image; printf "%s\\n" "$BMH_NGINX_IMAGE" > .deploy/current-nginx-image',
+                'deploy.sh': 'test -z "${2:-}"',
             }
             for name, body in scripts.items():
                 (target / 'scripts' / name).write_text(
                     '#!/bin/bash\nset -eu\nprintf "%s\\n" "' + name + ' $*" >> "$CALL_LOG"\n' + body + '\n')
             for name, body in {
-                'docker': 'if [ "$1" = inspect ] && [ "${INSPECTION_FAILURE:-0}" = 1 ]; then exit 23; fi; case "$*" in *"compose version"*) exit 0 ;; *"ps -q web"*) echo fixture-web ;; *"ps -q nginx"*) echo fixture-proxy ;; *".Config.Image"*fixture-web*) cat .deploy/current-image ;; *".Config.Image"*) printf "%s\\n" "$FIXTURE_PROXY" ;; *".State.Health.Status"*) echo healthy ;; *".State.Running"*) echo true ;; *) printf "%s\\n" STATIC_FILE_VERSION=fixture-release ;; esac',
+                'docker': 'case "$*" in *"compose version"*) exit 0 ;; *"ps -q web"*) echo fixture-web ;; *"ps -q nginx"*) echo fixture-proxy ;; *".Config.Image"*fixture-web*) echo fixture-app-image ;; *".Config.Image"*) printf "%s\\n" "$FIXTURE_PROXY" ;; *) printf "%s\\n" STATIC_FILE_VERSION=fixture-release ;; esac',
                 'curl': 'printf "HTTP/1.1 200 OK\\r\\nx-bmh-release: %s\\r\\n" "$FIXTURE_RELEASE"',
             }.items():
                 command = tools / name
@@ -196,7 +209,6 @@ class TestHostConfiguration(unittest.TestCase):
             image = 'ghcr.io/example/app@sha256:' + '1' * 64
             variables = dict(bmh_root=str(target), bmh_user=getpass.getuser(),
                              bmh_environment='staging', bmh_image=image,
-                             bmh_migration_mode='compatible-migrations',
                              bmh_nginx_image='ghcr.io/example/app-nginx@sha256:' + '2' * 64,
                              bmh_enable_backups='{{ backups_enabled }}',
                              bmh_enable_backup_monitoring='{{ monitoring_enabled }}')
@@ -214,21 +226,18 @@ class TestHostConfiguration(unittest.TestCase):
                 name='Release rehearsal', hosts='localhost', gather_facts=False,
                 vars=variables,
                 environment=dict(PATH=str(tools) + ':' + os.environ['PATH'],
-                                 CALL_LOG=str(calls), FIXTURE_RELEASE='{{ fixture_release }}', FIXTURE_PROXY='{{ fixture_proxy }}', FAIL_BACKUP_SETUP='{{ fail_backup_setup }}',
-                                 INSPECTION_FAILURE='{{ inspection_failure }}', FAIL_SECRET_LOAD='{{ fail_secret_load }}'),
+                                 CALL_LOG=str(calls), FIXTURE_RELEASE='{{ fixture_release }}', FIXTURE_PROXY='{{ fixture_proxy }}', FAIL_BACKUP_SETUP='{{ fail_backup_setup }}'),
                 tasks=[{'ansible.builtin.import_tasks': str(release_tasks)}])]))
             env = dict(os.environ, ANSIBLE_LOCAL_TEMP=str(folder / 'local'),
                        ANSIBLE_REMOTE_TEMP=str(folder / 'remote'))
             env.pop('PROJECT_ROOT', None)
 
-            def run(release='fixture-release', success=True, backups=True, monitoring=True, proxy=None, fail_backup=False, inspection_failure=False, fail_secret_load=False):
+            def run(release='fixture-release', success=True, backups=True, monitoring=True, proxy=None, fail_backup=False):
                 result = subprocess.run([
                     'ansible-playbook', '-i', 'localhost,', '-c', 'local', str(play),
                     '-e', json.dumps(dict(fixture_release=release, backups_enabled=backups,
                                          monitoring_enabled=monitoring, fixture_proxy=proxy or variables['bmh_nginx_image'],
-                                         fail_backup_setup='1' if fail_backup else '0',
-                                         inspection_failure='1' if inspection_failure else '0',
-                                         fail_secret_load='1' if fail_secret_load else '0'))], env=env,
+                                         fail_backup_setup='1' if fail_backup else '0'))], env=env,
                     capture_output=True, text=True, timeout=90)
                 if success:
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -237,29 +246,19 @@ class TestHostConfiguration(unittest.TestCase):
                 return calls.read_text().splitlines() if calls.exists() else []
 
             first = run()
-            self.assertIn('deploy.sh ' + image + ' --compatible-migrations', first)
+            self.assertIn('deploy.sh ' + image, first)
             self.assertIn('backup-setup', first)
-            before = len(first)
-            repeated = run()[before:]
-            self.assertFalse(any(line.startswith('deploy.sh ') for line in repeated))
-            # A different deployed image requires the release procedure.
-            (target / '.deploy/current-image').write_text('previous-image\n')
-            updated = run()[len(first) + len(repeated):]
-            self.assertIn('deploy.sh ' + image + ' --compatible-migrations', updated)
+            # deploy.sh decides by itself that nothing changed: Ansible always calls it, and without a migration flag.
+            repeated = run()[len(first):]
+            self.assertIn('deploy.sh ' + image, repeated)
             run(release='wrong-release', success=False)
             run(proxy='unexpected-proxy', success=False)
-            # Follow-up configuration failure must not restart the healthy application.
+            # A follow-up configuration failure is repaired by running the release procedure again.
             run(success=False, fail_backup=True)
             before_resume = len(calls.read_text().splitlines())
             resumed = run()[before_resume:]
             self.assertIn('backup-setup', resumed)
-            self.assertFalse(any(line.startswith('deploy.sh ') for line in resumed))
-            # An inability to inspect the release must stop, not trigger a redeployment.
-            for failure in ({'inspection_failure': True}, {'fail_secret_load': True}):
-                before_failure = len(calls.read_text().splitlines())
-                failed = run(success=False, **failure)[before_failure:]
-                self.assertFalse(any(line.startswith('deploy.sh ') for line in failed))
-                self.assertNotIn('backup-setup', failed)
+            self.assertIn('deploy.sh ' + image, resumed)
             before_disabled = len(calls.read_text().splitlines())
             disabled = run(backups=False, monitoring=False)[before_disabled:]
             self.assertFalse(any(line.startswith('backup-setup') for line in disabled))
@@ -352,12 +351,12 @@ class TestHostConfiguration(unittest.TestCase):
             certificate.write_text('synthetic certificate state')
             backup = target / 'backups/keep.sql'
             backup.write_text('synthetic backup')
-            (target / '.deploy/current-image').write_text('synthetic previous image')
+            (target / '.deploy/last-failed-deploy.log').write_text('synthetic deploy state')
             run(configure)
             run()
             self.assertEqual(certificate.read_text(), 'synthetic certificate state')
             self.assertEqual(backup.read_text(), 'synthetic backup')
-            self.assertEqual((target / '.deploy/current-image').read_text(), 'synthetic previous image')
+            self.assertEqual((target / '.deploy/last-failed-deploy.log').read_text(), 'synthetic deploy state')
             self.assertEqual((target / '.deploy/environment').stat().st_mode & 0o777, 0o600)
             self.assertEqual((target / 'application.txt').read_text(), 'synthetic source')
             self.assertFalse(list(folder.glob('*.bundle')))
