@@ -22,10 +22,12 @@ MIGRATIONS = str(Path(__file__).resolve().parents[1] / "migrations")
 
 
 # Exit codes of --check; 1 stays "database or other error".
+# 13: the database revision is unknown to this image (the database is newer).
 EXIT_UP_TO_DATE = 0
 EXIT_SAFE_PENDING = 10
 EXIT_RISKY_PENDING = 11
 EXIT_SCHEMA_TOO_OLD = 12
+EXIT_REVISION_UNKNOWN = 13
 
 # Calls that can break the previous release while it still serves traffic.
 RISKY_CALLS = {
@@ -208,7 +210,7 @@ def validate_schema(connection, *, exact_head=True):
             )
 
 
-def initialize_database(app, *, validate_only=False):
+def initialize_database(app, *, validate_only=False, allow_risky=False):
     """Apply committed revisions, then validate. Never clear, stamp or seed data."""
     with app.app_context():
         with db.engine.connect() as connection:
@@ -226,7 +228,9 @@ def initialize_database(app, *, validate_only=False):
                 )
         if not validate_only:
             with db.engine.connect() as connection:
-                findings = risky_pending(connection)
+                # An empty database has no release to protect: nothing to scan.
+                has_revision = bool(MigrationContext.configure(connection).get_current_heads())
+                findings = risky_pending(connection) if has_revision and not allow_risky else []
             if findings:
                 raise RiskyMigrationError(findings)
             upgrade(directory=MIGRATIONS)
@@ -245,12 +249,20 @@ def check_database(app, *, rollback=False):
                     print(f"Schema too old for this image: {error}", file=sys.stderr)
                     return EXIT_SCHEMA_TOO_OLD
                 return EXIT_UP_TO_DATE
-            heads = set(ScriptDirectory(MIGRATIONS).get_heads())
+            script = ScriptDirectory(MIGRATIONS)
+            heads = set(script.get_heads())
             current = set(MigrationContext.configure(connection).get_current_heads())
             if current == heads:
                 validate_schema(connection)
                 return EXIT_UP_TO_DATE
-            findings = risky_pending(connection)
+            try:
+                for revision in current:
+                    script.get_revision(revision)
+            except Exception:
+                print("Database revision is unknown to this image.", file=sys.stderr)
+                return EXIT_REVISION_UNKNOWN
+            # An empty database has no release to protect: nothing to scan.
+            findings = risky_pending(connection) if current else []
             if findings:
                 print_risky(findings)
                 return EXIT_RISKY_PENDING
@@ -279,13 +291,20 @@ def main(argv=None):
     parser.add_argument(
         "--check",
         action="store_true",
-        help="Read-only: exit 0 up to date, 10 safe pending, 11 risky pending",
+        help="Read-only: exit 0 up to date, 10 safe pending, 11 risky pending, "
+        "13 database revision unknown to this image",
     )
     parser.add_argument(
         "--rollback",
         action="store_true",
         help="With --check: exit 12 if this image needs tables or columns the "
         "database lacks; a newer revision is accepted",
+    )
+    parser.add_argument(
+        "--allow-risky",
+        action="store_true",
+        help="Apply pending migrations even if they hold a risky operation "
+        "(only for a maintenance window)",
     )
     args = parser.parse_args(argv)
     if args.rollback and not args.check:
@@ -295,7 +314,9 @@ def main(argv=None):
         app = create_migration_app()
         if args.check:
             return check_database(app, rollback=args.rollback)
-        initialize_database(app, validate_only=args.validate_only)
+        initialize_database(
+            app, validate_only=args.validate_only, allow_risky=args.allow_risky
+        )
     except RiskyMigrationError as error:
         print_risky(error.findings)
         return EXIT_RISKY_PENDING
