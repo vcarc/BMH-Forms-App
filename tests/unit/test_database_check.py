@@ -19,6 +19,7 @@ from app.database import (
 from app.extensions import db
 
 VERSIONS = Path(database.MIGRATIONS) / "versions"
+FIRST_REVISION = "25bbdd55ead1"
 
 
 def upgrade_source(body, header=""):
@@ -139,7 +140,7 @@ class CheckExitCodeTests(unittest.TestCase):
         self.assertEqual(check_database(self.app), 10)
 
     def test_11_risky_pending(self):
-        self.set_revision(None)
+        self.set_revision(FIRST_REVISION)
         with patch.object(database, "risky_operations", return_value=["op.drop_table"]):
             self.assertEqual(check_database(self.app), 11)
 
@@ -170,13 +171,28 @@ class CheckExitCodeTests(unittest.TestCase):
             self.set_revision(None)
             self.assertEqual(main(["--check"]), 10)
             self.set_revision("ffffffffffff")
-            self.assertEqual(main(["--check"]), 1)
+            self.assertEqual(main(["--check"]), 13)
         with patch.object(database, "create_migration_app", side_effect=OSError("secret")):
             self.assertEqual(main(["--check"]), 1)
 
+    def test_13_revision_unknown_is_its_own_code_and_a_plain_error_stays_1(self):
+        self.set_revision("ffffffffffff")
+        self.assertEqual(check_database(self.app), 13)
+        self.set_revision(self.head)
+        self.drop_a_table()
+        with patch.object(database, "create_migration_app", return_value=self.app):
+            self.assertEqual(main(["--check"]), 1)
+
+    def test_empty_database_skips_the_risk_scan(self):
+        self.set_revision(None)
+        with patch.object(
+            database, "risky_operations", return_value=["op.drop_table"]
+        ) as scan:
+            self.assertEqual(check_database(self.app), 10)
+        scan.assert_not_called()
+
     def test_plain_run_refuses_risky_pending(self):
-        with self.app.app_context():
-            db.drop_all()  # empty database: nothing applied yet
+        self.set_revision(FIRST_REVISION)
         with patch.object(
             database, "create_migration_app", return_value=self.app
         ), patch.object(
@@ -184,6 +200,19 @@ class CheckExitCodeTests(unittest.TestCase):
         ), patch.object(database, "upgrade") as upgrade:
             self.assertEqual(main([]), 11)
         upgrade.assert_not_called()
+
+    def test_allow_risky_applies_what_the_plain_run_refuses(self):
+        self.set_revision(FIRST_REVISION)
+        applied = lambda **kwargs: self.set_revision(self.head)
+        with patch.object(
+            database, "create_migration_app", return_value=self.app
+        ), patch.object(
+            database, "risky_operations", return_value=["op.drop_table"]
+        ), patch.object(database, "upgrade", side_effect=applied) as upgrade:
+            self.assertEqual(main([]), 11)
+            upgrade.assert_not_called()
+            self.assertEqual(main(["--allow-risky"]), 0)
+            upgrade.assert_called_once()
 
 
 if __name__ == "__main__":
