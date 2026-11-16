@@ -7,79 +7,21 @@
       - not bmh_enable_backups or bmh_enable_backup_monitoring
       - not bmh_enable_backup_monitoring or bmh_enable_backups
     fail_msg: Scheduled backups require Terraform backups and backup monitoring to be enabled together.
-- name: Read the actual deployed image
-  ansible.builtin.shell: |
-    record={{ (bmh_root ~ '/.deploy/current-image') | quote }}
-    if [ ! -e "$record" ] && [ ! -L "$record" ]; then exit 10; fi
-    test -f "$record" && test ! -L "$record" || { echo 'Deployment record must be a regular file.' >&2; exit 20; }
-    cat "$record"
-  args:
-    executable: /bin/bash
-  become_user: "{{ bmh_user }}"
-  register: bmh_current_image
-  failed_when: bmh_current_image.rc not in [0, 10]
-  changed_when: false
-- name: Read the deployed proxy image
-  ansible.builtin.shell: |
-    record={{ (bmh_root ~ '/.deploy/current-nginx-image') | quote }}
-    if [ ! -e "$record" ] && [ ! -L "$record" ]; then exit 10; fi
-    test -f "$record" && test ! -L "$record" || { echo 'Deployment record must be a regular file.' >&2; exit 20; }
-    cat "$record"
-  args:
-    executable: /bin/bash
-  become_user: "{{ bmh_user }}"
-  register: bmh_current_proxy
-  failed_when: bmh_current_proxy.rc not in [0, 10]
-  changed_when: false
-# Deployment records alone are insufficient: confirm the recorded containers still run.
-- name: Check whether the selected application and proxy are already healthy
-  ansible.builtin.shell: |
-    set -euo pipefail
-    PROJECT_ROOT=$(pwd -P)
-    # Exit 0 means current, 10 means deploy, and 20 means inspection failed.
-    inspection_failed() { echo "$1" >&2; exit 20; }
-    source "$PROJECT_ROOT/scripts/lib/deployment.sh" >/dev/null 2>&1 || inspection_failed 'Cannot load deployment settings.'
-    load_secrets >/dev/null 2>&1 || inspection_failed 'Cannot load deployment secrets; check the AWS profile and Parameter Store access.'
-    web=$(compose -f docker-compose.prod.yml ps -q web 2>/dev/null) || inspection_failed 'Cannot query application containers from Docker.'
-    proxy=$(compose -f docker-compose.prod.yml ps -q nginx 2>/dev/null) || inspection_failed 'Cannot query proxy containers from Docker.'
-    if [ -z "$web" ] || [ -z "$proxy" ]; then exit 10; fi
-    [[ "$web" != *$'\n'* && "$proxy" != *$'\n'* ]] || inspection_failed 'Multiple application or proxy containers found; inspect the unfinished deployment.'
-    app_image=$(docker inspect --format '{% raw %}{{.Config.Image}}{% endraw %}' "$web" 2>/dev/null) || inspection_failed 'Cannot inspect the application image.'
-    health=$(docker inspect --format '{% raw %}{{if .State.Health}}{{.State.Health.Status}}{{else}}missing{{end}}{% endraw %}' "$web" 2>/dev/null) || inspection_failed 'Cannot inspect application health.'
-    proxy_image=$(docker inspect --format '{% raw %}{{.Config.Image}}{% endraw %}' "$proxy" 2>/dev/null) || inspection_failed 'Cannot inspect the proxy image.'
-    running=$(docker inspect --format '{% raw %}{{.State.Running}}{% endraw %}' "$proxy" 2>/dev/null) || inspection_failed 'Cannot inspect proxy state.'
-    if [ "$app_image" != "$BMH_TARGET_IMAGE" ] || [ "$health" != healthy ] || \
-       [ "$proxy_image" != "$BMH_NGINX_IMAGE" ] || [ "$running" != true ]; then
-        exit 10
-    fi
-  args:
-    chdir: "{{ bmh_root }}"
-    executable: /bin/bash
-  environment:
-    BMH_TARGET_IMAGE: "{{ bmh_image }}"
-    BMH_NGINX_IMAGE: "{{ bmh_nginx_image }}"
-  become_user: "{{ bmh_user }}"
-  register: bmh_running_release
-  changed_when: false
-  failed_when: bmh_running_release.rc not in [0, 10]
-  when: bmh_current_image.stdout == bmh_image and bmh_current_proxy.stdout == bmh_nginx_image
+# deploy.sh skips the swap when this release already runs, and still applies third-party changes.
 - name: Deploy the selected application and proxy
   ansible.builtin.command:
-    argv: [bash, scripts/deploy.sh, "{{ bmh_image }}", "--{{ bmh_migration_mode }}"]
+    argv: [bash, scripts/deploy.sh, "{{ bmh_image }}"]
   args:
     chdir: "{{ bmh_root }}"
   environment:
-    AWS_PROFILE: "bmh-app-{{ bmh_environment }}"
     BMH_NGINX_IMAGE: "{{ bmh_nginx_image }}"
   become_user: "{{ bmh_user }}"
   register: bmh_deployment
-  when: bmh_current_image.stdout != bmh_image or bmh_current_proxy.stdout != bmh_nginx_image or (bmh_running_release.rc | default(10)) == 10
-  changed_when: true
+  changed_when: "'already running' not in bmh_deployment.stdout"
 # Ansible hides the output of a task that succeeds; show it, so the free-memory line of a rolling deploy is in the log.
 - name: Show the deployment output
   ansible.builtin.debug:
     var: bmh_deployment.stdout_lines
-  when: bmh_deployment is not skipped
 - name: Configure application HTTPS
   ansible.builtin.import_tasks: https.yml
 - name: Check trusted HTTPS and the deployed release
@@ -88,7 +30,7 @@
     PROJECT_ROOT=$(pwd -P)
     source "$PROJECT_ROOT/scripts/lib/deployment.sh"
     load_secrets >/dev/null 2>&1 || { echo 'Cannot load secrets for release verification.' >&2; exit 1; }
-    release=$(image_release "$BMH_TARGET_IMAGE")
+    release=$(docker image inspect --format '{% raw %}{{range .Config.Env}}{{println .}}{{end}}{% endraw %}' "$BMH_TARGET_IMAGE" | sed -n 's/^STATIC_FILE_VERSION=//p')
     if ! curl --fail --silent --show-error --connect-timeout 3 --max-time 15 \
       --resolve "$DOMAIN:443:127.0.0.1" -D - -o /dev/null "https://$DOMAIN/login" |
       tr -d '\r' | grep -iqxF "x-bmh-release: $release"; then

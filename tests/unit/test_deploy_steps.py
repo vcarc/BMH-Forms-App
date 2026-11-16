@@ -65,17 +65,16 @@ class TestDeploySteps(unittest.TestCase):
                 self.assertNotEqual(self.run_step("Require main", REVISION=revision).returncode, 0)
         self.assertIn("is not in this checkout", self.run_step("Require main", REVISION="f" * 40).stdout)
 
-    def test_release_settings_add_the_commit_digests_and_mode_to_the_host_configuration(self):
+    def test_release_settings_add_the_commit_and_digests_to_the_host_configuration(self):
         host = {"bmh_environment": "staging", "bmh_domain": "staging.example.test"}
         result = self.run_step("Write the release settings", HOST_CONFIGURATION=json.dumps(host), AWS_ACCOUNT_ID="123456789012", AWS_REGION="eu-west-1",
-                               REVISION=self.main, MIGRATION_MODE="compatible-migrations",
+                               REVISION=self.main,
                                IMAGE=f"ghcr.io/owner/repo@{APP_DIGEST}", NGINX_IMAGE=f"ghcr.io/owner/repo-nginx@{NGINX_DIGEST}")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads((self.temp / "release.json").read_text()), {
             **host, "bmh_account_id": "123456789012", "bmh_certificate_bucket": "bmh-terraform-state-123456789012-eu-west-1",
             "bmh_certificate_region": "eu-west-1", "bmh_commit": self.main,
-            "bmh_image": f"ghcr.io/owner/repo@{APP_DIGEST}", "bmh_nginx_image": f"ghcr.io/owner/repo-nginx@{NGINX_DIGEST}",
-            "bmh_migration_mode": "compatible-migrations"})
+            "bmh_image": f"ghcr.io/owner/repo@{APP_DIGEST}", "bmh_nginx_image": f"ghcr.io/owner/repo-nginx@{NGINX_DIGEST}"})
 
     def test_diagnostics_are_read_only_and_copy_application_logs_for_staging_only(self):
         script = deploy_step("Collect server diagnostics")["run"]
@@ -215,7 +214,7 @@ class TestHostInfoOutput(unittest.TestCase):
             self.assertNotRegex(configuration, r"\d{12}")
             self.assertEqual(json.loads(configuration.split("=", 1)[1])["bmh_domain"], "s.example.test")
             release = subprocess.run(["bash", "-eo", "pipefail", "-c", deploy_step("Write the release settings")["run"]], capture_output=True, text=True,
-                                     env=dict(env, HOST_CONFIGURATION=configuration.split("=", 1)[1], REVISION="a" * 40, MIGRATION_MODE="m", IMAGE="i", NGINX_IMAGE="n"))
+                                     env=dict(env, HOST_CONFIGURATION=configuration.split("=", 1)[1], REVISION="a" * 40, IMAGE="i", NGINX_IMAGE="n"))
             self.assertEqual(release.returncode, 0, release.stderr)
             self.assertEqual(json.loads((temp / "release.json").read_text())["bmh_certificate_bucket"], "bmh-terraform-state-123456789012-eu-west-1")
 
