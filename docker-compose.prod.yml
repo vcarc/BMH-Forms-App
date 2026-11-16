@@ -123,6 +123,8 @@ services:
   # Store application data in MySQL.
   db:
     extends: {file: docker-compose.base.yml, service: db}
+    # Give MySQL time to flush and shut down cleanly before Docker kills it.
+    stop_grace_period: 120s
     environment:
       # These must be set as environment variables on the host
       # Load using scripts/load_secrets.sh with the selected host environment.

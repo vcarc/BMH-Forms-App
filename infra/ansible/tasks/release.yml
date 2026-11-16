@@ -38,7 +38,7 @@
   become_user: "{{ bmh_user }}"
   register: bmh_deployment
   changed_when: "'already running' not in bmh_deployment.stdout"
-# Ansible hides the output of a task that succeeds; show it, so the free-memory line of a rolling deploy is in the log.
+# Ansible hides the output of a task that succeeds; show it, so the deploy steps are in the job log.
 - name: Show the deployment output
   ansible.builtin.debug:
     var: bmh_deployment.stdout_lines
