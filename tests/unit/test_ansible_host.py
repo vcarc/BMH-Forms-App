@@ -117,7 +117,7 @@ class TestHostConfiguration(unittest.TestCase):
 
     def test_deploy_script_reads_the_domain_from_the_rendered_settings_without_running_them(self):
         # The script does not source .env (a value with a quote and a backtick would run as a command).
-        line = next(line for line in (ROOT / 'scripts/deploy.sh').read_text().splitlines() if line.startswith('DOMAIN=$(sed'))
+        line = next(line for line in (ROOT / 'scripts/deploy.sh').read_text().splitlines() if line.lstrip().startswith('DOMAIN=$(sed'))
         for domain in ('staging.example.test', 'a-b.example.org'):
             self.values['bmh_ssm'] = dict(SYNTHETIC_PARAMETERS, **{
                 '/bmh/staging/domain': {'Type': 'String', 'Value': domain},
