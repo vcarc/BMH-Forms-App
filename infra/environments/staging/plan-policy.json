@@ -13,11 +13,7 @@
       "type": "aws_route53_record"
     },
     {
-      "address": "module.environment[0].aws_cloudwatch_metric_alarm.backups[\"health\"]",
-      "type": "aws_cloudwatch_metric_alarm"
-    },
-    {
-      "address": "module.environment[0].aws_cloudwatch_metric_alarm.backups[\"heartbeat\"]",
+      "address": "module.environment[0].aws_cloudwatch_metric_alarm.backup[0]",
       "type": "aws_cloudwatch_metric_alarm"
     }
   ]

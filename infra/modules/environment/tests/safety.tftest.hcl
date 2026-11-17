@@ -42,7 +42,7 @@ run "staging_without_backup_resources" {
     error_message = "Host setup must not enable backups or request a backup identity when Terraform disables them."
   }
   assert {
-    condition     = length(aws_s3_bucket.backups) == 0 && length(aws_cloudwatch_metric_alarm.backups) == 0
+    condition     = length(aws_s3_bucket.backups) == 0 && length(aws_cloudwatch_metric_alarm.backup) == 0
     error_message = "Staging must not provision backups/monitoring unless explicitly enabled."
   }
   assert {
@@ -68,7 +68,7 @@ run "backup_security_and_alert_contract" {
     app_parameters           = { domain = "staging.example.test" }
   }
   assert {
-    condition     = aws_s3_bucket.backups[0].bucket == "bmh-staging-backups-000000000000-us-east-1" && aws_sns_topic.backups[0].name == "bmh-staging-backup-alerts" && alltrue([for alarm in aws_cloudwatch_metric_alarm.backups : startswith(alarm.alarm_name, "bmh-staging-backup-")])
+    condition     = aws_s3_bucket.backups[0].bucket == "bmh-staging-backups-000000000000-us-east-1" && aws_sns_topic.backups[0].name == "bmh-staging-backup-alerts" && aws_cloudwatch_metric_alarm.backup[0].alarm_name == "bmh-staging-backup-health"
     error_message = "Every derived resource name must follow bmh-<env>-<purpose>."
   }
   assert {
@@ -80,11 +80,15 @@ run "backup_security_and_alert_contract" {
     error_message = "Current backup retention must match the seven-day contract."
   }
   assert {
-    condition     = aws_cloudwatch_metric_alarm.backups["heartbeat"].period == 3600 && aws_cloudwatch_metric_alarm.backups["heartbeat"].evaluation_periods == 2 && aws_cloudwatch_metric_alarm.backups["heartbeat"].treat_missing_data == "breaching" && aws_cloudwatch_metric_alarm.backups["health"].treat_missing_data == "notBreaching"
-    error_message = "Alarm evaluation must match hourly health publication and detect missing heartbeat."
+    condition     = aws_cloudwatch_metric_alarm.backup[0].metric_name == "BackupHealthy" && aws_cloudwatch_metric_alarm.backup[0].namespace == "BMH/Backups" && aws_cloudwatch_metric_alarm.backup[0].statistic == "Maximum" && aws_cloudwatch_metric_alarm.backup[0].period == 3600 && aws_cloudwatch_metric_alarm.backup[0].evaluation_periods == 26 && aws_cloudwatch_metric_alarm.backup[0].datapoints_to_alarm == 26 && aws_cloudwatch_metric_alarm.backup[0].threshold == 1 && aws_cloudwatch_metric_alarm.backup[0].comparison_operator == "LessThanThreshold" && aws_cloudwatch_metric_alarm.backup[0].treat_missing_data == "breaching"
+    error_message = "The one alarm must fire when no successful daily backup was reported for 26 hours."
   }
   assert {
-    condition     = aws_cloudwatch_metric_alarm.backups["health"].dimensions == tomap({ Environment = "staging", Server = "synthetic-staging" })
+    condition     = strcontains(aws_cloudwatch_metric_alarm.backup[0].alarm_description, "first 06:00 UTC backup")
+    error_message = "The alarm description must say that a new server stays in ALARM until its first backup."
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.backup[0].dimensions == tomap({ Environment = "staging", Server = "synthetic-staging" })
     error_message = "Monitoring must target staging, never production."
   }
 }
