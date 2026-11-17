@@ -13,7 +13,7 @@ configure_host_environment() {
             case "$line" in ''|'#'*) continue ;; esac
             name=${line%%=*}; value=${line#*=}
             case "$name" in
-                BMH_ENVIRONMENT|SSM_PARAMETER_PREFIX|AWS_REGION|AWS_PROFILE|BMH_BACKUP_PARAMETER_PREFIX|BMH_BACKUP_PARAMETER_PROFILE|BMH_BACKUP_PARAMETER_REGION|BMH_BACKUP_SERVER|BMH_BACKUP_METRIC_REGION|BMH_BACKUP_EXPECTED_BUCKET_OWNER) ;;
+                BMH_ENVIRONMENT|SSM_PARAMETER_PREFIX|AWS_REGION|AWS_PROFILE|BMH_BACKUP_PARAMETER_PREFIX|BMH_BACKUP_PARAMETER_PROFILE|BMH_BACKUP_PARAMETER_REGION|BMH_BACKUP_SERVER|BMH_BACKUP_METRIC_REGION|BMH_BACKUP_EXPECTED_BUCKET_OWNER|BMH_BACKUP_BUCKET|BMH_BACKUP_REGION) ;;
                 *) echo 'Unsupported key in .deploy/environment.' >&2; return 1 ;;
             esac
             if [ "$line" = "$name" ] || ! [[ "$value" =~ ^[A-Za-z0-9_./:@+-]+$ ]]; then

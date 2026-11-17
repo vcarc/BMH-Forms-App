@@ -41,6 +41,8 @@ class DeployHarness(unittest.TestCase):
         self.bin.mkdir()
         (self.root / 'scripts').mkdir()
         shutil.copy(ROOT / 'scripts/deploy.sh', self.root / 'scripts/deploy.sh')
+        (self.root / 'scripts/lib').mkdir()
+        shutil.copy(ROOT / 'scripts/lib/environment.sh', self.root / 'scripts/lib/environment.sh')
         (self.root / 'docker-compose.prod.yml').write_text('services: {}\n')
         self.write_versions()
         (self.root / '.env').write_text("DOMAIN='synthetic.example.test'\nDB_PASSWORD='secret'\n")
@@ -54,14 +56,10 @@ class DeployHarness(unittest.TestCase):
         self.stub('sleep', 'pass\n')
         self.stub('df', 'import os\nprint("Filesystem MB Used Available Capacity Mounted")\n'
                         'print("synthetic 100000 1 " + os.environ.get("BMH_FREE_MB", "100000") + " 1% /")\n')
-        # Backups are recorded; every other python3 call runs for real.
-        self.stub('python3', """import json, os, sys
-if 'scripts/backup_database.py' in sys.argv:
-    with open(os.environ['BMH_COMMAND_LOG'], 'a') as log:
-        log.write(json.dumps({'args': ['backup', *sys.argv[2:]]}) + '\\n')
-    sys.exit(1 if os.getenv('BMH_FAIL_BACKUP') else 0)
-os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
-""")
+        # backup.sh is replaced by a recorder; it fails when BMH_FAIL_BACKUP is set.
+        (self.root / 'scripts/backup.sh').write_text(
+            'printf \'{"args": ["backup", "%s", "%s", "%s", "%s"]}\\n\' "$1" "$BMH_DB_CONTAINER" "$BMH_ENVIRONMENT" "${BMH_BACKUP_BUCKET:-}" >> "$BMH_COMMAND_LOG"\n'
+            '[ -z "${BMH_FAIL_BACKUP:-}" ]\n')
         self.stub('curl', """import json, os, sys
 state = json.load(open(os.environ['BMH_FAKE_STATE']))
 with open(os.environ['BMH_COMMAND_LOG'], 'a') as log:
@@ -283,6 +281,14 @@ class TestSchema(DeployHarness):
         self.assertEqual(self.running('scheduler')[0]['image'], R2)
         backup = next(a for a in self.calls() if a[:1] == ['backup'])
         self.assertIn('pre-migration', backup)
+
+    def test_backup_gets_the_database_container_and_the_host_settings(self):
+        (self.root / '.deploy/environment').write_text('BMH_ENVIRONMENT=staging\nBMH_BACKUP_BUCKET=synthetic-bucket\n')
+        self.live(R1)
+        self.state['registry'][R2] = image('r2', schema=2)
+        self.assertEqual(self.deploy(R2).returncode, 0)
+        backup = next(a for a in self.calls() if a[:1] == ['backup'])
+        self.assertEqual(backup, ['backup', 'pre-migration', 'db-old', 'staging', 'synthetic-bucket'])
 
     def test_risky_migration_is_refused_before_anything_is_touched(self):
         self.live(R1)
@@ -760,7 +766,7 @@ class TestFirstDeployAndGuards(DeployHarness):
             time.sleep(0.05)
         result = self.deploy(R2)
         self.assertEqual(result.returncode, 1)
-        self.assertIn('Another deploy is running', result.stderr)
+        self.assertIn('Another deploy or the daily backup is running', result.stderr)
         self.assertEqual(self.calls(), [])
 
     def test_a_killed_deploy_leaves_no_lock_behind(self):
