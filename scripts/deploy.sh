@@ -211,11 +211,6 @@ check_server_is_ready() {
     if [ "$(printf '%s\n' "$old_web" | grep -c .)" -gt 1 ]; then
         die 'More than one web container is running; inspect "docker compose ps" first.'
     fi
-    if [ -z "$old_web" ]; then
-        local engine
-        engine=$(docker version -f '{{.Server.Version}}')
-        [ "${engine%%.*}" -ge 25 ] || die 'Docker Engine 25 or newer is required.'
-    fi
     # Certificates belong to Ansible (the deploy playbook makes sure one exists before this script runs).
     # A symlink counts as present: on a server the pair links into Certbot's root-only live/ and archive/ folders,
     # which this user cannot read (Nginx reads them as root).
@@ -428,7 +423,11 @@ update_other_services() {
 
 check_public_https() {
     heading 'Checking public HTTPS'
-    local smoke_options smoke_ok
+    local smoke_options smoke_ok proxy_image
+    proxy_image=$(running_image nginx)
+    if [ "$proxy_image" != "$BMH_NGINX_IMAGE" ]; then
+        die "Nginx runs $proxy_image, not $BMH_NGINX_IMAGE. Inspect: docker compose ps nginx; then deploy again."
+    fi
     smoke_options=(--fail --silent --show-error --connect-timeout 3 --max-time 10)
     [ "${BMH_SMOKE_INSECURE:-}" != 1 ] || smoke_options+=(--insecure)
     smoke_ok=false
