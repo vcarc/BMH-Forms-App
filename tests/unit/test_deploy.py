@@ -46,6 +46,7 @@ class DeployHarness(unittest.TestCase):
         (self.root / '.env').write_text("DOMAIN='synthetic.example.test'\nDB_PASSWORD='secret'\n")
         (self.root / 'nginx/ssl').mkdir(parents=True)
         (self.root / 'nginx/ssl/cert.pem').write_text('issued')
+        (self.root / 'nginx/ssl/key.pem').write_text('issued key')
         (self.root / '.deploy').mkdir()
         self.state_file = self.root / 'state.json'
         self.log = self.root / 'commands.jsonl'
@@ -53,7 +54,6 @@ class DeployHarness(unittest.TestCase):
         self.stub('sleep', 'pass\n')
         self.stub('df', 'import os\nprint("Filesystem MB Used Available Capacity Mounted")\n'
                         'print("synthetic 100000 1 " + os.environ.get("BMH_FREE_MB", "100000") + " 1% /")\n')
-        self.stub('openssl', "import sys\nfrom pathlib import Path\nfor flag in ('-keyout', '-out'):\n    Path(sys.argv[sys.argv.index(flag) + 1]).write_text('synthetic certificate')\n")
         # Backups are recorded; every other python3 call runs for real.
         self.stub('python3', """import json, os, sys
 if 'scripts/backup_database.py' in sys.argv:
@@ -675,24 +675,33 @@ class TestMaintenanceAndDataServices(DeployHarness):
 
 
 class TestFirstDeployAndGuards(DeployHarness):
-    def test_first_deploy_starts_the_whole_stack_with_a_placeholder_certificate(self):
-        (self.root / 'nginx/ssl/cert.pem').unlink()
+    def test_first_deploy_starts_the_whole_stack_on_the_certificate_ansible_provided(self):
+        (self.root / 'nginx/ssl/.placeholder').write_text('')
         self.state['registry'][R1] = image('r1')
         result = self.deploy(R1)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         for service in THIRD_PARTY | {'web': 0, 'scheduler': 0}:
             self.assertEqual(len(self.running(service)), 1, service)
-        self.assertTrue((self.root / 'nginx/ssl/cert.pem').exists())
-        self.assertTrue(any('--insecure' in a for a in self.calls() if a[:1] == ['host-curl']))
         self.assertEqual(self.state['schema'], 1)
         self.assertFalse(self.ran(lambda a: '--scale' in a))
 
+    def test_missing_certificate_stops_before_anything_is_touched_and_none_is_created(self):
+        self.state['registry'][R1] = image('r1')
+        for missing in ('cert.pem', 'key.pem'):
+            (self.root / 'nginx/ssl' / missing).unlink()
+            result = self.deploy(R1)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn('No certificate for Nginx', result.stderr)
+            self.assertIn('deploy playbook or Configure', result.stderr)
+            self.assertFalse((self.root / 'nginx/ssl' / missing).exists())
+            self.assertEqual(self.running('db'), [])
+            (self.root / 'nginx/ssl' / missing).write_text('issued')
+
     def test_placeholder_marker_keeps_the_smoke_check_insecure_on_a_retry(self):
-        (self.root / 'nginx/ssl/cert.pem').unlink()
+        (self.root / 'nginx/ssl/.placeholder').write_text('')
         self.state['registry'][R1] = image('r1')
         self.env['BMH_SMOKE_DOWN'] = '1'
         self.assertNotEqual(self.deploy(R1).returncode, 0)
-        self.assertTrue((self.root / 'nginx/ssl/.placeholder').exists())
         self.env.pop('BMH_SMOKE_DOWN')
         self.log.unlink()
         self.assertEqual(self.deploy(R1).returncode, 0)

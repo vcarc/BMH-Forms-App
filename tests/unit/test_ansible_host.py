@@ -4,6 +4,7 @@ Run with infra/ansible/requirements.txt installed; no AWS, Docker daemon or SSH.
 """
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -67,7 +68,7 @@ class TestHostConfiguration(unittest.TestCase):
                       'compose() { while [ "$1" != -ec ]; do shift; done; '
                       'shift; program=$1; shift; name=$1; shift 2; '
                       'sh -ec "$program" "$name" "$CERTIFICATE_ROOT" "$@"; }\n'
-                      'prepare_certificate_files staging.example.test managed\n')
+                      'install_issued_certificate staging.example.test\n')
             env = dict(os.environ, CERTIFICATE_ROOT=str(ssl))
             for generation in (1, 2):
                 if generation == 2:
@@ -208,7 +209,7 @@ class TestHostConfiguration(unittest.TestCase):
                 command.chmod(0o755)
             image = 'ghcr.io/example/app@sha256:' + '1' * 64
             variables = dict(bmh_root=str(target), bmh_user=getpass.getuser(),
-                             bmh_environment='staging', bmh_image=image,
+                             bmh_environment='staging', bmh_domain='staging.example.test', bmh_image=image,
                              bmh_nginx_image='ghcr.io/example/app-nginx@sha256:' + '2' * 64,
                              bmh_enable_backups='{{ backups_enabled }}',
                              bmh_enable_backup_monitoring='{{ monitoring_enabled }}')
@@ -267,6 +268,88 @@ class TestHostConfiguration(unittest.TestCase):
                 run(success=False, backups=backups, monitoring=monitoring)
                 self.assertEqual(calls.read_text(), before_invalid)
 
+
+    @unittest.skipUnless(shutil.which('ansible-playbook') and shutil.which('openssl'), 'Install infra/ansible/requirements.txt and openssl')
+    def test_placeholder_certificate_is_made_once_and_never_replaces_a_real_one(self):
+        import getpass
+        import yaml
+
+        task = next(t for t in yaml.safe_load((ANSIBLE / 'tasks/release.yml').read_text())
+                    if t['name'] == 'Make sure Nginx has a certificate to start with')
+        with tempfile.TemporaryDirectory(prefix='bmh-placeholder-rehearsal-') as temporary:
+            folder = Path(temporary)
+            root = folder / 'app'
+            ssl = root / 'nginx/ssl'
+            root.mkdir()  # Configure creates the installation directory
+            play = folder / 'placeholder.yml'
+            play.write_text(yaml.safe_dump([dict(
+                name='Placeholder rehearsal', hosts='localhost', gather_facts=False,
+                vars=dict(bmh_root=str(root), bmh_user=getpass.getuser(), bmh_domain='staging.example.test'),
+                tasks=[task, {'ansible.builtin.debug': {'msg': 'OUTCOME {{ bmh_placeholder.changed }}|{{ bmh_placeholder.stdout }}'}}])]))
+            env = dict(os.environ, ANSIBLE_LOCAL_TEMP=str(folder / 'local'), ANSIBLE_REMOTE_TEMP=str(folder / 'remote'))
+
+            def run(success=True):
+                result = subprocess.run(['ansible-playbook', '-i', 'localhost,', '-c', 'local', str(play)],
+                                        env=env, capture_output=True, text=True, timeout=90)
+                self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
+                if not success:
+                    return result.stdout
+                changed, output = re.search(r'OUTCOME (\w+)\|([^"\n]*)', result.stdout).groups()
+                return changed == 'True', output
+
+            def expired_pair(name):
+                key, request = str(ssl / 'key.pem'), str(folder / 'request.csr')
+                subprocess.run(['openssl', 'req', '-new', '-nodes', '-newkey', 'rsa:2048', '-keyout', key,
+                                '-out', request, '-subj', '/CN=' + name], check=True, capture_output=True)
+                subprocess.run(['openssl', 'x509', '-req', '-in', request, '-signkey', key, '-days', '0',
+                                '-out', str(ssl / 'cert.pem')], check=True, capture_output=True)
+
+            def expires(path):
+                return subprocess.run(['openssl', 'x509', '-checkend', '3600', '-noout', '-in', str(path)],
+                                      capture_output=True).returncode != 0
+
+            self.assertEqual(run(), (True, 'created the placeholder certificate'))
+            self.assertTrue((ssl / '.placeholder').is_file())
+            self.assertEqual(oct((ssl / 'key.pem').stat().st_mode & 0o777), '0o600')
+            self.assertIn('DNS:staging.example.test', subprocess.check_output(
+                ['openssl', 'x509', '-in', str(ssl / 'cert.pem'), '-noout', '-ext', 'subjectAltName'], text=True))
+            first = (ssl / 'cert.pem').read_text()
+            # A retry while the placeholder is valid changes nothing.
+            self.assertEqual(run(), (False, 'kept the existing certificate'))
+            self.assertEqual((ssl / 'cert.pem').read_text(), first)
+
+            # An expired placeholder is replaced: it is never silently served.
+            expired_pair('old')
+            self.assertTrue(expires(ssl / 'cert.pem'))
+            self.assertEqual(run(), (True, 'renewed the expiring placeholder certificate'))
+            self.assertFalse(expires(ssl / 'cert.pem'))
+            self.assertTrue((ssl / '.placeholder').is_file())
+
+            # A real certificate (no marker) is never touched, even when it is expired: Certbot renews it.
+            (ssl / '.placeholder').unlink()
+            expired_pair('real')
+            real = (ssl / 'cert.pem').read_text()
+            self.assertEqual(run(), (False, 'kept the existing certificate'))
+            self.assertEqual((ssl / 'cert.pem').read_text(), real)
+            self.assertFalse((ssl / '.placeholder').exists())
+
+            # Certbot's symlinks (also a restored staging cache) win over a stale marker and are never written through.
+            live = ssl / 'live/staging.example.test'
+            live.mkdir(parents=True)
+            (live / 'fullchain.pem').write_text('issued certificate')
+            (live / 'privkey.pem').write_text('issued key')
+            for link, name in (('cert.pem', 'fullchain.pem'), ('key.pem', 'privkey.pem')):
+                (ssl / link).unlink()
+                (ssl / link).symlink_to('live/staging.example.test/' + name)
+            (ssl / '.placeholder').write_text('')
+            self.assertEqual(run(), (False, 'kept the existing certificate'))
+            self.assertEqual((live / 'privkey.pem').read_text(), 'issued key')
+            self.assertEqual((live / 'fullchain.pem').read_text(), 'issued certificate')
+            self.assertTrue((ssl / 'cert.pem').is_symlink() and (ssl / 'key.pem').is_symlink())
+
+            # A key without a certificate is an unknown state: stop instead of replacing it.
+            (ssl / 'cert.pem').unlink()
+            self.assertIn('refusing to replace', run(success=False))
 
 
     @unittest.skipUnless(shutil.which('ansible-playbook'), 'Install infra/ansible/requirements.txt')
