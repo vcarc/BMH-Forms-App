@@ -1,0 +1,187 @@
+"""scripts/backup.sh and scripts/restore.sh against fake docker and aws commands (no Docker, no AWS)."""
+import gzip
+import json
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from tests.support import fake_backup_cli
+
+ROOT = Path(__file__).resolve().parents[2]
+KEY = "mysql/daily/20300101T000000Z-" + "a" * 32 + ".sql.gz"
+
+
+class BackupScriptTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.work = Path(folder.name)
+        (self.work / "bin").mkdir()
+        (self.work / "s3").mkdir()
+        for name in ("aws", "docker"):
+            fake_backup_cli.install(self.work / "bin", name)
+        self.log = self.work / "log"
+        self.env = dict(
+            os.environ, PATH=f"{self.work / 'bin'}{os.pathsep}{os.environ['PATH']}",
+            FAKE_LOG=str(self.log), FAKE_S3=str(self.work / "s3"), FAKE_IMPORT=str(self.work / "imported.sql"),
+            FAKE_TABLES="3", BMH_ENVIRONMENT="staging", BMH_BACKUP_BUCKET="synthetic-bucket",
+            BMH_BACKUP_REGION="sa-east-1", BMH_BACKUP_SERVER="synthetic-server", BMH_BACKUP_METRIC_REGION="us-east-1",
+            TMPDIR=str(self.work),
+        )
+
+    def run_script(self, script, *args, **env):
+        return subprocess.run(["bash", str(ROOT / "scripts" / script), *args], env={**self.env, **env},
+                              capture_output=True, text=True, timeout=60)
+
+    def calls(self, tool=None):
+        if not self.log.exists():
+            return []
+        entries = [json.loads(line) for line in self.log.read_text().splitlines()]
+        return [e["args"] for e in entries if tool in (None, e["tool"])]
+
+    def uploaded(self):
+        return [p.relative_to(self.work / "s3") for p in (self.work / "s3").rglob("*") if p.is_file()]
+
+    def test_daily_uploads_with_the_expected_key_and_publishes_the_metric(self):
+        result = self.run_script("backup.sh", "daily")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        [key] = self.uploaded()
+        self.assertRegex(str(key), r"^mysql/daily/\d{8}T\d{6}Z-[a-f0-9]{32}\.sql\.gz$")
+        self.assertIn("CREATE TABLE", gzip.decompress((self.work / "s3" / key).read_bytes()).decode())
+        upload, metric = self.calls("aws")
+        self.assertEqual(upload[:4], ["--profile", "bmh-backup-staging", "--region", "sa-east-1"])
+        for option in ("--sse", "AES256", "--checksum-algorithm", "SHA256", "s3://synthetic-bucket/" + str(key)):
+            self.assertIn(option, upload)
+        self.assertEqual(metric[:4], ["--profile", "bmh-app-staging", "--region", "us-east-1"])
+        self.assertIn("Environment=staging,Server=synthetic-server", metric)
+        self.assertEqual(metric[metric.index("--namespace") + 1], "BMH/Backups")
+        self.assertEqual(metric[metric.index("--metric-name") + 1], "BackupHealthy")
+        self.assertEqual(metric[metric.index("--value") + 1], "1")
+        self.assertEqual(list(self.work.glob("bmh-backup.*")), [])
+
+    def test_the_dump_uses_every_consistency_option(self):
+        self.run_script("backup.sh", "manual")
+        [dump] = [c for c in self.calls("docker") if "mysqldump" in c]
+        for option in ("--user=root", "--single-transaction", "--quick", "--routines", "--triggers", "--events",
+                       "--hex-blob", "--no-tablespaces", "--set-gtid-purged=OFF", "--default-character-set=utf8mb4"):
+            self.assertIn(option, dump)
+        self.assertEqual(dump[-1], "bmh_db")
+
+    def test_a_failed_table_count_stops_a_pre_migration_backup_instead_of_skipping_it(self):
+        result = self.run_script("backup.sh", "pre-migration", FAKE_QUERY_FAIL="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("no tables", result.stdout)
+        self.assertEqual(self.calls("aws"), [])
+        self.assertEqual(self.uploaded(), [])
+        self.assertNotEqual(self.run_script("backup.sh", "pre-migration", FAKE_TABLES="many").returncode, 0)
+
+    def test_daily_needs_the_metric_settings_before_dumping(self):
+        for name in ("BMH_BACKUP_SERVER", "BMH_BACKUP_METRIC_REGION"):
+            with self.subTest(name=name):
+                result = self.run_script("backup.sh", "daily", **{name: ""})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(any("mysqldump" in c for c in self.calls("docker")))
+        self.assertEqual(self.run_script("backup.sh", "manual", BMH_BACKUP_SERVER="").returncode, 0)
+
+    def test_the_project_label_is_looked_up_in_lower_case(self):
+        self.run_script("backup.sh", "manual", COMPOSE_PROJECT_NAME="Synthetic-Project")
+        [ps] = [c for c in self.calls("docker") if c[0] == "ps"]
+        self.assertIn("label=com.docker.compose.project=synthetic-project", ps)
+
+    def test_pre_migration_and_manual_upload_without_a_metric(self):
+        for kind in ("pre-migration", "manual"):
+            with self.subTest(kind=kind):
+                self.log.unlink(missing_ok=True)
+                result = self.run_script("backup.sh", kind)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(any(f"s3://synthetic-bucket/mysql/{kind}/" in " ".join(c) for c in self.calls("aws")))
+                self.assertFalse(any("cloudwatch" in c for c in self.calls("aws")))
+
+    def test_pre_migration_skips_an_empty_database_but_manual_does_not(self):
+        result = self.run_script("backup.sh", "pre-migration", FAKE_TABLES="0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.calls("aws"), [])
+        self.assertEqual(self.uploaded(), [])
+        self.assertEqual(self.run_script("backup.sh", "manual", FAKE_TABLES="0").returncode, 0)
+        self.assertEqual(len(self.uploaded()), 1)
+
+    def test_a_bad_dump_is_refused_and_nothing_is_uploaded(self):
+        for mode in ("truncated", "no-tables", "fail", "fail-after-output"):
+            with self.subTest(mode=mode):
+                result = self.run_script("backup.sh", "daily", FAKE_DUMP=mode)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(self.calls("aws"), [])
+                self.assertEqual(self.uploaded(), [])
+
+    def test_a_failed_upload_publishes_no_metric(self):
+        result = self.run_script("backup.sh", "daily", FAKE_AWS_FAIL="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(len(self.calls("aws")), 1)
+
+    def test_an_unknown_kind_and_missing_settings_are_refused(self):
+        self.assertEqual(self.run_script("backup.sh", "weekly").returncode, 2)
+        self.assertNotEqual(self.run_script("backup.sh", "daily", BMH_BACKUP_BUCKET="").returncode, 0)
+        self.assertEqual(self.calls(), [])
+
+    def restore_setup(self):
+        (self.work / "s3" / "mysql/daily").mkdir(parents=True)
+        (self.work / "s3" / KEY).write_bytes(gzip.compress(b"CREATE TABLE t (id INT);\n"))
+
+    def test_restore_imports_into_an_empty_database_with_the_operator_profile(self):
+        self.restore_setup()
+        result = self.run_script("restore.sh", KEY, FAKE_TABLES="0", AWS_PROFILE="operator-restore")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.work / "imported.sql").read_bytes(), b"CREATE TABLE t (id INT);\n")
+        [download] = self.calls("aws")
+        self.assertNotIn("--profile", download)
+        self.assertIn("s3://synthetic-bucket/" + KEY, download)
+        self.assertEqual(list(self.work.glob("bmh-restore.*")), [])
+
+    def test_restore_refuses_a_non_empty_database_before_downloading(self):
+        self.restore_setup()
+        result = self.run_script("restore.sh", KEY, FAKE_TABLES="3", AWS_PROFILE="operator-restore")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("not empty", result.stderr)
+        self.assertEqual(self.calls("aws"), [])
+        self.assertFalse((self.work / "imported.sql").exists())
+
+    def test_restore_stops_when_the_table_count_fails_or_the_import_fails(self):
+        self.restore_setup()
+        failed = self.run_script("restore.sh", KEY, FAKE_QUERY_FAIL="1", AWS_PROFILE="operator-restore")
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertEqual(self.calls("aws"), [])
+        self.assertFalse((self.work / "imported.sql").exists())
+        broken = self.run_script("restore.sh", KEY, FAKE_TABLES="0", FAKE_IMPORT_FAIL="1", AWS_PROFILE="operator-restore")
+        self.assertEqual(broken.returncode, 1)
+        self.assertIn("partly restored", broken.stderr)
+
+    def test_restore_refuses_keys_of_the_wrong_shape(self):
+        self.restore_setup()
+        for key in ("mysql/weekly/20300101T000000Z-" + "a" * 32 + ".sql.gz",
+                    "mysql/daily/20300101T000000Z-" + "A" * 32 + ".sql.gz",
+                    "mysql/daily/20300101T000000Z-" + "a" * 31 + ".sql.gz"):
+            with self.subTest(key=key):
+                result = self.run_script("restore.sh", key, FAKE_TABLES="0", AWS_PROFILE="x")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(self.calls("aws"), [])
+
+    def test_restore_needs_a_profile_and_a_backup_key(self):
+        self.restore_setup()
+        env = {k: v for k, v in self.env.items() if k != "AWS_PROFILE"}
+        self.env = env
+        self.assertNotEqual(self.run_script("restore.sh", KEY, FAKE_TABLES="0").returncode, 0)
+        self.assertNotEqual(self.run_script("restore.sh", "../etc/passwd", FAKE_TABLES="0", AWS_PROFILE="x").returncode, 0)
+        self.assertEqual(self.calls("aws"), [])
+
+    def test_restore_refuses_a_corrupt_download(self):
+        (self.work / "s3" / "mysql/daily").mkdir(parents=True)
+        (self.work / "s3" / KEY).write_bytes(b"not gzip")
+        result = self.run_script("restore.sh", KEY, FAKE_TABLES="0", AWS_PROFILE="operator-restore")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.work / "imported.sql").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

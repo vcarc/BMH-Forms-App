@@ -148,7 +148,7 @@ jobs:
     - name: Check Python And Shell Scripts
       run: |
         git diff --check
-        shellcheck scripts/deploy.sh tests/integration/outage_recovery.sh
+        shellcheck scripts/deploy.sh scripts/backup.sh scripts/restore.sh tests/integration/outage_recovery.sh
         find scripts -name '*.sh' -print0 | xargs -0 -n1 bash -n
         docker run --rm --network none -v "$PWD:/workspace:ro" -w /workspace bmh-verify-tools:test python -X pycache_prefix=/tmp/pyc -m compileall -q app scripts tests config.py
     # One worker per CPU, each test file kept on one worker; the 30 slowest tests are listed in the log.
