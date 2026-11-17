@@ -67,6 +67,8 @@ class TestDeploymentRehearsal(unittest.TestCase):
         self.run_command(['openssl', 'req', '-x509', '-nodes', '-newkey', 'rsa:2048',
             '-days', '1', '-keyout', str(self.work / 'nginx/ssl/key.pem'),
             '-out', str(self.work / 'nginx/ssl/cert.pem'), '-subj', '/CN=synthetic.example.test'])
+        # The marker Ansible leaves with its placeholder: deploy.sh then checks HTTPS insecurely, as on a first deploy.
+        (self.work / 'nginx/ssl/.placeholder').touch()
         candidate = os.getenv('BMH_REHEARSAL_WEB_IMAGE', 'bmh-verify-web:test')
         # Use a fixture-owned local name when deriving releases, including when
         # the candidate has a private GHCR reference. No registry login is needed.
@@ -86,7 +88,7 @@ class TestDeploymentRehearsal(unittest.TestCase):
             REDIS_PASSWORD='synthetic-test-redis', AWS_REGION='eu-west-1', AWS_ACCESS_KEY_ID='synthetic',
             AWS_SECRET_ACCESS_KEY='synthetic', BMH_FAKE_S3=str(self.work / 's3'),
             BMH_APP_IMAGE=self.images[0], BMH_NGINX_IMAGE=os.getenv('BMH_REHEARSAL_NGINX_IMAGE', 'bmh-verify-nginx:test'),
-            BMH_SMOKE_INSECURE='1', PYTHONDONTWRITEBYTECODE='1',
+            PYTHONDONTWRITEBYTECODE='1',
             GUNICORN_WORKERS='1', GUNICORN_THREADS='2')
         self.environment.update(line.split('=', 1) for line in (ROOT / 'versions.env').read_text().splitlines()
                                 if line and not line.startswith('#'))

@@ -340,7 +340,7 @@ if [ -z "$old_web" ]; then
     [ "${engine%%.*}" -ge 25 ] || die 'Docker Engine 25 or newer is required.'
 fi
 # Certificates belong to Ansible (the deploy playbook makes sure one exists before this script runs).
-[ -s nginx/ssl/cert.pem ] && [ -s nginx/ssl/key.pem ] || die 'No certificate for Nginx (nginx/ssl/cert.pem and key.pem): run the deploy playbook or Configure, which creates it.'
+[ -s nginx/ssl/cert.pem ] && [ -s nginx/ssl/key.pem ] || die 'No certificate for Nginx (nginx/ssl/cert.pem and key.pem): run the deploy playbook (infra/ansible/deploy.yml), which creates a placeholder until Certbot issues the real one.'
 # While only the placeholder certificate exists (the marker stays until the HTTPS step installs the real one,
 # so a retried deploy too), the smoke check cannot verify the certificate.
 [ ! -f nginx/ssl/.placeholder ] || export BMH_SMOKE_INSECURE=1
