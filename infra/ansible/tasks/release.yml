@@ -27,6 +27,42 @@
   delegate_to: localhost
   become: false
   changed_when: false
+# Nginx cannot start without a certificate, and Certbot (in https.yml, after the deploy) needs Nginx running to answer
+# its challenge. This task is the only place that creates a certificate: a one-day self-signed placeholder, marked with
+# nginx/ssl/.placeholder so deploy.sh checks HTTPS insecurely until https.yml installs the real certificate and removes the marker.
+# A certificate that is already there (restored staging cache, Certbot's symlinks, a flat pair) is never touched; only a
+# placeholder that is about to expire is replaced, so a retry days later never serves an expired one.
+- name: Make sure Nginx has a certificate to start with
+  ansible.builtin.shell: |
+    set -euo pipefail
+    mkdir -p nginx/ssl
+    cd nginx/ssl
+    if [ -e cert.pem ] || [ -L cert.pem ]; then
+      if [ ! -f .placeholder ] || [ -L cert.pem ] || [ -L key.pem ] || openssl x509 -checkend 3600 -noout -in cert.pem >/dev/null; then
+        echo 'kept the existing certificate'
+        exit 0
+      fi
+      action='renewed the expiring placeholder certificate'
+    elif [ -e key.pem ] || [ -L key.pem ]; then
+      echo 'key.pem exists without cert.pem; refusing to replace it.' >&2
+      exit 1
+    else
+      action='created the placeholder certificate'
+    fi
+    (umask 077; openssl req -x509 -nodes -days 1 -newkey rsa:2048 -keyout key.pem -out cert.pem \
+      -subj "/CN=$DOMAIN" -addext "subjectAltName=DNS:$DOMAIN" >/dev/null 2>&1)
+    chmod 644 cert.pem
+    chmod 600 key.pem
+    touch .placeholder
+    echo "$action"
+  args:
+    chdir: "{{ bmh_root }}"
+    executable: /bin/bash
+  environment:
+    DOMAIN: "{{ bmh_domain }}"
+  become_user: "{{ bmh_user }}"
+  register: bmh_placeholder
+  changed_when: "'kept' not in bmh_placeholder.stdout"
 # deploy.sh skips the swap when this release already runs, and still applies third-party changes.
 - name: Deploy the selected application and proxy
   ansible.builtin.command:

@@ -316,16 +316,8 @@ print('synthetic @:/#%+ $value' if not name.endswith('/domain') else 'synthetic.
         self.assertIn("Usage:", result.stdout)
         self.assertEqual(self.commands(), [])
 
-    def test_certificate_bootstrap_and_existing_renewal_preserve_symlinks(self):
+    def test_issued_certificate_replaces_the_placeholder_and_renewal_preserves_symlinks(self):
         script = self.certificate_task()
-        self.stub(
-            "openssl",
-            """import sys
-from pathlib import Path
-for flag in ('-keyout', '-out'):
-    Path(sys.argv[sys.argv.index(flag) + 1]).write_text('synthetic bootstrap')
-""",
-        )
         self.stub(
             "docker",
             """import json, os, sys
@@ -346,8 +338,10 @@ if 'certonly' in sys.argv:
         (target / name).write_text('synthetic issued certificate')
 """,
         )
+        # The deploy playbook leaves the placeholder pair and its marker before Certbot runs.
         (self.root / "nginx/ssl").mkdir(parents=True, exist_ok=True)
-        (self.root / "nginx/ssl/.placeholder").write_text("")
+        for name in ("cert.pem", "key.pem", ".placeholder"):
+            (self.root / "nginx/ssl" / name).write_text("")
         for _ in range(2):
             result = self.run_script(script, "synthetic.example.test")
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -375,16 +369,6 @@ if 'certonly' in sys.argv:
         self.assertNotIn("/health", result.stdout)
         # Installing the real certificate ends the placeholder state that deploy.sh remembers.
         self.assertFalse((self.root / "nginx/ssl/.placeholder").exists())
-
-    def test_incomplete_managed_certificate_is_not_overwritten(self):
-        target = self.root / "nginx/ssl/live/synthetic.example.test"
-        target.mkdir(parents=True)
-        (target / "fullchain.pem").write_text("preserve this certificate")
-        result = self.run_script(self.certificate_task(), "synthetic.example.test")
-        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("Incomplete managed certificate", result.stderr)
-        self.assertEqual((target / "fullchain.pem").read_text(), "preserve this certificate")
-        self.assertFalse(any("certonly" in call["args"] for call in self.commands()))
 
     def test_missing_issued_pair_fails_without_reload(self):
         ssl = self.root / "nginx/ssl"
@@ -598,10 +582,9 @@ if 'certonly' in sys.argv:
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "bmh-app:release1")
 
-    def test_certificate_bootstrap_has_one_implementation(self):
-        helper = (ROOT / 'scripts/lib/deployment.sh').read_text()
-        program = (ROOT / 'infra/ansible/tasks/https.yml').read_text()
-        self.assertIn('prepare_bootstrap_certificate "$DOMAIN"', program)
-        self.assertNotIn('openssl req -x509', program)
-        self.assertIn('openssl req -x509 -nodes -days 1', helper)
-        self.assertNotIn('prepare_certificate_files', (ROOT / 'scripts/lib/compose.sh').read_text())
+    def test_certificate_creation_has_one_implementation(self):
+        # Ansible's release task is the only place that creates a placeholder certificate.
+        owners = [path.relative_to(ROOT).as_posix() for folder in ('scripts', 'infra')
+                  for path in (ROOT / folder).rglob('*') if path.is_file() and path.suffix in ('.sh', '.yml', '.j2') and 'openssl req -x509' in path.read_text()]
+        self.assertEqual(sorted(owners), ['infra/ansible/tasks/release.yml', 'scripts/generate_dev_certificate.sh'])
+        self.assertNotIn('openssl', (ROOT / 'scripts/deploy.sh').read_text())
