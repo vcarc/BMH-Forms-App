@@ -48,23 +48,29 @@ resource "aws_sns_topic_subscription" "email" {
   protocol  = "email"
   endpoint  = data.aws_ssm_parameter.alert_recipient[0].value
 }
-resource "aws_cloudwatch_metric_alarm" "backups" {
-  for_each = var.enable_backup_monitoring && var.instance_enabled ? {
-    health    = { metric = "BackupHealthy", statistic = "Minimum", periods = 1, missing = "notBreaching" }
-    heartbeat = { metric = "Heartbeat", statistic = "Maximum", periods = 2, missing = "breaching" }
-  } : {}
-  alarm_name          = "${local.alarm_prefix}-${each.key}"
-  alarm_description   = "${var.environment} backup ${each.key}; confirm the host publishes matching dimensions."
+# One alarm: scripts/backup.sh publishes BackupHealthy=1 after each verified daily upload and nothing else, so a missing
+# value is the signal. All 26 hourly periods must lack a success: 24 hours between backups plus 2 hours of slack.
+# (CloudWatch allows 7 days for hourly periods.) The same alarm covers a failed backup, a stopped timer and a dead host.
+resource "aws_cloudwatch_metric_alarm" "backup" {
+  count               = var.enable_backup_monitoring && var.instance_enabled ? 1 : 0
+  alarm_name          = "${local.alarm_prefix}-health"
+  alarm_description   = "${var.environment} has had no successful daily backup for 26 hours. Expected to stay in ALARM on a new server until the first 06:00 UTC backup, or start bmh-backup@<user>.service by hand once."
   namespace           = "BMH/Backups"
-  metric_name         = each.value.metric
-  statistic           = each.value.statistic
+  metric_name         = "BackupHealthy"
+  statistic           = "Maximum"
   period              = 3600
-  evaluation_periods  = each.value.periods
-  datapoints_to_alarm = each.value.periods
+  evaluation_periods  = 26
+  datapoints_to_alarm = 26
   comparison_operator = "LessThanThreshold"
   threshold           = 1
-  treat_missing_data  = each.value.missing
+  treat_missing_data  = "breaching"
   dimensions          = { Environment = var.environment, Server = var.metric_server }
   alarm_actions       = [aws_sns_topic.backups[0].arn]
   ok_actions          = [aws_sns_topic.backups[0].arn]
+}
+
+# The former health alarm keeps its identity; the heartbeat alarm is no longer declared.
+moved {
+  from = aws_cloudwatch_metric_alarm.backups["health"]
+  to   = aws_cloudwatch_metric_alarm.backup[0]
 }
