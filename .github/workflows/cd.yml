@@ -346,12 +346,17 @@ jobs:
         step containers; docker ps -a --format 'table {{.Names}}\t{{.Status}}\t{{.Image}}' || true
         step 'container resources'; docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' || true
         step .deploy; ls -la .deploy || true
-        step 'deploy lock'
+        # Read-only: fuser/lsof only list the processes holding the file open. Testing it with flock would
+        # take the lock for a moment and could make a deploy starting right then fail.
+        step 'deploy lock (.deploy/deploy.lock, flock)'
+        if [ ! -e .deploy/deploy.lock ]; then echo 'no lock file'
+        elif holders=$(fuser .deploy/deploy.lock 2> /dev/null) || holders=$(lsof -t .deploy/deploy.lock 2> /dev/null); then echo "held by pid: $holders"
+        elif command -v fuser > /dev/null || command -v lsof > /dev/null; then echo 'not held'
+        else echo 'cannot tell: neither fuser nor lsof is installed'; fi
+        step 'backup lock (.deploy/lock, directory)'
         if [ -d .deploy/lock ]; then
-          pid=$(cat .deploy/lock/pid 2> /dev/null || true); echo "lock pid: ${pid:-none}"
-          if [ -n "$pid" ] && kill -0 "$pid" 2> /dev/null; then echo "pid $pid is alive"; else echo "pid is not running"; fi
-          echo "retain note: $(cat .deploy/lock/retain 2> /dev/null || echo none)"
-        else echo "no lock"; fi
+          echo "exists, modified $(stat -c %y .deploy/lock), owner $(stat -c %U .deploy/lock), pid $(cat .deploy/lock/pid 2> /dev/null || echo none)"
+        else echo 'no lock'; fi
         step 'backup setup'; ls -la .deploy/backup-setup* 2>&1 || true
         step 'backup services'; systemctl list-units 'bmh-backup*' --all --no-pager 2>&1 | head -n 12 || true
         if [ "$1" = staging ]; then

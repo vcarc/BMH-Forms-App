@@ -80,6 +80,8 @@ class TestDeploySteps(unittest.TestCase):
         script = deploy_step("Collect server diagnostics")["run"]
         for forbidden in ("inspect", ".deploy/environment", "printenv", "compose", ".env", "credentials", "GHCR"):
             self.assertNotIn(forbidden, script)
+        self.assertIn(".deploy/deploy.lock", script)
+        self.assertIn("fuser", script)
         remote = script.split("<<'REMOTE'")[1]
         before_staging, staging_only = remote.split('if [ "$1" = staging ]; then')
         self.assertNotIn("docker logs", before_staging)
