@@ -47,7 +47,27 @@ class TestDeploymentRehearsal(unittest.TestCase):
         return self.run_command(self.compose_command + list(args), env=self.environment,
                                 cwd=self.work)
 
+    def install_certificate_like_a_server(self):
+        """The layout install_issued_certificate leaves: a root-only live/ folder and links the deploy user cannot follow."""
+        domain = 'synthetic.example.test'
+        alpine = re.search(r'^ALPINE_VERSION=(.+)$', (ROOT / 'versions.env').read_text(), re.M).group(1)
+        issued = Path(tempfile.mkdtemp(prefix=self.project + '-issued-'))
+        self.addCleanup(shutil.rmtree, issued, ignore_errors=True)
+        self.run_command(['openssl', 'req', '-x509', '-nodes', '-newkey', 'rsa:2048', '-days', '1',
+            '-keyout', str(issued / 'privkey.pem'), '-out', str(issued / 'fullchain.pem'), '-subj', '/CN=' + domain])
+        ssl_folder = self.work / 'nginx/ssl'
+        # Root made these files: the same container removes them, or the temporary folder cannot be deleted.
+        self.addCleanup(lambda: subprocess.run([self.engine, 'run', '--rm', '--user', '0', '-v', f'{ssl_folder}:/ssl',
+            'alpine:' + alpine, 'sh', '-c', 'rm -rf /ssl/live /ssl/cert.pem /ssl/key.pem'], capture_output=True, check=False))
+        self.docker('run', '--rm', '--user', '0', '-v', f'{ssl_folder}:/ssl', '-v', f'{issued}:/in:ro', 'alpine:' + alpine,
+            'sh', '-ec', f'mkdir -p /ssl/live/{domain}; cp /in/fullchain.pem /in/privkey.pem /ssl/live/{domain}/; '
+            f'chmod 644 /ssl/live/{domain}/fullchain.pem; chmod 600 /ssl/live/{domain}/privkey.pem; chmod 700 /ssl/live; '
+            f'ln -sf live/{domain}/fullchain.pem /ssl/cert.pem; ln -sf live/{domain}/privkey.pem /ssl/key.pem')
+        self.assertTrue(os.path.lexists(ssl_folder / 'cert.pem'))
+        self.assertFalse(os.path.exists(ssl_folder / 'cert.pem'), 'the deploy user cannot follow the certificate link')
+
     def setUp(self):
+        self.assertNotEqual(os.geteuid(), 0, 'the deploy user is not root')
         self.engine = shutil.which('docker')
         self.project = 'bmh-deploy-check-' + uuid4().hex[:10]
         self.temporary = tempfile.TemporaryDirectory(prefix=self.project + '-')
@@ -64,9 +84,7 @@ class TestDeploymentRehearsal(unittest.TestCase):
             shutil.copy(ROOT / name, self.work)
         (self.work / 'support/sitecustomize.py').write_text(
             'from application import configure_test_secrets\nconfigure_test_secrets()\n')
-        self.run_command(['openssl', 'req', '-x509', '-nodes', '-newkey', 'rsa:2048',
-            '-days', '1', '-keyout', str(self.work / 'nginx/ssl/key.pem'),
-            '-out', str(self.work / 'nginx/ssl/cert.pem'), '-subj', '/CN=synthetic.example.test'])
+        self.install_certificate_like_a_server()
         # The marker Ansible leaves with its placeholder: deploy.sh then checks HTTPS insecurely, as on a first deploy.
         (self.work / 'nginx/ssl/.placeholder').touch()
         candidate = os.getenv('BMH_REHEARSAL_WEB_IMAGE', 'bmh-verify-web:test')
