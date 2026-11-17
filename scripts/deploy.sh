@@ -60,12 +60,13 @@ prepare_environment() {
     cd "$ROOT"
     STATE=$ROOT/.deploy
     [ -f .env ] || die 'Missing .env: the server is not configured. Run the Configure step first.'
-    # One deploy at a time. Backups use their own lock (.deploy/lock) until the backup rewrite.
+    # One deploy at a time. The daily backup timer runs under flock on this same file, so a backup and a deploy
+    # never overlap; backup.sh itself takes no lock, so the one this script starts below cannot deadlock.
     # The kernel releases the lock when the script ends, even when it is killed.
     mkdir -p "$STATE/routing" "$STATE/assets"
     chmod 755 "$STATE/routing" "$STATE/assets"
     exec 9> "$STATE/deploy.lock"
-    flock -n 9 || die 'Another deploy is running (.deploy/deploy.lock is held); wait for it to finish.'
+    flock -n 9 || die 'Another deploy or the daily backup is running (.deploy/deploy.lock is held); wait for it to finish and run this again.'
     # Compose reads .env itself; versions.env holds the image versions.
     export COMPOSE_FILE=docker-compose.prod.yml
     [ ! -f "$STATE/compose.logging.yml" ] || COMPOSE_FILE+=:.deploy/compose.logging.yml
@@ -295,7 +296,16 @@ back_up_database_if_needed() {
         return 0
     fi
     heading 'Backing up the database'
-    python3 scripts/backup_database.py --container "$(dc ps -q db)" --kind pre-migration --allow-empty-database
+    # backup.sh skips quietly while the database has no tables; any other failure stops the deploy here.
+    local database
+    database=$(dc ps -q db)
+    # Configure writes the host settings (environment, backup bucket and region) to .deploy/environment. They are
+    # loaded in a subshell, as the systemd unit gets them, so they reach backup.sh and nothing else in the deploy.
+    (
+        source scripts/lib/environment.sh
+        configure_host_environment "$ROOT" || die 'The host environment file (.deploy/environment) is invalid.'
+        BMH_DB_CONTAINER=$database bash scripts/backup.sh pre-migration
+    )
 }
 
 # MySQL or Redis changed (image or Compose definition): the only case with a short outage. A MySQL in-place
@@ -337,7 +347,7 @@ update_data_services() {
                 die "The new MySQL did not become healthy but is not stopped (state: $state; it may be recovering). Inspect the MySQL logs: docker compose logs db. The application stays stopped." ;;
     esac
     case "$failed" in *' db'*) [ "$restore_db" = true ] ||
-        die 'MySQL did not become healthy with the new image or configuration, and the previous one cannot be started by itself: a different MySQL series may have upgraded the data, and a settings change has no previous definition on disk. Do not start the old MySQL by hand; the pre-update backup is in the backups folder and S3. The settings come from docker-compose.prod.yml, versions.env and Parameter Store (rendered into .env by Configure): never edit .env by hand. The application stays stopped.' ;; esac
+        die 'MySQL did not become healthy with the new image or configuration, and the previous one cannot be started by itself: a different MySQL series may have upgraded the data, and a settings change has no previous definition on disk. Do not start the old MySQL by hand; the pre-update backup is in S3 (mysql/pre-migration/). The settings come from docker-compose.prod.yml, versions.env and Parameter Store (rendered into .env by Configure): never edit .env by hand. The application stays stopped.' ;; esac
     case "$failed" in *' redis'*) [ "$restore_redis" = true ] ||
         die 'Redis did not become healthy with the new configuration, and its previous definition is not on disk. The settings come from docker-compose.prod.yml, versions.env and Parameter Store (rendered into .env by Configure): never edit .env by hand. The application stays stopped.' ;; esac
     for service in $failed; do
