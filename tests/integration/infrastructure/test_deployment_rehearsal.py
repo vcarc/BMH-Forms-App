@@ -282,3 +282,39 @@ with app.app_context():
             self.assertEqual(response.headers['Retry-After'], '120')
             self.assertIn('no-store', response.headers['Cache-Control'])
             self.assertIn('Serviço temporariamente indisponível', response.read().decode())
+
+    def test_database_and_redis_setting_changes_are_applied_and_an_unchanged_definition_is_left_alone(self):
+        override = self.work / 'rehearsal.yml'
+        text = override.read_text()
+        # Keep the database files through the restart, as the server's volume does.
+        volume_text = text.replace('    volumes: !reset []\n    tmpfs: [/var/lib/mysql]\n', '    volumes: !override [db_data:/var/lib/mysql]\n', 1)
+        self.assertNotEqual(volume_text, text)
+        override.write_text(volume_text)
+        services = ('db', 'redis', 'nginx', 'phpmyadmin', 'certbot', 'mysql-slowlog-rotator')
+        containers = lambda: {service: self.compose('ps', '-q', service) for service in services}
+        self.deploy(self.images[0])
+        first = containers()
+        self.assertTrue(all(first.values()), first)
+        # The same definition again: Compose's hash matches, so no service is recreated.
+        self.deploy(self.images[0])
+        self.assertEqual(containers(), first)
+
+        # A new MySQL flag and a new Redis flag, with no image change.
+        changed = volume_text.replace('--collation-server=utf8mb4_unicode_ci]', '--collation-server=utf8mb4_unicode_ci, --max-connections=77]')
+        changed = changed.replace('  redis:\n    volumes: !reset []\n', '  redis:\n    volumes: !reset []\n'
+            '    command: !override [redis-server, --requirepass, synthetic-test-redis, --maxmemory, 64mb]\n', 1)
+        self.assertEqual(changed.count('max-connections=77') + changed.count('64mb'), 2)
+        override.write_text(changed)
+        self.deploy(self.images[0])
+        second = containers()
+        for service in ('db', 'redis'):
+            self.assertNotEqual(second[service], first[service], service)
+        for service in services[2:]:
+            self.assertEqual(second[service], first[service], service)
+        self.assertEqual(self.docker('exec', second['db'], 'mysql', '-uroot', '-psynthetic-test-root', '-N',
+                                     '-e', 'SELECT @@max_connections'), '77')
+        self.assertEqual(self.docker('exec', second['redis'], 'redis-cli', '-a', 'synthetic-test-redis', '--no-auth-warning',
+                                     'config', 'get', 'maxmemory').split()[-1], str(64 * 1024 * 1024))
+        self.assertEqual(self.running_image(), self.images[0])
+        self.deploy(self.images[0])
+        self.assertEqual(containers(), second)

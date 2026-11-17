@@ -402,6 +402,77 @@ class TestMaintenanceAndDataServices(DeployHarness):
         self.assertEqual(self.running('redis')[0]['image'], 'redis:7.4-alpine')
         self.assertFalse(self.ran(lambda a: a[:1] == ['backup']))
 
+    def test_database_configuration_change_backs_up_then_restarts_behind_the_maintenance_page(self):
+        self.live(R2)
+        self.env['BMH_FAKE_CONFIG_DB'] = '--innodb-buffer-pool-size=512M'
+        result = self.deploy(R2)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('db: the configuration changed (same image)', result.stdout)
+        self.assertNotIn('redis:', result.stdout)
+        stop = self.compose_index('stop', 'web', 'scheduler')
+        db = self.index(lambda a: compose_command(a)[:3] == ['up', '-d', '--wait'])
+        start = self.index(lambda a: '--force-recreate' in a and a[-1] == 'web')
+        self.assertTrue(self.backup_index() < stop < db < start)
+        self.assertNotEqual(self.running('db')[0]['id'], 'db-old')
+        self.assertEqual(self.running('redis')[0]['id'], 'redis-old')
+        self.assertEqual(self.web_images(), [R2])
+
+    def test_redis_configuration_change_restarts_only_redis_without_a_backup(self):
+        self.live(R2)
+        self.env['BMH_FAKE_CONFIG_REDIS'] = '--maxmemory 1gb'
+        result = self.deploy(R2)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('redis: the configuration changed (same image)', result.stdout)
+        self.assertNotEqual(self.running('redis')[0]['id'], 'redis-old')
+        self.assertEqual(self.running('db')[0]['id'], 'db-old')
+        self.assertFalse(self.ran(lambda a: a[:1] == ['backup']))
+
+    def test_an_image_change_says_it_is_the_image(self):
+        self.live(R2)
+        self.write_versions(DB_VERSION='8.0.99')
+        result = self.deploy(R2)
+        self.assertIn('db: the image changed (mysql:8.0 to mysql:8.0.99)', result.stdout)
+
+    def test_unchanged_definitions_keep_the_data_services_and_the_app_running(self):
+        self.live(R2)
+        self.env['BMH_FAKE_CONFIG_DB'] = 'x'
+        self.env['BMH_FAKE_CONFIG_REDIS'] = 'y'
+        for container in self.state['containers']:
+            container['hash'] = container['image'] + '#' + {'db': 'x', 'redis': 'y'}.get(container['service'], '')
+        result = self.deploy(R2)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn('configuration changed', result.stdout)
+        self.assertNotIn('image changed', result.stdout)
+        self.assertEqual([c['id'] for c in self.running('db') + self.running('redis')], ['db-old', 'redis-old'])
+        self.assertFalse(self.ran(lambda a: compose_command(a)[:1] == ['stop']))
+
+    def test_unhealthy_database_after_a_configuration_change_is_not_rolled_back_to_a_guess(self):
+        self.live(R2)
+        self.env['BMH_FAKE_CONFIG_DB'] = '--innodb-buffer-pool-size=999T'
+        self.state['unhealthy'] = ['mysql:8.0']
+        self.state['exits'] = ['mysql:8.0']
+        result = self.deploy(R2)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('did not become healthy with the new configuration', result.stderr)
+        self.assertIn('previous revision', result.stderr)
+        self.assertNotIn('restarting the previous images', result.stderr)
+        # The app stays stopped behind the maintenance page; nothing was started again.
+        self.assertEqual(self.running('web'), [])
+        self.assertEqual(self.running('scheduler'), [])
+        self.assertFalse(self.ran(lambda a: a[:1] == ['start']))
+        self.assertEqual(len([a for a in self.calls() if compose_command(a)[:3] == ['up', '-d', '--wait']]), 1)
+
+    def test_an_image_and_configuration_change_together_cannot_be_restored_either(self):
+        self.live(R2)
+        self.write_versions(DB_VERSION='8.0.99')
+        self.env['BMH_FAKE_CONFIG_DB'] = '--max-connections=5'
+        self.state['unhealthy'] = ['mysql:8.0.99']
+        self.state['exits'] = ['mysql:8.0.99']
+        result = self.deploy(R2)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('with the new configuration', result.stderr)
+        self.assertEqual(self.running('web'), [])
+
     def test_unhealthy_database_that_has_exited_restarts_the_previous_image_and_the_old_app(self):
         self.live(R2)
         self.write_versions(DB_VERSION='8.0.99')
