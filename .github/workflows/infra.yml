@@ -1,18 +1,11 @@
-# Purpose: Preview, apply and destroy an environment's Terraform infrastructure. Plan and policy check always run; apply and destroy use the saved plan.
-# Trigger: Manual dispatch from any branch (only main can apply or destroy); called by cd.yml (plan on every run, apply on main).
-# Flow: Terraform Plan Infrastructure (read-only role: plan, policy check, summary) →
-#   Terraform Apply Infrastructure (only on main, only when the plan has changes, approval on protected environments),
-#   which applies the very plan file the plan job saved. The server is configured and deployed by CD; lint and tests run in CI (Infra Lint & Test).
-# Actions: Plan = preview only · Apply = create and update, never delete · Destroy = remove only the disposable server
-#   (destroy plans with instance_enabled=false; plan and apply use terraform.tfvars.json).
-# Server rule: with keep_server_as_is (cd.yml) the plan first reads the state to see whether the server exists; when it does not,
-#   the plan uses instance_enabled=false so nothing creates it, and the output server_exists tells the caller. Only a manual run creates the server.
-# Lock: one run per environment at a time, shared with the deploy job (<env>-host); a pull request plan holds none. When cd.yml calls this file,
-#   github.event_name and github.ref are the caller's, so the lock and the main-only apply follow CD's own run.
-# Prerequisites: the STAGING_ALLOWED_CIDRS repository variable; the GitHub Environment named like the
-#   environment (apply and destroy); the bmh-<environment>-plan and -apply roles from infra/bootstrap.
+# Purpose: Preview, apply and destroy an environment's Terraform infrastructure.
+# Trigger: Manual dispatch from any branch, or called by cd.yml. Only main can apply or destroy.
+# Flow: Plan (read-only role, policy check) → Apply (main only, only when the plan has changes) applies the saved plan file.
+# Lock: one run per environment at a time, shared with the deploy job. When cd.yml calls this file, github.event_name and github.ref are CD's.
+
 name: Infra - Terraform
 run-name: '${{ inputs.environment }}: ${{ inputs.action }}'
+
 'on':
   workflow_dispatch:
     inputs:
@@ -50,14 +43,18 @@ run-name: '${{ inputs.environment }}: ${{ inputs.action }}'
       server_exists:
         description: true when the state says the server exists, false otherwise; only set when keep_server_as_is is true.
         value: ${{ jobs.plan.outputs.server_exists }}
+
 concurrency:
   group: ${{ github.event_name == 'pull_request' && format('plan-{0}', github.run_id) || format('{0}-host', inputs.environment) }}
   cancel-in-progress: false
+
 permissions:
   contents: read
+
 defaults:
   run:
     shell: bash
+
 env:
   ENVIRONMENT: ${{ inputs.environment }}
   ACTION: ${{ inputs.action == 'Apply' && 'apply' || inputs.action == 'Destroy' && 'destroy' || 'plan' }}
@@ -67,7 +64,9 @@ env:
   ALLOWED_CIDRS: ${{ vars.STAGING_ALLOWED_CIDRS }}
   TF_IN_AUTOMATION: 'true'
   TF_INPUT: 'false'
+
 jobs:
+  # Read-only: plan the change, check it against the plan policy, show it on the run page and save the plan file.
   plan:
     name: Terraform Plan Infrastructure
     runs-on: ubuntu-24.04
@@ -84,10 +83,12 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
       - name: Set up Terraform with the plan role
         uses: ./.github/actions/infra-setup
         with:
           role: plan
+
       # Read-only: instance_enabled in the state is true only while the server exists; no outputs at all or false mean it does not.
       - name: Check Whether Staging Server Exists
         id: exists
@@ -98,6 +99,7 @@ jobs:
           if [ "$exists" != true ]; then
             echo "Staging is off. Run Infra - Terraform with action Apply to create it." >> "$GITHUB_STEP_SUMMARY"
           fi
+
       # Only a destroy, or a run that must keep a missing server missing, switches the staging server off; plan and apply use the value in terraform.tfvars.json.
       - name: Create the Terraform plan file
         id: plan
@@ -118,6 +120,7 @@ jobs:
           echo "plan_sha256=$(sha256sum "$RUNNER_TEMP/plan/plan.tfplan" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           terraform -chdir="$TF_DIR" show -json "$RUNNER_TEMP/plan/plan.tfplan" > "$RUNNER_TEMP/plan.json"
           terraform -chdir="$TF_DIR" show -no-color "$RUNNER_TEMP/plan/plan.tfplan" > "$RUNNER_TEMP/plan.txt"
+
       - name: Check the plan against the plan policy
         id: policy
         run: |
@@ -125,6 +128,7 @@ jobs:
           if [ "$MODE" = destroy ]; then policy=$(cat "$TF_DIR/plan-policy.json"); fi
           jq -e --arg mode "$MODE" --arg environment "$ENVIRONMENT" --argjson policy "$policy" -f infra/plan-policy.jq "$RUNNER_TEMP/plan.json" > /dev/null \
             || { echo "::error::The plan breaks the $ENVIRONMENT $ACTION policy (infra/plan-policy.jq). Review the plan and $TF_DIR/plan-policy.json."; exit 1; }
+
       - name: Show the plan on the run page
         if: ${{ always() && steps.plan.outcome == 'success' }}
         env:
@@ -146,6 +150,7 @@ jobs:
             echo '```'
             echo '</details>'
           } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Save the plan file for the apply job
         if: ${{ steps.plan.outputs.changes == 'true' && steps.policy.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -154,10 +159,12 @@ jobs:
           path: ${{ runner.temp }}/plan/plan.tfplan
           retention-days: 3
           if-no-files-found: error
+
       - name: Remove temporary files
         if: always()
         run: rm -rf "$RUNNER_TEMP/plan" "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/plan.txt"
-  # Runs only from main and only when the plan has changes, inside the protected GitHub Environment.
+
+  # Applies the very plan file the plan job saved. Runs only from main and only when the plan has changes, inside the protected GitHub Environment.
   apply:
     name: Terraform Apply Infrastructure
     needs: plan
@@ -173,19 +180,23 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
       - name: Set up Terraform with the apply role
         uses: ./.github/actions/infra-setup
         with:
           role: apply
+
       - name: Download the plan file from the plan job
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: plan-${{ inputs.environment }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/plan/
+
       - name: Check this is the plan that was reviewed
         env:
           PLAN_SHA256: ${{ needs.plan.outputs.plan_sha256 }}
         run: echo "$PLAN_SHA256  $RUNNER_TEMP/plan/plan.tfplan" | sha256sum --check
+
       - name: Check the plan policy again
         run: |
           policy='{"disposable":[]}'
@@ -193,13 +204,16 @@ jobs:
           terraform -chdir="$TF_DIR" show -json "$RUNNER_TEMP/plan/plan.tfplan" > "$RUNNER_TEMP/plan.json"
           jq -e --arg mode "$MODE" --arg environment "$ENVIRONMENT" --argjson policy "$policy" -f infra/plan-policy.jq "$RUNNER_TEMP/plan.json" > /dev/null \
             || { echo "::error::The saved plan breaks the $ENVIRONMENT $ACTION policy."; exit 1; }
+
       - name: Apply the plan file
         run: terraform -chdir="$TF_DIR" apply "$RUNNER_TEMP/plan/plan.tfplan"
+
       - name: Show the result on the run page
         if: always()
         env:
           JOB_STATUS: ${{ job.status }}
         run: echo "Terraform $ACTION of $ENVIRONMENT finished, job status is $JOB_STATUS." >> "$GITHUB_STEP_SUMMARY"
+
       - name: Remove temporary files
         if: always()
         run: rm -rf "$RUNNER_TEMP/plan" "$RUNNER_TEMP/plan.json"
