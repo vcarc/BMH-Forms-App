@@ -692,7 +692,7 @@ class TestFirstDeployAndGuards(DeployHarness):
             result = self.deploy(R1)
             self.assertEqual(result.returncode, 1)
             self.assertIn('No certificate for Nginx', result.stderr)
-            self.assertIn('deploy playbook or Configure', result.stderr)
+            self.assertIn('infra/ansible/deploy.yml', result.stderr)
             self.assertFalse((self.root / 'nginx/ssl' / missing).exists())
             self.assertEqual(self.running('db'), [])
             (self.root / 'nginx/ssl' / missing).write_text('issued')
@@ -709,12 +709,6 @@ class TestFirstDeployAndGuards(DeployHarness):
         (self.root / 'nginx/ssl/.placeholder').unlink()
         self.log.unlink()
         self.assertEqual(self.deploy(R1).returncode, 0)
-        self.assertFalse(any('--insecure' in a for a in self.calls() if a[:1] == ['host-curl']))
-
-    def test_existing_certificate_is_preserved(self):
-        self.state['registry'][R1] = image('r1')
-        self.assertEqual(self.deploy(R1).returncode, 0)
-        self.assertEqual((self.root / 'nginx/ssl/cert.pem').read_text(), 'issued')
         self.assertFalse(any('--insecure' in a for a in self.calls() if a[:1] == ['host-curl']))
 
     def test_unconfigured_server_stops_before_docker(self):

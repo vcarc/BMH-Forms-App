@@ -50,7 +50,7 @@
       action='created the placeholder certificate'
     fi
     (umask 077; openssl req -x509 -nodes -days 1 -newkey rsa:2048 -keyout key.pem -out cert.pem \
-      -subj "/CN=$DOMAIN" -addext "subjectAltName=DNS:$DOMAIN" >/dev/null 2>&1)
+      -subj "/CN=$DOMAIN" -addext "subjectAltName=DNS:$DOMAIN" >/dev/null)
     chmod 644 cert.pem
     chmod 600 key.pem
     touch .placeholder

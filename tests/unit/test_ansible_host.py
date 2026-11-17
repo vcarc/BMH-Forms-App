@@ -348,8 +348,12 @@ class TestHostConfiguration(unittest.TestCase):
             self.assertTrue((ssl / 'cert.pem').is_symlink() and (ssl / 'key.pem').is_symlink())
 
             # A key without a certificate is an unknown state: stop instead of replacing it.
-            (ssl / 'cert.pem').unlink()
+            for link in ('cert.pem', 'key.pem'):
+                (ssl / link).unlink()
+            (ssl / 'key.pem').write_text('flat key')
             self.assertIn('refusing to replace', run(success=False))
+            self.assertEqual((ssl / 'key.pem').read_text(), 'flat key')
+            self.assertFalse((ssl / 'cert.pem').exists())
 
 
     @unittest.skipUnless(shutil.which('ansible-playbook'), 'Install infra/ansible/requirements.txt')
