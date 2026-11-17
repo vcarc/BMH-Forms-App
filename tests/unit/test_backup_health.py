@@ -131,26 +131,6 @@ class TestBackupHealth(unittest.TestCase):
         self.assertEqual(self.run.call_count, 2)
         self.assertIn('put-metric-data', self.run.call_args.args[0])
 
-    def test_success_hook_publishes_health_without_retrying_backup_on_metric_failure(self):
-        unit = configparser.ConfigParser(interpolation=None, strict=False)
-        unit.read(ROOT / 'deploy/systemd/bmh-backup@.service')
-        hook = unit['Service']['ExecStartPost']
-        # systemd's '-' prefix ignores metric failure after a successful backup.
-        self.assertTrue(hook.startswith('-'))
-        command = shlex.split(hook[1:])
-        self.assertEqual(command[:2], ['/usr/bin/python3',
-            '/opt/bmh-forms-app/scripts/backup_health.py'])
-        args = health.arguments(command[2:] + ['--state-dir', str(self.directory)])
-        self.run.side_effect = lambda command, *a: 'activating' if command[0] == 'systemctl' else ''
-        self.assertEqual(health.check(args, self.now)['status'], 'healthy')
-        data = json.loads(self.run.call_args.args[0][self.run.call_args.args[0].index('--metric-data') + 1])
-        self.assertEqual({item['MetricName']: item['Value'] for item in data},
-                         {'BackupHealthy': 1, 'Heartbeat': 1})
-        self.run.side_effect = health.BackupError('Publication unavailable')
-        with self.assertRaises(health.BackupError):
-            health.check(args, self.now)
-        self.assertEqual(unit['Unit']['OnFailure'], 'bmh-backup-alert@%i.service')
-
     def test_invalid_arguments_and_removed_email_options_are_rejected(self):
         for argv in (['--region', 'invalid'], ['--max-age-hours', 'nan'],
                      ['--max-age-hours', '0'], ['--profile', ' '], ['--test-email'], ['--failed']):

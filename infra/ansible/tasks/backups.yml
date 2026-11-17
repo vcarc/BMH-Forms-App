@@ -1,42 +1,55 @@
 ---
-# Ansible owns scheduling. The library keeps the locked commissioning procedure together.
-- name: Validate backup tools, database and Parameter Store settings
-  ansible.builtin.shell: |
-    set -euo pipefail
-    PROJECT_ROOT=$(pwd -P)
-    source "$PROJECT_ROOT/scripts/lib/deployment.sh"
-    source "$PROJECT_ROOT/scripts/lib/backups.sh"
-    validate_backup_configuration
-  args:
-    chdir: "{{ bmh_root }}"
-    executable: /bin/bash
-  become_user: "{{ bmh_user }}"
-  changed_when: false
+# Scheduled backups: install the service and the daily timer, and enable the timer.
+# The unit files come from the checkout the deploy just updated. Ansible runs as root here, so no sudo is needed.
+# No backup is taken now; the first one runs at the next 06:00 UTC.
+- name: Set up scheduled backups
   when: bmh_enable_backups | bool
-- name: Configure backup units and timers while preserving existing schedules
-  ansible.builtin.shell: |
-    set -euo pipefail
-    PROJECT_ROOT=$(pwd -P)
-    source "$PROJECT_ROOT/scripts/lib/deployment.sh"
-    source "$PROJECT_ROOT/scripts/lib/backups.sh"
-    configure_backup_scheduling
-  args:
-    chdir: "{{ bmh_root }}"
-    executable: /bin/bash
-  become_user: "{{ bmh_user }}"
-  register: bmh_backup_configuration
-  # The first run makes a real backup: fail after 20 minutes instead of holding the deploy until the job limit.
-  async: 1200
-  poll: 15
-  changed_when: "'BMH_BACKUP_CHANGED=1' in bmh_backup_configuration.stdout_lines"
-  when: bmh_enable_backups | bool
-# Initial commissioning already checks health before enabling timers.
-- name: Publish health for an existing backup schedule
-  ansible.builtin.command: /usr/bin/python3 scripts/backup_health.py
-  args:
-    chdir: "{{ bmh_root }}"
-  become_user: "{{ bmh_user }}"
-  changed_when: false
-  when:
-    - bmh_enable_backups | bool
-    - "'BMH_BACKUP_COMMISSIONED=1' not in (bmh_backup_configuration.stdout_lines | default([]))"
+  vars:
+    bmh_systemd_dir: /etc/systemd/system
+  block:
+    - name: Install the backup service and timer
+      ansible.builtin.copy:
+        src: "{{ bmh_root }}/deploy/systemd/{{ item }}"
+        dest: "{{ bmh_systemd_dir }}/{{ item }}"
+        remote_src: true
+        owner: root
+        group: root
+        mode: '0644'
+      loop: [bmh-backup@.service, bmh-backup@.timer]
+      register: bmh_backup_units
+
+    # The old design had a health monitor and a failure alert. The alarm in Terraform replaces them.
+    - name: Look for the old backup monitor timer
+      ansible.builtin.stat:
+        path: "{{ bmh_systemd_dir }}/bmh-backup-monitor@.timer"
+      register: bmh_old_monitor
+
+    - name: Stop the old backup monitor timer
+      ansible.builtin.command: systemctl disable --now bmh-backup-monitor@{{ bmh_user }}.timer
+      when: bmh_old_monitor.stat.exists
+      changed_when: true
+
+    - name: Remove the old monitor and alert units and the old commissioning state
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ bmh_systemd_dir }}/bmh-backup-monitor@.timer"
+        - "{{ bmh_systemd_dir }}/bmh-backup-monitor@.service"
+        - "{{ bmh_systemd_dir }}/bmh-backup-alert@.service"
+        - "{{ bmh_root }}/.deploy/backup-setup-complete"
+        - "{{ bmh_root }}/.deploy/backup-setup.lock"
+        - "{{ bmh_root }}/.deploy/backup-refresh-pending"
+        - "{{ bmh_root }}/.deploy/backup-status"
+        - "{{ bmh_root }}/.deploy/lock"
+      register: bmh_old_backup_files
+
+    - name: Reload systemd after unit changes
+      ansible.builtin.command: systemctl daemon-reload
+      when: bmh_backup_units.changed or bmh_old_backup_files.changed
+      changed_when: true
+
+    # Enabling an enabled timer changes nothing, so this is safe on every deploy.
+    - name: Enable the daily backup timer
+      ansible.builtin.command: systemctl enable --now bmh-backup@{{ bmh_user }}.timer
+      changed_when: false

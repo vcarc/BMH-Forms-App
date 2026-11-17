@@ -27,11 +27,14 @@ ANSIBLE = ROOT / 'infra/ansible'
 
 SYNTHETIC_PARAMETERS = {'/bmh/staging/' + name: {'Type': 'String', 'Value': 'synthetic-' + name} for name in [
     'aws-access-key', 'aws-secret-key', 'db-user', 'db-password', 'db-root-password', 'redis-password', 'domain']}
+BACKUP_PARAMETERS = {'/bmh/backup/staging/' + name: {'Type': 'String', 'Value': 'synthetic-backup-' + name} for name in [
+    'aws-access-key', 'aws-secret-key', 'bucket', 'region']}
 
 
 class TestHostConfiguration(unittest.TestCase):
     def setUp(self):
-        self.engine = Environment(loader=FileSystemLoader(str(ANSIBLE / 'templates')), undefined=StrictUndefined)
+        # trim_blocks is what Ansible's template module uses: a tag on its own line leaves no blank line.
+        self.engine = Environment(loader=FileSystemLoader(str(ANSIBLE / 'templates')), undefined=StrictUndefined, trim_blocks=True)
         self.values = dict(bmh_ssm=SYNTHETIC_PARAMETERS, bmh_environment='staging', bmh_server='synthetic-staging',
                           bmh_user='ubuntu', bmh_home='/home/ubuntu',
                           bmh_region='us-east-1', bmh_ssm_region='sa-east-1',
@@ -94,6 +97,16 @@ class TestHostConfiguration(unittest.TestCase):
         self.assertEqual(values['SSM_PARAMETER_PREFIX'], '/bmh/staging')
         self.assertNotIn('AWS_SECRET_ACCESS_KEY', values)
 
+    def test_environment_names_the_backup_bucket_and_region_only_when_backups_are_on(self):
+        off = dict(line.split('=', 1) for line in self.render('environment.j2').splitlines())
+        self.assertNotIn('BMH_BACKUP_BUCKET', off)
+        self.values.update(bmh_enable_backups=True, bmh_ssm=dict(SYNTHETIC_PARAMETERS, **BACKUP_PARAMETERS))
+        on = dict(line.split('=', 1) for line in self.render('environment.j2').splitlines())
+        self.assertEqual((on['BMH_BACKUP_BUCKET'], on['BMH_BACKUP_REGION']),
+                         ('synthetic-backup-bucket', 'synthetic-backup-region'))
+        for name in ('BMH_ENVIRONMENT', 'BMH_BACKUP_SERVER', 'BMH_BACKUP_METRIC_REGION'):
+            self.assertIn(name, on)
+
     def test_compose_settings_hold_what_load_secrets_exports(self):
         values = dict(line.split('=', 1) for line in self.render('env.j2').splitlines() if line)
         for name in ['AWS_REGION', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'DB_USER', 'DB_PASSWORD',
@@ -143,6 +156,16 @@ class TestHostConfiguration(unittest.TestCase):
         self.assertIn('aws_access_key_id = synthetic-aws-access-key', text)
         self.assertIn('region = us-east-1', text)
 
+    def test_credentials_file_has_a_backup_writer_profile_only_when_backups_are_on(self):
+        self.assertNotIn('bmh-backup', self.render('aws-credentials.j2'))
+        self.values.update(bmh_enable_backups=True, bmh_ssm=dict(SYNTHETIC_PARAMETERS, **BACKUP_PARAMETERS))
+        text = self.render('aws-credentials.j2')
+        profile = text[text.index('[bmh-backup-staging]'):]
+        self.assertIn('aws_access_key_id = synthetic-backup-aws-access-key', profile)
+        self.assertIn('aws_secret_access_key = synthetic-backup-aws-secret-key', profile)
+        self.assertIn('region = synthetic-backup-region', profile)
+        self.assertIn('aws_access_key_id = synthetic-aws-access-key', text.split('[bmh-backup-staging]')[0])
+
     def test_swapfile_is_private_persistent_and_skipped_when_swap_exists(self):
         import yaml
         tasks = yaml.safe_load((ANSIBLE / 'tasks/swap.yml').read_text())
@@ -160,7 +183,7 @@ class TestHostConfiguration(unittest.TestCase):
         self.assertEqual([s['log_group_name'] for s in streams], ['/bmh/staging/app', '/bmh/staging/nginx', '/bmh/staging/backup'])
         self.assertEqual(streams[0]['matches'], [{'SYSLOG_IDENTIFIER': 'bmh-app'}])
         self.assertEqual(streams[1]['matches'], [{'SYSLOG_IDENTIFIER': 'bmh-nginx'}])
-        self.assertEqual(len(streams[2]['units']), 3)
+        self.assertEqual(streams[2]['units'], ['bmh-backup@ubuntu.service'])
         self.assertTrue(all('retention_in_days' not in stream for stream in streams))
         self.assertNotIn('metrics', config)
 
@@ -200,8 +223,15 @@ class TestHostConfiguration(unittest.TestCase):
             for name, body in scripts.items():
                 (target / 'scripts' / name).write_text(
                     '#!/bin/bash\nset -eu\nprintf "%s\\n" "' + name + ' $*" >> "$CALL_LOG"\n' + body + '\n')
+            (target / 'deploy/systemd').mkdir(parents=True)
+            for unit in ('bmh-backup@.service', 'bmh-backup@.timer'):
+                shutil.copyfile(ROOT / 'deploy/systemd' / unit, target / 'deploy/systemd' / unit)
+            units = folder / 'systemd'
+            units.mkdir()
             for name, body in {
                 'docker': 'case "$*" in *"compose version"*) exit 0 ;; *) echo fixture-image ;; esac',
+                # The enable call is the last backup step: failing it shows a resumed release finishes the job.
+                'systemctl': 'printf "systemctl %s\\n" "$*" >> "$CALL_LOG"; case "$*" in *enable*) test "$FAIL_BACKUP_SETUP" != 1 ;; esac',
             }.items():
                 command = tools / name
                 command.write_text('#!/bin/sh\nset -eu\n' + body + '\n')
@@ -216,12 +246,7 @@ class TestHostConfiguration(unittest.TestCase):
             release_tasks = folder / 'release-tasks.yml'
             release_tasks.write_text((ANSIBLE / 'tasks/release.yml').read_text()
                 .replace('import_tasks: https.yml', 'import_tasks: ' + str(ANSIBLE / 'tasks/https.yml'))
-                .replace('import_tasks: backups.yml', 'import_tasks: ' + str(folder / 'backups.yml')))
-            # Backup preflight and timer behavior are exercised in test_backup_setup.py.
-            (folder / 'backups.yml').write_text(yaml.safe_dump([dict(
-                name='Record backup setup',
-                **{'ansible.builtin.shell': 'printf "backup-setup\\n" >> "$CALL_LOG"; test "$FAIL_BACKUP_SETUP" != 1',
-                   'when': 'bmh_enable_backups | bool', 'changed_when': False})]))
+                .replace('import_tasks: backups.yml', 'import_tasks: ' + str(ANSIBLE / 'tasks/backups.yml')))
             play.write_text(yaml.safe_dump([dict(
                 name='Release rehearsal', hosts='localhost', gather_facts=False,
                 vars=variables,
@@ -237,7 +262,8 @@ class TestHostConfiguration(unittest.TestCase):
                     'ansible-playbook', '-i', 'localhost,', '-c', 'local', str(play),
                     '-e', json.dumps(dict(backups_enabled=backups,
                                          monitoring_enabled=monitoring,
-                                         fail_backup_setup='1' if fail_backup else '0'))], env=env,
+                                         fail_backup_setup='1' if fail_backup else '0',
+                                         bmh_systemd_dir=str(units)))], env=env,
                     capture_output=True, text=True, timeout=90)
                 if success:
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -247,7 +273,11 @@ class TestHostConfiguration(unittest.TestCase):
 
             first = run()
             self.assertIn('deploy.sh ' + image, first)
-            self.assertIn('backup-setup', first)
+            enable = 'systemctl enable --now bmh-backup@' + getpass.getuser() + '.timer'
+            self.assertIn(enable, first)
+            self.assertEqual(sorted(p.name for p in units.iterdir()), ['bmh-backup@.service', 'bmh-backup@.timer'])
+            # No backup is taken at install: the timer's first run is the next 06:00 UTC.
+            self.assertFalse(any('start bmh-backup@' in line and '.service' in line for line in first))
             # deploy.sh decides by itself that nothing changed: Ansible always calls it, and without a migration flag.
             repeated = run()[len(first):]
             self.assertIn('deploy.sh ' + image, repeated)
@@ -255,16 +285,64 @@ class TestHostConfiguration(unittest.TestCase):
             run(success=False, fail_backup=True)
             before_resume = len(calls.read_text().splitlines())
             resumed = run()[before_resume:]
-            self.assertIn('backup-setup', resumed)
+            self.assertIn(enable, resumed)
             self.assertIn('deploy.sh ' + image, resumed)
             before_disabled = len(calls.read_text().splitlines())
             disabled = run(backups=False, monitoring=False)[before_disabled:]
-            self.assertFalse(any(line.startswith('backup-setup') for line in disabled))
+            self.assertFalse(any(line.startswith('systemctl') for line in disabled))
             before_invalid = calls.read_text()
             for backups, monitoring in [(True, False), (False, True)]:
                 run(success=False, backups=backups, monitoring=monitoring)
                 self.assertEqual(calls.read_text(), before_invalid)
 
+
+    @unittest.skipUnless(shutil.which('ansible-playbook'), 'Install infra/ansible/requirements.txt')
+    def test_backup_tasks_remove_the_old_monitor_and_keep_the_backups_folder(self):
+        import getpass
+        import yaml
+
+        with tempfile.TemporaryDirectory(prefix='bmh-backup-units-') as temporary:
+            folder = Path(temporary)
+            root, units, tools = folder / 'app', folder / 'systemd', folder / 'bin'
+            for path in (root / 'deploy/systemd', root / '.deploy/backup-status', root / '.deploy/lock', root / 'backups', units, tools):
+                path.mkdir(parents=True)
+            for unit in ('bmh-backup@.service', 'bmh-backup@.timer'):
+                shutil.copyfile(ROOT / 'deploy/systemd' / unit, root / 'deploy/systemd' / unit)
+            old_units = ['bmh-backup-monitor@.timer', 'bmh-backup-monitor@.service', 'bmh-backup-alert@.service']
+            old_state = ['backup-setup-complete', 'backup-setup.lock', 'backup-refresh-pending']
+            for name in old_units:
+                (units / name).write_text('old')
+            for name in old_state:
+                (root / '.deploy' / name).write_text('old')
+            (root / 'backups/keep.sql.gz').write_text('an old local backup')
+            calls = folder / 'calls'
+            (tools / 'systemctl').write_text('#!/bin/sh\nprintf "systemctl %s\\n" "$*" >> "$CALL_LOG"\n')
+            (tools / 'systemctl').chmod(0o755)
+            play = folder / 'backups.yml'
+            play.write_text(yaml.safe_dump([dict(
+                name='Backup units rehearsal', hosts='localhost', gather_facts=False,
+                vars=dict(bmh_root=str(root), bmh_user=getpass.getuser(), bmh_enable_backups=True),
+                environment=dict(PATH=str(tools) + ':' + os.environ['PATH'], CALL_LOG=str(calls)),
+                tasks=[{'ansible.builtin.import_tasks': str(ANSIBLE / 'tasks/backups.yml')}])]))
+            env = dict(os.environ, ANSIBLE_LOCAL_TEMP=str(folder / 'local'), ANSIBLE_REMOTE_TEMP=str(folder / 'remote'))
+
+            def run():
+                result = subprocess.run(['ansible-playbook', '-i', 'localhost,', '-c', 'local', str(play),
+                                         '-e', json.dumps(dict(bmh_systemd_dir=str(units)))],
+                                        env=env, capture_output=True, text=True, timeout=90)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                return calls.read_text().splitlines()
+
+            user = getpass.getuser()
+            first = run()
+            self.assertEqual(first, ['systemctl disable --now bmh-backup-monitor@' + user + '.timer',
+                                     'systemctl daemon-reload',
+                                     'systemctl enable --now bmh-backup@' + user + '.timer'])
+            self.assertEqual(sorted(p.name for p in units.iterdir()), ['bmh-backup@.service', 'bmh-backup@.timer'])
+            self.assertEqual(sorted(p.name for p in (root / '.deploy').iterdir()), [])
+            self.assertEqual((root / 'backups/keep.sql.gz').read_text(), 'an old local backup')
+            # A second run changes nothing but the harmless enable call.
+            self.assertEqual(run()[len(first):], ['systemctl enable --now bmh-backup@' + user + '.timer'])
 
     @unittest.skipUnless(shutil.which('ansible-playbook') and shutil.which('openssl'), 'Install infra/ansible/requirements.txt and openssl')
     def test_placeholder_certificate_is_made_once_and_never_replaces_a_real_one(self):
