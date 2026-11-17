@@ -48,7 +48,7 @@ DOMAIN=$(sed -n "s/^DOMAIN=[\"']\{0,1\}\([A-Za-z0-9.-]*\)[\"']\{0,1\}$/\1/p" .en
 
 old_web= old_image= old_scheduler= candidate= web_before= migration_note=
 candidate_routed=false swapped=false start_attempted=false outage=false scheduler_stopped=false migrating=false
-draining_workers=
+draining_workers= data_services_failed=false
 cleanup() {
     local status=$?
     trap - EXIT INT TERM
@@ -71,6 +71,8 @@ cleanup() {
             echo "Migration failed. $migration_note Nothing was restarted over it." >&2
             [ "$scheduler_stopped" != true ] && [ "$outage" != true ] || echo 'The scheduler is still stopped.' >&2
             echo "Inspect: migrations.log, then: COMPOSE_FILE=docker-compose.prod.yml BMH_APP_IMAGE=$image docker compose --env-file versions.env --env-file .env run --rm --no-deps -T web flask --app app.database:create_migration_app db current" >&2
+        elif [ "$data_services_failed" = true ]; then
+            echo 'The application is stopped because MySQL or Redis did not start. Do not redeploy the old image. Inspect: docker compose ps; docker compose logs db redis. Then put docker-compose.prod.yml and versions.env back to the previous commit (or restore the previous Parameter Store value and run Configure) and run scripts/deploy.sh <image> again.' >&2
         elif [ "$outage" = true ]; then
             echo "The application is stopped. Fix the cause, or restore the old release: scripts/deploy.sh ${old_image:-<no previous release>}" >&2
         elif [ "$scheduler_stopped" = true ] && [ -n "$old_scheduler" ]; then
@@ -181,25 +183,28 @@ running_image() { local c; c=$(dc ps -q "$1"); [ -z "$c" ] || docker inspect -f 
 # counts as a change. For Redis that is right (the password is a command flag, only a restart applies it).
 # For MySQL the user's password only changes with ALTER USER; recreating the container then fails its health
 # check until that was done, which stops the deploy with the app still stopped and the maintenance page up.
-# A Compose upgrade that changes how it hashes causes one extra restart behind the maintenance page.
+# A Compose upgrade that changes how it hashes causes one extra restart behind the maintenance page, with a
+# backup first; the recreate rewrites the label, so the next deploy is quiet again.
+# Fails (status 1) when Compose cannot say: callers must stop the deploy, never read that as "changed".
 planned_hash() {
     local hash
-    hash=$(dc config --hash="$1" | awk -v s="$1" '$1 == s {print $2}')
-    [ -n "$hash" ] || die "Compose gave no configuration hash for $1."
+    hash=$(dc config --hash="$1" | awk -v s="$1" '$1 == s {print $2}') || return 1
+    [ -n "$hash" ] || return 1
     printf '%s\n' "$hash"
 }
 running_hash() { local c; c=$(dc ps -q "$1"); [ -z "$c" ] || docker inspect -f '{{index .Config.Labels "com.docker.compose.config-hash"}}' "$c"; }
+# $1 service, $2 hash of the running container, $3 hash of the definition on disk (both known).
 # True when the running container no longer matches its definition; says why.
 data_service_changed() {
-    local now
-    now=$(running_hash "$1")
-    [ -n "$now" ] && [ "$now" != "$(planned_hash "$1")" ] || return 1
+    [ -n "$2" ] && [ -n "$3" ] && [ "$2" != "$3" ] || return 1
     if [ "$(running_image "$1")" != "$(planned_image "$1")" ]; then
         echo "$1: the image changed ($(running_image "$1") to $(planned_image "$1"))."
     else
         echo "$1: the configuration changed (same image)."
     fi
 }
+# MySQL series of an image reference: mysql:8.0.46@sha256:... gives 8.0.
+mysql_series() { local v=${1#mysql:}; v=${v%%@*}; printf '%s\n' "$v" | awk -F. '{print $1 "." $2}'; }
 
 backup_database() {
     echo 'Backing up the database...'
@@ -225,28 +230,46 @@ migrate_database() {
 # MySQL or Redis changed (image or Compose definition): the only case with a short outage. A MySQL in-place
 # data upgrade (8.0 to 8.4) cannot be undone by starting the old version; that is the manual runbook.
 update_data_services() {
-    local previous_db previous_redis state restorable=true
+    local previous_db previous_redis state restore_db=true restore_redis=true failed= service
     previous_db=$(running_image db)
     previous_redis=$(running_image redis)
-    # The old definition is not kept on disk. Starting the previous images brings it back only when that
-    # reproduces the running containers' hashes, which proves that nothing but the image changed.
-    [ "$(DB_VERSION=${previous_db#mysql:} dc config --hash=db | awk '{print $2}')" = "$db_hash_before" ] &&
-        [ "$(REDIS_VERSION=${previous_redis#redis:} dc config --hash=redis | awk '{print $2}')" = "$redis_hash_before" ] || restorable=false
+    # The old definition is not kept on disk. Starting a previous image brings it back only when that
+    # reproduces the running container's hash, which proves that nothing but the image changed.
+    [ "$(DB_VERSION=${previous_db#mysql:} dc config --hash=db | awk '{print $2}')" = "$db_hash_before" ] || restore_db=false
+    [ "$(REDIS_VERSION=${previous_redis#redis:} dc config --hash=redis | awk '{print $2}')" = "$redis_hash_before" ] || restore_redis=false
+    # A newer mysqld may already have upgraded the data dictionary: only a patch release is restored by itself.
+    [ "$(mysql_series "$previous_db")" = "$(mysql_series "$(planned_image db)")" ] || restore_db=false
     echo 'A database or Redis definition changed: restarting them behind the maintenance page.'
-    dc up -d --wait --wait-timeout 600 --no-deps db redis && return 0
-    state=$(docker inspect -f '{{.State.Status}}' "$(dc ps -a -q db)" 2>/dev/null || echo unknown)
-    if [ "$db_changed" = true ] && [ "$state" != exited ]; then
-        # Still starting or recovering: replacing it now could corrupt the data.
-        die 'The new MySQL did not become healthy but is still running (it may be recovering). Inspect the MySQL logs: docker compose logs db. The application stays stopped.'
-    fi
-    if [ "$restorable" != true ]; then
-        # The previous configuration exists only in the previous revision of the Compose files, and the old image
-        # with the new settings is a combination nobody tested: stop here, with the app stopped.
-        die 'MySQL or Redis did not become healthy with the new configuration. Inspect: docker compose ps, docker compose logs db redis. Fix the configuration, or return docker-compose.prod.yml, .env and versions.env to the previous revision, then run scripts/deploy.sh again. The application stays stopped.'
-    fi
+    dc up -d --wait --wait-timeout 600 --no-deps db redis && {
+        # A server Compose that hashes differently from its labels would restart them on every deploy.
+        for service in db redis; do
+            [ "$(running_hash "$service")" = "$(planned_hash "$service")" ] ||
+                echo "WARNING: $service still differs from its definition after the restart; the next deploy will restart it again. Check the Compose version." >&2
+        done
+        return 0
+    }
+    for service in db redis; do
+        [ "$(health "$(dc ps -a -q "$service")")" = healthy ] || failed+=" $service"
+    done
+    # `up` failed but both look healthy now (it timed out, or was refused): treat both as failed.
+    [ -n "$failed" ] || failed=' db redis'
+    data_services_failed=true
+    case "$failed" in
+        *' db'*)
+            state=$(docker inspect -f '{{.State.Status}}' "$(dc ps -a -q db)" 2>/dev/null || echo unknown)
+            # Still starting or recovering: replacing it now could corrupt the data.
+            [ "$state" = exited ] ||
+                die 'The new MySQL did not become healthy but is still running (it may be recovering). Inspect the MySQL logs: docker compose logs db. The application stays stopped.' ;;
+    esac
+    case "$failed" in *' db'*) [ "$restore_db" = true ] ||
+        die 'MySQL did not become healthy with the new image or configuration, and the previous one cannot be started by itself: a different MySQL series may have upgraded the data, and a settings change has no previous definition on disk. Do not start the old MySQL by hand; the pre-update backup is in the backups folder and S3. The settings come from docker-compose.prod.yml, versions.env and Parameter Store (rendered into .env by Configure): never edit .env by hand. The application stays stopped.' ;; esac
+    case "$failed" in *' redis'*) [ "$restore_redis" = true ] ||
+        die 'Redis did not become healthy with the new configuration, and its previous definition is not on disk. The settings come from docker-compose.prod.yml, versions.env and Parameter Store (rendered into .env by Configure): never edit .env by hand. The application stays stopped.' ;; esac
     echo "MySQL or Redis did not become healthy: restarting the previous images ($previous_db, $previous_redis)." >&2
-    DB_VERSION=${previous_db#mysql:} REDIS_VERSION=${previous_redis#redis:} dc up -d --wait --wait-timeout 600 --no-deps db redis ||
+    # shellcheck disable=SC2086
+    DB_VERSION=${previous_db#mysql:} REDIS_VERSION=${previous_redis#redis:} dc up -d --wait --wait-timeout 600 --no-deps ${failed# } ||
         die 'The previous images did not start either: inspect the data volumes before anything else.'
+    data_services_failed=false
     if [ -n "$old_web$old_scheduler" ]; then
         # shellcheck disable=SC2086
         docker start $old_web $old_scheduler >/dev/null 2>&1 || true
@@ -311,13 +334,17 @@ if [ ! -e nginx/ssl/cert.pem ] && [ ! -L nginx/ssl/cert.pem ]; then
 fi
 # The marker stays until the HTTPS step installs the real certificate, so a retried deploy checks insecurely too.
 [ ! -f nginx/ssl/.placeholder ] || export BMH_SMOKE_INSECURE=1
+# Start only what is stopped: a running service whose definition changed is handled below, with its backup.
 if [ -z "$(dc ps -q --status running db)" ] || [ -z "$(dc ps -q --status running redis)" ]; then
-    dc up -d --wait db redis
+    dc up -d --wait --no-recreate db redis
 fi
 db_changed=false redis_changed=false
+# Resolved here, where a failure really stops the deploy before anything is touched.
+db_hash_planned=$(planned_hash db) || die 'Compose could not compute the configuration hash of db; nothing was changed.'
+redis_hash_planned=$(planned_hash redis) || die 'Compose could not compute the configuration hash of redis; nothing was changed.'
 db_hash_before=$(running_hash db) redis_hash_before=$(running_hash redis)
-if data_service_changed db; then db_changed=true; fi
-if data_service_changed redis; then redis_changed=true; fi
+if data_service_changed db "$db_hash_before" "$db_hash_planned"; then db_changed=true; fi
+if data_service_changed redis "$redis_hash_before" "$redis_hash_planned"; then redis_changed=true; fi
 
 deploy_app=true
 if [ -n "$old_web" ] && [ "$maintenance$db_changed$redis_changed" = falsefalsefalse ] &&
