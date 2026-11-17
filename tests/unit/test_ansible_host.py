@@ -352,7 +352,18 @@ class TestHostConfiguration(unittest.TestCase):
             backup = target / 'backups/keep.sql'
             backup.write_text('synthetic backup')
             (target / '.deploy/last-failed-deploy.log').write_text('synthetic deploy state')
-            run(configure)
+            old = ['current-image', 'previous-image', 'current-release', 'previous-release', 'current-nginx-image', 'previous-nginx-image']
+            kept = ['deploy.lock', 'routing', 'assets']
+            for name in old + kept: (target / '.deploy' / name).write_text('synthetic')
+            (target / '.deploy/lock').mkdir()
+            first = run(configure)
+            self.assertIn('Remove the state files of the old deploy script', first)
+            for name in old: self.assertFalse((target / '.deploy' / name).exists(), name)
+            for name in kept: self.assertTrue((target / '.deploy' / name).exists(), name)
+            self.assertTrue((target / '.deploy/lock').is_dir())
+            self.assertTrue((target / '.deploy/environment').exists())
+            second = run(configure)
+            self.assertRegex(second, r'changed=0\s')
             run()
             self.assertEqual(certificate.read_text(), 'synthetic certificate state')
             self.assertEqual(backup.read_text(), 'synthetic backup')

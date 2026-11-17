@@ -17,6 +17,11 @@
     group: "{{ bmh_user }}"
     mode: '0755'
   loop: [.deploy, logs, backups, nginx/ssl, nginx/certbot]
+- name: Remove the state files of the old deploy script
+  ansible.builtin.file:
+    path: "{{ bmh_root }}/.deploy/{{ item }}"
+    state: absent
+  loop: [current-image, previous-image, current-release, previous-release, current-nginx-image, previous-nginx-image]
 - name: Create the AWS credentials directory
   ansible.builtin.file:
     path: "{{ bmh_home }}/.aws"
