@@ -351,6 +351,15 @@ class TestSchema(DeployHarness):
         self.assertEqual([c['id'] for c in self.running('web')], ['web-old'])
         self.assertEqual([c['id'] for c in self.running('scheduler')], ['scheduler-old'])
 
+    def test_failure_after_the_new_scheduler_started_does_not_restart_the_old_one(self):
+        self.live(R1)
+        self.state['registry'][R2] = image('r2', schema=2)
+        self.env['BMH_SMOKE_DOWN'] = '1'
+        result = self.deploy(R2)
+        self.assertEqual(result.returncode, 1)
+        self.assertNotIn('could not restart the scheduler', result.stderr)
+        self.assertFalse(self.ran(lambda a: a == ['start', 'scheduler-old']))
+
 
 class TestMaintenanceAndDataServices(DeployHarness):
     def test_maintenance_backs_up_stops_migrates_and_starts(self):
