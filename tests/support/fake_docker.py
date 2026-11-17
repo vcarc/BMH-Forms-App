@@ -7,7 +7,8 @@ is appended to BMH_COMMAND_LOG. BMH_FAIL is a substring that makes a call exit 1
 
 Like Compose, a container carries the hash of the definition it was created from (the image plus the
 settings in BMH_FAKE_CONFIG_<SERVICE>, which stand for command flags, environment and so on; BMH_FAKE_LABEL_DRIFT
-makes new containers carry a label that differs from the computed hash), `compose
+makes new containers carry a label that differs from the computed hash; state['restarting'] and state['stale_health']
+list images whose containers report that state), `compose
 config --hash=a,b` prints the hash of the definition on disk, and `up` recreates a container whose hash differs.
 """
 import json
@@ -207,11 +208,13 @@ def run(state, args):
         elif 'config-hash' in fmt:
             print(container_hash(c))
         elif '.State.Status' in fmt and 'Health' not in fmt:
-            print('running' if c['running'] else 'exited')
+            print('restarting' if c['image'] in state.get('restarting', []) else 'running' if c['running'] else 'exited')
         elif 'Health' in fmt:
             found = find_image(state, c['image']) or {}
             if not c['running']:
-                print('nocheck-exited' if found.get('nocheck') else 'exited')
+                # state['stale_health']: an exited container keeps the last health, as Docker does.
+                print('healthy' if c['image'] in state.get('stale_health', []) else
+                      'nocheck-exited' if found.get('nocheck') else 'exited')
             elif found.get('nocheck'):
                 print('nocheck-running')  # container without a healthcheck
             else:
