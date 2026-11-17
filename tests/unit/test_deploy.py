@@ -697,6 +697,17 @@ class TestFirstDeployAndGuards(DeployHarness):
             self.assertEqual(self.running('db'), [])
             (self.root / 'nginx/ssl' / missing).write_text('issued')
 
+    def test_certificate_symlinks_this_user_cannot_follow_count_as_present(self):
+        # On a server the pair links into Certbot's root-only folders: the deploy user cannot follow the links,
+        # Nginx (root) can. Dangling links model that: the script must not refuse them.
+        self.state['registry'][R1] = image('r1')
+        for name in ('cert.pem', 'key.pem'):
+            (self.root / 'nginx/ssl' / name).unlink()
+            (self.root / 'nginx/ssl' / name).symlink_to('live/example/unreadable-' + name)
+        result = self.deploy(R1)
+        self.assertNotIn('No certificate for Nginx', result.stderr)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_placeholder_marker_keeps_the_smoke_check_insecure_on_a_retry(self):
         (self.root / 'nginx/ssl/.placeholder').write_text('')
         self.state['registry'][R1] = image('r1')
