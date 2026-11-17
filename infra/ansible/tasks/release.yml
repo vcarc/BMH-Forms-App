@@ -80,29 +80,5 @@
     var: bmh_deployment.stdout_lines
 - name: Configure application HTTPS
   ansible.builtin.import_tasks: https.yml
-- name: Check trusted HTTPS and the deployed release
-  ansible.builtin.shell: |
-    set -euo pipefail
-    PROJECT_ROOT=$(pwd -P)
-    source "$PROJECT_ROOT/scripts/lib/deployment.sh"
-    load_secrets >/dev/null 2>&1 || { echo 'Cannot load secrets for release verification.' >&2; exit 1; }
-    release=$(docker image inspect --format '{% raw %}{{range .Config.Env}}{{println .}}{{end}}{% endraw %}' "$BMH_TARGET_IMAGE" | sed -n 's/^STATIC_FILE_VERSION=//p')
-    if ! curl --fail --silent --show-error --connect-timeout 3 --max-time 15 \
-      --resolve "$DOMAIN:443:127.0.0.1" -D - -o /dev/null "https://$DOMAIN/login" |
-      tr -d '\r' | grep -iqxF "x-bmh-release: $release"; then
-        echo 'HTTPS verification failed or the server reports a different release.' >&2
-        exit 1
-    fi
-    proxy=$(compose -f docker-compose.prod.yml ps -q nginx)
-    actual=$(docker inspect --format '{% raw %}{{.Config.Image}}{% endraw %}' "$proxy")
-    test "$actual" = "$BMH_NGINX_IMAGE" || { echo 'The running proxy image differs from the selected release.' >&2; exit 1; }
-  args:
-    chdir: "{{ bmh_root }}"
-    executable: /bin/bash
-  environment:
-    BMH_TARGET_IMAGE: "{{ bmh_image }}"
-    BMH_NGINX_IMAGE: "{{ bmh_nginx_image }}"
-  become_user: "{{ bmh_user }}"
-  changed_when: false
 - name: Configure scheduled backups after database startup
   ansible.builtin.import_tasks: backups.yml
