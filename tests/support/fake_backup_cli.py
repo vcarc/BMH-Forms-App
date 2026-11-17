@@ -1,0 +1,77 @@
+"""Offline doubles of `aws` and `docker` for the backup and restore script tests.
+
+Install one with install(directory, name): a wrapper named `aws` or `docker` that runs this file.
+Every call is appended to $FAKE_LOG as one JSON line. Nothing here touches the network.
+
+aws    `s3 cp` copies between a local file and the folder $FAKE_S3; `cloudwatch put-metric-data` only logs.
+docker `ps` prints one container id; `exec` plays MySQL: the number of tables is $FAKE_TABLES, mysqldump
+       prints a dump chosen by $FAKE_DUMP (good, truncated, no-tables, fail, fail-after-output), and an import is saved to $FAKE_IMPORT.
+       $FAKE_QUERY_FAIL makes a table count fail and $FAKE_IMPORT_FAIL makes the import fail.
+"""
+import json
+import os
+import shutil
+import sys
+from pathlib import Path
+
+GOOD_DUMP = "-- header\nCREATE TABLE t (id INT);\nINSERT INTO t VALUES (1);\n-- Dump completed on 2030-01-01\n"
+
+
+def install(directory, name):
+    """Write the wrapper `directory/name` and return its path."""
+    path = Path(directory) / name
+    path.write_text(f"#!{sys.executable}\nimport sys\nsys.path.insert(0, {str(Path(__file__).parent)!r})\n"
+                    f"import fake_backup_cli\nfake_backup_cli.TOOLS[{name!r}](sys.argv[1:])\n")
+    path.chmod(0o755)
+    return path
+
+
+def log(entry):
+    with open(os.environ["FAKE_LOG"], "a") as output:
+        output.write(json.dumps(entry) + "\n")
+
+
+def fake_aws(args):
+    log({"tool": "aws", "args": args})
+    if os.environ.get("FAKE_AWS_FAIL"):
+        sys.exit(1)
+    if "s3" in args:
+        source, target = args[args.index("cp") + 1:args.index("cp") + 3]
+        remote = Path(os.environ["FAKE_S3"])
+        if target.startswith("s3://"):
+            destination = remote / target.split("/", 3)[3]
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, destination)
+        else:
+            shutil.copyfile(remote / source.split("/", 3)[3], target)
+
+
+def fake_docker(args):
+    log({"tool": "docker", "args": args})
+    if args[0] == "ps":
+        print("fakecontainer")
+        return
+    # `docker exec [-i] CONTAINER sh -c SCRIPT sh COMMAND...`
+    command = args[args.index("sh", args.index("-c")) + 1:] if "-c" in args else args
+    if command[0] == "mysql" and "--execute" in command:
+        if os.environ.get("FAKE_QUERY_FAIL"):
+            sys.exit(1)
+        print(os.environ.get("FAKE_TABLES", "0"))
+    elif command[0] == "mysql":
+        if os.environ.get("FAKE_IMPORT_FAIL"):
+            sys.exit(1)
+        Path(os.environ["FAKE_IMPORT"]).write_bytes(sys.stdin.buffer.read())
+    elif command[0] == "mysqldump":
+        mode = os.environ.get("FAKE_DUMP", "good")
+        if mode == "fail":
+            sys.exit(2)
+        if mode == "fail-after-output":
+            sys.stdout.write(GOOD_DUMP)
+            sys.stdout.flush()
+            sys.exit(2)
+        sys.stdout.write({"good": GOOD_DUMP,
+                          "truncated": GOOD_DUMP.replace("-- Dump completed on 2030-01-01\n", ""),
+                          "no-tables": "-- header\n-- Dump completed on 2030-01-01\n"}[mode])
+
+
+TOOLS = {"aws": fake_aws, "docker": fake_docker}
