@@ -67,6 +67,7 @@ jobs:
           infra:
           - 'infra/**'
           - 'scripts/ci/**'
+          - 'scripts/lib/deployment.sh'
           - '.github/workflows/**'
           - '.github/actions/**'
           - 'tests/unit/test_infrastructure_workflow.py'
