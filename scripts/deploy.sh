@@ -472,7 +472,7 @@ recover_from_failure() {
     fi
 
     case $phase in
-        preparing | restored) ;;
+        preparing | restored | released) ;;
         app_stopped)
             echo "$app_stopped_message" >&2
             ;;
@@ -616,6 +616,8 @@ main() {
         fi
         heading 'Starting the new scheduler'
         BMH_APP_IMAGE=$image dc up -d --no-deps scheduler
+        # Compose replaced the old scheduler.
+        phase=released
         wait_healthy "$(dc ps -q scheduler)"
     fi
 
