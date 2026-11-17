@@ -6,7 +6,8 @@ an image's own head is image['schema']), and switches for failures. Every call
 is appended to BMH_COMMAND_LOG. BMH_FAIL is a substring that makes a call exit 19.
 
 Like Compose, a container carries the hash of the definition it was created from (the image plus the
-settings in BMH_FAKE_CONFIG_<SERVICE>, which stand for command flags, environment and so on), `compose
+settings in BMH_FAKE_CONFIG_<SERVICE>, which stand for command flags, environment and so on; BMH_FAKE_LABEL_DRIFT
+makes new containers carry a label that differs from the computed hash), `compose
 config --hash=a,b` prints the hash of the definition on disk, and `up` recreates a container whose hash differs.
 """
 import json
@@ -75,7 +76,7 @@ def create(state, service):
         sys.exit(18)
     state['next'] += 1
     ident = f'{service}{state["next"]:02d}'
-    state['containers'].append({'id': ident, 'service': service, 'image': image, 'hash': config_hash(service),
+    state['containers'].append({'id': ident, 'service': service, 'image': image, 'hash': config_hash(service) + os.environ.get('BMH_FAKE_LABEL_DRIFT', ''),
                                 'running': image not in state.get('exits', [])})
 
 
@@ -141,7 +142,8 @@ def compose(state, args):
             unhealthy = False
             for service in services or ALL_SERVICES:
                 existing = service_containers(state, service, running_only=False)
-                if '--force-recreate' in flags or not existing or container_hash(existing[0]) != config_hash(service):
+                if '--force-recreate' in flags or not existing or (
+                        '--no-recreate' not in flags and container_hash(existing[0]) != config_hash(service)):
                     state['containers'] = [c for c in state['containers'] if c not in existing]
                     create(state, service)
                     unhealthy = unhealthy or planned_image(service) in state.get('unhealthy', [])
@@ -213,7 +215,7 @@ def run(state, args):
             elif found.get('nocheck'):
                 print('nocheck-running')  # container without a healthcheck
             else:
-                print('healthy' if found.get('healthy', True) else 'unhealthy')
+                print('healthy' if found.get('healthy', True) and c['image'] not in state.get('unhealthy', []) else 'unhealthy')
         else:
             print(c['image'])
     elif command == 'exec':

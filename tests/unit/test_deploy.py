@@ -453,9 +453,11 @@ class TestMaintenanceAndDataServices(DeployHarness):
         self.state['exits'] = ['mysql:8.0']
         result = self.deploy(R2)
         self.assertEqual(result.returncode, 1)
-        self.assertIn('did not become healthy with the new configuration', result.stderr)
-        self.assertIn('previous revision', result.stderr)
+        self.assertIn('MySQL did not become healthy with the new image or configuration', result.stderr)
+        self.assertIn('Parameter Store', result.stderr)
         self.assertNotIn('restarting the previous images', result.stderr)
+        self.assertNotIn('restore the old release', result.stderr)
+        self.assertIn('Do not redeploy the old image', result.stderr)
         # The app stays stopped behind the maintenance page; nothing was started again.
         self.assertEqual(self.running('web'), [])
         self.assertEqual(self.running('scheduler'), [])
@@ -470,8 +472,92 @@ class TestMaintenanceAndDataServices(DeployHarness):
         self.state['exits'] = ['mysql:8.0.99']
         result = self.deploy(R2)
         self.assertEqual(result.returncode, 1)
-        self.assertIn('with the new configuration', result.stderr)
+        self.assertIn('MySQL did not become healthy', result.stderr)
+        self.assertNotIn('restore the old release', result.stderr)
         self.assertEqual(self.running('web'), [])
+
+    def test_redis_configuration_failure_leaves_the_app_stopped_and_invents_no_restore(self):
+        self.live(R2)
+        self.env['BMH_FAKE_CONFIG_REDIS'] = '--maxmemory 1tb'
+        self.state['unhealthy'] = ['redis:7-alpine']
+        self.state['exits'] = ['redis:7-alpine']
+        result = self.deploy(R2)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('Redis did not become healthy with the new configuration', result.stderr)
+        self.assertNotIn('MySQL', result.stderr.split('The application is stopped')[0])
+        self.assertIn('Do not redeploy the old image', result.stderr)
+        self.assertNotIn('restore the old release', result.stderr)
+        self.assertNotIn('restarting the previous images', result.stderr)
+        self.assertEqual(self.running('web'), [])
+        self.assertEqual(self.running('db')[0]['id'], 'db-old')
+        self.assertFalse(self.ran(lambda a: a[:1] == ['start']))
+
+    def test_a_failed_redis_does_not_blame_or_replace_a_healthy_new_mysql(self):
+        self.live(R2)
+        self.write_versions(DB_VERSION='8.0.99', REDIS_VERSION='7.4-alpine')
+        self.state['unhealthy'] = ['redis:7.4-alpine']
+        self.state['exits'] = ['redis:7.4-alpine']
+        result = self.deploy(R2)
+        self.assertEqual(result.returncode, 1)
+        self.assertNotIn('new MySQL', result.stderr)
+        self.assertEqual(self.running('db')[0]['image'], 'mysql:8.0.99')
+        self.assertEqual(self.running('redis')[0]['image'], 'redis:7-alpine')
+
+    def test_a_changed_mysql_series_is_never_restored_by_the_script(self):
+        self.live(R2)
+        self.write_versions(DB_VERSION='8.4.1')
+        self.state['unhealthy'] = ['mysql:8.4.1']
+        self.state['exits'] = ['mysql:8.4.1']
+        result = self.deploy(R2)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('pre-update backup', result.stderr)
+        self.assertNotIn('restarting the previous images', result.stderr)
+        self.assertNotIn('restore the old release', result.stderr)
+        self.assertEqual(self.running('web'), [])
+        self.assertEqual(self.running('db'), [])
+
+    def test_a_rotated_database_password_restarts_only_the_database_after_a_backup(self):
+        self.live(R2)
+        self.env['BMH_FAKE_CONFIG_DB'] = 'MYSQL_PASSWORD=rotated'
+        result = self.deploy(R2)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('db: the configuration changed', result.stdout)
+        self.assertNotIn('redis:', result.stdout)
+        self.assertLess(self.backup_index(), self.compose_index('stop', 'web', 'scheduler'))
+        self.assertEqual(self.running('redis')[0]['id'], 'redis-old')
+
+    def test_a_hash_that_compose_cannot_compute_stops_the_deploy_before_anything_is_touched(self):
+        self.live(R2)
+        self.env['BMH_FAIL'] = 'config --hash'
+        self.env['BMH_FAKE_CONFIG_DB'] = 'changed'
+        result = self.deploy(R2)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('could not compute the configuration hash of db', result.stderr)
+        self.assertFalse(self.ran(lambda a: a[:1] == ['backup']))
+        self.assertFalse(self.ran(lambda a: compose_command(a)[:1] in (['stop'], ['up'])))
+        self.assertEqual([c['id'] for c in self.running('db') + self.running('web')], ['db-old', 'web-old'])
+
+    def test_a_stopped_database_is_started_without_recreating_a_changed_running_redis(self):
+        self.live(R2)
+        self.running('db')[0]['running'] = False
+        self.env['BMH_FAKE_CONFIG_REDIS'] = '--maxmemory 1gb'
+        result = self.deploy(R2)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        first_up = self.index(lambda a: compose_command(a)[:2] == ['up', '-d'])
+        self.assertIn('--no-recreate', self.calls()[first_up])
+        # Redis is replaced only by the change path, behind the maintenance page.
+        self.assertLess(first_up, self.compose_index('stop', 'web', 'scheduler'))
+        self.assertIn('redis: the configuration changed', result.stdout)
+        self.assertNotEqual(self.running('redis')[0]['id'], 'redis-old')
+        self.assertEqual(self.running('db')[0]['id'], 'db-old')
+
+    def test_a_label_that_stays_different_after_the_restart_is_reported_loudly(self):
+        self.live(R2)
+        self.env['BMH_FAKE_CONFIG_DB'] = 'changed'
+        self.env['BMH_FAKE_LABEL_DRIFT'] = '-drift'
+        result = self.deploy(R2)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('WARNING: db still differs from its definition', result.stderr)
 
     def test_unhealthy_database_that_has_exited_restarts_the_previous_image_and_the_old_app(self):
         self.live(R2)
@@ -495,6 +581,7 @@ class TestMaintenanceAndDataServices(DeployHarness):
         self.assertEqual(result.returncode, 1)
         self.assertIn('still running', result.stderr)
         self.assertIn('Inspect the MySQL logs', result.stderr)
+        self.assertNotIn('restore the old release', result.stderr)
         self.assertEqual(self.running('db')[0]['image'], 'mysql:8.0.99')
         self.assertEqual(self.running('web'), [])
         up_calls = [a for a in self.calls() if compose_command(a)[:3] == ['up', '-d', '--wait']]
