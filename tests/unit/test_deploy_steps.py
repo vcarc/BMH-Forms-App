@@ -196,9 +196,9 @@ class TestSshSteps(unittest.TestCase):
 
 
 @unittest.skipUnless(yaml is not None and shutil.which("jq"), "Requires PyYAML and jq")
-class TestHostInfoOutput(unittest.TestCase):
+class TestHostJobOutput(unittest.TestCase):
     def test_the_configuration_output_has_no_account_id_but_the_release_still_gets_the_bucket(self):
-        with tempfile.TemporaryDirectory(prefix="host-info-") as directory:
+        with tempfile.TemporaryDirectory(prefix="host-job-") as directory:
             temp = Path(directory)
             (temp / "bin").mkdir()
             outputs = {"instance_enabled": {"value": True}, "instance_name": {"value": "i"}, "domain": {"value": "s.example.test."},
@@ -209,7 +209,7 @@ class TestHostInfoOutput(unittest.TestCase):
             terraform.chmod(0o755)
             env = dict(os.environ, PATH=f"{temp / 'bin'}:{os.environ['PATH']}", RUNNER_TEMP=str(temp), GITHUB_OUTPUT=str(temp / "out"),
                        GITHUB_ENV=str(temp / "genv"), TF_DIR="x", ENVIRONMENT="staging", AWS_ACCOUNT_ID="123456789012", AWS_REGION="eu-west-1")
-            script = action_script("host-info", "Read the Terraform outputs")
+            script = next(step["run"] for step in yaml.safe_load((ROOT / ".github/workflows/cd.yml").read_text())["jobs"]["host"]["steps"] if step.get("id") == "host")
             result = subprocess.run(["bash", "-eo", "pipefail", "-c", script], env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             configuration = next(line for line in (temp / "out").read_text().splitlines() if line.startswith("configuration="))
