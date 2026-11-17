@@ -1,7 +1,7 @@
 ---
 - name: Install system prerequisites
   ansible.builtin.apt:
-    name: [ca-certificates, curl, git, openssl, python3, sudo, unzip, util-linux, dbus]
+    name: [ca-certificates, curl, git, openssl, python3, sudo, unzip, util-linux, dbus, psmisc]
     state: present
     update_cache: true
     cache_valid_time: 3600
