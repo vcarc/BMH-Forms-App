@@ -1,11 +1,10 @@
-# Install all five backup unit templates in /etc/systemd/system and enable bmh-backup@ubuntu.timer.
-# The instance is the existing Linux user with AWS credentials and Docker access.
+# Installed by Ansible (infra/ansible/tasks/backups.yml) together with bmh-backup@.timer; the timer starts this unit.
+# The instance is the Linux user with AWS credentials and Docker access.
 [Unit]
 Description=BMH daily MySQL backup to S3 (%i)
 Wants=network-online.target
 Requires=docker.service
 After=network-online.target docker.service
-OnFailure=bmh-backup-alert@%i.service
 StartLimitIntervalSec=4h
 StartLimitBurst=3
 
@@ -14,18 +13,18 @@ Type=oneshot
 User=%i
 WorkingDirectory=/opt/bmh-forms-app
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
-Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=AWS_PAGER=
 Environment=AWS_CLI_AUTO_PROMPT=off
-# Non-secret environment selection; absent on existing production hosts.
+# Non-secret settings written by Ansible: environment, bucket, regions, server name.
 EnvironmentFile=-/opt/bmh-forms-app/.deploy/environment
 UMask=0077
-ExecStart=/usr/bin/python3 /opt/bmh-forms-app/scripts/backup_database.py --kind daily
-# Report success promptly; a monitoring failure must not repeat a completed dump.
-ExecStartPost=-/usr/bin/python3 /opt/bmh-forms-app/scripts/backup_health.py
+# deploy.sh holds this lock for the whole deploy, so a backup waits for it (up to 30 minutes) instead of
+# dumping a database that is being migrated. backup.sh takes no lock itself.
+ExecStart=/usr/bin/flock -w 1800 /opt/bmh-forms-app/.deploy/deploy.lock /opt/bmh-forms-app/scripts/backup.sh daily
 Restart=on-failure
 RestartSec=15min
-TimeoutStartSec=45min
+# Up to 30 minutes waiting for a deploy, then up to 45 minutes of dump and upload.
+TimeoutStartSec=75min
 TimeoutStopSec=30s
 Nice=10
 CPUQuota=25%

@@ -175,9 +175,10 @@ class TestInfrastructureWorkflow(unittest.TestCase):
 
         table = [
             (["docs/TESTING.md", "README.md"], False, False), ([], False, False),
-            (["app/models.py"], True, False), (["tests/unit/test_backup_health.py"], True, False),
+            (["app/models.py"], True, False), (["tests/unit/test_backup_scripts.py"], True, False),
             (["Dockerfile"], True, False), (["infra/modules/environment/main.tf"], False, True),
-            (["scripts/ci/publish_images.py"], False, True), (["scripts/lib/deployment.sh"], True, True), (["versions.env"], True, True),
+            (["scripts/ci/publish_images.py"], False, True), (["scripts/lib/deployment.sh"], True, True), (["scripts/lib/environment.sh"], True, True),
+            (["deploy/systemd/bmh-backup@.service"], True, True), (["versions.env"], True, True),
             (["tests/unit/test_publish_images.py"], False, True), (["tests/unit/test_deploy_steps.py"], False, True),
             (["tests/staging/acceptance.py"], True, True),
             (["requirements/base.txt"], False, True), (["infra/README.md"], True, True),

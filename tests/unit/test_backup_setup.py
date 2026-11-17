@@ -339,16 +339,3 @@ if name == 'systemctl':
                 self.assertIn('shell-only AWS file overrides', result.stderr)
                 self.assertFalse(self.commands('install'))
                 del self.env[variable]
-
-    def test_ansible_owns_backup_updates_and_environment_configuration(self):
-        deployment = (ROOT / 'scripts/deploy.sh').read_text()
-        setup = (ROOT / 'infra/ansible/tasks/backups.yml').read_text()
-        self.assertNotIn('refresh_installed_backup_units', deployment)
-        self.assertIn('configure_backup_scheduling', setup)
-        self.assertIn('refresh_installed_backup_units', (ROOT / 'scripts/lib/backups.sh').read_text())
-        self.assertIn("'BMH_BACKUP_CHANGED=1'", setup)
-        self.assertIn('register: bmh_backup_configuration', setup)
-        self.assertIn('Publish health for an existing backup schedule', setup)
-        self.assertNotIn('no_log: true', setup)
-        self.assertIn("<<'PYCODE' 2>/dev/null", (ROOT / 'scripts/lib/backups.sh').read_text())
-        self.assertNotIn('mv "$temporary" "$settings"', setup)

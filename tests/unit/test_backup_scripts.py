@@ -183,5 +183,39 @@ class BackupScriptTests(unittest.TestCase):
         self.assertFalse((self.work / "imported.sql").exists())
 
 
+
+class BackupUnitTests(unittest.TestCase):
+    """The systemd service: what it runs, how it waits for a deploy, and the limits it keeps."""
+
+    def setUp(self):
+        import configparser
+        self.unit = configparser.ConfigParser(strict=False, interpolation=None)
+        self.unit.optionxform = str
+        self.unit.read(ROOT / "deploy/systemd/bmh-backup@.service")
+
+    def test_it_runs_backup_sh_daily_under_the_lock_deploy_sh_holds(self):
+        command = self.unit["Service"]["ExecStart"].split()
+        self.assertEqual(command, ["/usr/bin/flock", "-w", "1800", "/opt/bmh-forms-app/.deploy/deploy.lock",
+                                   "/opt/bmh-forms-app/scripts/backup.sh", "daily"])
+        deploy = (ROOT / "scripts/deploy.sh").read_text()
+        self.assertIn('exec 9> "$STATE/deploy.lock"', deploy)
+        self.assertNotIn("flock", (ROOT / "scripts/backup.sh").read_text())
+
+    def test_the_old_health_and_alert_hooks_are_gone(self):
+        text = (ROOT / "deploy/systemd/bmh-backup@.service").read_text()
+        for gone in ("OnFailure", "ExecStartPost", "backup_health", "backup_database", "PYTHON"):
+            self.assertNotIn(gone, text)
+
+    def test_it_keeps_its_limits_and_sandbox(self):
+        service = self.unit["Service"]
+        for key, value in {"CPUQuota": "25%", "MemoryMax": "256M", "Nice": "10", "NoNewPrivileges": "true",
+                           "PrivateTmp": "true", "ProtectSystem": "strict", "ProtectHome": "read-only",
+                           "ReadWritePaths": "/opt/bmh-forms-app/.deploy", "UMask": "0077"}.items():
+            self.assertEqual(service[key], value, key)
+        self.assertEqual(service["EnvironmentFile"], "-/opt/bmh-forms-app/.deploy/environment")
+        # 30 minutes of waiting for a deploy plus the 45 minutes the dump had before.
+        self.assertEqual(service["TimeoutStartSec"], "75min")
+
+
 if __name__ == "__main__":
     unittest.main()
