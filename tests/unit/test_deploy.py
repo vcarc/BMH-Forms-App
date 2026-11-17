@@ -325,6 +325,16 @@ class TestSchema(DeployHarness):
         self.assertEqual(self.web_images(), [R1])
         self.assertFalse(self.ran(lambda a: a[:1] == ['backup'] or compose_command(a)[:1] in (['stop'], ['up'])))
 
+    def test_a_root_password_that_does_not_open_the_database_stops_before_any_change(self):
+        self.live(R1)
+        self.state['registry'][R2] = image('r2', schema=2)
+        self.env['BMH_FAIL'] = '--user=root'
+        result = self.deploy(R2)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('MySQL root password in .env does not open the running database', result.stderr)
+        self.assertEqual(self.web_images(), [R1])
+        self.assertFalse(self.ran(lambda a: a[:1] == ['backup'] or compose_command(a)[:1] in (['stop'], ['up'])))
+
     def test_failed_backup_stops_before_migrating(self):
         self.live(R1)
         self.state['registry'][R2] = image('r2', schema=2)
