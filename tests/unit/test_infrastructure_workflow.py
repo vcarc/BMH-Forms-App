@@ -564,6 +564,18 @@ class TestPlanPolicy(unittest.TestCase):
         self.assertNotEqual(self.check("apply", [plan_change(["delete", "create"])]).returncode, 0)
         self.assertNotEqual(self.check("apply", [plan_change(["create", "delete"])]).returncode, 0)
 
+    def test_apply_may_replace_the_firewall_of_this_server_so_a_new_allowed_address_applies(self):
+        ports = dict(address="module.environment[0].aws_lightsail_instance_public_ports.app[0]", type_="aws_lightsail_instance_public_ports")
+        mine = {"instance_name": "bmh-staging"}
+        self.assertEqual(self.check("apply", [plan_change(["delete", "create"], before=mine, **ports)]).returncode, 0)
+        # Only this resource, only for this server, only outside production.
+        self.assertNotEqual(self.check("apply", [plan_change(["delete", "create"], before={"instance_name": "other-server"}, **ports)]).returncode, 0)
+        self.assertNotEqual(self.check("apply", [plan_change(["delete"], before=mine, **ports)]).returncode, 0)
+        self.assertNotEqual(self.check("apply", [plan_change(["delete", "create"], before=mine, **ports)], environment="prod").returncode, 0)
+        self.assertNotEqual(self.check("apply", [plan_change(["delete", "create"])]).returncode, 0)
+        bucket = plan_change(["delete", "create"], address="aws_s3_bucket.backups", type_="aws_s3_bucket", before=mine)
+        self.assertNotEqual(self.check("apply", [bucket]).returncode, 0)
+
     def test_destroy_allows_only_the_listed_expected_resources(self):
         self.assertEqual(self.check("destroy", [plan_change(["delete"])]).returncode, 0)
         other = {"name": "other-server", "tags_all": {"Project": "BMH", "Environment": "staging"}}
