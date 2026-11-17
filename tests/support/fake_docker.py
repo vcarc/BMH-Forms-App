@@ -4,6 +4,10 @@ State (JSON at BMH_FAKE_STATE): images by reference, a pullable registry,
 containers per Compose service, the database schema version (state['schema'];
 an image's own head is image['schema']), and switches for failures. Every call
 is appended to BMH_COMMAND_LOG. BMH_FAIL is a substring that makes a call exit 19.
+
+Like Compose, a container carries the hash of the definition it was created from (the image plus the
+settings in BMH_FAKE_CONFIG_<SERVICE>, which stand for command flags, environment and so on), `compose
+config --hash=a,b` prints the hash of the definition on disk, and `up` recreates a container whose hash differs.
 """
 import json
 import os
@@ -55,6 +59,15 @@ def planned_image(service):
     return f'{name}:{os.environ.get(key, values[key])}'
 
 
+def config_hash(service):
+    return f'{planned_image(service)}#{os.environ.get("BMH_FAKE_CONFIG_" + service.upper().replace("-", "_"), "")}'
+
+
+def container_hash(c):
+    """A container set up by a test without a hash carries the one of its image and no extra settings."""
+    return c.get('hash', c['image'] + '#')
+
+
 def create(state, service):
     image = planned_image(service)
     if service in APP_SERVICES and not find_image(state, image):
@@ -62,7 +75,7 @@ def create(state, service):
         sys.exit(18)
     state['next'] += 1
     ident = f'{service}{state["next"]:02d}'
-    state['containers'].append({'id': ident, 'service': service, 'image': image,
+    state['containers'].append({'id': ident, 'service': service, 'image': image, 'hash': config_hash(service),
                                 'running': image not in state.get('exits', [])})
 
 
@@ -103,7 +116,11 @@ def compose(state, args):
             skip = True
         elif not a.startswith('-'):
             services.append(a)
-    if command == 'config':
+    hashes = [a.split('=', 1)[1] for a in rest if a.startswith('--hash=')]
+    if hashes:
+        for service in sorted(hashes[0].split(',')):
+            print(service, config_hash(service))
+    elif command == 'config':
         print('services:')
         for service in ALL_SERVICES:
             print(f'  {service}:\n    image: {planned_image(service)}\n    restart: unless-stopped')
@@ -124,7 +141,7 @@ def compose(state, args):
             unhealthy = False
             for service in services or ALL_SERVICES:
                 existing = service_containers(state, service, running_only=False)
-                if '--force-recreate' in flags or not existing or existing[0]['image'] != planned_image(service):
+                if '--force-recreate' in flags or not existing or container_hash(existing[0]) != config_hash(service):
                     state['containers'] = [c for c in state['containers'] if c not in existing]
                     create(state, service)
                     unhealthy = unhealthy or planned_image(service) in state.get('unhealthy', [])
@@ -185,6 +202,8 @@ def run(state, args):
             return 1
         if '.Name' in fmt:
             print('/' + c.get('name', c['id']))
+        elif 'config-hash' in fmt:
+            print(container_hash(c))
         elif '.State.Status' in fmt and 'Health' not in fmt:
             print('running' if c['running'] else 'exited')
         elif 'Health' in fmt:
