@@ -339,14 +339,10 @@ if [ -z "$old_web" ]; then
     engine=$(docker version -f '{{.Server.Version}}')
     [ "${engine%%.*}" -ge 25 ] || die 'Docker Engine 25 or newer is required.'
 fi
-# Nginx cannot start without a certificate: supply a short-lived one until Certbot issues the real one.
-if [ ! -e nginx/ssl/cert.pem ] && [ ! -L nginx/ssl/cert.pem ]; then
-    (umask 077; openssl req -x509 -nodes -days 1 -newkey rsa:2048 -keyout nginx/ssl/key.pem -out nginx/ssl/cert.pem \
-        -subj "/CN=$DOMAIN" -addext "subjectAltName=DNS:$DOMAIN" >/dev/null 2>&1)
-    chmod 644 nginx/ssl/cert.pem
-    touch nginx/ssl/.placeholder
-fi
-# The marker stays until the HTTPS step installs the real certificate, so a retried deploy checks insecurely too.
+# Certificates belong to Ansible (the deploy playbook makes sure one exists before this script runs).
+[ -s nginx/ssl/cert.pem ] && [ -s nginx/ssl/key.pem ] || die 'No certificate for Nginx (nginx/ssl/cert.pem and key.pem): run the deploy playbook or Configure, which creates it.'
+# While only the placeholder certificate exists (the marker stays until the HTTPS step installs the real one,
+# so a retried deploy too), the smoke check cannot verify the certificate.
 [ ! -f nginx/ssl/.placeholder ] || export BMH_SMOKE_INSECURE=1
 # Resolved here, where a failure really stops the deploy before anything is touched (also before a stopped
 # db or redis is started).

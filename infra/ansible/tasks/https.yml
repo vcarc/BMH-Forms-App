@@ -7,7 +7,6 @@
     load_secrets
     select_active_release
     mkdir -p ./nginx/certbot/.well-known/acme-challenge
-    prepare_bootstrap_certificate "$DOMAIN" >/dev/null
 
     # Ensure nginx is running so HTTP-01 challenges can be served. deploy.sh owns the web
     # containers and their image, so start only these two.
@@ -29,7 +28,7 @@
         --keep-until-expiring
 
     # Validate and link the issued pair without traversing root-owned host paths.
-    prepare_certificate_files "$DOMAIN" managed >/dev/null
+    install_issued_certificate "$DOMAIN" >/dev/null
     # The real certificate is installed: deploy.sh may check HTTPS strictly again.
     rm -f nginx/ssl/.placeholder
 
