@@ -7,9 +7,9 @@
 #   check the secrets and configure the server, deploy the image digests, check staging over HTTPS, close the access).
 # Actions: Build & Deploy = publish the checked-out main commit, then deploy it ·
 #   Deploy Existing Image = deploy the images already published for the given revision (a full commit on main). CD never creates or deletes the server: when staging is off the
-#   plan keeps it off, the run says so in its summary, and a push run skips the host and deploy jobs (it stays green); a manual run fails loudly instead. Deploy Existing Image skips the Terraform job (the host job still reads the state, read-only), so it also works as a manual rollback. When the live-site check fails after a deploy, the deploy job puts the previous release back and still ends red. Only Infra - Terraform & Ansible creates it.
+#   plan keeps it off, the run says so in its summary, and a push run skips the host and deploy jobs (it stays green); a manual run fails loudly instead. Deploy Existing Image skips the Terraform job (the host job still reads the state, read-only), so it also works as a manual rollback. When the live-site check fails after a deploy, the deploy job puts the previous release back and still ends red. Only Infra - Terraform creates it.
 # Prerequisites: the STAGING_ALLOWED_CIDRS repository variable; the staging GitHub Environment; the bmh-staging-plan, bmh-staging-apply and bmh-staging-deploy roles from infra/bootstrap (the deploy role also needs ssm:DescribeParameters for the secrets check);
-#   a server created by Infra - Terraform & Ansible. The deploy job shares its concurrency group with that workflow
+#   a server created by Infra - Terraform. The deploy job shares its concurrency group with that workflow
 #   (<env>-host): a newer waiting run replaces an older waiting one in that group.
 name: CD
 run-name: '${{ github.event_name == ''pull_request'' && format(''PR #{0}'', github.event.pull_request.number) || inputs.environment || ''staging'' }}: ${{ github.event_name == ''pull_request'' && ''Terraform Plan'' || inputs.action || ''Build & Deploy'' }}'
@@ -27,7 +27,7 @@ run-name: '${{ github.event_name == ''pull_request'' && format(''PR #{0}'', gith
       - 'infra/modules/**'
       - 'infra/plan-policy.jq'
       - '.github/workflows/cd.yml'
-      - '.github/workflows/reusable-terraform.yml'
+      - '.github/workflows/infra.yml'
       - '.github/actions/infra-setup/**'
   workflow_dispatch:
     inputs:
@@ -149,17 +149,14 @@ jobs:
     name: Terraform Sync Infrastructure
     # Deploy Existing Image (also the manual rollback) skips Terraform, so a broken infrastructure change cannot block it.
     if: ${{ inputs.action != 'Deploy Existing Image' }}
-    uses: ./.github/workflows/reusable-terraform.yml
+    uses: ./.github/workflows/infra.yml
     with:
       environment: ${{ inputs.environment || 'staging' }}
-      action: ${{ github.ref == 'refs/heads/main' && 'apply' || 'plan' }}
+      action: ${{ github.ref == 'refs/heads/main' && 'Apply' || 'Plan' }}
       keep_server_as_is: true
     permissions:
       contents: read
       id-token: write
-    concurrency:
-      group: ${{ github.event_name == 'pull_request' && format('plan-{0}', github.run_id) || format('{0}-host', inputs.environment || 'staging') }}
-      cancel-in-progress: false
   # Terraform reads the remote state in S3 (read-only plan role): is there a server, its domain, settings and certificate bucket. Nothing is deployed here.
   host:
     name: Terraform Reads S3 Remote State
@@ -196,13 +193,35 @@ jobs:
       uses: ./.github/actions/infra-setup
       with:
         role: plan
+    # An environment that was never applied has no outputs at all: it counts as having no server.
     - name: Read the staging server and settings from remote state
       id: host
-      uses: ./.github/actions/host-info
+      run: |
+        terraform -chdir="$TF_DIR" output -json > "$RUNNER_TEMP/infra-outputs.json"
+        outputs="$RUNNER_TEMP/infra-outputs.json"
+        active=$(jq -er '.instance_enabled.value as $enabled | if . == {} then "false" elif $enabled == true or $enabled == false then ($enabled | tostring) else error("Invalid instance_enabled output") end' "$outputs")
+        instance='' region='' configuration=''
+        if [ "$active" = true ]; then
+          # The outputs must describe this environment and this AWS account.
+          jq -e --arg environment "$ENVIRONMENT" --arg account "$AWS_ACCOUNT_ID" \
+            '.host_configuration.value | .bmh_environment == $environment and .bmh_account_id == $account' "$outputs" > /dev/null \
+            || { echo "::error::The Terraform host outputs do not match the $ENVIRONMENT environment."; exit 1; }
+          # The shared state bucket also holds the certificate cache.
+          jq --arg bucket "bmh-terraform-state-$AWS_ACCOUNT_ID-$AWS_REGION" --arg region "$AWS_REGION" \
+            '.host_configuration.value + {bmh_certificate_bucket: $bucket, bmh_certificate_region: $region, bmh_domain: (.domain.value | rtrimstr("."))}' \
+            "$outputs" > "$RUNNER_TEMP/configuration.json"
+          # Without the account ID and the bucket name that contains it; the deploy job rebuilds the bucket from its own settings.
+          configuration=$(jq -c 'del(.bmh_account_id, .bmh_certificate_bucket)' "$RUNNER_TEMP/configuration.json")
+          case "$configuration" in *"$AWS_ACCOUNT_ID"*) echo "::error::The host configuration still contains the AWS account ID."; exit 1 ;; esac
+          instance=$(jq -r .instance_name.value "$outputs")
+          region=$(jq -r .host_configuration.value.bmh_region "$outputs")
+        fi
+        printf 'active=%s\ninstance=%s\nregion=%s\nconfiguration=%s\n' "$active" "$instance" "$region" "$configuration" >> "$GITHUB_OUTPUT"
+        printf 'HOST_ACTIVE=%s\nHOST_INSTANCE=%s\nHOST_REGION=%s\n' "$active" "$instance" "$region" >> "$GITHUB_ENV"
     - name: Require an active host for a manual deployment
       if: ${{ github.event_name == 'workflow_dispatch' && steps.host.outputs.active != 'true' }}
       run: |
-        echo "::error::There is no active $ENVIRONMENT host. Run Infra - Terraform & Ansible with the action Apply first."
+        echo "::error::There is no active $ENVIRONMENT host. Run Infra - Terraform with the action Apply first."
         exit 1
     - name: Skip automatic deployment when there is no host
       if: ${{ github.event_name == 'push' && steps.host.outputs.active == 'false' }}

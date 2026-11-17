@@ -1,4 +1,4 @@
-"""Guard the Infra - Terraform & Ansible workflow contract and destroy allowlist without AWS."""
+"""Guard the Infra - Terraform workflow contract and destroy allowlist without AWS."""
 import json
 import os
 import re
@@ -36,20 +36,17 @@ def load_workflow(name):
 
 @unittest.skipUnless(yaml is not None, "Requires PyYAML on the workflow runner")
 class TestInfrastructureWorkflow(unittest.TestCase):
-    """infra.yml only decides what runs and when; reusable-terraform.yml does the Terraform work and CD does the Ansible work."""
+    """infra.yml is the only Terraform workflow: run by hand or called by CD. CD does the Ansible work."""
 
     def setUp(self):
         self.workflow, self.trigger = load_workflow("infra.yml")
         self.jobs = self.workflow["jobs"]
-        self.terraform, self.terraform_trigger = load_workflow("reusable-terraform.yml")
-        self.terraform_jobs = self.terraform["jobs"]
 
-    def test_entry_point_has_one_terraform_call_and_no_configure_action(self):
-        self.assertEqual(list(self.jobs), ["terraform"])
-        self.assertEqual(self.jobs["terraform"]["uses"], "./.github/workflows/reusable-terraform.yml")
+    def test_one_workflow_with_a_plan_and_an_apply_job_and_no_configure_action(self):
+        self.assertEqual([job["name"] for job in self.jobs.values()], ["Terraform Plan Infrastructure", "Terraform Apply Infrastructure"])
+        self.assertEqual(self.jobs["apply"]["needs"], "plan")
         self.assertNotIn("Configure", (ROOT / ".github/workflows/infra.yml").read_text())
-        for job in self.jobs.values():
-            self.assertNotIn("needs", job)
+        self.assertFalse((ROOT / ".github/workflows/reusable-terraform.yml").exists())
 
     def test_dropdown_and_run_title(self):
         action = self.trigger["workflow_dispatch"]["inputs"]["action"]
@@ -58,36 +55,41 @@ class TestInfrastructureWorkflow(unittest.TestCase):
         self.assertEqual(self.workflow["run-name"], "${{ inputs.environment }}: ${{ inputs.action }}")
 
     def test_actions_are_compared_exactly_never_parsed_from_text(self):
-        for name in ("infra.yml", "reusable-terraform.yml"):
-            self.assertNotIn("startsWith", (ROOT / ".github/workflows" / name).read_text())
-        self.assertNotIn("if", self.jobs["terraform"])
-        self.assertEqual(
-            self.jobs["terraform"]["with"]["action"],
-            "${{ inputs.action == 'Plan' && 'plan' || inputs.action == 'Apply' && 'apply' || 'destroy' }}")
+        text = (ROOT / ".github/workflows/infra.yml").read_text()
+        self.assertNotIn("startsWith", text)
+        env = self.workflow["env"]
+        self.assertEqual(env["ACTION"], "${{ inputs.action == 'Apply' && 'apply' || inputs.action == 'Destroy' && 'destroy' || 'plan' }}")
+        self.assertEqual(env["MODE"], "${{ inputs.action == 'Destroy' && 'destroy' || 'apply' }}")
+        self.assertIn("inputs.action != 'Plan'", self.jobs["apply"]["if"])
 
-    def test_workers_are_called_only(self):
-        self.assertEqual(list(self.terraform_trigger), ["workflow_call"])
-        self.assertEqual(list(self.terraform_trigger["workflow_call"]["inputs"]), ["environment", "action", "keep_server_as_is"])
+    def test_run_by_hand_or_called_with_the_same_inputs(self):
+        self.assertEqual(set(self.trigger), {"workflow_dispatch", "workflow_call"})
+        call = self.trigger["workflow_call"]
+        self.assertEqual(list(call["inputs"]), ["environment", "action", "keep_server_as_is"])
+        self.assertEqual(list(self.trigger["workflow_dispatch"]["inputs"]), ["environment", "action"])
+        self.assertEqual(call["outputs"]["server_exists"]["value"], "${{ jobs.plan.outputs.server_exists }}")
 
-    def test_callers_pass_the_environment_and_grant_the_oidc_token(self):
-        # A called workflow can only keep or lower the caller's permissions, so the caller must grant the OIDC token.
-        self.assertEqual(self.jobs["terraform"]["with"]["environment"], "${{ inputs.environment }}")
-        self.assertEqual(self.jobs["terraform"]["permissions"], {"contents": "read", "id-token": "write"})
+    def test_one_lock_per_environment_shared_with_the_deploy_and_none_for_pull_request_plans(self):
+        # Defined once here, so CD's calling job must not set the same group (a caller and callee with one group deadlock).
+        group = self.workflow["concurrency"]["group"]
+        self.assertIn("pull_request", group)
+        self.assertIn("format('{0}-host', inputs.environment)", group)
+        self.assertFalse(self.workflow["concurrency"]["cancel-in-progress"])
 
-    def test_terraform_job_names_and_order(self):
-        self.assertEqual([self.terraform_jobs[key]["name"] for key in self.terraform_jobs],
-                         ["Terraform Plan Infrastructure", "Terraform Apply Infrastructure"])
-        self.assertEqual(self.terraform_jobs["apply"]["needs"], "plan")
+    def test_the_oidc_token_is_granted_per_job_only(self):
+        self.assertEqual(self.workflow["permissions"], {"contents": "read"})
+        for job in self.jobs.values():
+            self.assertEqual(job["permissions"], {"contents": "read", "id-token": "write"})
 
     def test_plan_has_no_environment_and_changes_nothing(self):
         # A job with an environment gets an environment OIDC subject, which the read-only plan role does not trust.
-        plan = self.terraform_jobs["plan"]
+        plan = self.jobs["plan"]
         self.assertNotIn("environment", plan)
         self.assertNotIn('terraform -chdir="$TF_DIR" apply', json.dumps(plan))
-        self.assertEqual(self.terraform["env"]["ALLOWED_CIDRS"], "${{ vars.STAGING_ALLOWED_CIDRS }}")
+        self.assertEqual(self.workflow["env"]["ALLOWED_CIDRS"], "${{ vars.STAGING_ALLOWED_CIDRS }}")
 
     def test_plan_steps_run_in_order_and_only_a_destroy_switches_the_instance_off(self):
-        steps = {step["name"]: step for step in self.terraform_jobs["plan"]["steps"]}
+        steps = {step["name"]: step for step in self.jobs["plan"]["steps"]}
         names = list(steps)
         self.assertEqual(names[:2], ["Check out source", "Set up Terraform with the plan role"])
         order = ["Create the Terraform plan file", "Check the plan against the plan policy", "Show the plan on the run page"]
@@ -99,25 +101,20 @@ class TestInfrastructureWorkflow(unittest.TestCase):
         self.assertIn("infra/plan-policy.jq", steps["Check the plan against the plan policy"]["run"])
 
     def test_server_existence_is_read_from_state_before_planning_when_asked(self):
-        names = [step["name"] for step in self.terraform_jobs["plan"]["steps"]]
+        names = [step["name"] for step in self.jobs["plan"]["steps"]]
         self.assertLess(names.index("Check Whether Staging Server Exists"), names.index("Create the Terraform plan file"))
-        step = self.terraform_jobs["plan"]["steps"][names.index("Check Whether Staging Server Exists")]
+        step = self.jobs["plan"]["steps"][names.index("Check Whether Staging Server Exists")]
         self.assertEqual(step["if"], "${{ inputs.keep_server_as_is }}")
         self.assertIn("output -json", step["run"])
         self.assertIn("instance_enabled", step["run"])
         self.assertIn("Staging is off.", step["run"])
-        self.assertEqual(self.terraform["on"]["workflow_call"]["outputs"]["server_exists"]["value"],
+        self.assertEqual(self.trigger["workflow_call"]["outputs"]["server_exists"]["value"],
                          "${{ jobs.plan.outputs.server_exists }}")
 
-    def test_infra_apply_never_passes_instance_enabled_and_does_not_keep_the_server_as_is(self):
-        caller = (ROOT / ".github/workflows/infra.yml").read_text()
-        self.assertNotIn("keep_server_as_is", caller)
-        self.assertNotIn("instance_enabled", caller)
-
     def test_apply_job_applies_the_saved_plan_from_main_only(self):
-        apply = self.terraform_jobs["apply"]
+        apply = self.jobs["apply"]
         self.assertEqual(apply["environment"], "${{ inputs.environment }}")
-        self.assertEqual(apply["if"], "${{ needs.plan.outputs.changes == 'true' && github.ref == 'refs/heads/main' && inputs.action != 'plan' }}")
+        self.assertEqual(apply["if"], "${{ needs.plan.outputs.changes == 'true' && github.ref == 'refs/heads/main' && inputs.action != 'Plan' }}")
         runs = [step.get("run", "") for step in apply["steps"]]
         self.assertTrue(any("sha256sum --check" in run for run in runs))
         self.assertTrue(any("infra/plan-policy.jq" in run for run in runs))
@@ -125,16 +122,11 @@ class TestInfrastructureWorkflow(unittest.TestCase):
         self.assertNotIn("instance_enabled", json.dumps(apply))
         self.assertNotIn("-var", json.dumps(apply))
 
-    def test_only_protected_main_jobs_mutate(self):
-        # One lock per environment covers the whole run.
-        self.assertEqual(self.workflow["concurrency"]["group"], "${{ inputs.environment }}-host")
-        self.assertFalse(self.workflow["concurrency"]["cancel-in-progress"])
-
     def test_workflows_use_the_setup_action_and_variables_are_repository_level(self):
         for name in ("plan", "apply"):
-            uses = [step.get("uses") for step in self.terraform_jobs[name]["steps"]]
+            uses = [step.get("uses") for step in self.jobs[name]["steps"]]
             self.assertIn("./.github/actions/infra-setup", uses)
-        env = self.terraform["env"]
+        env = self.workflow["env"]
         self.assertEqual(env["ALLOWED_CIDRS"], "${{ vars.STAGING_ALLOWED_CIDRS }}")
         # The account and regions are reviewed in terraform.tfvars.json, so no repository variable can change them.
         for variable in ("AWS_ACCOUNT_ID", "AWS_REGION", "SSM_REGION"):
@@ -278,15 +270,13 @@ class TestCdWorkflow(unittest.TestCase):
 
     def test_terraform_plans_on_every_run_and_applies_on_main_only(self):
         job = self.jobs["terraform"]
-        self.assertEqual(job["uses"], "./.github/workflows/reusable-terraform.yml")
-        self.assertEqual(job["with"]["action"], "${{ github.ref == 'refs/heads/main' && 'apply' || 'plan' }}")
+        self.assertEqual(job["uses"], "./.github/workflows/infra.yml")
+        self.assertEqual(job["with"]["action"], "${{ github.ref == 'refs/heads/main' && 'Apply' || 'Plan' }}")
         self.assertEqual(job["permissions"], {"contents": "read", "id-token": "write"})
         self.assertEqual(job["if"], "${{ inputs.action != 'Deploy Existing Image' }}")
         self.assertIs(job["with"]["keep_server_as_is"], True)
-        # The apply holds the same lock as the Infra workflow; a pull request plan holds none.
-        self.assertIn("'{0}-host', inputs.environment || 'staging'", job["concurrency"]["group"])
-        self.assertIn("pull_request", job["concurrency"]["group"])
-        self.assertFalse(job["concurrency"]["cancel-in-progress"])
+        # The lock is set once, inside infra.yml; a second group here would deadlock with it.
+        self.assertNotIn("concurrency", job)
         # Deploy needs the Terraform job green; an apply with no changes is a green job whose apply step is skipped.
         self.assertIn("needs.terraform.result == 'success'", self.deploy["if"])
 
@@ -319,7 +309,8 @@ class TestCdWorkflow(unittest.TestCase):
         self.assertNotEqual(resolve("refs/heads/feature", 3), resolve("refs/heads/main", 3))
         self.assertNotEqual(resolve("refs/heads/feature", 3), resolve("refs/heads/feature", 4))
         self.assertFalse(self.workflow["concurrency"]["cancel-in-progress"])
-        self.assertEqual(self.deploy["concurrency"]["group"], infra["group"].replace("inputs.environment", "inputs.environment || 'staging'"))
+        self.assertIn("format('{0}-host', inputs.environment)", infra["group"])
+        self.assertEqual(self.deploy["concurrency"]["group"], "${{ inputs.environment || 'staging' }}-host")
         self.assertFalse(self.deploy["concurrency"]["cancel-in-progress"])
         for name in ("publish", "host"):
             self.assertNotIn("concurrency", self.jobs[name])
@@ -365,7 +356,7 @@ class TestCdWorkflow(unittest.TestCase):
         self.assertEqual(guard["if"], "${{ github.ref != 'refs/heads/main' }}")
         self.assertIn("::error::CD only publishes and deploys from main.", guard["run"])
         self.assertIn("exit 1", guard["run"])
-        self.assertEqual(next(step for step in steps if step.get("id") == "host")["uses"], "./.github/actions/host-info")
+        self.assertIn("terraform -chdir=\"$TF_DIR\" output -json", next(step for step in steps if step.get("id") == "host")["run"])
         manual = next(step for step in steps if step["name"] == "Require an active host for a manual deployment")
         self.assertIn("github.event_name == 'workflow_dispatch'", manual["if"])
         note = next(step for step in steps if "GITHUB_STEP_SUMMARY" in step.get("run", ""))
@@ -503,29 +494,20 @@ class TestWorkflowNamingConvention(unittest.TestCase):
     """Workflows, jobs, actions and run titles are named like the infra pipeline so they cannot drift."""
 
     ENTRY = ["cd.yml", "ci.yml", "infra.yml", "update-screenshots.yml"]
-    REUSABLE = ["reusable-terraform.yml"]
     VAGUE = {"Application", "Infrastructure", "Checks", "Release", "Staging"}
 
     def setUp(self):
-        self.workflows = {name: load_workflow(name) for name in self.ENTRY + self.REUSABLE}
+        self.workflows = {name: load_workflow(name) for name in self.ENTRY}
 
     def test_only_the_expected_workflow_files_exist(self):
         found = sorted(path.name for path in (ROOT / ".github/workflows").glob("*.yml"))
-        self.assertEqual(found, sorted(self.ENTRY + self.REUSABLE),
-                         "Name new workflows like the infra pipeline (reusable-<tool>.yml for workflow_call "
-                         "files), then update ENTRY/REUSABLE in this test")
-
-    def test_reusable_workflows_are_call_only_and_have_no_run_title(self):
-        for name in self.REUSABLE:
-            workflow, trigger = self.workflows[name]
-            self.assertEqual(list(trigger), ["workflow_call"], name)
-            self.assertNotIn("run-name", workflow, name)
+        self.assertEqual(found, sorted(self.ENTRY),
+                         "Name new workflows like the infra pipeline, then update ENTRY in this test")
 
     def test_entry_workflows_have_a_real_trigger_and_a_run_title(self):
         for name in self.ENTRY:
             workflow, trigger = self.workflows[name]
             self.assertTrue(set(trigger) & {"push", "pull_request", "workflow_dispatch"}, name)
-            self.assertNotIn("workflow_call", trigger, name)
             self.assertIn(": ", workflow.get("run-name", ""), name)
 
     def test_names_are_present_and_never_a_vague_noun(self):
@@ -599,7 +581,7 @@ class TestPlanPolicy(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("jq") and yaml is not None, "Requires jq and PyYAML")
 class TestInfrastructureScripts(unittest.TestCase):
-    """The host-info action's script without AWS; Terraform is a stub."""
+    """The CD host job's script without AWS; Terraform is a stub."""
 
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory(prefix="infra-scripts-")
@@ -625,8 +607,8 @@ class TestInfrastructureScripts(unittest.TestCase):
 
     def host_info(self, outputs):
         (self.temp / "outputs.json").write_text(json.dumps(outputs))
-        action = yaml.safe_load((ROOT / ".github/actions/host-info/action.yml").read_text())
-        script = action["runs"]["steps"][0]["run"]
+        cd = yaml.safe_load((ROOT / ".github/workflows/cd.yml").read_text())
+        script = next(step["run"] for step in cd["jobs"]["host"]["steps"] if step.get("id") == "host")
         return subprocess.run(["bash", "-eo", "pipefail", "-c", script],
                               env=dict(self.env, FAKE_OUTPUTS=str(self.temp / "outputs.json")), capture_output=True, text=True)
 
