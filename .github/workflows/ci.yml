@@ -96,8 +96,6 @@ jobs:
       run: grep -E '^[A-Z_]+=' versions.env >> "$GITHUB_ENV"
     - name: Check Workflows With actionlint
       run: docker run --rm -v "$PWD":/repo -w /repo rhysd/actionlint:"$ACTIONLINT_VERSION" -shellcheck= -pyflakes=
-    - name: Check Shell Scripts With shellcheck
-      run: shellcheck tests/integration/outage_recovery.sh
     - name: Install Terraform
       uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
       with:
@@ -147,9 +145,10 @@ jobs:
       uses: ./.github/actions/bake
       with:
         targets: tools
-    - name: Check Python And Shell Syntax
+    - name: Check Python And Shell Scripts
       run: |
         git diff --check
+        shellcheck scripts/deploy.sh tests/integration/outage_recovery.sh
         find scripts -name '*.sh' -print0 | xargs -0 -n1 bash -n
         docker run --rm --network none -v "$PWD:/workspace:ro" -w /workspace bmh-verify-tools:test python -X pycache_prefix=/tmp/pyc -m compileall -q app scripts tests config.py
     # One worker per CPU, each test file kept on one worker; the 30 slowest tests are listed in the log.
