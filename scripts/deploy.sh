@@ -249,6 +249,15 @@ detect_data_service_changes() {
     if data_service_changed redis "$redis_hash_before" "$redis_hash_planned"; then redis_changed=true; fi
 }
 
+# The one-off container gets the password Compose will give MySQL; the password never appears in a command line.
+check_database_root_password() {
+    heading 'Checking the MySQL root password'
+    # shellcheck disable=SC2016
+    dc run --rm --no-deps -T --entrypoint sh db -c \
+        'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql --protocol=TCP --host=db --user=root --batch --execute="SELECT 1"' >/dev/null ||
+        die 'The MySQL root password in .env does not open the running database. MySQL keeps the password it was created with: put the previous db-root-password back in Parameter Store and run Configure, or change it in MySQL first.'
+}
+
 release_is_running_and_healthy() {
     [ -n "$old_web" ] || return 1
     [ "$maintenance" = false ] || return 1
@@ -599,6 +608,7 @@ main() {
     prepare_images
     check_server_is_ready
     detect_data_service_changes
+    check_database_root_password
 
     if release_is_running_and_healthy; then
         echo 'This release is already running and healthy; checking the other services.'
