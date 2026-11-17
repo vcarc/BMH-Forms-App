@@ -4,6 +4,7 @@ State (JSON at BMH_FAKE_STATE): images by reference, a pullable registry,
 containers per Compose service, the database schema version (state['schema'];
 an image's own head is image['schema']), and switches for failures. Every call
 is appended to BMH_COMMAND_LOG. BMH_FAIL is a substring that makes a call exit 19.
+state['keep'] lists services whose container `up` leaves alone, even when its image is outdated.
 
 Like Compose, a container carries the hash of the definition it was created from (the image plus the
 settings in BMH_FAKE_CONFIG_<SERVICE>, which stand for command flags, environment and so on; BMH_FAKE_LABEL_DRIFT
@@ -143,6 +144,8 @@ def compose(state, args):
             unhealthy = False
             for service in services or ALL_SERVICES:
                 existing = service_containers(state, service, running_only=False)
+                if existing and service in state.get('keep', []):
+                    continue
                 if '--force-recreate' in flags or not existing or (
                         '--no-recreate' not in flags and container_hash(existing[0]) != config_hash(service)):
                     state['containers'] = [c for c in state['containers'] if c not in existing]
@@ -187,9 +190,7 @@ def run(state, args):
     command = args[0]
     if command == 'compose':
         return compose(state, args[1:])
-    if command == 'version':
-        print(state.get('engine', '27.3.1'))
-    elif command in ('info', 'buildx', 'logs'):
+    if command in ('info', 'buildx', 'logs'):
         return 0
     elif command == 'ps':
         # Containers a Compose "run" left behind carry the one-off label.

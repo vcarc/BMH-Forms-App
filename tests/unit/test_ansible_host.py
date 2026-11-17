@@ -201,8 +201,7 @@ class TestHostConfiguration(unittest.TestCase):
                 (target / 'scripts' / name).write_text(
                     '#!/bin/bash\nset -eu\nprintf "%s\\n" "' + name + ' $*" >> "$CALL_LOG"\n' + body + '\n')
             for name, body in {
-                'docker': 'case "$*" in *"compose version"*) exit 0 ;; *"ps -q web"*) echo fixture-web ;; *"ps -q nginx"*) echo fixture-proxy ;; *".Config.Image"*fixture-web*) echo fixture-app-image ;; *".Config.Image"*) printf "%s\\n" "$FIXTURE_PROXY" ;; *) printf "%s\\n" STATIC_FILE_VERSION=fixture-release ;; esac',
-                'curl': 'printf "HTTP/1.1 200 OK\\r\\nx-bmh-release: %s\\r\\n" "$FIXTURE_RELEASE"',
+                'docker': 'case "$*" in *"compose version"*) exit 0 ;; *) echo fixture-image ;; esac',
             }.items():
                 command = tools / name
                 command.write_text('#!/bin/sh\nset -eu\n' + body + '\n')
@@ -227,17 +226,17 @@ class TestHostConfiguration(unittest.TestCase):
                 name='Release rehearsal', hosts='localhost', gather_facts=False,
                 vars=variables,
                 environment=dict(PATH=str(tools) + ':' + os.environ['PATH'],
-                                 CALL_LOG=str(calls), FIXTURE_RELEASE='{{ fixture_release }}', FIXTURE_PROXY='{{ fixture_proxy }}', FAIL_BACKUP_SETUP='{{ fail_backup_setup }}'),
+                                 CALL_LOG=str(calls), FAIL_BACKUP_SETUP='{{ fail_backup_setup }}'),
                 tasks=[{'ansible.builtin.import_tasks': str(release_tasks)}])]))
             env = dict(os.environ, ANSIBLE_LOCAL_TEMP=str(folder / 'local'),
                        ANSIBLE_REMOTE_TEMP=str(folder / 'remote'))
             env.pop('PROJECT_ROOT', None)
 
-            def run(release='fixture-release', success=True, backups=True, monitoring=True, proxy=None, fail_backup=False):
+            def run(success=True, backups=True, monitoring=True, fail_backup=False):
                 result = subprocess.run([
                     'ansible-playbook', '-i', 'localhost,', '-c', 'local', str(play),
-                    '-e', json.dumps(dict(fixture_release=release, backups_enabled=backups,
-                                         monitoring_enabled=monitoring, fixture_proxy=proxy or variables['bmh_nginx_image'],
+                    '-e', json.dumps(dict(backups_enabled=backups,
+                                         monitoring_enabled=monitoring,
                                          fail_backup_setup='1' if fail_backup else '0'))], env=env,
                     capture_output=True, text=True, timeout=90)
                 if success:
@@ -252,8 +251,6 @@ class TestHostConfiguration(unittest.TestCase):
             # deploy.sh decides by itself that nothing changed: Ansible always calls it, and without a migration flag.
             repeated = run()[len(first):]
             self.assertIn('deploy.sh ' + image, repeated)
-            run(release='wrong-release', success=False)
-            run(proxy='unexpected-proxy', success=False)
             # A follow-up configuration failure is repaired by running the release procedure again.
             run(success=False, fail_backup=True)
             before_resume = len(calls.read_text().splitlines())

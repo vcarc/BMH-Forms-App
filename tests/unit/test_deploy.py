@@ -876,6 +876,16 @@ class TestReviewedBehaviour(DeployHarness):
     def test_a_dropped_ssh_session_does_not_stop_the_deploy(self):
         self.assertIn("trap '' HUP PIPE", (ROOT / 'scripts/deploy.sh').read_text())
 
+    def test_a_proxy_running_another_image_fails_the_deploy(self):
+        self.live(R1)
+        self.state['registry'][R2] = image('r2')
+        self.state['keep'] = ['nginx']
+        self.state['images']['bmh-production-nginx:new'] = image('proxy', labels=[])
+        self.env['BMH_NGINX_IMAGE'] = 'bmh-production-nginx:new'
+        result = self.deploy(R2)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('Nginx runs ' + NGINX + ', not bmh-production-nginx:new', result.stderr)
+
 
 if __name__ == '__main__':
     unittest.main()
