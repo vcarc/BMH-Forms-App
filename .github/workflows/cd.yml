@@ -367,16 +367,11 @@ jobs:
         step .deploy; ls -la .deploy || true
         # Read-only: fuser/lsof only list the processes holding the file open. Testing it with flock would
         # take the lock for a moment and could make a deploy starting right then fail.
-        step 'deploy lock (.deploy/deploy.lock, flock)'
+        step 'deploy and backup lock (.deploy/deploy.lock, flock: held by a deploy or by the daily backup; a deploy stops at once, a backup waits up to 30 minutes)'
         if [ ! -e .deploy/deploy.lock ]; then echo 'no lock file'
         elif holders=$(fuser .deploy/deploy.lock 2> /dev/null) || holders=$(lsof -t .deploy/deploy.lock 2> /dev/null); then echo "held by pid: $holders"
         elif command -v fuser > /dev/null || command -v lsof > /dev/null; then echo 'not held'
         else echo 'cannot tell: neither fuser nor lsof is installed'; fi
-        step 'backup lock (.deploy/lock, directory)'
-        if [ -d .deploy/lock ]; then
-          echo "exists, modified $(stat -c %y .deploy/lock), owner $(stat -c %U .deploy/lock), pid $(cat .deploy/lock/pid 2> /dev/null || echo none)"
-        else echo 'no lock'; fi
-        step 'backup setup'; ls -la .deploy/backup-setup* 2>&1 || true
         step 'backup services'; systemctl list-units 'bmh-backup*' --all --no-pager 2>&1 | head -n 12 || true
         if [ "$1" = staging ]; then
           step 'last failed deploy'; tail -n 50 .deploy/last-failed-deploy.log || true

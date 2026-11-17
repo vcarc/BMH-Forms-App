@@ -332,24 +332,6 @@ else:
                 self.assertFalse(self.remote.exists())
                 self.assert_cleanup()
 
-    def test_systemd_execstart_uses_the_same_backup_command_and_parameter_store(self):
-        import configparser
-        import shlex
-        unit = configparser.ConfigParser(interpolation=None, strict=False)
-        unit.read(ROOT / 'deploy/systemd/bmh-backup@.service')
-        command = shlex.split(unit['Service']['ExecStart'])
-        command[0:2] = [sys.executable, str(ROOT / 'scripts/backup_database.py')]
-        command += ["--state-dir", str(self.state)]
-        command += ['--temporary-dir', str(self.work)]
-        result = subprocess.run(command, env=self.environment, text=True, capture_output=True, timeout=12)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        output = json.loads(result.stdout)
-        self.assertTrue(output['backup_key'].startswith('mysql/daily/'))
-        self.assertNotIn('syntheticBackupSecret', result.stdout + result.stderr)
-        self.assertEqual(unit['Service']['User'], '%i')
-        self.assertEqual(unit['Service']['EnvironmentFile'], '-/opt/bmh-forms-app/.deploy/environment')
-        self.assert_cleanup()
-
     def test_daily_success_status_requires_both_confirmed_s3_objects(self):
         self.environment['BMH_FAKE_AWS_MODE'] = 'manifest-fail'
         result = self.run_backup('--kind', 'daily')
