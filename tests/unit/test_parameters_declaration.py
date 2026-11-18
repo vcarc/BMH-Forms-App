@@ -1,9 +1,9 @@
 """infra/parameters.yml is the one list of SSM parameters; Configure must cover it and keep values out of logs."""
+import ast
 from pathlib import Path
 import re
 import unittest
 
-from config import PRODUCTION_SECRETS
 
 # Keep direct unittest execution available on hosts without pytest.
 try:
@@ -19,6 +19,13 @@ except ImportError:
 
 ROOT = Path(__file__).resolve().parents[2]
 ANSIBLE = ROOT / 'infra/ansible'
+
+
+def production_secrets():
+    # Read the names without importing config.py: the infrastructure job has no app dependencies installed.
+    tree = ast.parse((ROOT / 'config.py').read_text())
+    return next(ast.literal_eval(node.value) for node in tree.body
+                if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == 'PRODUCTION_SECRETS' for t in node.targets))
 
 
 def declared():
@@ -49,7 +56,7 @@ class TestParametersDeclaration(unittest.TestCase):
         # env.j2 lines look like: quoted('MAIL_SERVER', bmh_ssm[app ~ 'mail-server'].Value)
         rendered = dict(re.findall(r"quoted\('(\w+)', bmh_ssm\[app ~ '([\w-]+)'\]", (ANSIBLE / 'templates/env.j2').read_text()))
         app = {e['name'] for e in declared() if e['path'] == 'app'}
-        for key in PRODUCTION_SECRETS:
+        for key in production_secrets():
             self.assertIn(key, rendered)
             self.assertIn(rendered[key], app)
 
