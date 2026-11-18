@@ -1,27 +1,24 @@
 module "environment" {
-  source                   = "../../modules/environment"
-  count                    = var.manage_environment ? 1 : 0
-  providers                = { aws = aws, aws.ssm = aws.ssm }
-  environment              = "prod"
-  aws_region               = var.aws_region
-  ssm_region               = var.ssm_region
-  instance_name            = var.instance_name
-  availability_zone        = var.availability_zone
-  blueprint_id             = var.blueprint_id
-  bundle_id                = var.bundle_id
-  ssh_key_pair_name        = var.ssh_key_pair_name
-  ip_address_type          = var.ip_address_type
-  ssh_ipv6_cidrs           = var.ssh_ipv6_cidrs
-  https_ipv6_cidrs         = var.https_ipv6_cidrs
-  ssh_cidrs                = var.ssh_cidrs
-  https_cidrs              = var.https_cidrs
-  static_ip_name           = var.static_ip_name
-  enable_backups           = var.enable_backups
-  backup_retention_days    = var.backup_retention_days
-  enable_logging           = var.enable_logging
-  log_retention_days       = var.log_retention_days
-  enable_backup_monitoring = var.enable_backup_monitoring
-  metric_server            = var.metric_server
-  dns_record               = var.dns_record
-  app_parameters           = var.app_parameters
+  source                = "../../modules/environment"
+  count                 = var.manage_environment ? 1 : 0
+  providers             = { aws = aws, aws.ssm = aws.ssm }
+  environment           = "prod"
+  aws_region            = var.aws_region
+  ssm_region            = var.ssm_region
+  instance_name         = var.instance_name
+  availability_zone     = var.availability_zone
+  blueprint_id          = var.blueprint_id
+  bundle_id             = var.bundle_id
+  ssh_key_pair_name     = var.ssh_key_pair_name
+  ip_address_type       = var.ip_address_type
+  ssh_ipv6_cidrs        = var.ssh_ipv6_cidrs
+  https_ipv6_cidrs      = var.https_ipv6_cidrs
+  ssh_cidrs             = var.ssh_cidrs
+  https_cidrs           = var.https_cidrs
+  static_ip_name        = var.static_ip_name
+  backup_retention_days = var.backup_retention_days
+  log_retention_days    = var.log_retention_days
+  metric_server         = var.metric_server
+  dns_record            = var.dns_record
+  app_parameters        = var.app_parameters
 }

@@ -12,11 +12,10 @@ github_environments         = ["staging"]
 create_github_oidc_provider = false
 
 # Policy, bucket, topic and alarm names are derived as bmh-<env>-<purpose>; only the static IP and the DNS record are named here.
-# backups = true adds the backup and restore users. Existing production static IPs are imported here; never allocate a replacement.
+# Existing production static IPs are imported here; never allocate a replacement.
 provisioning = {
   staging = {
     dns_record = { zone_id = "Z040567839JI8VB7FWVGY", name = "staging-forms.casadosinsights.com.br" }
-    backups    = true
   }
 }
 enable_credential_setup = true

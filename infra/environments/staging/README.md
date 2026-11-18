@@ -5,7 +5,7 @@ in a pull request; GitHub Actions runs Terraform from that same commit.
 
 | File | Purpose |
 | --- | --- |
-| `environment.tfvars.json` | Nonsecret Terraform inputs: account, regions, server size, DNS, firewall, feature flags and internal parameter metadata. |
+| `environment.tfvars.json` | Nonsecret Terraform inputs: account, regions, server size, DNS, firewall and internal parameter metadata. |
 | `backend.config.json` | Existing S3 state bucket, state key, region, encryption and locking. |
 | `main.tf` and the shared environment module | AWS resource definitions. |
 

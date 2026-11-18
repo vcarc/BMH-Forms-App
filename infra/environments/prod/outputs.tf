@@ -6,14 +6,6 @@ output "host_configuration" {
   description = "Nonsecret host settings that Ansible reads to configure the server."
   value       = try(module.environment[0].host_configuration, {})
 }
-output "host_user_name" {
-  description = "IAM user that the application host runs as."
-  value       = try(module.environment[0].host_user_name, null)
-}
-output "backup_user_name" {
-  description = "IAM user that writes database backups, or null when backups are disabled."
-  value       = try(module.environment[0].backup_user_name, null)
-}
 output "domain" {
   description = "Public DNS name of the environment, or null when none is configured."
   value       = try(module.environment[0].domain, null)

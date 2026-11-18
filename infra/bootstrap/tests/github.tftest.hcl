@@ -121,11 +121,9 @@ run "credential_setup_is_scoped" {
     provisioning = {
       staging = {
         static_ip_name = "synthetic-staging"
-        backups        = true
       }
       prod = {
         static_ip_name = "synthetic-prod"
-        backups        = true
       }
     }
   }

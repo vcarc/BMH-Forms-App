@@ -10,13 +10,11 @@ locals {
     sns_topic      = "bmh-${environment}-backup-alerts"
     alarm_prefix   = "bmh-${environment}-backup"
   } }
-  # Environments that also have a backup writer and a restore operator.
-  backup_environments = toset([for environment, config in var.provisioning : environment if config.backups])
   # Key: <environment>-<kind>; the user is named bmh-<kind>-<environment>.
   service_users = merge(
     { for environment in keys(var.provisioning) : "${environment}-app" => { environment = environment, kind = "app" } },
-    { for environment in local.backup_environments : "${environment}-backup" => { environment = environment, kind = "backup" } },
-    { for environment in local.backup_environments : "${environment}-restore" => { environment = environment, kind = "restore" } },
+    { for environment in keys(var.provisioning) : "${environment}-backup" => { environment = environment, kind = "backup" } },
+    { for environment in keys(var.provisioning) : "${environment}-restore" => { environment = environment, kind = "restore" } },
   )
   state_keys = { for environment in keys(var.provisioning) : environment => "bmh/${environment}/terraform.tfstate" }
 }
@@ -138,20 +136,20 @@ resource "aws_iam_policy" "infrastructure" {
       Effect   = "Allow"
       Action   = ["lightsail:AttachStaticIp", "lightsail:DetachStaticIp"]
       Resource = aws_lightsail_static_ip.environment[each.key].arn
-      }] : [], [for statement in [
-      {
-        Sid      = "ReadAlertRecipient"
-        Effect   = "Allow"
-        Action   = ["ssm:GetParameter"]
-        Resource = "arn:aws:ssm:${var.ssm_region}:${var.aws_account_id}:parameter/bmh/backup/${each.key}/alert-recipient"
-      },
-      {
-        Sid      = "ManageBackupBucket"
-        Effect   = "Allow"
-        Action   = ["s3:CreateBucket", "s3:ListBucket", "s3:GetBucketLocation", "s3:GetBucketAcl", "s3:GetBucketCORS", "s3:GetBucketWebsite", "s3:GetBucketVersioning", "s3:GetAccelerateConfiguration", "s3:GetBucketRequestPayment", "s3:GetBucketLogging", "s3:GetLifecycleConfiguration", "s3:GetReplicationConfiguration", "s3:GetBucketObjectLockConfiguration", "s3:GetEncryptionConfiguration", "s3:GetBucketPolicy", "s3:GetBucketTagging", "s3:GetBucketPublicAccessBlock", "s3:GetBucketOwnershipControls", "s3:PutBucketTagging", "s3:PutBucketPublicAccessBlock", "s3:PutBucketOwnershipControls", "s3:PutBucketVersioning", "s3:PutEncryptionConfiguration", "s3:PutBucketPolicy", "s3:PutLifecycleConfiguration", "s3:DeleteBucketPolicy"]
-        Resource = "arn:aws:s3:::${local.names[each.key].bucket}"
-      }
-  ] : statement if each.value.backups]) })
+    }] : [], [
+    {
+      Sid      = "ReadAlertRecipient"
+      Effect   = "Allow"
+      Action   = ["ssm:GetParameter"]
+      Resource = "arn:aws:ssm:${var.ssm_region}:${var.aws_account_id}:parameter/bmh/backup/${each.key}/alert-recipient"
+    },
+    {
+      Sid      = "ManageBackupBucket"
+      Effect   = "Allow"
+      Action   = ["s3:CreateBucket", "s3:ListBucket", "s3:GetBucketLocation", "s3:GetBucketAcl", "s3:GetBucketCORS", "s3:GetBucketWebsite", "s3:GetBucketVersioning", "s3:GetAccelerateConfiguration", "s3:GetBucketRequestPayment", "s3:GetBucketLogging", "s3:GetLifecycleConfiguration", "s3:GetReplicationConfiguration", "s3:GetBucketObjectLockConfiguration", "s3:GetEncryptionConfiguration", "s3:GetBucketPolicy", "s3:GetBucketTagging", "s3:GetBucketPublicAccessBlock", "s3:GetBucketOwnershipControls", "s3:PutBucketTagging", "s3:PutBucketPublicAccessBlock", "s3:PutBucketOwnershipControls", "s3:PutBucketVersioning", "s3:PutEncryptionConfiguration", "s3:PutBucketPolicy", "s3:PutLifecycleConfiguration", "s3:DeleteBucketPolicy"]
+      Resource = "arn:aws:s3:::${local.names[each.key].bucket}"
+    }
+  ]) })
 }
 resource "aws_iam_role_policy_attachment" "infrastructure" {
   for_each   = var.provisioning
