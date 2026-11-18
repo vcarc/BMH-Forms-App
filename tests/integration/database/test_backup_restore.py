@@ -138,7 +138,7 @@ DO INSERT INTO restore_audit VALUES ('event-fired');
             backup = script("backup.sh", "daily")
             self.assertEqual(backup.returncode, 0, backup.stderr)
             [key] = [p.relative_to(work / "s3") for p in (work / "s3").rglob("*.sql.gz")]
-            self.assertRegex(str(key), r"^mysql/daily/\d{8}T\d{6}Z-[a-f0-9]{32}\.sql\.gz$")
+            self.assertRegex(str(key), r"^mysql/daily/bmh-staging-\d{4}(-\d{2}){4}-[a-f0-9]{8}\.sql\.gz$")
             calls = [json.loads(line)["args"] for line in log.read_text().splitlines()]
             self.assertEqual(len(calls), 2)
             self.assertIn("cloudwatch", calls[1])
