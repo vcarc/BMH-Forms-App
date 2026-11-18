@@ -1,4 +1,5 @@
 """scripts/backup.sh and scripts/restore.sh against fake docker and aws commands (no Docker, no AWS)."""
+import datetime
 import gzip
 import json
 import os
@@ -10,7 +11,8 @@ from pathlib import Path
 from tests.support import fake_backup_cli
 
 ROOT = Path(__file__).resolve().parents[2]
-KEY = "mysql/daily/20300101T000000Z-" + "a" * 32 + ".sql.gz"
+KEY = "mysql/daily/bmh-staging-2030-01-01-00-00-3fa9c2d1.sql.gz"
+OLD_KEY = "mysql/daily/20300101T000000Z-" + "a" * 32 + ".sql.gz"
 
 
 class BackupScriptTests(unittest.TestCase):
@@ -45,10 +47,15 @@ class BackupScriptTests(unittest.TestCase):
         return [p.relative_to(self.work / "s3") for p in (self.work / "s3").rglob("*") if p.is_file()]
 
     def test_daily_uploads_with_the_expected_key_and_publishes_the_metric(self):
-        result = self.run_script("backup.sh", "daily")
+        # Kiritimati is UTC+14, so a name made from local time would be a day off.
+        result = self.run_script("backup.sh", "daily", TZ="Pacific/Kiritimati")
         self.assertEqual(result.returncode, 0, result.stderr)
         [key] = self.uploaded()
-        self.assertRegex(str(key), r"^mysql/daily/\d{8}T\d{6}Z-[a-f0-9]{32}\.sql\.gz$")
+        self.assertRegex(str(key), r"^mysql/daily/bmh-staging-\d{4}(-\d{2}){4}-[a-f0-9]{8}\.sql\.gz$")
+        # The time in the name is UTC whatever the server's timezone.
+        stamp = datetime.datetime.strptime(str(key)[len("mysql/daily/bmh-staging-"):-len("-3fa9c2d1.sql.gz")], "%Y-%m-%d-%H-%M")
+        utc_now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+        self.assertLess(abs(utc_now - stamp), datetime.timedelta(minutes=5))
         self.assertIn("CREATE TABLE", gzip.decompress((self.work / "s3" / key).read_bytes()).decode())
         upload, metric = self.calls("aws")
         self.assertEqual(upload[:4], ["--profile", "bmh-backup-staging", "--region", "sa-east-1"])
@@ -157,14 +164,56 @@ class BackupScriptTests(unittest.TestCase):
         self.assertEqual(broken.returncode, 1)
         self.assertIn("partly restored", broken.stderr)
 
+    def test_the_environment_must_be_prod_or_staging(self):
+        self.assertNotEqual(self.run_script("backup.sh", "manual", BMH_ENVIRONMENT="dev").returncode, 0)
+        self.assertEqual(self.uploaded(), [])
+
+    def test_two_backups_in_one_minute_get_different_keys(self):
+        self.run_script("backup.sh", "manual")
+        self.run_script("backup.sh", "manual")
+        self.assertEqual(len(self.uploaded()), 2)
+
+    def test_the_key_names_the_environment(self):
+        self.assertEqual(self.run_script("backup.sh", "manual", BMH_ENVIRONMENT="prod").returncode, 0)
+        [key] = self.uploaded()
+        self.assertRegex(str(key), r"^mysql/manual/bmh-prod-\d{4}(-\d{2}){4}-[a-f0-9]{8}\.sql\.gz$")
+
+    def test_restore_accepts_the_new_and_the_old_key_shape(self):
+        for key in (KEY, OLD_KEY,
+                    "mysql/pre-migration/bmh-prod-2030-12-31-23-59-3fa9c2d1.sql.gz",
+                    "mysql/manual/bmh-staging-2030-01-01-00-00-3fa9c2d1.sql.gz"):
+            with self.subTest(key=key):
+                (self.work / "s3" / key).parent.mkdir(parents=True, exist_ok=True)
+                (self.work / "s3" / key).write_bytes(gzip.compress(b"CREATE TABLE t (id INT);\n"))
+                result = self.run_script("restore.sh", key, FAKE_TABLES="0", AWS_PROFILE="x")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual((self.work / "imported.sql").read_bytes(), b"CREATE TABLE t (id INT);\n")
+
     def test_restore_refuses_keys_of_the_wrong_shape(self):
         self.restore_setup()
         for key in ("mysql/weekly/20300101T000000Z-" + "a" * 32 + ".sql.gz",
                     "mysql/daily/20300101T000000Z-" + "A" * 32 + ".sql.gz",
-                    "mysql/daily/20300101T000000Z-" + "a" * 31 + ".sql.gz"):
+                    "mysql/daily/20300101T000000Z-" + "a" * 31 + ".sql.gz",
+                    "mysql/weekly/bmh-staging-2030-01-01-00-00-3fa9c2d1.sql.gz",
+                    "mysql/daily/bmh-staging-2030-01-01-00-00-00-3fa9c2d1.sql.gz",
+                    "mysql/daily/bmh-staging-2030-01-01-00-00-3FA9C2D1.sql.gz",
+                    "mysql/daily/bmh-staging-2030-01-01-00-00-3fa9c2d.sql.gz",
+                    "mysql/daily/bmh-staging-2030-01-01-00-00-3fa9c2d1a.sql.gz",
+                    "mysql/daily/bmh-dev-2030-01-01-00-00-3fa9c2d1.sql.gz",
+                    "mysql/daily/bmh-Staging-2030-01-01-00-00-3fa9c2d1.sql.gz",
+                    "mysql/daily/BMH-staging-2030-01-01-00-00-3fa9c2d1.sql.gz",
+                    "mysql/daily/bmh-staging-2030-1-01-00-00-3fa9c2d1.sql.gz",
+                    "mysql/daily/bmh-staging-2030-01-01-00-00-3fa9c2d1.sql",
+                    "mysql/daily/../daily/bmh-staging-2030-01-01-00-00-3fa9c2d1.sql.gz",
+                    "mysql/daily/bmh-staging-2030-01-01-00-00-3fa9c2d1.sql.gz/../x.sql.gz",
+                    "mysql/daily/x/bmh-staging-2030-01-01-00-00-3fa9c2d1.sql.gz",
+                    "other/daily/bmh-staging-2030-01-01-00-00-3fa9c2d1.sql.gz",
+                    "x/mysql/daily/bmh-staging-2030-01-01-00-00-3fa9c2d1.sql.gz",
+                    "mysql/daily/bmh-staging-2030-01-01-00-00-3fa9c2d1.sql.gz\n"):
             with self.subTest(key=key):
                 result = self.run_script("restore.sh", key, FAKE_TABLES="0", AWS_PROFILE="x")
                 self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Not a backup key", result.stderr)
                 self.assertEqual(self.calls("aws"), [])
 
     def test_restore_needs_a_profile_and_a_backup_key(self):

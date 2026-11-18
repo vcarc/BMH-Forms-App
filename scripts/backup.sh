@@ -9,6 +9,7 @@
 #   BMH_BACKUP_BUCKET, BMH_BACKUP_REGION   where the backups go
 #   BMH_BACKUP_SERVER, BMH_BACKUP_METRIC_REGION   only for daily: the CloudWatch dimension and region
 #   BMH_DB_CONTAINER                 optional; otherwise found by Compose labels
+# The S3 key is mysql/<kind>/bmh-<env>-YYYY-MM-DD-HH-MM-<8 hex>.sql.gz; the time is always UTC (see main).
 # Self-contained on purpose: scripts/restore.sh has the same in_database and find_database_container.
 # Two AWS profiles, because the backup writer may only upload objects and cannot publish metrics:
 #   bmh-backup-<env> uploads to S3, bmh-app-<env> publishes the metric.
@@ -94,6 +95,7 @@ main() {
     local kind=$1 key tables
     case "$kind" in daily|pre-migration|manual) ;; *) usage ;; esac
     : "${BMH_ENVIRONMENT:?}" "${BMH_BACKUP_BUCKET:?}" "${BMH_BACKUP_REGION:?}"
+    case "$BMH_ENVIRONMENT" in prod|staging) ;; *) die "BMH_ENVIRONMENT must be prod or staging, not $BMH_ENVIRONMENT." ;; esac
     # Check before dumping: a daily backup that cannot report success would only be found out a day later.
     if [ "$kind" = daily ]; then
         : "${BMH_BACKUP_SERVER:?}" "${BMH_BACKUP_METRIC_REGION:?}"
@@ -113,7 +115,11 @@ main() {
 
     work=$(mktemp -d "${TMPDIR:-/tmp}/bmh-backup.XXXXXX")
     trap 'rm -rf "$work"' EXIT
-    key="mysql/$kind/$(date -u +%Y%m%dT%H%M%SZ)-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n').sql.gz"
+    # Named like the AWS resources: bmh-<env>-YYYY-MM-DD-HH-MM-<8 hex>, hyphens only. The time is always UTC
+    # (date -u), whatever the server's timezone. The random part is a safeguard, not decoration: this profile
+    # can upload but not read, and an upload to an existing key replaces that object. Unguessable names mean a
+    # leaked key cannot overwrite past backups, and a rerun in the same minute cannot replace a clean dump.
+    key="mysql/$kind/bmh-$BMH_ENVIRONMENT-$(date -u +%Y-%m-%d-%H-%M)-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n').sql.gz"
 
     echo "Dumping $DATABASE."
     dump_database "$work/dump.sql.gz"

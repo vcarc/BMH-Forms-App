@@ -59,8 +59,12 @@ main() {
     [ "$#" -eq 1 ] || usage
     local key=$1 tables
     : "${BMH_BACKUP_BUCKET:?}" "${BMH_BACKUP_REGION:?}" "${AWS_PROFILE:?Set AWS_PROFILE to the restore profile.}"
-    # Only keys the backup script writes; this also rules out "..".
-    [[ "$key" =~ ^mysql/(daily|pre-migration|manual)/[0-9]{8}T[0-9]{6}Z-[a-f0-9]{32}\.sql\.gz$ ]] || die "Not a backup key: $key"
+    # Only keys the backup script writes; this also rules out "..". Two shapes: the current
+    # bmh-<env>-YYYY-MM-DD-HH-MM-<8 hex>, and the older <date>T<time>Z-<random> of backups already in S3.
+    local kinds='(daily|pre-migration|manual)'
+    local current="^mysql/$kinds/bmh-(staging|prod)-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{2}-[0-9]{2}-[a-f0-9]{8}\\.sql\\.gz$"
+    local legacy="^mysql/$kinds/[0-9]{8}T[0-9]{6}Z-[a-f0-9]{32}\\.sql\\.gz$"
+    [[ "$key" =~ $current || "$key" =~ $legacy ]] || die "Not a backup key: $key"
 
     find_database_container
     tables=$(count_tables)

@@ -301,7 +301,8 @@ with app.app_context():
         self.assertEqual(self.running_image(), self.images[1])
         # The maintenance deploy backed up the database, now with tables, before touching it.
         self.assertEqual(len(uploaded()), before + 1)
-        self.assertTrue(all(p.relative_to(self.work / 's3').parts[:2] == ('mysql', 'pre-migration') for p in uploaded()))
+        self.assertTrue(all(re.fullmatch(r'mysql/pre-migration/bmh-staging-\d{4}(-\d{2}){4}-[a-f0-9]{8}\.sql\.gz',
+                                         str(p.relative_to(self.work / 's3'))) for p in uploaded()))
 
         # With the app stopped, Nginx itself answers every URL with the static maintenance page.
         # This is the last step and the app stays stopped: a web container that is still starting ignores the
