@@ -65,7 +65,7 @@ variable "enable_backups" {
 variable "backup_retention_days" {
   description = "Number of days to keep backups before they expire."
   type        = number
-  default     = 7
+  default     = 35
   validation {
     condition     = var.backup_retention_days >= 1 && floor(var.backup_retention_days) == var.backup_retention_days
     error_message = "Retention must be a positive integer number of days."

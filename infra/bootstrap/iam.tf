@@ -20,12 +20,6 @@ resource "aws_iam_policy" "app" {
       Resource = "arn:aws:ssm:${var.ssm_region}:${var.aws_account_id}:parameter/bmh/${each.key}/*"
     },
     {
-      Sid      = "BackupBootstrap"
-      Effect   = "Allow"
-      Action   = "ssm:GetParameter"
-      Resource = [for name in ["aws-access-key", "aws-secret-key", "bucket", "region"] : "arn:aws:ssm:${var.ssm_region}:${var.aws_account_id}:parameter/bmh/backup/${each.key}/${name}"]
-    },
-    {
       # SecureString parameters are read with decryption, only through Parameter Store in this account.
       Sid       = "DecryptParameters"
       Effect    = "Allow"
