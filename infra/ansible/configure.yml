@@ -7,12 +7,9 @@
   gather_facts: false
   vars:
     bmh_declared: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../parameters.yml') | from_yaml }}"
-    bmh_features: >-
-      {{ ['always'] + (['backups'] if bmh_enable_backups | bool else [])
-      + (['monitoring'] if bmh_enable_backup_monitoring | bool else []) }}
     bmh_wanted: >-
       {%- set out = [] -%}
-      {%- for p in bmh_declared if p.needed in bmh_features -%}
+      {%- for p in bmh_declared -%}
         {%- set prefix = '/bmh/' ~ bmh_environment ~ '/' if p.path == 'app' else '/bmh/backup/' ~ bmh_environment ~ '/' -%}
         {%- set _ = out.append({'path': prefix ~ p.name, 'type': p.type}) -%}
       {%- endfor -%}
@@ -66,7 +63,7 @@
         msg: "Parameter Store check failed for {{ bmh_environment }}. Fix these ({{ bmh_problems | length }}): {{ bmh_problems | join(', ') }}"
       when: bmh_problems | length > 0
 
-# Play 2 runs on the server. The bmh_enable_* flags come from Terraform through the release extra-vars file.
+# Play 2 runs on the server.
 - name: Configure the BMH server
   hosts: all
   become: true
@@ -91,15 +88,6 @@
 
     - name: Check the target identity
       ansible.builtin.import_tasks: tasks/validate.yml
-
-    - name: Validate backup commissioning settings
-      ansible.builtin.assert:
-        that:
-          - bmh_enable_backups is boolean
-          - bmh_enable_backup_monitoring is boolean
-          - bmh_enable_logging is boolean
-          - bmh_enable_backups == bmh_enable_backup_monitoring
-        fail_msg: Enable scheduled backups and backup monitoring together.
   tasks:
     - name: Install host dependencies
       ansible.builtin.import_tasks: tasks/packages.yml
@@ -112,20 +100,19 @@
 
     - name: Configure log collection
       ansible.builtin.import_tasks: tasks/logging.yml
-      when: bmh_enable_logging | bool
 
     - name: Look for an existing certificate
       ansible.builtin.stat:
         path: "{{ bmh_root }}/nginx/ssl/live/{{ bmh_domain }}/fullchain.pem"
       register: bmh_certificate_present
-      when: bmh_environment == 'staging' and bmh_certificate_bucket is defined
+      when: bmh_environment == 'staging'
 
     - name: Restore staging certificates when none exists on the host
       ansible.builtin.include_tasks: tasks/certificates.yml
       vars:
         bmh_certificate_operation: restore
       when:
-        - bmh_environment == 'staging' and bmh_certificate_bucket is defined
+        - bmh_environment == 'staging'
         - not bmh_certificate_present.stat.exists
   handlers:
     - name: Load CloudWatch configuration

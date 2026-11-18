@@ -2,7 +2,5 @@
 BMH_ENVIRONMENT={{ bmh_environment }}
 BMH_BACKUP_SERVER={{ bmh_server }}
 BMH_BACKUP_METRIC_REGION={{ bmh_region }}
-{% if bmh_enable_backups | default(false) %}
 BMH_BACKUP_BUCKET={{ bmh_ssm['/bmh/backup/' ~ bmh_environment ~ '/bucket'].Value }}
 BMH_BACKUP_REGION={{ bmh_ssm['/bmh/backup/' ~ bmh_environment ~ '/region'].Value }}
-{% endif %}

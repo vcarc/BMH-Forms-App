@@ -17,8 +17,7 @@
 - name: Format the swapfile
   ansible.builtin.command:
     cmd: mkswap /swapfile
-  register: bmh_mkswap
-  changed_when: bmh_mkswap.rc == 0
+  changed_when: true
   when: ansible_swaptotal_mb | int == 0
 
 - name: Turn the swapfile on

@@ -3,7 +3,7 @@ description: Check the server tags, fetch a short-lived SSH certificate and the 
 # The caller must already be signed in to AWS with a role that can use the server, and must add an `if: always()` step
 # using ./.github/actions/ssh-close after its last use of the server. Nothing here is stored beyond the job: the key,
 # certificate and known_hosts are files in $RUNNER_TEMP/ssh (mode 0600) and are removed by ssh-close.
-# Sets for later steps: BMH_SSH_CONFIG, BMH_SSH_HOST, BMH_SSH_ENVIRONMENT, ANSIBLE_CONFIG, ANSIBLE_SSH_ARGS, ANSIBLE_HOST_KEY_CHECKING.
+# Sets for later steps: BMH_SSH_CONFIG, ANSIBLE_CONFIG, ANSIBLE_SSH_ARGS.
 inputs:
   environment:
     description: staging or prod. The server must be tagged Project=BMH and Environment=<this>.
@@ -97,11 +97,8 @@ runs:
         # Ansible reads the same ssh configuration, so every connection is verified against the API host keys.
         {
           echo "BMH_SSH_CONFIG=$dir/ssh_config"
-          echo "BMH_SSH_HOST=bmh-target"
-          echo "BMH_SSH_ENVIRONMENT=$ENVIRONMENT"
           echo "ANSIBLE_CONFIG=$GITHUB_WORKSPACE/infra/ansible/ansible.cfg"
           echo "ANSIBLE_SSH_ARGS=-F $dir/ssh_config"
-          echo "ANSIBLE_HOST_KEY_CHECKING=True"
         } >> "$GITHUB_ENV"
     - name: Open the ports for this runner only
       shell: bash

@@ -44,11 +44,10 @@ class TestParametersDeclaration(unittest.TestCase):
     def test_every_entry_is_well_formed_and_unique(self):
         seen = set()
         for entry in declared():
-            self.assertEqual(set(entry), {'name', 'path', 'type', 'creator', 'needed'})
+            self.assertEqual(set(entry), {'name', 'path', 'type', 'creator'})
             self.assertIn(entry['path'], ('app', 'backup'))
             self.assertIn(entry['type'], ('String', 'SecureString'))
             self.assertIn(entry['creator'], ('person', 'terraform', 'generated', 'iam-key'))
-            self.assertIn(entry['needed'], ('always', 'backups', 'monitoring'))
             self.assertNotIn((entry['path'], entry['name']), seen)
             seen.add((entry['path'], entry['name']))
 

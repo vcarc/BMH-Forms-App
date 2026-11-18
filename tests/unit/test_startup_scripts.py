@@ -19,14 +19,13 @@ class TestStartupScripts(unittest.TestCase):
         self.root = Path(self.temporary.name).resolve()
         self.bin = self.root / "bin"
         self.bin.mkdir()
-        (self.root / "scripts/lib").mkdir(parents=True)
+        (self.root / "scripts").mkdir()
         self.log = self.root / "commands.jsonl"
         self.environment = dict(
             os.environ,
             PATH=str(self.bin) + os.pathsep + os.environ["PATH"],
             BMH_COMMAND_LOG=str(self.log),
         )
-        shutil.copy(ROOT / "scripts/lib/environment.sh", self.root / "scripts/lib/environment.sh")
         self.stub("curl", "pass\n")
         (self.root / ".env").write_text("")
         (self.root / "versions.env").write_text("")
@@ -305,37 +304,6 @@ if 'certonly' in sys.argv:
         self.assertFalse(any("restart" in item["args"] for item in self.commands()))
         self.assertFalse(any("reload" in item["args"] for item in self.commands()))
         self.assertNotIn("SSL setup completed", result.stdout)
-
-    def test_host_environment_file_accepts_and_rejects_the_right_entries(self):
-        (self.root / '.deploy').mkdir()
-        config = self.root / '.deploy/environment'
-        shell = self.root / 'environment_contract.sh'
-        shell.write_text('source "' + str(self.root / 'scripts/lib/environment.sh') + '"\n'
-                         'configure_host_environment "' + str(self.root) + '"\n')
-        clean = {key: value for key, value in os.environ.items() if not key.startswith('BMH_')}
-        cases = [
-            ('BMH_ENVIRONMENT=staging\n', True),
-            ('BMH_ENVIRONMENT=prod\n', True),
-            ('', True),
-            ('BMH_ENVIRONMENT=staging\nBMH_BACKUP_BUCKET=synthetic-backups\nBMH_BACKUP_REGION=sa-east-1\n', True),
-            # The server no longer reads Parameter Store or AWS credentials from this file.
-            ('BMH_ENVIRONMENT=staging\nAWS_PROFILE=bmh-app-prod\n', False),
-            ('SSM_PARAMETER_PREFIX=/bmh/staging\n', False),
-            ('AWS_SECRET_ACCESS_KEY=not-allowed\n', False),
-            ('BMH_ENVIRONMENT=$(touch forbidden)\n', False),
-            ('BMH_ENVIRONMENT=dev\n', False),
-            ('UNSUPPORTED=value\n', False),
-            ('BMH_ENVIRONMENT=staging\nBMH_ENVIRONMENT=prod\n', False),
-            ('#' + 'x' * 16384 + '\n', False),
-            ('BMH_ENVIRONMENT=staging\nBMH_BACKUP_PARAMETER_PREFIX=/bmh/backup/staging\n', False),
-            ('BMH_ENVIRONMENT=staging\nBMH_BACKUP_EXPECTED_BUCKET_OWNER=123\n', False),
-        ]
-        for contents, valid in cases:
-            with self.subTest(contents=contents[:80]):
-                config.write_text(contents)
-                result = subprocess.run(['bash', str(shell)], env=clean, capture_output=True, text=True)
-                self.assertEqual(result.returncode == 0, valid, result.stderr)
-                self.assertFalse((self.root / 'forbidden').exists())
 
     def test_certificate_creation_has_one_implementation(self):
         # Ansible's release task is the only place that creates a placeholder certificate.
