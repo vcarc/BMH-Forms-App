@@ -1,7 +1,7 @@
-"""Test-only secret-provider adapter. Never copied into the production image.
+"""Test-only secret adapter. Never copied into the production image.
 
 Runs the real factory with ProductionConfig, MySQL, Redis, secure cookies and
-CSRF. Only AWS/reCAPTCHA/SMTP endpoints and synthetic credentials differ.
+CSRF. Only reCAPTCHA/SMTP endpoints and synthetic credentials differ.
 """
 
 import os
@@ -10,21 +10,31 @@ import os
 def configure_test_secrets():
     if os.environ.get("BMH_DISPOSABLE_STACK") != "1":
         raise RuntimeError("Only for the disposable verification stack")
-    import app.parameter_store as parameters
+    from config import ProductionConfig
 
-    parameters.load_secrets = lambda: {
+    secrets = {
         "SECRET_KEY": "synthetic-browser-secret",
         "DB_USER": "bmh_test",
         "DB_PASSWORD": "synthetic-test-user",
         "REDIS_PASSWORD": "synthetic-test-redis",
-        "RECAPTCHA_SITE_KEY": "",
-        "RECAPTCHA_SECRET_KEY": "",
+        # Production requires a value; the stack then turns reCAPTCHA off below.
+        "RECAPTCHA_SITE_KEY": "synthetic",
+        "RECAPTCHA_SECRET_KEY": "synthetic",
         "MAIL_SERVER": "mail",
-        "MAIL_PORT": 1025,
         "MAIL_USERNAME": "synthetic",
         "MAIL_PASSWORD": "synthetic",
         "MAIL_DEFAULT_SENDER": "sender@example.test",
     }
+    production_init_app = ProductionConfig.init_app
+
+    def init_app(app):
+        # Keep values the stack already passed in; fill only what is missing.
+        for name, value in secrets.items():
+            os.environ.setdefault(name, value)
+        production_init_app(app)
+        app.config.update(RECAPTCHA_SITE_KEY="", RECAPTCHA_SECRET_KEY="", MAIL_PORT=1025)
+
+    ProductionConfig.init_app = staticmethod(init_app)
 
 
 def create_stack_migration_app():

@@ -1,7 +1,4 @@
 BMH_ENVIRONMENT={{ bmh_environment }}
-SSM_PARAMETER_PREFIX=/bmh/{{ bmh_environment }}
-AWS_REGION={{ bmh_ssm_region }}
-AWS_PROFILE=bmh-app-{{ bmh_environment }}
 BMH_BACKUP_SERVER={{ bmh_server }}
 BMH_BACKUP_METRIC_REGION={{ bmh_region }}
 {% if bmh_enable_backups | default(false) %}

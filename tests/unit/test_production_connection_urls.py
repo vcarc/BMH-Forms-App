@@ -1,15 +1,22 @@
 """Production connection URLs must preserve credentials without making network calls."""
 
+import os
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from flask import Flask
 from flask_caching import Cache
 from redis.connection import parse_url
 from sqlalchemy.engine import make_url
 
-from config import ProductionConfig
+from config import PRODUCTION_SECRETS, ProductionConfig
+
+
+def secrets(**overrides):
+    values = dict.fromkeys(PRODUCTION_SECRETS, "test-placeholder")
+    values.update(overrides)
+    return values
 
 
 class TestProductionConnectionURLs(unittest.TestCase):
@@ -23,22 +30,13 @@ class TestProductionConnectionURLs(unittest.TestCase):
         for password in passwords:
             with self.subTest(password_case=passwords.index(password)):
                 username = "user@name:/#%+ space"
-                parameters = {
-                    "/bmh/prod/db-user": username,
-                    "/bmh/prod/db-password": password,
-                    "/bmh/prod/redis-password": password,
-                }
                 app = SimpleNamespace(config={})
 
-                def get_parameter(name, **kwargs):
-                    return parameters.get(name, "test-placeholder")
-
-                # Exercise the real initializer without contacting SSM.
-                client = Mock()
-                client.get_parameter.side_effect = lambda **kwargs: {
-                    "Parameter": {"Value": get_parameter(kwargs["Name"])}
-                }
-                with patch("boto3.client", return_value=client):
+                with patch.dict(
+                    os.environ,
+                    secrets(DB_USER=username, DB_PASSWORD=password, REDIS_PASSWORD=password),
+                    clear=True,
+                ):
                     ProductionConfig.init_app(app)
 
                 database = make_url(app.config["SQLALCHEMY_DATABASE_URI"])
@@ -82,17 +80,12 @@ class TestProductionConnectionURLs(unittest.TestCase):
         production = Flask("production-config-test")
         production.config.from_object(ProductionConfig)
 
-        def get_parameter(name, **kwargs):
-            self.assertNotEqual(name, "/bmh/prod/db-root-password")
-            if name == "/bmh/prod/db-user":
-                return "bmh_user"
-            return "test-placeholder"
-
-        client = Mock()
-        client.get_parameter.side_effect = lambda **kwargs: {
-            "Parameter": {"Value": get_parameter(kwargs["Name"])}
-        }
-        with patch("boto3.client", return_value=client):
+        # The root password is in .env for MySQL, but the application must never load it.
+        with patch.dict(
+            os.environ,
+            secrets(DB_USER="bmh_user", DB_ROOT_PASSWORD="root-placeholder"),
+            clear=True,
+        ):
             ProductionConfig.init_app(production)
 
         self.assertNotIn("DB_ROOT_PASSWORD", production.config)
