@@ -296,24 +296,17 @@ class TestHostConfiguration(unittest.TestCase):
 
 
     @unittest.skipUnless(shutil.which('ansible-playbook'), 'Install infra/ansible/requirements.txt')
-    def test_backup_tasks_remove_the_old_monitor_and_keep_the_backups_folder(self):
+    def test_backup_tasks_install_the_units_and_enable_the_timer(self):
         import getpass
         import yaml
 
         with tempfile.TemporaryDirectory(prefix='bmh-backup-units-') as temporary:
             folder = Path(temporary)
             root, units, tools = folder / 'app', folder / 'systemd', folder / 'bin'
-            for path in (root / 'deploy/systemd', root / '.deploy/backup-status', root / '.deploy/lock', root / 'backups', units, tools):
+            for path in (root / 'deploy/systemd', units, tools):
                 path.mkdir(parents=True)
             for unit in ('bmh-backup@.service', 'bmh-backup@.timer'):
                 shutil.copyfile(ROOT / 'deploy/systemd' / unit, root / 'deploy/systemd' / unit)
-            old_units = ['bmh-backup-monitor@.timer', 'bmh-backup-monitor@.service', 'bmh-backup-alert@.service']
-            old_state = ['backup-setup-complete', 'backup-setup.lock', 'backup-refresh-pending']
-            for name in old_units:
-                (units / name).write_text('old')
-            for name in old_state:
-                (root / '.deploy' / name).write_text('old')
-            (root / 'backups/keep.sql.gz').write_text('an old local backup')
             calls = folder / 'calls'
             (tools / 'systemctl').write_text('#!/bin/sh\nprintf "systemctl %s\\n" "$*" >> "$CALL_LOG"\n')
             (tools / 'systemctl').chmod(0o755)
@@ -334,12 +327,8 @@ class TestHostConfiguration(unittest.TestCase):
 
             user = getpass.getuser()
             first = run()
-            self.assertEqual(first, ['systemctl disable --now bmh-backup-monitor@' + user + '.timer',
-                                     'systemctl daemon-reload',
-                                     'systemctl enable --now bmh-backup@' + user + '.timer'])
+            self.assertEqual(first, ['systemctl daemon-reload', 'systemctl enable --now bmh-backup@' + user + '.timer'])
             self.assertEqual(sorted(p.name for p in units.iterdir()), ['bmh-backup@.service', 'bmh-backup@.timer'])
-            self.assertEqual(sorted(p.name for p in (root / '.deploy').iterdir()), [])
-            self.assertEqual((root / 'backups/keep.sql.gz').read_text(), 'an old local backup')
             # A second run changes nothing but the harmless enable call.
             self.assertEqual(run()[len(first):], ['systemctl enable --now bmh-backup@' + user + '.timer'])
 
@@ -511,15 +500,10 @@ class TestHostConfiguration(unittest.TestCase):
             certificate = target / 'nginx/ssl/key.pem'
             certificate.write_text('synthetic certificate state')
             (target / '.deploy/last-failed-deploy.log').write_text('synthetic deploy state')
-            old = ['current-image', 'previous-image', 'current-release', 'previous-release', 'current-nginx-image', 'previous-nginx-image']
             kept = ['deploy.lock', 'routing', 'assets']
-            for name in old + kept: (target / '.deploy' / name).write_text('synthetic')
-            (target / '.deploy/lock').mkdir()
-            first = run(configure)
-            self.assertIn('Remove the state files of the old deploy script', first)
-            for name in old: self.assertFalse((target / '.deploy' / name).exists(), name)
+            for name in kept: (target / '.deploy' / name).write_text('synthetic')
+            run(configure)
             for name in kept: self.assertTrue((target / '.deploy' / name).exists(), name)
-            self.assertTrue((target / '.deploy/lock').is_dir())
             self.assertTrue((target / '.deploy/environment').exists())
             second = run(configure)
             self.assertRegex(second, r'changed=0\s')

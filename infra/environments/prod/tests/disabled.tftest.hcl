@@ -17,7 +17,7 @@ variables {
   enable_backups           = false
   backup_retention_days    = 7
   enable_backup_monitoring = false
-  metric_server            = "bmh-forms-app"
+  metric_server            = "bmh-prod"
   app_parameters = {
     domain             = "app.example.com"
     db-user            = "bmh_user"
