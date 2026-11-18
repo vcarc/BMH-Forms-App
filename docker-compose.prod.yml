@@ -6,6 +6,19 @@ x-default-logging: &default-logging
     max-size: "10m"
     max-file: "5"
 
+# The app's secrets, rendered into .env by the Configure step. The app reads them as plain environment variables.
+x-app-secrets: &app-secrets
+  SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env}
+  RECAPTCHA_SITE_KEY: ${RECAPTCHA_SITE_KEY:?Set RECAPTCHA_SITE_KEY in .env}
+  RECAPTCHA_SECRET_KEY: ${RECAPTCHA_SECRET_KEY:?Set RECAPTCHA_SECRET_KEY in .env}
+  MAIL_SERVER: ${MAIL_SERVER:?Set MAIL_SERVER in .env}
+  MAIL_USERNAME: ${MAIL_USERNAME:?Set MAIL_USERNAME in .env}
+  MAIL_PASSWORD: ${MAIL_PASSWORD:?Set MAIL_PASSWORD in .env}
+  MAIL_DEFAULT_SENDER: ${MAIL_DEFAULT_SENDER:?Set MAIL_DEFAULT_SENDER in .env}
+  DB_USER: ${DB_USER:?Set DB_USER in .env}
+  DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+  REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
+
 services:
   # Send public requests to the active application version.
   nginx:
@@ -20,7 +33,7 @@ services:
       - ./.deploy/assets:/srv/bmh-releases:ro
       - ./.deploy/routing:/etc/nginx/routing:ro
     environment:
-      - DOMAIN=${DOMAIN:?Load DOMAIN from Parameter Store before starting production}
+      - DOMAIN=${DOMAIN:?Set DOMAIN in .env}
       - SSL_MODE=production
     depends_on:
       web:
@@ -42,28 +55,24 @@ services:
     extends: {file: docker-compose.base.yml, service: web}
     image: ${BMH_APP_IMAGE:-bmh-production-app:local}
     stop_grace_period: 150s
-    # AWS credentials are loaded from Parameter Store on host via load_secrets.sh
-    # Container uses these credentials to fetch all other secrets from Parameter Store
+    # The secrets are rendered into .env by the Configure step; the app only reads environment variables.
     environment:
-      - APP_ENV=production
-      - BMH_ENVIRONMENT=${BMH_ENVIRONMENT:-}
-      - SSM_PARAMETER_PREFIX=${SSM_PARAMETER_PREFIX:-/bmh/${BMH_ENVIRONMENT:-prod}}
-      - FLASK_SKIP_DOTENV=1
-      - FLASK_DEBUG=0
-      - FLASK_APP=app:create_app
-      - AWS_REGION=${AWS_REGION:?Load AWS_REGION from the host environment before starting production}  # Required for Parameter Store access
-      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}  # For Parameter Store access
-      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}  # For Parameter Store access
-      - SCHEDULER_ENABLED=false  # Scheduler runs in dedicated scheduler service
-      - SCHEDULER_API_ENABLED=false  # Disable scheduler API in production
-      - SCHEDULER_TIMEZONE=America/Sao_Paulo  # Set to Brazil timezone
-      - LOG_LEVEL=INFO
-      - USE_HTTPS=true  # SSL configured for ${DOMAIN}
+      APP_ENV: "production"
+      BMH_ENVIRONMENT: ${BMH_ENVIRONMENT:-}
+      <<: *app-secrets
+      FLASK_SKIP_DOTENV: "1"
+      FLASK_DEBUG: "0"
+      FLASK_APP: "app:create_app"
+      SCHEDULER_ENABLED: "false"  # Scheduler runs in dedicated scheduler service
+      SCHEDULER_API_ENABLED: "false"  # Disable scheduler API in production
+      SCHEDULER_TIMEZONE: "America/Sao_Paulo"  # Set to Brazil timezone
+      LOG_LEVEL: "INFO"
+      USE_HTTPS: "true"  # SSL configured for ${DOMAIN}
       # Gunicorn configuration
-      - GUNICORN_WORKERS=${GUNICORN_WORKERS:-2}  # Number of worker processes
-      - GUNICORN_THREADS=${GUNICORN_THREADS:-2}  # Threads per worker
-      - GUNICORN_WORKER_CLASS=${GUNICORN_WORKER_CLASS:-sync}  # Worker class
-      - GUNICORN_TIMEOUT=${GUNICORN_TIMEOUT:-120}  # Request timeout
+      GUNICORN_WORKERS: ${GUNICORN_WORKERS:-2}  # Number of worker processes
+      GUNICORN_THREADS: ${GUNICORN_THREADS:-2}  # Threads per worker
+      GUNICORN_WORKER_CLASS: ${GUNICORN_WORKER_CLASS:-sync}  # Worker class
+      GUNICORN_TIMEOUT: ${GUNICORN_TIMEOUT:-120}  # Request timeout
     depends_on:
       db:
         condition: service_healthy
@@ -89,19 +98,16 @@ services:
     stop_grace_period: 150s
     # Same env as web so app can connect to DB/Redis and load config; scheduler runs here only
     environment:
-      - APP_ENV=production
-      - BMH_ENVIRONMENT=${BMH_ENVIRONMENT:-}
-      - SSM_PARAMETER_PREFIX=${SSM_PARAMETER_PREFIX:-/bmh/${BMH_ENVIRONMENT:-prod}}
-      - FLASK_SKIP_DOTENV=1
-      - FLASK_DEBUG=0
-      - AWS_REGION=${AWS_REGION:?Load AWS_REGION from the host environment before starting production}
-      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
-      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
-      - SCHEDULER_ENABLED=true
-      - SCHEDULER_API_ENABLED=false
-      - SCHEDULER_TIMEZONE=America/Sao_Paulo
-      - LOG_LEVEL=INFO
-      - USE_HTTPS=true
+      APP_ENV: "production"
+      BMH_ENVIRONMENT: ${BMH_ENVIRONMENT:-}
+      <<: *app-secrets
+      FLASK_SKIP_DOTENV: "1"
+      FLASK_DEBUG: "0"
+      SCHEDULER_ENABLED: "true"
+      SCHEDULER_API_ENABLED: "false"
+      SCHEDULER_TIMEZONE: "America/Sao_Paulo"
+      LOG_LEVEL: "INFO"
+      USE_HTTPS: "true"
     depends_on:
       db:
         condition: service_healthy
@@ -128,11 +134,10 @@ services:
     # Give MySQL time to flush and shut down cleanly before Docker kills it.
     stop_grace_period: 120s
     environment:
-      # These must be set as environment variables on the host
-      # Load using scripts/load_secrets.sh with the selected host environment.
-      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?Load DB_ROOT_PASSWORD before starting production}
-      MYSQL_USER: ${DB_USER:?Load DB_USER from Parameter Store before starting production}
-      MYSQL_PASSWORD: ${DB_PASSWORD:?Load DB_PASSWORD before starting production}
+      # Rendered into .env by the Configure step.
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?Set DB_ROOT_PASSWORD in .env}
+      MYSQL_USER: ${DB_USER:?Set DB_USER in .env}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
     # Port 3306 not exposed externally for security
     # Services communicate via internal network
     volumes:
@@ -194,16 +199,15 @@ services:
     # Port 6379 not exposed externally for security
     # Services communicate via internal network
     environment:
-      # This must be set as environment variable on the host
-      # Load using scripts/load_secrets.sh with the selected host environment.
-      - REDIS_PASSWORD=${REDIS_PASSWORD:?Load REDIS_PASSWORD before starting production}
+      # Rendered into .env by the Configure step.
+      - REDIS_PASSWORD=${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
     volumes:
       - redis_data:/data
     restart: unless-stopped
     command:
       - redis-server
       - --requirepass
-      - ${REDIS_PASSWORD:?Load REDIS_PASSWORD before starting production}
+      - ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
       - --appendonly
       - "yes"
       - --appendfsync

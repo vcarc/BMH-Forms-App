@@ -26,7 +26,8 @@ ANSIBLE = ROOT / 'infra/ansible'
 
 
 SYNTHETIC_PARAMETERS = {'/bmh/staging/' + name: {'Type': 'String', 'Value': 'synthetic-' + name} for name in [
-    'aws-access-key', 'aws-secret-key', 'db-user', 'db-password', 'db-root-password', 'redis-password', 'domain']}
+    'aws-access-key', 'aws-secret-key', 'db-user', 'db-password', 'db-root-password', 'redis-password', 'domain',
+    'secret-key', 'recaptcha-site-key', 'recaptcha-secret-key', 'mail-server', 'mail-username', 'mail-password', 'mail-sender']}
 BACKUP_PARAMETERS = {'/bmh/backup/staging/' + name: {'Type': 'String', 'Value': 'synthetic-backup-' + name} for name in [
     'aws-access-key', 'aws-secret-key', 'bucket', 'region']}
 
@@ -67,21 +68,18 @@ class TestHostConfiguration(unittest.TestCase):
                 'sys.exit(0 if not os.path.isfile(sys.argv[1]) else 1)',
                 str(domain / 'fullchain.pem')], capture_output=True, text=True)
             self.assertEqual(denied.returncode, 0, denied.stderr)
-            script = ('PROJECT_ROOT="' + str(ROOT) + '"\nsource "' + str(ROOT / 'scripts/lib/deployment.sh') + '"\n'
-                      'compose() { while [ "$1" != -ec ]; do shift; done; '
-                      'shift; program=$1; shift; name=$1; shift 2; '
-                      'sh -ec "$program" "$name" "$CERTIFICATE_ROOT" "$@"; }\n'
-                      'install_issued_certificate staging.example.test\n')
-            env = dict(os.environ, CERTIFICATE_ROOT=str(ssl))
+            # The linking step of the certificate task runs inside the Certbot container; run it on this folder instead.
+            task = (ANSIBLE / 'tasks/https.yml').read_text()
+            linking = task.split("--entrypoint sh certbot -ec '", 1)[1].split("' bmh-certificates", 1)[0]
+            script = 'sh -ec "$1" bmh-certificates "$2" staging.example.test'
             for generation in (1, 2):
                 if generation == 2:
                     for name in ('fullchain', 'privkey'):
                         (archive / (name + '2.pem')).write_text('renewed-' + name)
                         (domain / (name + '.pem')).unlink()
                         (domain / (name + '.pem')).symlink_to('../../archive/' + name + '2.pem')
-                result = subprocess.run(['bash', '-c', script], env=env, text=True, capture_output=True)
+                result = subprocess.run(['bash', '-c', script, 'bash', linking, str(ssl)], text=True, capture_output=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(result.stdout.strip(), 'managed')
                 self.assertEqual(os.readlink(ssl / 'cert.pem'), 'live/staging.example.test/fullchain.pem')
                 self.assertEqual((ssl / 'key.pem').stat().st_mode & 0o777, 0o600)
                 self.assertEqual((ssl / 'key.pem').stat().st_uid, 0)
@@ -89,13 +87,11 @@ class TestHostConfiguration(unittest.TestCase):
                 self.assertEqual(live.stat().st_mode & 0o777, 0o700)
             self.assertEqual((ssl / 'cert.pem').read_text(), 'renewed-fullchain')
 
-    def test_environment_preserves_compute_and_parameter_region_separation(self):
+    def test_environment_holds_only_the_host_selectors(self):
         values = dict(line.split('=', 1) for line in self.render('environment.j2').splitlines())
-        self.assertEqual(values['AWS_REGION'], 'sa-east-1')
         self.assertEqual(values['BMH_BACKUP_METRIC_REGION'], 'us-east-1')
-        self.assertEqual(values['AWS_PROFILE'], 'bmh-app-staging')
-        self.assertEqual(values['SSM_PARAMETER_PREFIX'], '/bmh/staging')
-        self.assertNotIn('AWS_SECRET_ACCESS_KEY', values)
+        for name in ('AWS_REGION', 'AWS_PROFILE', 'SSM_PARAMETER_PREFIX', 'AWS_SECRET_ACCESS_KEY'):
+            self.assertNotIn(name, values)
 
     def test_environment_names_the_backup_bucket_and_region_only_when_backups_are_on(self):
         off = dict(line.split('=', 1) for line in self.render('environment.j2').splitlines())
@@ -107,13 +103,17 @@ class TestHostConfiguration(unittest.TestCase):
         for name in ('BMH_ENVIRONMENT', 'BMH_BACKUP_SERVER', 'BMH_BACKUP_METRIC_REGION'):
             self.assertIn(name, on)
 
-    def test_compose_settings_hold_what_load_secrets_exports(self):
+    def test_compose_settings_hold_every_value_compose_and_the_app_need(self):
         values = dict(line.split('=', 1) for line in self.render('env.j2').splitlines() if line)
-        for name in ['AWS_REGION', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'DB_USER', 'DB_PASSWORD',
-                     'DB_ROOT_PASSWORD', 'REDIS_PASSWORD', 'DOMAIN', 'BMH_ENVIRONMENT', 'SSM_PARAMETER_PREFIX']:
+        for name in ['DB_USER', 'DB_PASSWORD', 'DB_ROOT_PASSWORD', 'REDIS_PASSWORD', 'DOMAIN', 'BMH_ENVIRONMENT',
+                     'SECRET_KEY', 'RECAPTCHA_SITE_KEY', 'RECAPTCHA_SECRET_KEY', 'MAIL_SERVER', 'MAIL_USERNAME',
+                     'MAIL_PASSWORD', 'MAIL_DEFAULT_SENDER']:
             self.assertIn(name, values)
         self.assertEqual(values['DB_PASSWORD'], "'synthetic-db-password'")
-        self.assertEqual(values['AWS_REGION'], 'sa-east-1')
+        self.assertEqual(values['MAIL_DEFAULT_SENDER'], "'synthetic-mail-sender'")
+        # The server and the app never read Parameter Store: no AWS settings in .env.
+        for name in ['AWS_REGION', 'AWS_PROFILE', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'SSM_PARAMETER_PREFIX']:
+            self.assertNotIn(name, values)
 
     def test_compose_settings_quote_values_so_compose_reads_them_back_unchanged(self):
         # Compose .env rule: single quotes are literal (no $ interpolation, no escapes, no ' #' comment, spaces kept);
@@ -209,12 +209,9 @@ class TestHostConfiguration(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='bmh-release-rehearsal-') as temporary:
             folder = Path(temporary)
             target, tools = folder / 'app', folder / 'bin'
-            (target / 'scripts/lib').mkdir(parents=True)
+            (target / 'scripts').mkdir(parents=True)
             (target / '.deploy').mkdir()
             tools.mkdir()
-            for name in ['deployment.sh', 'compose.sh', 'environment.sh']:
-                shutil.copyfile(ROOT / 'scripts/lib' / name, target / 'scripts/lib' / name)
-            (target / 'scripts/load_secrets.sh').write_text('export DOMAIN=staging.example.test\n')
             calls = folder / 'calls'
             scripts = {
                 'deploy.sh': 'test -z "${2:-}"',

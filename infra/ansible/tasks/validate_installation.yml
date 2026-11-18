@@ -50,11 +50,10 @@
     that:
       - "('BMH_ENVIRONMENT=' ~ bmh_environment) in (bmh_environment_file.content | b64decode).splitlines()"
   when: bmh_existing_environment.stat.exists
-- name: Check the host environment, regions and AWS account
+- name: Check the host environment and the metric region
   ansible.builtin.assert:
     that:
       - "('BMH_ENVIRONMENT=' ~ bmh_environment) in (bmh_environment_file.content | b64decode).splitlines()"
-      - "('AWS_REGION=' ~ bmh_ssm_region) in (bmh_environment_file.content | b64decode).splitlines()"
       - "('BMH_BACKUP_METRIC_REGION=' ~ bmh_region) in (bmh_environment_file.content | b64decode).splitlines()"
   when: bmh_existing_environment.stat.exists and (bmh_require_existing_configuration | default(false) | bool)
 - name: Verify the selected AWS profile and account

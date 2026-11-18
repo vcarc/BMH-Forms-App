@@ -7,7 +7,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 cd "$PROJECT_ROOT"
-source "$SCRIPT_DIR/lib/deployment.sh"
+[ -f .env ] || { echo 'Missing .env: the server is not configured. Run the Configure step first.' >&2; exit 1; }
+
+dc() { docker compose --env-file versions.env --env-file .env "$@"; }
 
 # Check if required arguments provided
 if [ $# -lt 3 ]; then
@@ -32,7 +34,12 @@ if [ $# -lt 3 ]; then
     exit 1
 fi
 
-select_active_release
+# Run the image the web container runs now; without one, Compose falls back to the local image.
+web=$(dc -f docker-compose.prod.yml ps -q web | head -n 1)
+if [ -n "$web" ]; then
+    BMH_APP_IMAGE=$(docker inspect -f '{{.Config.Image}}' "$web")
+    export BMH_APP_IMAGE
+fi
 
 EMAIL="$1"
 NAME="$2"
@@ -61,7 +68,7 @@ echo "CPF: $CPF"
 echo ""
 
 # Run in one-off container with no TTY
-if compose -f docker-compose.prod.yml run --rm --no-deps \
+if dc -f docker-compose.prod.yml run --rm --no-deps \
     -T \
     -e APP_ENV=production \
     -e FLASK_DEBUG=0 \

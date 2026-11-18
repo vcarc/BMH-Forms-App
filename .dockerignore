@@ -100,7 +100,6 @@ setup-env.sh
 *.dump
 flask_session/
 .aws/
-/load_secrets.sh
 marketing/
 
 # Host-local manual release state and extracted public assets

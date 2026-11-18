@@ -1,29 +1,28 @@
 """Configuration behavior, independent of AWS and database availability."""
 
-import builtins
 from datetime import timedelta
 import json
 import os
 from pathlib import Path
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from flask import Flask
 
-from config import DevelopmentConfig, ProductionConfig, configure_app
+from config import PRODUCTION_SECRETS, DevelopmentConfig, ProductionConfig, configure_app
 
 
 class TestConfiguration(unittest.TestCase):
     @staticmethod
-    def ssm_client(value):
-        client = Mock()
-        client.get_parameter.return_value = {"Parameter": {"Value": value}}
-        return client
+    def secrets(value="synthetic-value", **overrides):
+        return {**dict.fromkeys(PRODUCTION_SECRETS, value), **overrides}
 
     def test_production_stays_production_when_debug_variable_is_enabled(self):
         with patch.dict(
-            os.environ, {"APP_ENV": "production", "FLASK_DEBUG": "1"}, clear=True
-        ), patch("boto3.client", return_value=self.ssm_client("synthetic-value")):
+            os.environ,
+            {"APP_ENV": "production", "FLASK_DEBUG": "1", **self.secrets()},
+            clear=True,
+        ):
             app = Flask(__name__)
             configure_app(app)
         self.assertEqual(app.config["APP_ENV"], "production")
@@ -55,37 +54,25 @@ class TestConfiguration(unittest.TestCase):
                 self.assertFalse(app.debug)
                 load.assert_not_called()
 
-    def test_development_and_testing_do_not_import_aws(self):
-        original_import = builtins.__import__
-
-        def without_aws(name, *args, **kwargs):
-            if name == "app.parameter_store" or name.split(".")[0] in (
-                "boto3",
-                "botocore",
-            ):
-                raise AssertionError("AWS import outside production")
-            return original_import(name, *args, **kwargs)
-
-        for environment in ("development", "testing"):
-            with self.subTest(environment=environment), patch(
-                "builtins.__import__", side_effect=without_aws
-            ), patch("dotenv.load_dotenv"), patch.object(
-                ProductionConfig, "init_app"
-            ) as load:
-                app = Flask(__name__)
-                configure_app(app, env=environment)
-                self.assertEqual(app.config["APP_ENV"], environment)
-                load.assert_not_called()
+    def test_production_fails_naming_every_missing_secret_but_no_value(self):
+        environment = self.secrets("synthetic-value", SECRET_KEY="", MAIL_SERVER="  ")
+        del environment["REDIS_PASSWORD"]
+        with patch.dict(os.environ, environment, clear=True):
+            with self.assertRaises(RuntimeError) as error:
+                ProductionConfig.init_app(Flask(__name__))
+        message = str(error.exception)
+        for name in ("SECRET_KEY", "MAIL_SERVER", "REDIS_PASSWORD"):
+            self.assertIn(name, message)
+        self.assertNotIn("synthetic-value", message)
 
     def test_environment_is_read_for_each_configuration_load(self):
-        for region, level, enabled, zone in (
-            ("eu-west-1", "WARNING", "TRUE", "UTC"),
-            ("sa-east-1", "INFO", "false", "America/Sao_Paulo"),
+        for level, enabled, zone in (
+            ("WARNING", "TRUE", "UTC"),
+            ("INFO", "false", "America/Sao_Paulo"),
         ):
-            with self.subTest(region=region), patch.dict(
+            with self.subTest(level=level), patch.dict(
                 os.environ,
                 {
-                    "AWS_REGION": region,
                     "LOG_LEVEL": level,
                     "LOG_MAX_BYTES": "4096",
                     "LOG_BACKUP_COUNT": "3",
@@ -96,7 +83,6 @@ class TestConfiguration(unittest.TestCase):
             ), patch.object(ProductionConfig, "init_app"):
                 app = Flask(__name__)
                 configure_app(app, env="production")
-                self.assertEqual(app.config["AWS_REGION"], region)
                 self.assertEqual(app.config["LOG_LEVEL"], level)
                 self.assertEqual(app.config["LOG_MAX_BYTES"], 4096)
                 self.assertEqual(app.config["LOG_BACKUP_COUNT"], 3)
@@ -165,17 +151,13 @@ class TestConfiguration(unittest.TestCase):
                 else:
                     load.assert_not_called()
 
-    def test_production_defaults_match_snapshot_except_external_aws_region(self):
+    def test_production_defaults_match_snapshot(self):
         fixture = (
             Path(__file__).resolve().parents[1]
             / "fixtures/config/production_defaults.json"
         )
         expected = json.loads(fixture.read_text())
-        # Region now comes from deployment/profile configuration, not an app default.
-        expected["AWS_REGION"] = None
-        with patch.dict(os.environ, {}, clear=True), patch(
-            "boto3.client", return_value=self.ssm_client("synthetic-test-value")
-        ):
+        with patch.dict(os.environ, self.secrets("synthetic-test-value"), clear=True):
             app = Flask(__name__)
             configure_app(app, env="production")
         actual = {key: app.config[key] for key in expected}
@@ -233,13 +215,12 @@ class TestConfiguration(unittest.TestCase):
         self.assertEqual(app.test_client().get("/health").status_code, 200)
         load.assert_not_called()
 
-    def test_factory_stops_before_initializing_extensions_when_secrets_fail(self):
+    def test_factory_stops_before_initializing_extensions_when_secrets_are_missing(self):
         import app as application
 
-        with patch.dict(os.environ, {"APP_ENV": "production"}, clear=True), patch(
-            "app.parameter_store.load_secrets",
-            side_effect=RuntimeError("Synthetic secrets unavailable"),
-        ), patch.object(application.db, "init_app") as database, patch.object(
+        with patch.dict(os.environ, {"APP_ENV": "production"}, clear=True), patch.object(
+            application.db, "init_app"
+        ) as database, patch.object(
             application.cache, "init_app"
         ) as cache, patch.object(
             application, "Session"
@@ -248,7 +229,7 @@ class TestConfiguration(unittest.TestCase):
         ) as limiter, patch.object(
             application.csrf, "init_app"
         ) as csrf:
-            with self.assertRaisesRegex(RuntimeError, "Synthetic secrets unavailable"):
+            with self.assertRaisesRegex(RuntimeError, "Missing or empty environment variables"):
                 application.create_app()
         for initialize in (database, cache, sessions, limiter, csrf):
             initialize.assert_not_called()

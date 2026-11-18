@@ -1,26 +1,18 @@
 """Keep documented runtime inputs and host selectors aligned with their consumers."""
-import ast
 from pathlib import Path
 import re
 import unittest
+
+from config import PRODUCTION_SECRETS
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
 class TestConfigurationContract(unittest.TestCase):
-    def test_production_parameters_are_documented_and_provisioned(self):
-        tree = ast.parse((ROOT / 'app/parameter_store.py').read_text())
-        parameters = next(ast.literal_eval(node.value) for node in tree.body
-                          if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == 'PARAMETERS' for t in node.targets))
+    def test_production_secrets_are_documented(self):
         example = (ROOT / '.env.example').read_text()
-        declared = (ROOT / 'infra/parameters.yml').read_text()
-        # AWS_ACCESS_KEY/AWS_SECRET_KEY are Flask aliases for runtime AWS credentials, not dotenv inputs.
-        aliases = {'AWS_ACCESS_KEY', 'AWS_SECRET_KEY'}
-        for key, suffix, _, _ in parameters:
-            if key in aliases:
-                continue
+        for key in PRODUCTION_SECRETS:
             self.assertRegex(example, r'(?m)^#?\s*' + re.escape(key) + '=', key + ' needs documentation')
-            self.assertIn('name: ' + suffix + ',', declared, suffix + ' needs a line in infra/parameters.yml')
 
     def test_host_template_uses_only_supported_nonsecret_selectors(self):
         template = (ROOT / 'infra/ansible/templates/environment.j2').read_text()

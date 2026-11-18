@@ -19,6 +19,17 @@ except ImportError:
     pass
 
 ROOT = Path(__file__).resolve().parents[3]
+# What Compose must hand the app besides DB_USER, DB_PASSWORD and REDIS_PASSWORD. Kept here, not imported from
+# config.py, so this check stays independent of the app and runs without its dependencies.
+APP_SECRETS = (
+    "SECRET_KEY",
+    "RECAPTCHA_SITE_KEY",
+    "RECAPTCHA_SECRET_KEY",
+    "MAIL_SERVER",
+    "MAIL_USERNAME",
+    "MAIL_PASSWORD",
+    "MAIL_DEFAULT_SENDER",
+)
 
 
 @unittest.skipUnless(
@@ -41,9 +52,8 @@ class TestComposeStartup(unittest.TestCase):
             "DB_PASSWORD",
             "DB_USER",
             "REDIS_PASSWORD",
-            "AWS_ACCESS_KEY_ID",
-            "AWS_SECRET_ACCESS_KEY",
             "COMPOSE_FILE",
+            *APP_SECRETS,
         ):
             self.environment.pop(name, None)
         self.environment.update(
@@ -52,9 +62,7 @@ class TestComposeStartup(unittest.TestCase):
             DB_PASSWORD="synthetic-db",
             DB_USER="bmh_user",
             REDIS_PASSWORD="synthetic @:/#%+ $password",
-            AWS_REGION="eu-west-1",
-            AWS_ACCESS_KEY_ID="synthetic-access",
-            AWS_SECRET_ACCESS_KEY="synthetic-secret",
+            **dict.fromkeys(APP_SECRETS, "synthetic"),
         )
 
     def render(self, production=True):
@@ -94,7 +102,10 @@ class TestComposeStartup(unittest.TestCase):
             self.assertFalse(services[name].get("volumes"))
             environment = services[name]["environment"]
             self.assertEqual(environment["APP_ENV"], "production")
-            self.assertEqual(environment["AWS_REGION"], "eu-west-1")
+            for secret in APP_SECRETS:
+                self.assertEqual(environment[secret], "synthetic")
+            for removed in ("AWS_REGION", "AWS_ACCESS_KEY_ID", "SSM_PARAMETER_PREFIX"):
+                self.assertNotIn(removed, environment)
             self.assertEqual(environment["FLASK_DEBUG"], "0")
             self.assertEqual(environment["FLASK_SKIP_DOTENV"], "1")
             self.assertEqual(environment["USE_HTTPS"], "true")
@@ -127,7 +138,7 @@ class TestComposeStartup(unittest.TestCase):
         self.assertIn("run_scheduler.py", health[1])
 
     def test_required_host_variables_fail_before_startup(self):
-        for name in ("DOMAIN", "DB_USER", "DB_ROOT_PASSWORD", "DB_PASSWORD", "REDIS_PASSWORD", "AWS_REGION"):
+        for name in ("DOMAIN", "DB_USER", "DB_ROOT_PASSWORD", "DB_PASSWORD", "REDIS_PASSWORD", *APP_SECRETS):
             saved = self.environment.pop(name)
             try:
                 with self.subTest(name=name):
