@@ -137,7 +137,6 @@ services:
     # Services communicate via internal network
     volumes:
       - db_data:/var/lib/mysql
-      - ./backups:/backups  # For database backups
     restart: unless-stopped
     healthcheck:
       # Query over TCP with the application account: mysqladmin ping can succeed

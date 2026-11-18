@@ -104,7 +104,8 @@ class TestDeploymentRehearsal(unittest.TestCase):
             COMPOSE_PROJECT_NAME=self.project, DOMAIN='synthetic.example.test',
             DB_USER='bmh_test', DB_PASSWORD='synthetic-test-user', DB_ROOT_PASSWORD='synthetic-test-root',
             REDIS_PASSWORD='synthetic-test-redis', AWS_REGION='eu-west-1', AWS_ACCESS_KEY_ID='synthetic',
-            AWS_SECRET_ACCESS_KEY='synthetic', BMH_FAKE_S3=str(self.work / 's3'),
+            AWS_SECRET_ACCESS_KEY='synthetic', FAKE_LOG=str(self.work / 'fake-calls.jsonl'),
+            FAKE_S3=str(self.work / 's3'),
             BMH_APP_IMAGE=self.images[0], BMH_NGINX_IMAGE=os.getenv('BMH_REHEARSAL_NGINX_IMAGE', 'bmh-verify-nginx:test'),
             PYTHONDONTWRITEBYTECODE='1',
             GUNICORN_WORKERS='1', GUNICORN_THREADS='2')
@@ -114,6 +115,9 @@ class TestDeploymentRehearsal(unittest.TestCase):
         (self.work / '.env').write_text(''.join(f"{name}='{self.environment[name]}'\n" for name in (
             'DOMAIN', 'DB_USER', 'DB_PASSWORD', 'DB_ROOT_PASSWORD', 'REDIS_PASSWORD', 'AWS_REGION',
             'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY')))
+        # The host settings Ansible Configure writes; backup.sh reads the bucket and region from here.
+        (self.work / '.deploy/environment').write_text(
+            'BMH_ENVIRONMENT=staging\nBMH_BACKUP_BUCKET=synthetic-backups\nBMH_BACKUP_REGION=us-east-1\n')
         override = self.work / 'rehearsal.yml'
         override.write_text("""services:
   db:
@@ -143,7 +147,11 @@ networks:
         self.compose_command = [self.engine, 'compose', '--project-name', self.project,
             '--env-file', '/dev/null', '-f', 'docker-compose.prod.yml', '-f', str(override)]
         (self.work / 'bin/python3').symlink_to(sys.executable)
-        self.stub('aws', (ROOT / 'tests/support/fake_aws.py').read_text())
+        # Only `aws` is a double: the pre-migration backup dumps the real MySQL and uploads to a local folder.
+        sys.path.insert(0, str(ROOT / 'tests/support'))
+        import fake_backup_cli
+        sys.path.remove(str(ROOT / 'tests/support'))
+        fake_backup_cli.install(self.work / 'bin', 'aws')
         # Add the fixture override to every Compose call of the real deploy script, and constrain
         # image pruning to this fixture's namespace. Everything else reaches the real engine.
         self.stub('docker', f"""import json, os, subprocess, sys, time
@@ -287,8 +295,13 @@ with app.app_context():
             except urllib.error.URLError:
                 if time.monotonic() >= deadline: raise
                 time.sleep(.5)
+        uploaded = lambda: [p for p in (self.work / 's3').rglob('*.sql.gz')]
+        before = len(uploaded())
         self.deploy(self.images[1], '--maintenance')
         self.assertEqual(self.running_image(), self.images[1])
+        # The maintenance deploy backed up the database, now with tables, before touching it.
+        self.assertEqual(len(uploaded()), before + 1)
+        self.assertTrue(all(p.relative_to(self.work / 's3').parts[:2] == ('mysql', 'pre-migration') for p in uploaded()))
 
         # With the app stopped, Nginx itself answers every URL with the static maintenance page.
         # This is the last step and the app stays stopped: a web container that is still starting ignores the
