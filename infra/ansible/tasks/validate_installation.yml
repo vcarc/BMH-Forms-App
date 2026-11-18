@@ -56,7 +56,6 @@
       - "('BMH_ENVIRONMENT=' ~ bmh_environment) in (bmh_environment_file.content | b64decode).splitlines()"
       - "('AWS_REGION=' ~ bmh_ssm_region) in (bmh_environment_file.content | b64decode).splitlines()"
       - "('BMH_BACKUP_METRIC_REGION=' ~ bmh_region) in (bmh_environment_file.content | b64decode).splitlines()"
-      - "('BMH_BACKUP_EXPECTED_BUCKET_OWNER=' ~ bmh_account_id) in (bmh_environment_file.content | b64decode).splitlines()"
   when: bmh_existing_environment.stat.exists and (bmh_require_existing_configuration | default(false) | bool)
 - name: Verify the selected AWS profile and account
   ansible.builtin.command:

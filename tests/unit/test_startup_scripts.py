@@ -25,28 +25,12 @@ class TestStartupScripts(unittest.TestCase):
             os.environ,
             PATH=str(self.bin) + os.pathsep + os.environ["PATH"],
             BMH_COMMAND_LOG=str(self.log),
-            BMH_BACKUP_MODE="local",
         )
         for name in ("compose.sh", "deployment.sh", "environment.sh"):
             shutil.copy(ROOT / "scripts/lib" / name, self.root / "scripts/lib" / name)
         shutil.copy(
             ROOT / "scripts/load_secrets.sh", self.root / "scripts/load_secrets.sh"
         )
-        self.stub("df", 'print("Filesystem MB Used Available Capacity Mounted")\nprint("synthetic 102400 10000 92400 10% /")\n')
-        shutil.copy(ROOT / "scripts/backup_database.py", self.root / "scripts/backup_database.py")
-        # Migration orchestration tests control capacity; disk-exhaustion behavior
-        # is exercised directly in test_backup_database.py.
-        self.stub("python3", """import os, sys
-if len(sys.argv) > 1 and sys.argv[1].endswith('/backup_database.py'):
-    import runpy, shutil
-    from collections import namedtuple
-    usage = namedtuple('usage', 'total used free')
-    shutil.disk_usage = lambda _: usage(100 * 1024**3, 10 * 1024**3, 90 * 1024**3)
-    script = sys.argv.pop(1)
-    runpy.run_path(script, run_name='__main__')
-else:
-    os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
-""")
         self.stub("aws", "pass\n")
         self.stub("curl", "pass\n")
         (self.root / "docker-compose.prod.yml").write_text("services: {}\n")
@@ -67,10 +51,6 @@ if 'bmh-certificates' in sys.argv:
     args = sys.argv[sys.argv.index('-ec') + 1:]
     args[2] = str(Path.cwd() / 'nginx/ssl')
     sys.exit(subprocess.run(['sh', '-ec', *args]).returncode)
-if 'mysqldump' in sys.argv:
-    print(os.getenv('BMH_DUMP', 'CREATE TABLE synthetic (id INT);'))
-if 'mysql' in sys.argv:
-    print(('0' if os.getenv('BMH_EMPTY_DATABASE') else '1') if 'SELECT COUNT(*)' in sys.argv[-1] and 'SELECT VERSION()' not in sys.argv[-1] else '8.0.44\\n8a9b0c1d2e3f\\n0')
 if 'inspect' in sys.argv and '{{.Image}}' in sys.argv:
     print('sha256:' + 'a' * 64)
 if '{{.Config.Image}}' in sys.argv:
@@ -472,8 +452,7 @@ if 'certonly' in sys.argv:
         script = self.root / 'staging-check.sh'
         script.write_text('source "../scripts/load_secrets.sh" || exit $?\n'
                           '[ "$BMH_ENVIRONMENT" = staging ] && '
-                          '[ "$AWS_PROFILE" = bmh-app-staging ] && '
-                          '[ "$BMH_BACKUP_PARAMETER_PROFILE" = bmh-app-staging ]\n')
+                          '[ "$AWS_PROFILE" = bmh-app-staging ]\n')
         result = self.run_script(script)
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = [c['args'] for c in self.commands()]
@@ -495,6 +474,33 @@ if 'certonly' in sys.argv:
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse(self.commands())
                 self.assertFalse((self.root / 'forbidden').exists())
+
+    def test_host_environment_file_accepts_and_rejects_the_right_entries(self):
+        (self.root / '.deploy').mkdir()
+        config = self.root / '.deploy/environment'
+        shell = self.root / 'environment_contract.sh'
+        shell.write_text('source "' + str(self.root / 'scripts/lib/environment.sh') + '"\n'
+                         'configure_host_environment "' + str(self.root) + '"\n')
+        clean = {key: value for key, value in os.environ.items() if not key.startswith(('BMH_', 'AWS_', 'SSM_'))}
+        cases = [
+            ('BMH_ENVIRONMENT=staging\n', True),
+            ('BMH_ENVIRONMENT=prod\n', True),
+            ('SSM_PARAMETER_PREFIX=/bmh/staging\n', True),
+            ('BMH_ENVIRONMENT=staging\nBMH_BACKUP_BUCKET=synthetic-backups\nBMH_BACKUP_REGION=sa-east-1\n', True),
+            ('BMH_ENVIRONMENT=staging\nAWS_PROFILE=bmh-app-prod\n', False),
+            ('BMH_ENVIRONMENT=staging\nSSM_PARAMETER_PREFIX=/bmh/prod\n', False),
+            ('BMH_ENVIRONMENT=dev\n', False),
+            ('UNSUPPORTED=value\n', False),
+            ('BMH_ENVIRONMENT=staging\nBMH_ENVIRONMENT=prod\n', False),
+            ('#' + 'x' * 16384 + '\n', False),
+            ('BMH_ENVIRONMENT=staging\nBMH_BACKUP_PARAMETER_PREFIX=/bmh/backup/staging\n', False),
+            ('BMH_ENVIRONMENT=staging\nBMH_BACKUP_EXPECTED_BUCKET_OWNER=123\n', False),
+        ]
+        for contents, valid in cases:
+            with self.subTest(contents=contents[:80]):
+                config.write_text(contents)
+                result = subprocess.run(['bash', str(shell)], env=clean, capture_output=True, text=True)
+                self.assertEqual(result.returncode == 0, valid, result.stderr)
 
     def test_staging_bypasses_legacy_production_loader(self):
         self.stub_aws()
@@ -528,54 +534,6 @@ if 'certonly' in sys.argv:
         result = self.run_script(script)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.commands(), [])
-
-    def test_shell_and_python_readers_agree_on_environment_selection(self):
-        from scripts.backup_database import HOST_SETTING_NAMES, deployment_settings
-        from unittest.mock import patch
-        state = self.root / '.deploy'
-        state.mkdir()
-        config = state / 'environment'
-        shell = self.root / 'environment_contract.sh'
-        shell.write_text('source "' + str(self.root / 'scripts/lib/environment.sh') + '"\n'
-                         'configure_host_environment "' + str(self.root) + '" || exit $?\n'
-                         'printf "%s\n" "$BMH_ENVIRONMENT" "$SSM_PARAMETER_PREFIX" '
-                         '"$BMH_BACKUP_PARAMETER_PREFIX" "$BMH_BACKUP_PARAMETER_PROFILE"\n')
-        clean = {key: value for key, value in os.environ.items() if key not in HOST_SETTING_NAMES}
-        cases = [
-            ('BMH_ENVIRONMENT=staging\n', True),
-            ('BMH_ENVIRONMENT=prod\n', True),
-            ('SSM_PARAMETER_PREFIX=/bmh/staging\n', True),
-            ('BMH_ENVIRONMENT=staging\nAWS_PROFILE=bmh-app-prod\n', False),
-            ('BMH_ENVIRONMENT=staging\nSSM_PARAMETER_PREFIX=/bmh/prod\n', False),
-            ('UNSUPPORTED=value\n', False),
-            ('BMH_ENVIRONMENT=staging\nBMH_ENVIRONMENT=prod\n', False),
-            ('#' + 'x' * 16384 + '\n', False),
-        ]
-        for contents, valid in cases:
-            with self.subTest(contents=contents[:80]):
-                config.write_text(contents)
-                result = subprocess.run(['bash', str(shell)], env=clean, capture_output=True, text=True)
-                self.assertEqual(result.returncode == 0, valid, result.stderr)
-                with patch.dict(os.environ, clean, clear=True):
-                    if valid:
-                        values = deployment_settings(state)
-                        self.assertEqual(result.stdout.splitlines(), [values[key] for key in (
-                            'BMH_ENVIRONMENT', 'SSM_PARAMETER_PREFIX', 'BMH_BACKUP_PARAMETER_PREFIX',
-                            'BMH_BACKUP_PARAMETER_PROFILE')])
-                    else:
-                        with self.assertRaises(ValueError):
-                            deployment_settings(state)
-
-    def test_backup_of_an_empty_database_is_skipped_when_deploy_allows_it(self):
-        shutil.copy(ROOT / "scripts/backup_database.py", self.root / "scripts/backup_database.py")
-        self.environment["BMH_EMPTY_DATABASE"] = "1"
-        result = subprocess.run(
-            [sys.executable, str(self.root / "scripts/backup_database.py"), "--container", "synthetic-db",
-             "--kind", "pre-migration", "--allow-empty-database", "--local-directory", str(self.root / "backups")],
-            cwd=self.bin, env=self.environment, text=True, capture_output=True, timeout=15)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("empty-database", result.stdout)
-        self.assertFalse(any("mysqldump" in c["args"] for c in self.commands()))
 
     def test_active_release_is_the_image_of_the_running_web_container(self):
         result = self.run_helper('select_active_release\necho "$BMH_APP_IMAGE"\n')

@@ -110,8 +110,7 @@ class TestHostConfiguration(unittest.TestCase):
     def test_compose_settings_hold_what_load_secrets_exports(self):
         values = dict(line.split('=', 1) for line in self.render('env.j2').splitlines() if line)
         for name in ['AWS_REGION', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'DB_USER', 'DB_PASSWORD',
-                     'DB_ROOT_PASSWORD', 'REDIS_PASSWORD', 'DOMAIN', 'BMH_ENVIRONMENT', 'SSM_PARAMETER_PREFIX',
-                     'BMH_BACKUP_PARAMETER_PREFIX']:
+                     'DB_ROOT_PASSWORD', 'REDIS_PASSWORD', 'DOMAIN', 'BMH_ENVIRONMENT', 'SSM_PARAMETER_PREFIX']:
             self.assertIn(name, values)
         self.assertEqual(values['DB_PASSWORD'], "'synthetic-db-password'")
         self.assertEqual(values['AWS_REGION'], 'sa-east-1')
@@ -439,7 +438,7 @@ class TestHostConfiguration(unittest.TestCase):
             folder = Path(temporary)
             source, target, home, tools = [folder / name for name in ['source', 'target', 'home', 'bin']]
             for path in [source, home, tools]: path.mkdir()
-            (source / '.gitignore').write_text('.deploy/\nnginx/ssl/\nlogs/\nbackups/\n')
+            (source / '.gitignore').write_text('.deploy/\nnginx/ssl/\nlogs/\n')
             (source / 'application.txt').write_text('synthetic source')
             def git(*args):
                 return subprocess.run(['git', '-C', str(source), *args], check=True, capture_output=True, text=True).stdout.strip()
@@ -502,8 +501,8 @@ class TestHostConfiguration(unittest.TestCase):
             environment = target / '.deploy/environment'
             configured = environment.read_text()
             for original, changed in [('BMH_ENVIRONMENT=staging', 'BMH_ENVIRONMENT=prod'),
-                                      ('BMH_BACKUP_EXPECTED_BUCKET_OWNER=000000000000',
-                                       'BMH_BACKUP_EXPECTED_BUCKET_OWNER=111111111111')]:
+                                      ('BMH_BACKUP_METRIC_REGION=us-east-1',
+                                       'BMH_BACKUP_METRIC_REGION=eu-west-1')]:
                 environment.write_text(configured.replace(original, changed))
                 run(success=False)
                 self.assertFalse((target / '.git').exists())
@@ -511,8 +510,6 @@ class TestHostConfiguration(unittest.TestCase):
             run()
             certificate = target / 'nginx/ssl/key.pem'
             certificate.write_text('synthetic certificate state')
-            backup = target / 'backups/keep.sql'
-            backup.write_text('synthetic backup')
             (target / '.deploy/last-failed-deploy.log').write_text('synthetic deploy state')
             old = ['current-image', 'previous-image', 'current-release', 'previous-release', 'current-nginx-image', 'previous-nginx-image']
             kept = ['deploy.lock', 'routing', 'assets']
@@ -528,7 +525,6 @@ class TestHostConfiguration(unittest.TestCase):
             self.assertRegex(second, r'changed=0\s')
             run()
             self.assertEqual(certificate.read_text(), 'synthetic certificate state')
-            self.assertEqual(backup.read_text(), 'synthetic backup')
             self.assertEqual((target / '.deploy/last-failed-deploy.log').read_text(), 'synthetic deploy state')
             self.assertEqual((target / '.deploy/environment').stat().st_mode & 0o777, 0o600)
             self.assertEqual((target / 'application.txt').read_text(), 'synthetic source')
