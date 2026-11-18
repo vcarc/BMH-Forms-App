@@ -2,7 +2,7 @@
 # Imported by configure.yml: installs Docker, the AWS CLI and the other host prerequisites.
 - name: Install system prerequisites
   ansible.builtin.apt:
-    name: [ca-certificates, curl, git, openssl, python3, sudo, unzip, util-linux, dbus, psmisc]
+    name: [ca-certificates, curl, git, openssl, python3, sudo, unzip, util-linux, psmisc]
     state: present
     update_cache: true
     cache_valid_time: 3600
@@ -47,7 +47,6 @@
   register: bmh_awscli
   failed_when: false
   changed_when: false
-  check_mode: false
 
 - name: Install the selected AWS CLI when needed
   when: "('aws-cli/' ~ bmh_awscli_version ~ ' ') not in (bmh_awscli.stdout | default(''))"

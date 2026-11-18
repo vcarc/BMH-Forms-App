@@ -1,14 +1,5 @@
 ---
 # Imported by deploy.yml: the release procedure that runs after the source is on the host.
-- name: Validate backup commissioning settings
-  ansible.builtin.assert:
-    that:
-      - bmh_enable_backups is boolean
-      - bmh_enable_backup_monitoring is boolean
-      - not bmh_enable_backups or bmh_enable_backup_monitoring
-      - not bmh_enable_backup_monitoring or bmh_enable_backups
-    fail_msg: Scheduled backups require Terraform backups and backup monitoring to be enabled together.
-
 # What runs now is written on the runner, so CD can put it back when the live-site test fails after this deploy (empty on a first deploy).
 - name: Read the images running before this deploy
   ansible.builtin.shell: |

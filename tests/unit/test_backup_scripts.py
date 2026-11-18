@@ -261,7 +261,7 @@ class BackupUnitTests(unittest.TestCase):
                            "PrivateTmp": "true", "ProtectSystem": "strict", "ProtectHome": "read-only",
                            "ReadWritePaths": "/opt/bmh-forms-app/.deploy", "UMask": "0077"}.items():
             self.assertEqual(service[key], value, key)
-        self.assertEqual(service["EnvironmentFile"], "-/opt/bmh-forms-app/.deploy/environment")
+        self.assertEqual(service["EnvironmentFile"], "/opt/bmh-forms-app/.deploy/environment")
         # 30 minutes of waiting for a deploy plus the 45 minutes the dump had before.
         self.assertEqual(service["TimeoutStartSec"], "75min")
 

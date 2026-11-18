@@ -29,14 +29,16 @@ SYNTHETIC_PARAMETERS = {'/bmh/staging/' + name: {'Type': 'String', 'Value': 'syn
     'aws-access-key', 'aws-secret-key', 'db-user', 'db-password', 'db-root-password', 'redis-password', 'domain',
     'secret-key', 'recaptcha-site-key', 'recaptcha-secret-key', 'mail-server', 'mail-username', 'mail-password', 'mail-sender']}
 BACKUP_PARAMETERS = {'/bmh/backup/staging/' + name: {'Type': 'String', 'Value': 'synthetic-backup-' + name} for name in [
-    'aws-access-key', 'aws-secret-key', 'bucket', 'region']}
+    'aws-access-key', 'aws-secret-key', 'bucket']}
+# Configure checks the backup region's format before writing it, so it must look like a real region.
+BACKUP_PARAMETERS['/bmh/backup/staging/region'] = {'Type': 'String', 'Value': 'sa-east-1'}
 
 
 class TestHostConfiguration(unittest.TestCase):
     def setUp(self):
         # trim_blocks is what Ansible's template module uses: a tag on its own line leaves no blank line.
         self.engine = Environment(loader=FileSystemLoader(str(ANSIBLE / 'templates')), undefined=StrictUndefined, trim_blocks=True)
-        self.values = dict(bmh_ssm=SYNTHETIC_PARAMETERS, bmh_environment='staging', bmh_server='synthetic-staging',
+        self.values = dict(bmh_ssm=dict(SYNTHETIC_PARAMETERS, **BACKUP_PARAMETERS), bmh_environment='staging', bmh_server='synthetic-staging',
                           bmh_user='ubuntu', bmh_home='/home/ubuntu',
                           bmh_region='us-east-1', bmh_ssm_region='sa-east-1',
                           bmh_account_id='000000000000')
@@ -93,13 +95,10 @@ class TestHostConfiguration(unittest.TestCase):
         for name in ('AWS_REGION', 'AWS_PROFILE', 'SSM_PARAMETER_PREFIX', 'AWS_SECRET_ACCESS_KEY'):
             self.assertNotIn(name, values)
 
-    def test_environment_names_the_backup_bucket_and_region_only_when_backups_are_on(self):
-        off = dict(line.split('=', 1) for line in self.render('environment.j2').splitlines())
-        self.assertNotIn('BMH_BACKUP_BUCKET', off)
-        self.values.update(bmh_enable_backups=True, bmh_ssm=dict(SYNTHETIC_PARAMETERS, **BACKUP_PARAMETERS))
+    def test_environment_names_the_backup_bucket_and_region(self):
         on = dict(line.split('=', 1) for line in self.render('environment.j2').splitlines())
         self.assertEqual((on['BMH_BACKUP_BUCKET'], on['BMH_BACKUP_REGION']),
-                         ('synthetic-backup-bucket', 'synthetic-backup-region'))
+                         ('synthetic-backup-bucket', 'sa-east-1'))
         for name in ('BMH_ENVIRONMENT', 'BMH_BACKUP_SERVER', 'BMH_BACKUP_METRIC_REGION'):
             self.assertIn(name, on)
 
@@ -155,14 +154,12 @@ class TestHostConfiguration(unittest.TestCase):
         self.assertIn('aws_access_key_id = synthetic-aws-access-key', text)
         self.assertIn('region = us-east-1', text)
 
-    def test_credentials_file_has_a_backup_writer_profile_only_when_backups_are_on(self):
-        self.assertNotIn('bmh-backup', self.render('aws-credentials.j2'))
-        self.values.update(bmh_enable_backups=True, bmh_ssm=dict(SYNTHETIC_PARAMETERS, **BACKUP_PARAMETERS))
+    def test_credentials_file_has_a_backup_writer_profile(self):
         text = self.render('aws-credentials.j2')
         profile = text[text.index('[bmh-backup-staging]'):]
         self.assertIn('aws_access_key_id = synthetic-backup-aws-access-key', profile)
         self.assertIn('aws_secret_access_key = synthetic-backup-aws-secret-key', profile)
-        self.assertIn('region = synthetic-backup-region', profile)
+        self.assertIn('region = sa-east-1', profile)
         self.assertIn('aws_access_key_id = synthetic-aws-access-key', text.split('[bmh-backup-staging]')[0])
 
     def test_swapfile_is_private_persistent_and_skipped_when_swap_exists(self):
@@ -235,9 +232,7 @@ class TestHostConfiguration(unittest.TestCase):
             image = 'ghcr.io/example/app@sha256:' + '1' * 64
             variables = dict(bmh_root=str(target), bmh_user=getpass.getuser(),
                              bmh_environment='staging', bmh_domain='staging.example.test', bmh_image=image,
-                             bmh_nginx_image='ghcr.io/example/app-nginx@sha256:' + '2' * 64,
-                             bmh_enable_backups='{{ backups_enabled }}',
-                             bmh_enable_backup_monitoring='{{ monitoring_enabled }}')
+                             bmh_nginx_image='ghcr.io/example/app-nginx@sha256:' + '2' * 64)
             play = folder / 'release.yml'
             release_tasks = folder / 'release-tasks.yml'
             release_tasks.write_text((ANSIBLE / 'tasks/release.yml').read_text()
@@ -253,12 +248,10 @@ class TestHostConfiguration(unittest.TestCase):
                        ANSIBLE_REMOTE_TEMP=str(folder / 'remote'))
             env.pop('PROJECT_ROOT', None)
 
-            def run(success=True, backups=True, monitoring=True, fail_backup=False):
+            def run(success=True, fail_backup=False):
                 result = subprocess.run([
                     'ansible-playbook', '-i', 'localhost,', '-c', 'local', str(play),
-                    '-e', json.dumps(dict(backups_enabled=backups,
-                                         monitoring_enabled=monitoring,
-                                         fail_backup_setup='1' if fail_backup else '0',
+                    '-e', json.dumps(dict(fail_backup_setup='1' if fail_backup else '0',
                                          bmh_systemd_dir=str(units)))], env=env,
                     capture_output=True, text=True, timeout=90)
                 if success:
@@ -283,14 +276,6 @@ class TestHostConfiguration(unittest.TestCase):
             resumed = run()[before_resume:]
             self.assertIn(enable, resumed)
             self.assertIn('deploy.sh ' + image, resumed)
-            before_disabled = len(calls.read_text().splitlines())
-            disabled = run(backups=False, monitoring=False)[before_disabled:]
-            self.assertFalse(any(line.startswith('systemctl') for line in disabled))
-            before_invalid = calls.read_text()
-            for backups, monitoring in [(True, False), (False, True)]:
-                run(success=False, backups=backups, monitoring=monitoring)
-                self.assertEqual(calls.read_text(), before_invalid)
-
 
     @unittest.skipUnless(shutil.which('ansible-playbook'), 'Install infra/ansible/requirements.txt')
     def test_backup_tasks_install_the_units_and_enable_the_timer(self):
@@ -310,7 +295,7 @@ class TestHostConfiguration(unittest.TestCase):
             play = folder / 'backups.yml'
             play.write_text(yaml.safe_dump([dict(
                 name='Backup units rehearsal', hosts='localhost', gather_facts=False,
-                vars=dict(bmh_root=str(root), bmh_user=getpass.getuser(), bmh_enable_backups=True),
+                vars=dict(bmh_root=str(root), bmh_user=getpass.getuser()),
                 environment=dict(PATH=str(tools) + ':' + os.environ['PATH'], CALL_LOG=str(calls)),
                 tasks=[{'ansible.builtin.import_tasks': str(ANSIBLE / 'tasks/backups.yml')}])]))
             env = dict(os.environ, ANSIBLE_LOCAL_TEMP=str(folder / 'local'), ANSIBLE_REMOTE_TEMP=str(folder / 'remote'))
@@ -464,7 +449,7 @@ class TestHostConfiguration(unittest.TestCase):
             configure.write_text(yaml.safe_dump([dict(
                 name='Configure an empty host', hosts='localhost', gather_facts=False,
                 vars=dict(self.values, bmh_root=str(target), bmh_home=str(home),
-                          bmh_user=getpass.getuser(), bmh_ssm=SYNTHETIC_PARAMETERS),
+                          bmh_user=getpass.getuser()),
                 environment={'PATH': str(tools) + ':' + os.environ['PATH']},
                 tasks=[{'ansible.builtin.import_tasks': str(configuration_tasks)}])]))
 

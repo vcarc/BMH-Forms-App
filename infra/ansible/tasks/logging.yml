@@ -1,12 +1,11 @@
 ---
-# Imported by configure.yml when bmh_enable_logging is true: installs and configures the CloudWatch agent and journal collection.
+# Imported by configure.yml: installs and configures the CloudWatch agent and journal collection.
 # Notifies the handlers defined in configure.yml.
 - name: Read the installed agent version
   ansible.builtin.command: /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent --version
   register: bmh_agent_version
   failed_when: false
   changed_when: false
-  check_mode: false
 
 - name: Download the pinned CloudWatch agent
   ansible.builtin.get_url:

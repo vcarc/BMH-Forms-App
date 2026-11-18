@@ -1,6 +1,5 @@
 ---
 # Run by CD against a configured host, with the commit and image that passed CI.
-# The bmh_enable_* flags come from Terraform through the release extra-vars file.
 - name: Deploy the BMH application
   hosts: all
   become: true
@@ -18,9 +17,7 @@
           - bmh_commit is match('^[0-9a-f]{40}$')
           - bmh_image is match('^ghcr\.io/[a-z0-9_./-]+@sha256:[0-9a-f]{64}$')
           - bmh_nginx_image is match('^ghcr\.io/[a-z0-9_./-]+@sha256:[0-9a-f]{64}$')
-          - bmh_enable_backups is boolean
-          - bmh_enable_backup_monitoring is boolean
-        fail_msg: Use the selected commit, the tested image digests and the Terraform host settings.
+        fail_msg: Use the selected commit and the tested image digests.
 
     - name: Require registry credentials
       ansible.builtin.assert:
@@ -46,8 +43,8 @@
         - name: Run the release procedure
           ansible.builtin.import_tasks: tasks/release.yml
       always:
-        - name: Preserve staging certificates when a cache is configured
+        - name: Save the staging certificates
           ansible.builtin.include_tasks: tasks/certificates.yml
           vars:
             bmh_certificate_operation: save
-          when: bmh_environment == 'staging' and bmh_certificate_bucket is defined
+          when: bmh_environment == 'staging'

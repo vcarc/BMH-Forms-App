@@ -34,7 +34,7 @@
 
     - name: Locate the saved staging certificate
       ansible.builtin.command:
-        argv: [aws, s3api, list-objects-v2, --bucket, "{{ bmh_certificate_bucket }}", --prefix, "bmh/staging/certificates/{{ bmh_domain }}.tar.gz", --max-keys, '1', --region, "{{ bmh_certificate_region | default(bmh_region) }}"]
+        argv: [aws, s3api, list-objects-v2, --bucket, "{{ bmh_certificate_bucket }}", --prefix, "bmh/staging/certificates/{{ bmh_domain }}.tar.gz", --max-keys, '1', --region, "{{ bmh_certificate_region }}"]
       delegate_to: localhost
       become: false
       register: bmh_certificate_listing
@@ -48,7 +48,7 @@
       block:
         - name: Download the certificate archive
           ansible.builtin.command:
-            argv: [aws, s3api, get-object, --bucket, "{{ bmh_certificate_bucket }}", --key, "bmh/staging/certificates/{{ bmh_domain }}.tar.gz", --region, "{{ bmh_certificate_region | default(bmh_region) }}", "{{ bmh_certificate_local.path }}/certificates.tar.gz"]
+            argv: [aws, s3api, get-object, --bucket, "{{ bmh_certificate_bucket }}", --key, "bmh/staging/certificates/{{ bmh_domain }}.tar.gz", --region, "{{ bmh_certificate_region }}", "{{ bmh_certificate_local.path }}/certificates.tar.gz"]
           delegate_to: localhost
           become: false
           no_log: true
@@ -112,7 +112,7 @@
 
         - name: Store the encrypted certificate archive
           ansible.builtin.command:
-            argv: [aws, s3api, put-object, --bucket, "{{ bmh_certificate_bucket }}", --key, "bmh/staging/certificates/{{ bmh_domain }}.tar.gz", --body, "{{ bmh_certificate_local.path }}/certificates.tar.gz", --server-side-encryption, AES256, --region, "{{ bmh_certificate_region | default(bmh_region) }}"]
+            argv: [aws, s3api, put-object, --bucket, "{{ bmh_certificate_bucket }}", --key, "bmh/staging/certificates/{{ bmh_domain }}.tar.gz", --body, "{{ bmh_certificate_local.path }}/certificates.tar.gz", --server-side-encryption, AES256, --region, "{{ bmh_certificate_region }}"]
           delegate_to: localhost
           become: false
           when: bmh_certificate_archive.rc == 0

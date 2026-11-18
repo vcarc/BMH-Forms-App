@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Preserve staging certificates when its temporary server is recreated.
 import io, os, pathlib, pwd, re, sys, tarfile
-root = pathlib.Path('/opt/bmh-forms-app/nginx/ssl')
+root = pathlib.Path('{{ bmh_root }}/nginx/ssl')
 operation, domain = sys.argv[1:]
 if not re.fullmatch(r'[a-z0-9.-]+', domain) or '..' in domain:
     raise ValueError('Invalid certificate domain')
@@ -36,7 +36,7 @@ elif operation == 'restore':
                     raise ValueError('Unsafe certificate symlink')
         if root.exists() and any(root.iterdir()):
             sys.exit(0)
-        user = pwd.getpwnam('ubuntu')
+        user = pwd.getpwnam('{{ bmh_user }}')
         for folder in [root.parent.parent, root.parent, root]:
             if not folder.exists():
                 folder.mkdir(mode=0o755)

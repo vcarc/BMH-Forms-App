@@ -1,5 +1,5 @@
 ---
-# Imported by the pre_tasks of configure.yml and deploy.yml. The SSH wrapper selects the environment; refuse a different target before writing files.
+# Imported by the pre_tasks of configure.yml and deploy.yml. CD already checked that the Terraform outputs and the SSH target belong to the requested environment and account.
 - name: Validate the commissioned host
   ansible.builtin.assert:
     that:
@@ -7,13 +7,9 @@
       - ansible_facts.distribution_version in ['22.04', '24.04']
       - ansible_facts.architecture in ['x86_64', 'aarch64']
       - bmh_environment in ['staging', 'prod']
-      - bmh_account_id is match('^[0-9]{12}$')
       - bmh_server is match('^[A-Za-z0-9_-]+$')
-      - bmh_user == ansible_user
-      - bmh_user == 'ubuntu'
-      - bmh_home == '/home/ubuntu'
+      # deploy/systemd/bmh-backup@.service hard-codes this path.
       - bmh_root == '/opt/bmh-forms-app'
       - bmh_region is match('^[a-z]{2}(-[a-z]+)+-[0-9]+$')
       - bmh_ssm_region is match('^[a-z]{2}(-[a-z]+)+-[0-9]+$')
-      - lookup('ansible.builtin.env', 'BMH_SSH_ENVIRONMENT') == bmh_environment
-    fail_msg: Use the commissioned Ubuntu account and environment.
+    fail_msg: Use the commissioned Ubuntu host and environment.

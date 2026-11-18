@@ -28,21 +28,19 @@
     follow: false
   register: bmh_existing_environment
 
+# With follow: false, isreg is false for a symlink, so one check rejects both a missing file (on a deploy) and a link.
 - name: Require an existing installation for deployment
   ansible.builtin.assert:
-    that:
-      - bmh_existing_environment.stat.isreg | default(false)
-      - not (bmh_existing_environment.stat.islnk | default(false))
+    that: bmh_existing_environment.stat.isreg | default(false)
     fail_msg: >-
       This server was never configured. Run CD (Build & Deploy or Deploy Existing Image),
       which runs configure.yml before the deploy.
   when: bmh_require_existing_configuration | default(false) | bool
 
-- name: Reject unsafe existing environment files
+- name: Reject an environment file that is not a regular file
   ansible.builtin.assert:
-    that:
-      - bmh_existing_environment.stat.isreg | default(false)
-      - not (bmh_existing_environment.stat.islnk | default(false))
+    that: bmh_existing_environment.stat.isreg
+    fail_msg: .deploy/environment must be a regular file (not a link) written by Configure.
   when: bmh_existing_environment.stat.exists
 
 - name: Read existing environment selection
@@ -55,14 +53,8 @@
   ansible.builtin.assert:
     that:
       - "('BMH_ENVIRONMENT=' ~ bmh_environment) in (bmh_environment_file.content | b64decode).splitlines()"
+      - "not (bmh_require_existing_configuration | default(false) | bool) or ('BMH_BACKUP_METRIC_REGION=' ~ bmh_region) in (bmh_environment_file.content | b64decode).splitlines()"
   when: bmh_existing_environment.stat.exists
-
-- name: Check the host environment and the metric region
-  ansible.builtin.assert:
-    that:
-      - "('BMH_ENVIRONMENT=' ~ bmh_environment) in (bmh_environment_file.content | b64decode).splitlines()"
-      - "('BMH_BACKUP_METRIC_REGION=' ~ bmh_region) in (bmh_environment_file.content | b64decode).splitlines()"
-  when: bmh_existing_environment.stat.exists and (bmh_require_existing_configuration | default(false) | bool)
 
 - name: Verify the selected AWS profile and account
   ansible.builtin.command:

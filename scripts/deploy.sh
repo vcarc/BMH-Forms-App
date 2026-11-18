@@ -301,10 +301,12 @@ back_up_database_if_needed() {
     database=$(dc ps -q db)
     # Configure writes the host settings (environment, backup bucket and region) to .deploy/environment. They are
     # loaded in a subshell, as the systemd unit gets them, so they reach backup.sh and nothing else in the deploy.
+    [ -f "$ROOT/.deploy/environment" ] || die 'Missing .deploy/environment: the server is not configured. Run the Configure step first.'
     (
-        # shellcheck source=scripts/lib/environment.sh
-        source scripts/lib/environment.sh
-        configure_host_environment "$ROOT" || die 'The host environment file (.deploy/environment) is invalid.'
+        set -a
+        # shellcheck source=/dev/null
+        . "$ROOT/.deploy/environment"
+        set +a
         BMH_DB_CONTAINER=$database bash scripts/backup.sh pre-migration
     )
 }

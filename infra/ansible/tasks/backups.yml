@@ -1,9 +1,8 @@
 ---
-# Imported by release.yml after the deploy, only when backups are enabled.
+# Imported by release.yml after the deploy.
 # The unit files come from the checkout the deploy just updated. Ansible runs as root here, so no sudo is needed.
 # No backup is taken now; the first one runs at the next 06:00 UTC.
 - name: Set up scheduled backups
-  when: bmh_enable_backups | bool
   vars:
     bmh_systemd_dir: /etc/systemd/system
   block:

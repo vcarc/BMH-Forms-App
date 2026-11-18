@@ -41,8 +41,6 @@ class DeployHarness(unittest.TestCase):
         self.bin.mkdir()
         (self.root / 'scripts').mkdir()
         shutil.copy(ROOT / 'scripts/deploy.sh', self.root / 'scripts/deploy.sh')
-        (self.root / 'scripts/lib').mkdir()
-        shutil.copy(ROOT / 'scripts/lib/environment.sh', self.root / 'scripts/lib/environment.sh')
         (self.root / 'docker-compose.prod.yml').write_text('services: {}\n')
         self.write_versions()
         (self.root / '.env').write_text("DOMAIN='synthetic.example.test'\nDB_PASSWORD='secret'\n")
@@ -50,6 +48,7 @@ class DeployHarness(unittest.TestCase):
         (self.root / 'nginx/ssl/cert.pem').write_text('issued')
         (self.root / 'nginx/ssl/key.pem').write_text('issued key')
         (self.root / '.deploy').mkdir()
+        (self.root / '.deploy/environment').write_text('BMH_ENVIRONMENT=prod\n')
         self.state_file = self.root / 'state.json'
         self.log = self.root / 'commands.jsonl'
         self.stub('docker', (ROOT / 'tests/support/fake_docker.py').read_text())
@@ -289,6 +288,16 @@ class TestSchema(DeployHarness):
         self.assertEqual(self.deploy(R2).returncode, 0)
         backup = next(a for a in self.calls() if a[:1] == ['backup'])
         self.assertEqual(backup, ['backup', 'pre-migration', 'db-old', 'staging', 'synthetic-bucket'])
+
+    def test_a_pending_migration_without_the_host_settings_is_refused_before_anything_is_touched(self):
+        (self.root / '.deploy/environment').unlink()
+        self.live(R1)
+        self.state['registry'][R2] = image('r2', schema=2)
+        result = self.deploy(R2)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('Missing .deploy/environment', result.stderr)
+        self.assertFalse(self.ran(lambda a: a[:1] == ['backup'] or compose_command(a)[:1] in (['stop'], ['up'])))
+        self.assertEqual(self.web_images(), [R1])
 
     def test_risky_migration_is_refused_before_anything_is_touched(self):
         self.live(R1)

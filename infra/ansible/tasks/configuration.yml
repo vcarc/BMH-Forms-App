@@ -46,6 +46,14 @@
     mode: '0600'
   no_log: true
 
+- name: Validate the backup settings that deploy.sh sources
+  ansible.builtin.assert:
+    that:
+      - bmh_ssm['/bmh/backup/' ~ bmh_environment ~ '/bucket'].Value is match('^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$')
+      - bmh_ssm['/bmh/backup/' ~ bmh_environment ~ '/region'].Value is match('^[a-z]{2}(-[a-z]+)+-[0-9]+$')
+    # No no_log: the assert prints only the expression and the message, never the values.
+    fail_msg: The backup bucket or region parameter (/bmh/backup/<environment>/bucket or /region) has an invalid value.
+
 - name: Write environment selection
   ansible.builtin.template:
     src: environment.j2

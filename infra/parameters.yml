@@ -3,23 +3,22 @@
 # name: relative to its path. path: app is /bmh/<environment>/, backup is /bmh/backup/<environment>/.
 # creator: person (made by hand or create-secrets), terraform (app_parameters or backup settings),
 #          generated (random, made by create-secrets), iam-key (access key of the server's IAM user).
-# needed: always, or backups / monitoring when that feature is on.
-- {name: secret-key, path: app, type: SecureString, creator: generated, needed: always}
-- {name: db-password, path: app, type: SecureString, creator: generated, needed: always}
-- {name: db-root-password, path: app, type: SecureString, creator: generated, needed: always}
-- {name: redis-password, path: app, type: SecureString, creator: generated, needed: always}
-- {name: mail-username, path: app, type: SecureString, creator: person, needed: always}
-- {name: mail-password, path: app, type: SecureString, creator: person, needed: always}
-- {name: recaptcha-secret-key, path: app, type: SecureString, creator: person, needed: always}
-- {name: db-user, path: app, type: String, creator: terraform, needed: always}
-- {name: domain, path: app, type: String, creator: terraform, needed: always}
-- {name: mail-server, path: app, type: String, creator: terraform, needed: always}
-- {name: mail-sender, path: app, type: String, creator: terraform, needed: always}
-- {name: recaptcha-site-key, path: app, type: String, creator: terraform, needed: always}
-- {name: aws-access-key, path: app, type: String, creator: iam-key, needed: always}
-- {name: aws-secret-key, path: app, type: SecureString, creator: iam-key, needed: always}
-- {name: bucket, path: backup, type: String, creator: terraform, needed: backups}
-- {name: region, path: backup, type: String, creator: terraform, needed: backups}
-- {name: aws-access-key, path: backup, type: String, creator: iam-key, needed: backups}
-- {name: aws-secret-key, path: backup, type: SecureString, creator: iam-key, needed: backups}
-- {name: alert-recipient, path: backup, type: String, creator: person, needed: monitoring}
+- {name: secret-key, path: app, type: SecureString, creator: generated}
+- {name: db-password, path: app, type: SecureString, creator: generated}
+- {name: db-root-password, path: app, type: SecureString, creator: generated}
+- {name: redis-password, path: app, type: SecureString, creator: generated}
+- {name: mail-username, path: app, type: SecureString, creator: person}
+- {name: mail-password, path: app, type: SecureString, creator: person}
+- {name: recaptcha-secret-key, path: app, type: SecureString, creator: person}
+- {name: db-user, path: app, type: String, creator: terraform}
+- {name: domain, path: app, type: String, creator: terraform}
+- {name: mail-server, path: app, type: String, creator: terraform}
+- {name: mail-sender, path: app, type: String, creator: terraform}
+- {name: recaptcha-site-key, path: app, type: String, creator: terraform}
+- {name: aws-access-key, path: app, type: String, creator: iam-key}
+- {name: aws-secret-key, path: app, type: SecureString, creator: iam-key}
+- {name: bucket, path: backup, type: String, creator: terraform}
+- {name: region, path: backup, type: String, creator: terraform}
+- {name: aws-access-key, path: backup, type: String, creator: iam-key}
+- {name: aws-secret-key, path: backup, type: SecureString, creator: iam-key}
+- {name: alert-recipient, path: backup, type: String, creator: person}
