@@ -1,7 +1,8 @@
 ---
-# Reconfiguration preserves the running release and certificates.
+# Imported by configure.yml: writes the directories, the AWS credentials and the .env files. Preserves the running release and certificates.
 - name: Validate installation paths and environment
   ansible.builtin.import_tasks: validate_installation.yml
+
 - name: Create the application directory
   ansible.builtin.file:
     path: "{{ bmh_root }}"
@@ -9,6 +10,7 @@
     owner: "{{ bmh_user }}"
     group: "{{ bmh_user }}"
     mode: '0755'
+
 - name: Create operational directories without changing their contents
   ansible.builtin.file:
     path: "{{ bmh_root }}/{{ item }}"
@@ -17,6 +19,7 @@
     group: "{{ bmh_user }}"
     mode: '0755'
   loop: [.deploy, logs, nginx/ssl, nginx/certbot]
+
 - name: Create the AWS credentials directory
   ansible.builtin.file:
     path: "{{ bmh_home }}/.aws"
@@ -24,6 +27,7 @@
     owner: "{{ bmh_user }}"
     group: "{{ bmh_user }}"
     mode: '0700'
+
 - name: Write the server's AWS credentials
   ansible.builtin.template:
     src: aws-credentials.j2
@@ -32,6 +36,7 @@
     group: "{{ bmh_user }}"
     mode: '0600'
   no_log: true
+
 - name: Write the Compose settings
   ansible.builtin.template:
     src: env.j2
@@ -40,6 +45,7 @@
     group: "{{ bmh_user }}"
     mode: '0600'
   no_log: true
+
 - name: Write environment selection
   ansible.builtin.template:
     src: environment.j2
