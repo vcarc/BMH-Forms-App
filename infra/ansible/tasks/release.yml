@@ -1,4 +1,5 @@
 ---
+# Imported by deploy.yml: the release procedure that runs after the source is on the host.
 - name: Validate backup commissioning settings
   ansible.builtin.assert:
     that:
@@ -7,6 +8,7 @@
       - not bmh_enable_backups or bmh_enable_backup_monitoring
       - not bmh_enable_backup_monitoring or bmh_enable_backups
     fail_msg: Scheduled backups require Terraform backups and backup monitoring to be enabled together.
+
 # What runs now is written on the runner, so CD can put it back when the live-site test fails after this deploy (empty on a first deploy).
 - name: Read the images running before this deploy
   ansible.builtin.shell: |
@@ -19,6 +21,7 @@
   become_user: "{{ bmh_user }}"
   register: bmh_running_images
   changed_when: false
+
 - name: Record the images running before this deploy
   ansible.builtin.copy:
     content: "{{ {'image': bmh_running_images.stdout_lines[0] | default(''), 'nginx_image': bmh_running_images.stdout_lines[1] | default('')} | to_json }}"
@@ -27,6 +30,7 @@
   delegate_to: localhost
   become: false
   changed_when: false
+
 # Nginx cannot start without a certificate, and Certbot (in https.yml, after the deploy) needs Nginx running to answer
 # its challenge. This task is the only place that creates a certificate: a one-day self-signed placeholder, marked with
 # nginx/ssl/.placeholder so deploy.sh checks HTTPS insecurely until https.yml installs the real certificate and removes the marker.
@@ -63,6 +67,7 @@
   become_user: "{{ bmh_user }}"
   register: bmh_placeholder
   changed_when: "'kept' not in bmh_placeholder.stdout"
+
 # deploy.sh skips the swap when this release already runs, and still applies third-party changes.
 - name: Deploy the selected application and proxy
   ansible.builtin.command:
@@ -74,11 +79,14 @@
   become_user: "{{ bmh_user }}"
   register: bmh_deployment
   changed_when: "'already running' not in bmh_deployment.stdout"
+
 # Ansible hides the output of a task that succeeds; show it, so the deploy steps are in the job log.
 - name: Show the deployment output
   ansible.builtin.debug:
     var: bmh_deployment.stdout_lines
+
 - name: Configure application HTTPS
   ansible.builtin.import_tasks: https.yml
+
 - name: Configure scheduled backups after database startup
   ansible.builtin.import_tasks: backups.yml

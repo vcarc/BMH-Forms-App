@@ -1,5 +1,6 @@
 ---
-# One server IAM user (item is its aws-access-key entry). Needs bmh_region, bmh_environment and bmh_existing from create-secrets.yml.
+# Included by create-secrets.yml, once per server IAM user (item is its aws-access-key entry).
+# Runs on the operator's machine and needs bmh_region, bmh_environment and bmh_existing from that play.
 - name: Work out the user and the two parameter names
   ansible.builtin.set_fact:
     bmh_user: "bmh-{{ 'app' if item.path == 'app' else 'backup' }}-{{ bmh_environment }}"
