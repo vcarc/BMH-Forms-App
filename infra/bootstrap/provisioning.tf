@@ -103,7 +103,7 @@ resource "aws_iam_policy" "infrastructure" {
       Sid      = "ManageBackupAlarms"
       Effect   = "Allow"
       Action   = ["cloudwatch:DescribeAlarms", "cloudwatch:PutMetricAlarm", "cloudwatch:DeleteAlarms", "cloudwatch:ListTagsForResource", "cloudwatch:TagResource", "cloudwatch:UntagResource"]
-      Resource = [for alarm in ["health", "heartbeat"] : "arn:aws:cloudwatch:${var.aws_region}:${var.aws_account_id}:alarm:${local.names[each.key].alarm_prefix}-${alarm}"]
+      Resource = ["arn:aws:cloudwatch:${var.aws_region}:${var.aws_account_id}:alarm:${local.names[each.key].alarm_prefix}-health"]
     },
     {
       Sid      = "ManageAlertTopic"

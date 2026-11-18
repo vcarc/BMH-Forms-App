@@ -76,8 +76,12 @@ run "backup_security_and_alert_contract" {
     error_message = "Backup bucket must be private and versioned."
   }
   assert {
-    condition     = one([for rule in aws_s3_bucket_lifecycle_configuration.backups[0].rule : one(rule.expiration).days if rule.id == "mysql-backup-retention"]) == 7
-    error_message = "Current backup retention must match the seven-day contract."
+    condition     = one([for rule in aws_s3_bucket_lifecycle_configuration.backups[0].rule : one(rule.expiration).days if rule.id == "mysql-backup-retention"]) == 35
+    error_message = "Current backup retention must be the 35-day default."
+  }
+  assert {
+    condition     = one([for rule in aws_s3_bucket_lifecycle_configuration.backups[0].rule : one(rule.noncurrent_version_expiration).noncurrent_days if rule.id == "mysql-backup-retention"]) == 7
+    error_message = "A replaced or deleted backup version must stay recoverable for seven days."
   }
   assert {
     condition     = aws_cloudwatch_metric_alarm.backup[0].metric_name == "BackupHealthy" && aws_cloudwatch_metric_alarm.backup[0].namespace == "BMH/Backups" && aws_cloudwatch_metric_alarm.backup[0].statistic == "Maximum" && aws_cloudwatch_metric_alarm.backup[0].period == 3600 && aws_cloudwatch_metric_alarm.backup[0].evaluation_periods == 26 && aws_cloudwatch_metric_alarm.backup[0].datapoints_to_alarm == 26 && aws_cloudwatch_metric_alarm.backup[0].threshold == 1 && aws_cloudwatch_metric_alarm.backup[0].comparison_operator == "LessThanThreshold" && aws_cloudwatch_metric_alarm.backup[0].treat_missing_data == "breaching"

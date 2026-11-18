@@ -133,7 +133,7 @@ resource "aws_iam_role_policy" "infra_plan" {
         Sid      = "ReadEnvironmentAlarmTags"
         Effect   = "Allow"
         Action   = ["cloudwatch:ListTagsForResource"]
-        Resource = [for alarm in ["health", "heartbeat"] : "arn:aws:cloudwatch:${var.aws_region}:${var.aws_account_id}:alarm:${local.names[each.key].alarm_prefix}-${alarm}"]
+        Resource = ["arn:aws:cloudwatch:${var.aws_region}:${var.aws_account_id}:alarm:${local.names[each.key].alarm_prefix}-health"]
       },
       {
         Sid    = "ReadEnvironmentTopic"
