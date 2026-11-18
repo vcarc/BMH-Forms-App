@@ -3,33 +3,32 @@ mock_provider "aws" {
   mock_data "aws_partition" { defaults = { partition = "aws" } }
   mock_resource "aws_iam_policy" { defaults = { arn = "arn:aws:iam::000000000000:policy/synthetic-policy" } }
   mock_resource "aws_lightsail_instance" { defaults = { public_ip_address = "203.0.113.20" } }
+  mock_resource "aws_s3_bucket" { defaults = { arn = "arn:aws:s3:::synthetic-backup-bucket" } }
+  mock_resource "aws_sns_topic" { defaults = { arn = "arn:aws:sns:us-east-1:000000000000:synthetic-alerts" } }
 }
 mock_provider "aws" { alias = "ssm" }
 
 variables {
   # Keep operator inputs in ignored tfvars files out of these mocked fixtures.
-  dns_record               = null
-  enable_logging           = false
-  instance_enabled         = false
-  ip_address_type          = "ipv4"
-  ssh_ipv6_cidrs           = []
-  https_ipv6_cidrs         = []
-  aws_account_id           = "000000000000"
-  manage_environment       = false
-  aws_region               = "us-east-1"
-  ssm_region               = "sa-east-1"
-  instance_name            = "bmh-staging"
-  availability_zone        = "us-east-1a"
-  blueprint_id             = "ubuntu_22_04"
-  bundle_id                = "small_3_0"
-  ssh_key_pair_name        = "YOUR_LIGHTSAIL_KEY_PAIR"
-  ssh_cidrs                = ["203.0.113.10/32"]
-  https_cidrs              = ["203.0.113.10/32"]
-  static_ip_name           = "bmh-staging"
-  enable_backups           = false
-  backup_retention_days    = 7
-  enable_backup_monitoring = false
-  metric_server            = "bmh-staging"
+  dns_record            = null
+  instance_enabled      = false
+  ip_address_type       = "ipv4"
+  ssh_ipv6_cidrs        = []
+  https_ipv6_cidrs      = []
+  aws_account_id        = "000000000000"
+  manage_environment    = false
+  aws_region            = "us-east-1"
+  ssm_region            = "sa-east-1"
+  instance_name         = "bmh-staging"
+  availability_zone     = "us-east-1a"
+  blueprint_id          = "ubuntu_22_04"
+  bundle_id             = "small_3_0"
+  ssh_key_pair_name     = "YOUR_LIGHTSAIL_KEY_PAIR"
+  ssh_cidrs             = ["203.0.113.10/32"]
+  https_cidrs           = ["203.0.113.10/32"]
+  static_ip_name        = "bmh-staging"
+  backup_retention_days = 7
+  metric_server         = "bmh-staging"
   app_parameters = {
     domain             = "staging.example.com"
     db-user            = "bmh_user"
@@ -68,8 +67,8 @@ run "remove_compute_keep_foundation" {
     app_parameters     = {}
   }
   assert {
-    condition     = !output.instance_enabled && output.instance_name == null && module.environment[0].host_user_name != null
-    error_message = "Cleanup must remove staging compute while keeping the commissioned identity."
+    condition     = !output.instance_enabled && output.instance_name == null
+    error_message = "Cleanup must remove staging compute and keep the foundation."
   }
 }
 run "recreate_after_cleanup" {

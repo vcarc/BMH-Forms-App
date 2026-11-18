@@ -35,16 +35,8 @@ variables {
   metric_server     = "synthetic-staging"
 }
 
-run "staging_without_backup_resources" {
+run "staging_exposes_only_the_intended_ports" {
   command = plan
-  assert {
-    condition     = !output.host_configuration.bmh_enable_backups && !output.host_configuration.bmh_enable_backup_monitoring && output.backup_user_name == null
-    error_message = "Host setup must not enable backups or request a backup identity when Terraform disables them."
-  }
-  assert {
-    condition     = length(aws_s3_bucket.backups) == 0 && length(aws_cloudwatch_metric_alarm.backup) == 0
-    error_message = "Staging must not provision backups/monitoring unless explicitly enabled."
-  }
   assert {
     condition     = aws_lightsail_instance.staging[0].ip_address_type == "ipv4" && toset([for rule in aws_lightsail_instance_public_ports.app[0].port_info : rule.from_port]) == toset([22, 80, 443])
     error_message = "Only SSH, HTTP and HTTPS may be published; no database/Redis/admin ports."
@@ -58,29 +50,26 @@ run "staging_without_backup_resources" {
 run "backup_security_and_alert_contract" {
   command = plan
   assert {
-    condition     = output.host_configuration.bmh_enable_backups && output.host_configuration.bmh_enable_backup_monitoring && output.host_configuration.bmh_enable_logging && output.host_configuration.bmh_ssm_region == "sa-east-1" && output.host_configuration.bmh_region == "us-east-1" && output.backup_user_name == "bmh-backup-staging" && output.host_user_name == "bmh-app-staging"
-    error_message = "Host setup must receive Terraform's backup, monitoring, logging and regional settings."
+    condition     = output.host_configuration.bmh_ssm_region == "sa-east-1" && output.host_configuration.bmh_region == "us-east-1"
+    error_message = "Host setup must receive Terraform's regional settings."
   }
   variables {
-    enable_logging           = true
-    enable_backups           = true
-    enable_backup_monitoring = true
-    app_parameters           = { domain = "staging.example.test" }
+    app_parameters = { domain = "staging.example.test" }
   }
   assert {
-    condition     = aws_s3_bucket.backups[0].bucket == "bmh-staging-backups-000000000000-us-east-1" && aws_sns_topic.backups[0].name == "bmh-staging-backup-alerts" && aws_cloudwatch_metric_alarm.backup[0].alarm_name == "bmh-staging-backup-health"
+    condition     = aws_s3_bucket.backups.bucket == "bmh-staging-backups-000000000000-us-east-1" && aws_sns_topic.backups.name == "bmh-staging-backup-alerts" && aws_cloudwatch_metric_alarm.backup[0].alarm_name == "bmh-staging-backup-health"
     error_message = "Every derived resource name must follow bmh-<env>-<purpose>."
   }
   assert {
-    condition     = aws_s3_bucket_public_access_block.backups[0].block_public_policy && aws_s3_bucket_public_access_block.backups[0].restrict_public_buckets && aws_s3_bucket_versioning.backups[0].versioning_configuration[0].status == "Enabled"
+    condition     = aws_s3_bucket_public_access_block.backups.block_public_policy && aws_s3_bucket_public_access_block.backups.restrict_public_buckets && aws_s3_bucket_versioning.backups.versioning_configuration[0].status == "Enabled"
     error_message = "Backup bucket must be private and versioned."
   }
   assert {
-    condition     = one([for rule in aws_s3_bucket_lifecycle_configuration.backups[0].rule : one(rule.expiration).days if rule.id == "mysql-backup-retention"]) == 35
+    condition     = one([for rule in aws_s3_bucket_lifecycle_configuration.backups.rule : one(rule.expiration).days if rule.id == "mysql-backup-retention"]) == 35
     error_message = "Current backup retention must be the 35-day default."
   }
   assert {
-    condition     = one([for rule in aws_s3_bucket_lifecycle_configuration.backups[0].rule : one(rule.noncurrent_version_expiration).noncurrent_days if rule.id == "mysql-backup-retention"]) == 7
+    condition     = one([for rule in aws_s3_bucket_lifecycle_configuration.backups.rule : one(rule.noncurrent_version_expiration).noncurrent_days if rule.id == "mysql-backup-retention"]) == 7
     error_message = "A replaced or deleted backup version must stay recoverable for seven days."
   }
   assert {
@@ -99,21 +88,9 @@ run "backup_security_and_alert_contract" {
 
 run "alert_recipient_comes_from_parameter_store" {
   command = plan
-  variables {
-    enable_backups           = true
-    enable_backup_monitoring = true
-  }
   assert {
-    condition     = data.aws_ssm_parameter.alert_recipient[0].name == "/bmh/backup/staging/alert-recipient" && aws_sns_topic_subscription.email[0].endpoint == "operator@example.test"
+    condition     = data.aws_ssm_parameter.alert_recipient.name == "/bmh/backup/staging/alert-recipient" && aws_sns_topic_subscription.email.endpoint == "operator@example.test"
     error_message = "The alert recipient must be read from this environment's backup parameters, not passed as an input."
-  }
-}
-run "no_recipient_lookup_without_monitoring" {
-  command = plan
-  variables { enable_backups = true }
-  assert {
-    condition     = length(data.aws_ssm_parameter.alert_recipient) == 0 && length(aws_sns_topic_subscription.email) == 0
-    error_message = "Without monitoring nothing reads the recipient."
   }
 }
 run "reject_world_open_ssh" {
@@ -129,7 +106,6 @@ run "reject_secret_in_plain_parameter_map" {
 
 run "staging_log_permissions" {
   command = plan
-  variables { enable_logging = true }
   assert {
     condition = length(aws_cloudwatch_log_group.app) == 3 && alltrue([
       for service, group in aws_cloudwatch_log_group.app : group.name == "/bmh/staging/${service}" && group.retention_in_days == 7
@@ -139,10 +115,7 @@ run "staging_log_permissions" {
 }
 run "production_log_isolation" {
   command = plan
-  variables {
-    enable_logging = true
-    environment    = "prod"
-  }
+  variables { environment = "prod" }
   assert {
     condition     = alltrue([for service, group in aws_cloudwatch_log_group.app : group.name == "/bmh/prod/${service}"])
     error_message = "Production logging must not grant access to staging."
@@ -175,12 +148,11 @@ run "inactive_staging_retains_durable_resources" {
   command = plan
   variables {
     instance_enabled = false
-    enable_logging   = true
     app_parameters   = { domain = "staging.example.test" }
     dns_record       = { zone_id = "ZSYNTHETIC", name = "staging.example.test" }
   }
   assert {
-    condition     = length(aws_lightsail_instance.staging) == 0 && length(aws_lightsail_instance.app) == 0 && length(aws_route53_record.app) == 0 && length(aws_lightsail_instance_public_ports.app) == 0 && length(aws_lightsail_static_ip_attachment.app) == 0 && length(aws_ssm_parameter.app) == 1 && length(aws_cloudwatch_log_group.app) == 3
+    condition     = length(aws_lightsail_instance.staging) == 0 && length(aws_lightsail_instance.app) == 0 && length(aws_route53_record.app) == 0 && length(aws_lightsail_instance_public_ports.app) == 0 && length(aws_lightsail_static_ip_attachment.app) == 0 && length(aws_ssm_parameter.app) == 1 && length(aws_cloudwatch_log_group.app) == 3 && length(aws_cloudwatch_metric_alarm.backup) == 0
     error_message = "Inactive staging must remove compute/DNS while keeping SSM parameters and retained logs."
   }
 }
@@ -188,8 +160,8 @@ run "production_keeps_protected_instance_and_static_ip" {
   command = plan
   variables { environment = "prod" }
   assert {
-    condition     = length(aws_lightsail_instance.app) == 1 && length(aws_lightsail_instance.staging) == 0 && length(aws_lightsail_static_ip_attachment.app) == 1
-    error_message = "Production must keep its separate protected instance and static IP."
+    condition     = length(aws_lightsail_instance.app) == 1 && length(aws_lightsail_instance.staging) == 0 && length(aws_lightsail_static_ip_attachment.app) == 1 && aws_s3_bucket.backups.bucket == "bmh-prod-backups-000000000000-us-east-1" && aws_sns_topic.backups.name == "bmh-prod-backup-alerts" && aws_cloudwatch_metric_alarm.backup[0].alarm_name == "bmh-prod-backup-health"
+    error_message = "Production must keep its separate protected instance, static IP and backup alerting."
   }
 }
 run "reject_disabled_production" {

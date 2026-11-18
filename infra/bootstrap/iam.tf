@@ -1,5 +1,5 @@
-# Service IAM identities of each environment, owned here and applied by an admin: the user the application signs in as and,
-# when backups are on, the backup writer and the restore operator. The environment pipeline holds no IAM permission, so it can
+# Service IAM identities of each environment, owned here and applied by an admin: the user the application signs in as, the backup writer
+# and the restore operator. The environment pipeline holds no IAM permission, so it can
 # never widen them. Each policy is static least privilege: a statement for a resource that does not exist yet is inert.
 resource "aws_iam_user" "service" {
   for_each = local.service_users
@@ -11,22 +11,8 @@ resource "aws_iam_user" "service" {
 resource "aws_iam_policy" "app" {
   for_each    = var.provisioning
   name        = local.names[each.key].app_policy
-  description = "Read environment parameters and publish configured logs and backup metrics."
+  description = "Publish configured logs and backup metrics."
   policy = jsonencode({ Version = "2012-10-17", Statement = [
-    {
-      Sid      = "AppParameterStore"
-      Effect   = "Allow"
-      Action   = ["ssm:GetParameter", "ssm:GetParameters", "ssm:GetParametersByPath"]
-      Resource = "arn:aws:ssm:${var.ssm_region}:${var.aws_account_id}:parameter/bmh/${each.key}/*"
-    },
-    {
-      # SecureString parameters are read with decryption, only through Parameter Store in this account.
-      Sid       = "DecryptParameters"
-      Effect    = "Allow"
-      Action    = "kms:Decrypt"
-      Resource  = "*"
-      Condition = { StringEquals = { "kms:ViaService" = "ssm.${var.ssm_region}.amazonaws.com", "kms:CallerAccount" = var.aws_account_id } }
-    },
     {
       Sid       = "PublishBackupHealth"
       Effect    = "Allow"
@@ -52,7 +38,7 @@ resource "aws_iam_user_policy_attachment" "app" {
 }
 
 resource "aws_iam_policy" "backup" {
-  for_each    = local.backup_environments
+  for_each    = var.provisioning
   name        = local.names[each.key].backup_policy
   description = "Upload MySQL backups without read or delete access."
   policy = jsonencode({ Version = "2012-10-17", Statement = [{
@@ -64,14 +50,14 @@ resource "aws_iam_policy" "backup" {
   lifecycle { create_before_destroy = true }
 }
 resource "aws_iam_user_policy_attachment" "backup" {
-  for_each   = local.backup_environments
+  for_each   = var.provisioning
   user       = aws_iam_user.service["${each.key}-backup"].name
   policy_arn = aws_iam_policy.backup[each.key].arn
   lifecycle { create_before_destroy = true }
 }
 
 resource "aws_iam_policy" "restore" {
-  for_each    = local.backup_environments
+  for_each    = var.provisioning
   name        = local.names[each.key].restore_policy
   description = "List and download MySQL backups for operator recovery."
   policy = jsonencode({ Version = "2012-10-17", Statement = [
@@ -92,7 +78,7 @@ resource "aws_iam_policy" "restore" {
   lifecycle { create_before_destroy = true }
 }
 resource "aws_iam_user_policy_attachment" "restore" {
-  for_each   = local.backup_environments
+  for_each   = var.provisioning
   user       = aws_iam_user.service["${each.key}-restore"].name
   policy_arn = aws_iam_policy.restore[each.key].arn
   lifecycle { create_before_destroy = true }

@@ -7,6 +7,4 @@ locals {
   app_prefix         = "/bmh/${var.environment}"
   backup_prefix      = "/bmh/backup/${var.environment}"
   backup_bucket_name = "${local.name_prefix}-backups-${data.aws_caller_identity.current.account_id}-${var.aws_region}"
-  app_user_name      = "bmh-app-${var.environment}"
-  backup_user_name   = "bmh-backup-${var.environment}"
 }
