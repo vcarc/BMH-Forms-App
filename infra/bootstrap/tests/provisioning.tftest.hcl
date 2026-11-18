@@ -21,7 +21,6 @@ variables {
     staging = {
       dns_record     = { zone_id = "ZSYNTHETIC", name = "staging.example.test" }
       static_ip_name = "synthetic-staging"
-      backups        = true
     }
   }
 }
@@ -106,16 +105,12 @@ run "service_policies_are_static_least_privilege" {
     error_message = "Each service user gets exactly one bootstrap-owned policy and no permission boundary."
   }
   assert {
-    condition     = [for s in jsondecode(aws_iam_policy.app["staging"].policy).Statement : s.Sid] == ["AppParameterStore", "DecryptParameters", "PublishBackupHealth", "PublishApplicationLogs"] && !strcontains(aws_iam_policy.app["staging"].policy, "s3:")
-    error_message = "The app policy is fixed: parameters, decryption, backup metrics and its own logs; no storage access."
+    condition     = [for s in jsondecode(aws_iam_policy.app["staging"].policy).Statement : s.Sid] == ["PublishBackupHealth", "PublishApplicationLogs"] && !strcontains(aws_iam_policy.app["staging"].policy, "s3:")
+    error_message = "The app policy is fixed: backup metrics and its own logs; no parameter, decryption or storage access."
   }
   assert {
-    condition     = jsondecode(aws_iam_policy.app["staging"].policy).Statement[1].Condition.StringEquals["kms:ViaService"] == "ssm.sa-east-1.amazonaws.com" && jsondecode(aws_iam_policy.app["staging"].policy).Statement[1].Condition.StringEquals["kms:CallerAccount"] == "000000000000"
-    error_message = "Decryption must be limited to Parameter Store in this account."
-  }
-  assert {
-    condition     = jsondecode(aws_iam_policy.app["staging"].policy).Statement[0].Resource == "arn:aws:ssm:sa-east-1:000000000000:parameter/bmh/staging/*" && alltrue([for arn in jsondecode(aws_iam_policy.app["staging"].policy).Statement[3].Resource : startswith(arn, "arn:aws:logs:us-east-1:000000000000:log-group:/bmh/staging/")])
-    error_message = "Every grant must be scoped to this environment's parameters and log groups."
+    condition     = alltrue([for arn in jsondecode(aws_iam_policy.app["staging"].policy).Statement[1].Resource : startswith(arn, "arn:aws:logs:us-east-1:000000000000:log-group:/bmh/staging/")])
+    error_message = "The log grant must be scoped to this environment's log groups."
   }
   assert {
     condition     = toset(jsondecode(aws_iam_policy.backup["staging"].policy).Statement[0].Action) == toset(["s3:PutObject", "s3:AbortMultipartUpload"]) && jsondecode(aws_iam_policy.backup["staging"].policy).Statement[0].Resource == "arn:aws:s3:::bmh-staging-backups-000000000000-us-east-1/mysql/*"
@@ -133,7 +128,6 @@ run "production_provisioning_has_separate_state" {
     provisioning = {
       prod = {
         static_ip_name = "synthetic-prod"
-        backups        = true
       }
     }
   }
@@ -161,20 +155,6 @@ run "reject_provisioning_without_matching_role" {
   command = plan
   variables { github_environments = [] }
   expect_failures = [var.provisioning]
-}
-run "optional_backups_do_not_create_operator_identities" {
-  command = plan
-  variables {
-    provisioning = {
-      staging = {
-        static_ip_name = "synthetic-staging"
-      }
-    }
-  }
-  assert {
-    condition     = length(aws_iam_user.service) == 1 && length(aws_iam_policy.app) == 1 && length(aws_iam_policy.backup) == 0 && length(aws_iam_policy.restore) == 0 && !strcontains(aws_iam_policy.infrastructure["staging"].policy, "ManageBackupBucket")
-    error_message = "Without a backup bucket only the host identity is needed; no backup S3 grants."
-  }
 }
 
 run "names_follow_the_convention" {

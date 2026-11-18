@@ -148,9 +148,9 @@ resource "aws_iam_role_policy" "infra_plan" {
         Sid    = "ReadEnvironmentBuckets"
         Effect = "Allow"
         Action = ["s3:GetBucket*"]
-        Resource = var.provisioning[each.key].backups ? [
+        Resource = [
           "arn:aws:s3:::${local.names[each.key].bucket}", aws_s3_bucket.state.arn
-        ] : [aws_s3_bucket.state.arn]
+        ]
       },
       {
         Sid      = "ReadEnvironmentDns"
@@ -174,7 +174,7 @@ resource "aws_iam_role_policy" "infra_plan" {
         Resource  = "*"
         Condition = { StringEquals = { "aws:RequestedRegion" = var.ssm_region } }
       }
-      ], var.provisioning[each.key].backups ? [
+      ], [
       # The existence check and the settings whose action names do not start with GetBucket.
       {
         Sid      = "ReadEnvironmentBucketSettings"
@@ -182,7 +182,7 @@ resource "aws_iam_role_policy" "infra_plan" {
         Action   = ["s3:ListBucket", "s3:GetEncryptionConfiguration", "s3:GetLifecycleConfiguration", "s3:GetAccelerateConfiguration", "s3:GetReplicationConfiguration"]
         Resource = ["arn:aws:s3:::${local.names[each.key].bucket}"]
       }
-    ] : [])
+    ])
   })
 }
 resource "aws_iam_role_policy" "runner_access" {

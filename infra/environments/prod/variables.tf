@@ -64,11 +64,6 @@ variable "static_ip_name" {
   description = "Name of the Lightsail static IP to attach, or null when the instance keeps its own public address (as staging does)."
   type        = string
 }
-variable "enable_backups" {
-  description = "Create the backup bucket and give the backup and restore users access to it."
-  type        = bool
-  default     = false
-}
 variable "backup_retention_days" {
   description = "Number of days to keep backups before they expire."
   type        = number
@@ -77,11 +72,6 @@ variable "backup_retention_days" {
     condition     = var.backup_retention_days >= 1 && floor(var.backup_retention_days) == var.backup_retention_days
     error_message = "Retention must be a positive integer number of days."
   }
-}
-variable "enable_backup_monitoring" {
-  description = "Create the alarms and SNS topic that report missing or failed backups."
-  type        = bool
-  default     = false
 }
 variable "metric_server" {
   description = "Server name used as the Server dimension of backup metrics and alarms."
@@ -133,12 +123,6 @@ variable "log_retention_days" {
   description = "Days to keep application logs in CloudWatch. Must be a retention period CloudWatch accepts."
   type        = number
   default     = 7
-}
-
-variable "enable_logging" {
-  description = "Create environment log groups and grant the host write access."
-  type        = bool
-  default     = false
 }
 
 variable "dns_record" {

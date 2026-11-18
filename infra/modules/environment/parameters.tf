@@ -9,10 +9,10 @@ resource "aws_ssm_parameter" "app" {
 }
 resource "aws_ssm_parameter" "backup" {
   provider = aws.ssm
-  for_each = var.enable_backups ? {
-    bucket = aws_s3_bucket.backups[0].bucket
+  for_each = {
+    bucket = aws_s3_bucket.backups.bucket
     region = var.aws_region
-  } : {}
+  }
   name  = "${local.backup_prefix}/${each.key}"
   type  = "String"
   value = each.value

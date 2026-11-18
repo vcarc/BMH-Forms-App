@@ -18,11 +18,8 @@ module "environment" {
   ssh_cidrs                = var.ssh_cidrs
   https_cidrs              = var.https_cidrs
   static_ip_name           = var.static_ip_name
-  enable_backups           = var.enable_backups
   backup_retention_days    = var.backup_retention_days
-  enable_logging           = var.enable_logging
   log_retention_days       = var.log_retention_days
-  enable_backup_monitoring = var.enable_backup_monitoring
   metric_server            = var.metric_server
   dns_record               = var.dns_record
   app_parameters           = var.app_parameters
