@@ -1,7 +1,9 @@
 """infra/parameters.yml is the one list of SSM parameters; Configure must cover it and keep values out of logs."""
-import ast
 from pathlib import Path
+import re
 import unittest
+
+from config import PRODUCTION_SECRETS
 
 # Keep direct unittest execution available on hosts without pytest.
 try:
@@ -43,16 +45,13 @@ class TestParametersDeclaration(unittest.TestCase):
             self.assertNotIn((entry['path'], entry['name']), seen)
             seen.add((entry['path'], entry['name']))
 
-    def test_covers_every_parameter_the_app_reads_with_matching_type(self):
-        tree = ast.parse((ROOT / 'app/parameter_store.py').read_text())
-        parameters = next(ast.literal_eval(node.value) for node in tree.body
-                          if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == 'PARAMETERS' for t in node.targets))
-        app = {e['name']: e for e in declared() if e['path'] == 'app'}
-        for _, suffix, decrypt, _ in parameters:
-            self.assertIn(suffix, app)
-            # Decrypting a plain String is harmless, but a SecureString must be read decrypted.
-            if app[suffix]['type'] == 'SecureString':
-                self.assertTrue(decrypt, suffix)
+    def test_every_secret_the_app_requires_is_rendered_from_a_declared_parameter(self):
+        # env.j2 lines look like: quoted('MAIL_SERVER', bmh_ssm[app ~ 'mail-server'].Value)
+        rendered = dict(re.findall(r"quoted\('(\w+)', bmh_ssm\[app ~ '([\w-]+)'\]", (ANSIBLE / 'templates/env.j2').read_text()))
+        app = {e['name'] for e in declared() if e['path'] == 'app'}
+        for key in PRODUCTION_SECRETS:
+            self.assertIn(key, rendered)
+            self.assertIn(rendered[key], app)
 
     def test_covers_what_the_server_files_need(self):
         names = {(e['path'], e['name']) for e in declared()}

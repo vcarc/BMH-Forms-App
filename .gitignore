@@ -2,7 +2,6 @@
 .env
 .env.*
 !.env.example
-/load_secrets.sh
 .aws/
 aws-credentials.json
 credentials.json

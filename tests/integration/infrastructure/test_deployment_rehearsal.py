@@ -48,7 +48,7 @@ class TestDeploymentRehearsal(unittest.TestCase):
                                 cwd=self.work)
 
     def install_certificate_like_a_server(self):
-        """The layout install_issued_certificate leaves: a root-only live/ folder and links the deploy user cannot follow."""
+        """The layout the certificate task of https.yml leaves: a root-only live/ folder and links the deploy user cannot follow."""
         domain = 'synthetic.example.test'
         alpine = re.search(r'^ALPINE_VERSION=(.+)$', (ROOT / 'versions.env').read_text(), re.M).group(1)
         issued = Path(tempfile.mkdtemp(prefix=self.project + '-issued-'))
@@ -103,8 +103,9 @@ class TestDeploymentRehearsal(unittest.TestCase):
         self.environment = dict(os.environ, PATH=str(self.work / 'bin') + os.pathsep + os.environ['PATH'],
             COMPOSE_PROJECT_NAME=self.project, DOMAIN='synthetic.example.test',
             DB_USER='bmh_test', DB_PASSWORD='synthetic-test-user', DB_ROOT_PASSWORD='synthetic-test-root',
-            REDIS_PASSWORD='synthetic-test-redis', AWS_REGION='eu-west-1', AWS_ACCESS_KEY_ID='synthetic',
-            AWS_SECRET_ACCESS_KEY='synthetic', FAKE_LOG=str(self.work / 'fake-calls.jsonl'),
+            REDIS_PASSWORD='synthetic-test-redis', SECRET_KEY='synthetic', RECAPTCHA_SITE_KEY='synthetic',
+            RECAPTCHA_SECRET_KEY='synthetic', MAIL_SERVER='synthetic', MAIL_USERNAME='synthetic',
+            MAIL_PASSWORD='synthetic', MAIL_DEFAULT_SENDER='synthetic', FAKE_LOG=str(self.work / 'fake-calls.jsonl'),
             FAKE_S3=str(self.work / 's3'),
             BMH_APP_IMAGE=self.images[0], BMH_NGINX_IMAGE=os.getenv('BMH_REHEARSAL_NGINX_IMAGE', 'bmh-verify-nginx:test'),
             PYTHONDONTWRITEBYTECODE='1',
@@ -113,8 +114,9 @@ class TestDeploymentRehearsal(unittest.TestCase):
                                 if line and not line.startswith('#'))
         # The settings Ansible Configure writes on a real server; no live host credentials.
         (self.work / '.env').write_text(''.join(f"{name}='{self.environment[name]}'\n" for name in (
-            'DOMAIN', 'DB_USER', 'DB_PASSWORD', 'DB_ROOT_PASSWORD', 'REDIS_PASSWORD', 'AWS_REGION',
-            'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY')))
+            'DOMAIN', 'DB_USER', 'DB_PASSWORD', 'DB_ROOT_PASSWORD', 'REDIS_PASSWORD',
+            'SECRET_KEY', 'RECAPTCHA_SITE_KEY', 'RECAPTCHA_SECRET_KEY', 'MAIL_SERVER', 'MAIL_USERNAME',
+            'MAIL_PASSWORD', 'MAIL_DEFAULT_SENDER')))
         # The host settings Ansible Configure writes; backup.sh reads the bucket and region from here.
         (self.work / '.deploy/environment').write_text(
             'BMH_ENVIRONMENT=staging\nBMH_BACKUP_BUCKET=synthetic-backups\nBMH_BACKUP_REGION=us-east-1\n')

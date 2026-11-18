@@ -1,7 +1,7 @@
 """Flask configuration selected explicitly at application startup.
 
 Environment values are read when a configuration instance is created.
-Production secrets are loaded separately before extensions initialize.
+Production secrets come from the environment and are checked before extensions initialize.
 """
 
 import os
@@ -10,6 +10,20 @@ from datetime import timedelta
 from urllib.parse import quote
 
 from sqlalchemy.engine import URL
+
+# Deployment renders these into .env from Parameter Store; the app never reads Parameter Store itself.
+PRODUCTION_SECRETS = (
+    "SECRET_KEY",
+    "RECAPTCHA_SITE_KEY",
+    "RECAPTCHA_SECRET_KEY",
+    "MAIL_SERVER",
+    "MAIL_USERNAME",
+    "MAIL_PASSWORD",
+    "MAIL_DEFAULT_SENDER",
+    "DB_USER",
+    "DB_PASSWORD",
+    "REDIS_PASSWORD",
+)
 
 
 class BaseConfig:
@@ -73,9 +87,6 @@ class DevelopmentConfig(BaseConfig):
         self.RECAPTCHA_MINIMUM_SCORE = float(
             os.getenv("RECAPTCHA_MINIMUM_SCORE", "0.5")
         )
-        self.AWS_ACCESS_KEY = os.getenv("AWS_ACCESS_KEY")
-        self.AWS_SECRET_KEY = os.getenv("AWS_SECRET_KEY")
-        self.AWS_REGION = os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION")
         self.MAIL_SERVER = os.getenv("MAIL_SERVER")
         self.MAIL_PORT = int(os.getenv("MAIL_PORT", 587))
         self.MAIL_USE_TLS = os.getenv("MAIL_USE_TLS", "True").lower() in (
@@ -105,7 +116,7 @@ class TestingConfig(BaseConfig):
 
 
 class ProductionConfig(BaseConfig):
-    """Production defaults and the existing Parameter Store initialization."""
+    """Production defaults; the secrets come from the container environment."""
 
     WTF_CSRF_ENABLED = True
     WTF_CSRF_TIME_LIMIT = 3600
@@ -139,9 +150,10 @@ class ProductionConfig(BaseConfig):
     @staticmethod
     def init_app(app):
         """Apply validated production secrets before initializing extensions."""
-        from app.parameter_store import load_secrets
-
-        values = load_secrets()
+        values = {name: os.environ.get(name, "") for name in PRODUCTION_SECRETS}
+        missing = [name for name, value in values.items() if not value.strip()]
+        if missing:
+            raise RuntimeError("Missing or empty environment variables: " + ", ".join(missing))
         database_url = URL.create(
             "mysql+pymysql",
             username=values["DB_USER"],
@@ -164,7 +176,6 @@ class ProductionConfig(BaseConfig):
     def __init__(self):
         self.USE_HTTPS = os.getenv("USE_HTTPS", "true").lower() == "true"
         self.SESSION_COOKIE_SECURE = self.USE_HTTPS
-        self.AWS_REGION = os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION")
         self.LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
         self.LOG_MAX_BYTES = int(os.getenv("LOG_MAX_BYTES", "10485760"))
         self.LOG_BACKUP_COUNT = int(os.getenv("LOG_BACKUP_COUNT", "10"))

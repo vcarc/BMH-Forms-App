@@ -13,13 +13,11 @@ from flask import Flask
 from flask.cli import FlaskGroup
 import pytest
 
-from config import configure_app
+from config import PRODUCTION_SECRETS, configure_app
 
 
 def test_production_flask_cli_ignores_dotenv_files(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    client = Mock()
-    client.get_parameter.return_value = {"Parameter": {"Value": "synthetic-value"}}
 
     def factory():
         app = Flask(__name__)
@@ -43,9 +41,14 @@ def test_production_flask_cli_ignores_dotenv_files(tmp_path, monkeypatch):
     runner = CliRunner()
     with patch.dict(
         os.environ,
-        {"APP_ENV": "production", "FLASK_SKIP_DOTENV": "1", "FLASK_DEBUG": "0"},
+        {
+            "APP_ENV": "production",
+            "FLASK_SKIP_DOTENV": "1",
+            "FLASK_DEBUG": "0",
+            **dict.fromkeys(PRODUCTION_SECRETS, "synthetic-value"),
+        },
         clear=True,
-    ), patch("boto3.client", return_value=client):
+    ):
         for name in (".env", ".flaskenv"):
             Path(name).write_text(
                 "APP_ENV=development\nFLASK_DEBUG=1\nDOTENV_MARKER=unexpected\n"

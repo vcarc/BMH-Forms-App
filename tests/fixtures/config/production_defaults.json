@@ -1,5 +1,4 @@
 {
-  "AWS_REGION": "sa-east-1",
   "CACHE_DEFAULT_TIMEOUT": 600,
   "CACHE_KEY_PREFIX": "bmh_prod_cache:",
   "CACHE_TIMEOUT_DATABASE_MANAGER": 300,
