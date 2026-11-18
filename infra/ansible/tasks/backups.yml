@@ -18,35 +18,9 @@
       loop: [bmh-backup@.service, bmh-backup@.timer]
       register: bmh_backup_units
 
-    # The old design had a health monitor and a failure alert. The alarm in Terraform replaces them.
-    - name: Look for the old backup monitor timer
-      ansible.builtin.stat:
-        path: "{{ bmh_systemd_dir }}/bmh-backup-monitor@.timer"
-      register: bmh_old_monitor
-
-    - name: Stop the old backup monitor timer
-      ansible.builtin.command: systemctl disable --now bmh-backup-monitor@{{ bmh_user }}.timer
-      when: bmh_old_monitor.stat.exists
-      changed_when: true
-
-    - name: Remove the old monitor and alert units and the old commissioning state
-      ansible.builtin.file:
-        path: "{{ item }}"
-        state: absent
-      loop:
-        - "{{ bmh_systemd_dir }}/bmh-backup-monitor@.timer"
-        - "{{ bmh_systemd_dir }}/bmh-backup-monitor@.service"
-        - "{{ bmh_systemd_dir }}/bmh-backup-alert@.service"
-        - "{{ bmh_root }}/.deploy/backup-setup-complete"
-        - "{{ bmh_root }}/.deploy/backup-setup.lock"
-        - "{{ bmh_root }}/.deploy/backup-refresh-pending"
-        - "{{ bmh_root }}/.deploy/backup-status"
-        - "{{ bmh_root }}/.deploy/lock"
-      register: bmh_old_backup_files
-
     - name: Reload systemd after unit changes
       ansible.builtin.command: systemctl daemon-reload
-      when: bmh_backup_units.changed or bmh_old_backup_files.changed
+      when: bmh_backup_units.changed
       changed_when: true
 
     # Enabling an enabled timer changes nothing, so this is safe on every deploy.
