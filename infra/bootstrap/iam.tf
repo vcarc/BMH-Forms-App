@@ -9,9 +9,10 @@ resource "aws_iam_user" "service" {
 }
 
 resource "aws_iam_policy" "app" {
-  for_each    = var.provisioning
-  name        = local.names[each.key].app_policy
-  description = "Publish configured logs and backup metrics."
+  for_each = var.provisioning
+  name     = local.names[each.key].app_policy
+  # AWS cannot edit a policy description: changing it replaces the policy, so this text stays as created.
+  description = "Read environment parameters and publish configured logs and backup metrics."
   policy = jsonencode({ Version = "2012-10-17", Statement = [
     {
       Sid       = "PublishBackupHealth"
