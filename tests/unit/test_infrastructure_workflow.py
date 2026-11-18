@@ -177,7 +177,7 @@ class TestInfrastructureWorkflow(unittest.TestCase):
             (["docs/TESTING.md", "README.md"], False, False), ([], False, False),
             (["app/models.py"], True, False), (["tests/unit/test_backup_scripts.py"], True, False),
             (["Dockerfile"], True, False), (["infra/modules/environment/main.tf"], False, True),
-            (["scripts/ci/publish_images.py"], False, True), (["scripts/lib/environment.sh"], True, True),
+            (["scripts/ci/publish_images.py"], False, True), (["scripts/deploy.sh"], True, True),
             (["deploy/systemd/bmh-backup@.service"], True, True), (["versions.env"], True, True),
             (["tests/unit/test_publish_images.py"], False, True), (["tests/unit/test_deploy_steps.py"], False, True),
             (["tests/staging/acceptance.py"], True, True),
@@ -737,8 +737,8 @@ class TestCertificateArchive(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="bmh-certificate-test-") as temporary:
             destination = Path(temporary) / "app/nginx/ssl"
             program = (ROOT / "infra/ansible/templates/certificates.py.j2").read_text()
-            program = program.replace("/opt/bmh-forms-app/nginx/ssl", str(destination))
-            program = program.replace("pwd.getpwnam('ubuntu')", "pwd.getpwuid(os.getuid())")
+            program = program.replace("{{ bmh_root }}/nginx/ssl", str(destination))
+            program = program.replace("pwd.getpwnam('{{ bmh_user }}')", "pwd.getpwuid(os.getuid())")
 
             def archive(unsafe=False):
                 data = io.BytesIO()
