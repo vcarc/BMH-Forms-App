@@ -76,7 +76,6 @@ temp/
 *.temp
 
 # Backup files
-backups/
 *.bak
 *.backup
 
@@ -97,6 +96,7 @@ nginx/**/*.crt
 setup-env.sh
 # Local data and host credentials are never image inputs.
 *.sql
+*.sql.gz
 *.dump
 flask_session/
 .aws/

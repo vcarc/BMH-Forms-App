@@ -31,8 +31,8 @@ node_modules/
 /app/static/dist/css/output.css
 
 # Application data, database dumps and host deployment state
-/backups/
 *.sql
+*.sql.gz
 !/tests/stack/init-databases.sql
 *.dump
 *.bak

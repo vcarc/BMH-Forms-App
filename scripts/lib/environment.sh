@@ -13,7 +13,7 @@ configure_host_environment() {
             case "$line" in ''|'#'*) continue ;; esac
             name=${line%%=*}; value=${line#*=}
             case "$name" in
-                BMH_ENVIRONMENT|SSM_PARAMETER_PREFIX|AWS_REGION|AWS_PROFILE|BMH_BACKUP_PARAMETER_PREFIX|BMH_BACKUP_PARAMETER_PROFILE|BMH_BACKUP_PARAMETER_REGION|BMH_BACKUP_SERVER|BMH_BACKUP_METRIC_REGION|BMH_BACKUP_EXPECTED_BUCKET_OWNER|BMH_BACKUP_BUCKET|BMH_BACKUP_REGION) ;;
+                BMH_ENVIRONMENT|SSM_PARAMETER_PREFIX|AWS_REGION|AWS_PROFILE|BMH_BACKUP_SERVER|BMH_BACKUP_METRIC_REGION|BMH_BACKUP_BUCKET|BMH_BACKUP_REGION) ;;
                 *) echo 'Unsupported key in .deploy/environment.' >&2; return 1 ;;
             esac
             if [ "$line" = "$name" ] || ! [[ "$value" =~ ^[A-Za-z0-9_./:@+-]+$ ]]; then
@@ -29,17 +29,12 @@ configure_host_environment() {
     environment=${environment:-prod}
     case "$environment" in prod|staging) ;; *) echo 'BMH_ENVIRONMENT must be prod or staging.' >&2; return 1 ;; esac
     prefix=${prefix:-/bmh/$environment}
-    if [ "$prefix" != "/bmh/$environment" ] ||
-       [ "${BMH_BACKUP_PARAMETER_PREFIX:-/bmh/backup/$environment}" != "/bmh/backup/$environment" ]; then
-        echo 'Application and backup parameter paths must match BMH_ENVIRONMENT.' >&2; return 1
+    if [ "$prefix" != "/bmh/$environment" ]; then
+        echo 'The application parameter path must match BMH_ENVIRONMENT.' >&2; return 1
     fi
     export BMH_ENVIRONMENT="$environment" SSM_PARAMETER_PREFIX="$prefix"
-    export BMH_BACKUP_PARAMETER_PREFIX="${BMH_BACKUP_PARAMETER_PREFIX:-/bmh/backup/$environment}"
-    export BMH_BACKUP_PARAMETER_PROFILE="${BMH_BACKUP_PARAMETER_PROFILE:-bmh-app-$environment}"
-    export BMH_BACKUP_SERVER="${BMH_BACKUP_SERVER:-$([ "$environment" = prod ] && printf bmh-forms-app || printf bmh-staging)}"
-    export BMH_BACKUP_METRIC_REGION="${BMH_BACKUP_METRIC_REGION:-us-east-1}"
     if [ "$environment" = staging ]; then
-        if [ "${AWS_PROFILE:-}" = bmh-app-prod ] || [ "$BMH_BACKUP_PARAMETER_PROFILE" = bmh-app-prod ]; then
+        if [ "${AWS_PROFILE:-}" = bmh-app-prod ]; then
             echo 'Staging must not use the production AWS profile.' >&2; return 1
         fi
         export AWS_PROFILE="${AWS_PROFILE:-bmh-app-staging}"
