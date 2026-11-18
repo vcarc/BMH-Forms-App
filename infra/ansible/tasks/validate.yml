@@ -1,5 +1,5 @@
 ---
-# The SSH wrapper selects the environment. Refuse a different target before writing files.
+# Imported by the pre_tasks of configure.yml and deploy.yml. The SSH wrapper selects the environment; refuse a different target before writing files.
 - name: Validate the commissioned host
   ansible.builtin.assert:
     that:

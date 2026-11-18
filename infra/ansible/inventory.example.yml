@@ -1,6 +1,12 @@
+---
+# The one host the pipeline configures and deploys to; the SSH connection details come from .github/actions/ssh-access.
+# The bmh_* paths and user are fixed facts of the server, checked by tasks/validate.yml.
 all:
   hosts:
     bmh:
       ansible_host: bmh-target
       ansible_user: ubuntu
       ansible_python_interpreter: /usr/bin/python3
+      bmh_root: /opt/bmh-forms-app
+      bmh_user: ubuntu
+      bmh_home: /home/ubuntu

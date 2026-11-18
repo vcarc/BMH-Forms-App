@@ -1,9 +1,10 @@
 ---
-# Deliver the selected commit without changing the commissioned environment.
+# Imported by deploy.yml: delivers the selected commit to the host without changing the commissioned environment.
 - name: Validate the existing installation before deployment
   ansible.builtin.import_tasks: validate_installation.yml
   vars:
     bmh_require_existing_configuration: true
+
 - name: Transfer the runner checkout without GitHub credentials
   block:
     - name: Allocate a private bundle path on the runner
@@ -13,23 +14,27 @@
       delegate_to: localhost
       become: false
       register: bmh_bundle
+
     - name: Bundle the selected commit locally
       ansible.builtin.command:
         argv: [git, -C, "{{ bmh_source }}", bundle, create, "{{ bmh_bundle.path }}", HEAD]
       delegate_to: localhost
       become: false
       changed_when: false
+
     - name: Copy the bundle to the host
       ansible.builtin.copy:
         src: "{{ bmh_bundle.path }}"
         dest: /var/tmp/bmh-source.bundle
         owner: "{{ bmh_user }}"
         mode: '0600'
+
     - name: Initialize the host checkout if absent
       ansible.builtin.command:
         argv: [git, init, "{{ bmh_root }}"]
         creates: "{{ bmh_root }}/.git"
       become_user: "{{ bmh_user }}"
+
     - name: Refuse to overwrite local tracked changes
       ansible.builtin.command:
         argv: [git, -C, "{{ bmh_root }}", status, --porcelain, --untracked-files=no]
@@ -37,11 +42,13 @@
       register: bmh_dirty
       changed_when: false
       failed_when: bmh_dirty.stdout | length > 0
+
     - name: Import the bundle into the host repository
       ansible.builtin.command:
         argv: [git, -C, "{{ bmh_root }}", fetch, /var/tmp/bmh-source.bundle, HEAD]
       become_user: "{{ bmh_user }}"
       changed_when: false
+
     - name: Read the current source revision
       ansible.builtin.command:
         argv: [git, -C, "{{ bmh_root }}", rev-parse, --verify, HEAD]
@@ -49,6 +56,7 @@
       register: bmh_current_commit
       changed_when: false
       failed_when: false
+
     - name: Check out the selected source commit
       ansible.builtin.command:
         argv: [git, -C, "{{ bmh_root }}", checkout, --detach, "{{ bmh_commit }}"]
@@ -60,6 +68,7 @@
       ansible.builtin.file:
         path: /var/tmp/bmh-source.bundle
         state: absent
+
     - name: Remove the runner source bundle
       ansible.builtin.file:
         path: "{{ bmh_bundle.path }}"
@@ -67,6 +76,7 @@
       delegate_to: localhost
       become: false
       when: bmh_bundle.path is defined
+
 - name: Sign in to the private container registry
   ansible.builtin.command:
     argv: [docker, login, ghcr.io, --username, "{{ lookup('ansible.builtin.env', 'GHCR_USERNAME') }}", --password-stdin]
@@ -74,11 +84,13 @@
   become_user: "{{ bmh_user }}"
   no_log: true
   changed_when: false
+
 - name: Restrict the Docker credential directory
   ansible.builtin.file:
     path: "{{ bmh_home }}/.docker"
     owner: "{{ bmh_user }}"
     mode: '0700'
+
 - name: Restrict the Docker credential file
   ansible.builtin.file:
     path: "{{ bmh_home }}/.docker/config.json"
