@@ -96,8 +96,9 @@ class TestInfrastructureWorkflow(unittest.TestCase):
         self.assertEqual([name for name in names if name in order], order)
         text = steps["Create the Terraform plan file"]["run"]
         self.assertEqual(text.count("-var"), 2)
-        # A pull request plan must not read the live firewall: a deploy in flight opens it for its runner and that looks like drift.
-        self.assertIn('if [ "$GITHUB_EVENT_NAME" = pull_request ]; then args+=(-refresh=false); fi', text)
+        # A pull request plan must not read the live firewall (a deploy in flight opens it for its runner and that looks like drift),
+        # and takes no state lock, so a preview can never make a deploy fail on it.
+        self.assertIn('if [ "$GITHUB_EVENT_NAME" = pull_request ]; then args+=(-refresh=false -lock=false); fi', text)
         self.assertIn('[ "$ACTION" = destroy ]', text)
         self.assertIn('[ "$KEEP_SERVER" = true ] && [ "$SERVER_EXISTS" != true ]', text)
         self.assertIn("infra/plan-policy.jq", steps["Check the plan against the plan policy"]["run"])
