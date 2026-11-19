@@ -30,11 +30,8 @@ variables {
   backup_retention_days = 7
   metric_server         = "bmh-staging"
   app_parameters = {
-    domain             = "staging.example.com"
-    db-user            = "bmh_user"
-    mail-server        = "YOUR_TEST_SMTP_HOST"
-    mail-sender        = "noreply@example.com"
-    recaptcha-site-key = "YOUR_ENVIRONMENT_SITE_KEY"
+    domain  = "staging.example.com"
+    db-user = "bmh_user"
   }
 
 }

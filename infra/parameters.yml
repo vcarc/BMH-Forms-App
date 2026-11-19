@@ -1,7 +1,7 @@
 ---
 # The one declaration of every SSM parameter an environment needs.
 # name: relative to its path. path: app is /bmh/<environment>/, backup is /bmh/backup/<environment>/.
-# creator: person (made by hand or create-secrets), terraform (app_parameters or backup settings),
+# creator: person (typed by hand in Parameter Store, never in git), terraform (app_parameters or backup settings),
 #          generated (random, made by create-secrets), iam-key (access key of an IAM user, named by user: server is bmh-server-<env>, email is
 #          bmh-email-<env>; the email key is stored as the SES SMTP login, see tasks/create-iam-key.yml).
 - {name: secret-key, path: app, type: SecureString, creator: generated}
@@ -13,9 +13,9 @@
 - {name: recaptcha-secret-key, path: app, type: SecureString, creator: person}
 - {name: db-user, path: app, type: String, creator: terraform}
 - {name: domain, path: app, type: String, creator: terraform}
-- {name: mail-server, path: app, type: String, creator: terraform}
-- {name: mail-sender, path: app, type: String, creator: terraform}
-- {name: recaptcha-site-key, path: app, type: String, creator: terraform}
+- {name: mail-server, path: app, type: String, creator: person}
+- {name: mail-sender, path: app, type: String, creator: person}
+- {name: recaptcha-site-key, path: app, type: String, creator: person}
 - {name: server-access-key, path: app, type: String, creator: iam-key, user: server}
 - {name: server-secret-key, path: app, type: SecureString, creator: iam-key, user: server}
 - {name: bucket, path: backup, type: String, creator: terraform}
