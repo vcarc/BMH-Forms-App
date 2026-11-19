@@ -21,7 +21,7 @@ variables {
 run "github_access_disabled_by_default" {
   command = plan
   assert {
-    condition     = length(aws_iam_role.infra_plan) == 0 && length(aws_iam_role.infra_apply) == 0 && length(aws_iam_openid_connect_provider.github) == 0 && length(aws_iam_policy.infrastructure) == 0 && length(aws_iam_policy.app) == 0 && length(aws_lightsail_static_ip.environment) == 0
+    condition     = length(aws_iam_role.infra_plan) == 0 && length(aws_iam_role.infra_apply) == 0 && length(aws_iam_openid_connect_provider.github) == 0 && length(aws_iam_policy.infrastructure) == 0 && length(aws_iam_policy.restore) == 0 && length(aws_lightsail_static_ip.environment) == 0
     error_message = "Bootstrap must not enable GitHub access without a repository."
   }
 }

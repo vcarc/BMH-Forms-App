@@ -43,7 +43,7 @@ run "staging_provisioning_is_scoped" {
     error_message = "Certificate access and retention must not include production certificates or Terraform state."
   }
   assert {
-    condition     = length(aws_iam_policy.infrastructure["staging"].policy) <= 6144 && length(aws_iam_policy.app["staging"].policy) <= 6144 && length(aws_iam_policy.backup["staging"].policy) <= 6144 && length(aws_iam_policy.restore["staging"].policy) <= 6144 && length(aws_iam_policy.server["staging"].policy) <= 6144 && length(aws_iam_policy.email["staging"].policy) <= 6144
+    condition     = length(aws_iam_policy.infrastructure["staging"].policy) <= 6144 && length(aws_iam_policy.restore["staging"].policy) <= 6144 && length(aws_iam_policy.server["staging"].policy) <= 6144 && length(aws_iam_policy.email["staging"].policy) <= 6144
     error_message = "Provisioning policies must fit IAM's managed policy size limit."
   }
   assert {
@@ -100,20 +100,8 @@ run "plan_role_reads_every_setting_terraform_refreshes" {
 run "service_policies_are_static_least_privilege" {
   command = plan
   assert {
-    condition     = length(aws_iam_user.service) == 5 && length(aws_iam_user_policy_attachment.app) == 1 && length(aws_iam_user_policy_attachment.backup) == 1 && length(aws_iam_user_policy_attachment.restore) == 1 && length(aws_iam_user_policy_attachment.server) == 1 && length(aws_iam_user_policy_attachment.email) == 1 && alltrue([for user in aws_iam_user.service : user.permissions_boundary == null])
+    condition     = length(aws_iam_user.service) == 3 && length(aws_iam_user_policy_attachment.restore) == 1 && length(aws_iam_user_policy_attachment.server) == 1 && length(aws_iam_user_policy_attachment.email) == 1 && alltrue([for user in aws_iam_user.service : user.permissions_boundary == null])
     error_message = "Each service user gets exactly one bootstrap-owned policy and no permission boundary."
-  }
-  assert {
-    condition     = [for s in jsondecode(aws_iam_policy.app["staging"].policy).Statement : s.Sid] == ["PublishBackupHealth", "PublishApplicationLogs"] && !strcontains(aws_iam_policy.app["staging"].policy, "s3:")
-    error_message = "The app policy is fixed: backup metrics and its own logs; no parameter, decryption or storage access."
-  }
-  assert {
-    condition     = alltrue([for arn in jsondecode(aws_iam_policy.app["staging"].policy).Statement[1].Resource : startswith(arn, "arn:aws:logs:us-east-1:000000000000:log-group:/bmh/staging/")])
-    error_message = "The log grant must be scoped to this environment's log groups."
-  }
-  assert {
-    condition     = toset(jsondecode(aws_iam_policy.backup["staging"].policy).Statement[0].Action) == toset(["s3:PutObject", "s3:AbortMultipartUpload"]) && jsondecode(aws_iam_policy.backup["staging"].policy).Statement[0].Resource == "arn:aws:s3:::bmh-staging-backups-000000000000-us-east-1/mysql/*"
-    error_message = "The backup writer must stay upload-only and limited to this bucket's mysql/ prefix."
   }
   assert {
     condition     = jsondecode(aws_iam_policy.restore["staging"].policy).Statement[0].Action == "s3:GetObject" && jsondecode(aws_iam_policy.restore["staging"].policy).Statement[1].Condition.StringLike["s3:prefix"] == ["mysql/*"] && !strcontains(aws_iam_policy.restore["staging"].policy, "s3:PutObject")
@@ -143,7 +131,7 @@ run "production_provisioning_has_separate_state" {
     }
   }
   assert {
-    condition     = strcontains(aws_iam_policy.infrastructure["prod"].policy, "bmh/prod/terraform.tfstate") && !strcontains(aws_iam_policy.infrastructure["prod"].policy, "/staging/") && !strcontains(aws_iam_policy.app["prod"].policy, "/staging/")
+    condition     = strcontains(aws_iam_policy.infrastructure["prod"].policy, "bmh/prod/terraform.tfstate") && !strcontains(aws_iam_policy.infrastructure["prod"].policy, "/staging/") && !strcontains(aws_iam_policy.server["prod"].policy, "/staging/")
     error_message = "Production must have separate state, parameters, logs, bucket and identities."
   }
 }
@@ -171,7 +159,7 @@ run "reject_provisioning_without_matching_role" {
 run "names_follow_the_convention" {
   command = plan
   assert {
-    condition     = aws_iam_policy.app["staging"].name == "bmh-staging-app-policy" && aws_iam_policy.backup["staging"].name == "bmh-staging-backup-policy" && aws_iam_policy.restore["staging"].name == "bmh-staging-restore-policy" && aws_iam_policy.server["staging"].name == "bmh-staging-server-policy" && aws_iam_policy.email["staging"].name == "bmh-staging-email-policy"
+    condition     = aws_iam_policy.restore["staging"].name == "bmh-staging-restore-policy" && aws_iam_policy.server["staging"].name == "bmh-staging-server-policy" && aws_iam_policy.email["staging"].name == "bmh-staging-email-policy"
     error_message = "Service policies must be named bmh-<env>-<purpose>-policy."
   }
   assert {
