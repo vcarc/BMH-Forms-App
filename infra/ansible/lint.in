@@ -1,0 +1,3 @@
+# Checks run by CI only. The servers and the deploy never install this.
+-c requirements.txt
+ansible-lint==26.11.0

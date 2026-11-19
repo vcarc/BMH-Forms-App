@@ -16,7 +16,7 @@ esac
 [ "$#" -le 1 ] || { echo "Usage: $0 [--upgrade]" >&2; exit 2; }
 
 # Resolve the application and Ansible locks together. Copy back only after all
-# four compile successfully. Host copies also avoid creating
+# five compile successfully. Host copies also avoid creating
 # root-owned repository files when Docker runs as root on Linux.
 lock_dir=$(mktemp -d "${TMPDIR:-/tmp}/bmh-locks.XXXXXX")
 trap 'rm -rf "$lock_dir"' EXIT
@@ -27,10 +27,12 @@ for target in base dev prod; do
     cp "$project_root/requirements/$target.txt" "$lock_dir/requirements/"
   fi
 done
-cp "$project_root/infra/ansible/requirements.in" "$lock_dir/infra/ansible/"
-if [ -f "$project_root/infra/ansible/requirements.txt" ]; then
-  cp "$project_root/infra/ansible/requirements.txt" "$lock_dir/infra/ansible/"
-fi
+for name in requirements lint; do
+  cp "$project_root/infra/ansible/$name.in" "$lock_dir/infra/ansible/"
+  if [ -f "$project_root/infra/ansible/$name.txt" ]; then
+    cp "$project_root/infra/ansible/$name.txt" "$lock_dir/infra/ansible/"
+  fi
+done
 
 set -a
 source "$project_root/versions.env"
@@ -51,13 +53,15 @@ docker run --rm \
     CUSTOM_COMPILE_COMMAND="pip-compile --generate-hashes --no-emit-index-url --output-file=prod.txt --constraint=base.txt prod.in" pip-compile "$@" --generate-hashes --no-emit-index-url --index-url https://pypi.org/simple -c base.txt -o prod.txt prod.in
     cd ../infra/ansible
     CUSTOM_COMPILE_COMMAND="scripts/lock_requirements.sh" pip-compile "$@" --generate-hashes --no-emit-index-url --index-url https://pypi.org/simple -o requirements.txt requirements.in
+    CUSTOM_COMPILE_COMMAND="scripts/lock_requirements.sh" pip-compile "$@" --generate-hashes --no-emit-index-url --index-url https://pypi.org/simple -o lint.txt lint.in
   '
 # Require every expected result before replacing any existing lock.
-for lock in requirements/base.txt requirements/dev.txt requirements/prod.txt infra/ansible/requirements.txt; do
+for lock in requirements/base.txt requirements/dev.txt requirements/prod.txt infra/ansible/requirements.txt infra/ansible/lint.txt; do
   test -s "$lock_dir/$lock"
 done
 for target in base dev prod; do
   cp "$lock_dir/requirements/$target.txt" "$project_root/requirements/$target.txt"
 done
 cp "$lock_dir/infra/ansible/requirements.txt" "$project_root/infra/ansible/requirements.txt"
-echo 'Updated base, dev, prod and Ansible locks. Review their diff and test before deploying.'
+cp "$lock_dir/infra/ansible/lint.txt" "$project_root/infra/ansible/lint.txt"
+echo 'Updated base, dev, prod, Ansible and Ansible lint locks. Review their diff and test before deploying.'
