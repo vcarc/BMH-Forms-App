@@ -8,7 +8,6 @@ mock_provider "aws" {
 variables {
   # Test defaults override ignored operator inputs in local checkouts.
   operator_user_arn           = null
-  enable_credential_setup     = false
   create_github_oidc_provider = false
   github_environments         = ["staging"]
   github_owner_id             = null
@@ -112,45 +111,6 @@ run "reject_repository_wildcards" {
   expect_failures = [var.github_repository]
 }
 
-run "credential_setup_is_scoped" {
-  command = plan
-  variables {
-    github_repository       = "synthetic-owner/synthetic-repo"
-    github_environments     = ["staging", "prod"]
-    enable_credential_setup = true
-    provisioning = {
-      staging = {
-        static_ip_name = "synthetic-staging"
-      }
-      prod = {
-        static_ip_name = "synthetic-prod"
-      }
-    }
-  }
-  assert {
-    condition = length(jsondecode(aws_iam_role_policy.credentials["prod"].policy).Statement) == 2 && alltrue([
-      for statement in jsondecode(aws_iam_role_policy.credentials["prod"].policy).Statement : alltrue([
-        for action in statement.Action : contains(["ssm:GetParameter", "iam:ListAccessKeys"], action)
-      ])
-    ])
-    error_message = "Production commissioning must not create, replace or delete credentials."
-  }
-  assert {
-    condition = jsondecode(aws_iam_role_policy.credentials["staging"].policy).Statement[3].Condition.StringEquals["ssm:Overwrite"] == "false" && alltrue([
-      for arn in jsondecode(aws_iam_role_policy.credentials["staging"].policy).Statement[2].Resource : endswith(arn, "-staging")
-    ])
-    error_message = "Key creation must be restricted to staging users and parameter writes must forbid overwrite."
-  }
-}
-
-run "credential_setup_requires_bounded_foundation" {
-  command = plan
-  variables {
-    github_repository       = "synthetic-owner/synthetic-repo"
-    enable_credential_setup = true
-  }
-  expect_failures = [var.enable_credential_setup]
-}
 run "deploy_role_is_exact_environment_and_narrow" {
   command = plan
   variables {

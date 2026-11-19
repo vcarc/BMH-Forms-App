@@ -58,10 +58,10 @@ class BackupScriptTests(unittest.TestCase):
         self.assertLess(abs(utc_now - stamp), datetime.timedelta(minutes=5))
         self.assertIn("CREATE TABLE", gzip.decompress((self.work / "s3" / key).read_bytes()).decode())
         upload, metric = self.calls("aws")
-        self.assertEqual(upload[:4], ["--profile", "bmh-backup-staging", "--region", "sa-east-1"])
+        self.assertEqual(upload[:4], ["--profile", "bmh-server-staging", "--region", "sa-east-1"])
         for option in ("--sse", "AES256", "--checksum-algorithm", "SHA256", "s3://synthetic-bucket/" + str(key)):
             self.assertIn(option, upload)
-        self.assertEqual(metric[:4], ["--profile", "bmh-app-staging", "--region", "us-east-1"])
+        self.assertEqual(metric[:4], ["--profile", "bmh-server-staging", "--region", "us-east-1"])
         self.assertIn("Environment=staging,Server=synthetic-server", metric)
         self.assertEqual(metric[metric.index("--namespace") + 1], "BMH/Backups")
         self.assertEqual(metric[metric.index("--metric-name") + 1], "BackupHealthy")

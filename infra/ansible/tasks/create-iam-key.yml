@@ -1,21 +1,45 @@
 ---
-# Included by create-secrets.yml, once per server IAM user (item is its aws-access-key entry).
+# Included by create-secrets.yml, once per IAM user that holds an access key (item is its `user` in infra/parameters.yml).
 # Runs on the operator's machine and needs bmh_region, bmh_environment and bmh_existing from that play.
+# server: the key itself is stored. email: the SES SMTP login is stored, which is the key id plus a password derived from the secret.
+# A stored email login that is not a key of bmh-email-<env> (the hand-made shared one) is deleted and stored again with the new key;
+# one that is a key of it is never touched.
 - name: Work out the user and the two parameter names
   ansible.builtin.set_fact:
-    bmh_user: "bmh-{{ 'app' if item.path == 'app' else 'backup' }}-{{ bmh_environment }}"
-    bmh_access_name: "{{ item.full }}"
-    bmh_secret_name: "{{ item.full | replace('aws-access-key', 'aws-secret-key') }}"
+    bmh_user: "bmh-{{ item }}-{{ bmh_environment }}"
+    bmh_access_name: "/bmh/{{ bmh_environment }}/{{ {'server': 'server-access-key', 'email': 'mail-username'}[item] }}"
+    bmh_secret_name: "/bmh/{{ bmh_environment }}/{{ {'server': 'server-secret-key', 'email': 'mail-password'}[item] }}"
     bmh_created: {}
     bmh_removed: {}
+    bmh_foreign: false
+    bmh_cleared: {}
+
+- name: Read the stored SMTP username, only to see whose key it is
+  ansible.builtin.command: "aws ssm get-parameter --with-decryption --region {{ bmh_region }} --name {{ bmh_access_name }} --query Parameter.Value --output text"
+  register: bmh_stored
+  changed_when: false
+  no_log: true
+  when: item == 'email' and bmh_access_name in (bmh_existing.stdout | from_json)
+
+- name: List the access keys of the email user to compare
+  ansible.builtin.command: "aws iam list-access-keys --user-name {{ bmh_user }} --query AccessKeyMetadata[].AccessKeyId --output text"
+  register: bmh_own_keys
+  changed_when: false
+  when: item == 'email' and bmh_access_name in (bmh_existing.stdout | from_json)
+
+- name: Mark a stored login that is not a key of the email user
+  ansible.builtin.set_fact:
+    bmh_foreign: "{{ (bmh_stored.stdout | trim) not in (bmh_own_keys.stdout | split) }}"
+  no_log: true
+  when: item == 'email' and bmh_access_name in (bmh_existing.stdout | from_json)
 
 - name: Stop when only one half of the pair is in Parameter Store
   ansible.builtin.assert:
     that: (bmh_access_name in (bmh_existing.stdout | from_json)) == (bmh_secret_name in (bmh_existing.stdout | from_json))
     fail_msg: "Only one of {{ bmh_access_name }} and {{ bmh_secret_name }} exists. Recover the pair by hand; nothing was changed for {{ bmh_user }}."
 
-- name: Create the key and store both halves, only when SSM has neither
-  when: bmh_access_name not in (bmh_existing.stdout | from_json)
+- name: Create the key and store both halves, only when SSM has neither or holds a login that is not this user's
+  when: bmh_access_name not in (bmh_existing.stdout | from_json) or bmh_foreign
   block:
     - name: List the existing access keys of the user
       ansible.builtin.command: "aws iam list-access-keys --user-name {{ bmh_user }} --query AccessKeyMetadata[].AccessKeyId --output text"
@@ -25,11 +49,51 @@
     - name: Stop when the user already has a key that is not in Parameter Store
       ansible.builtin.assert:
         that: bmh_keys.stdout | trim == ''
-        fail_msg: "{{ bmh_user }} already has an access key but SSM has none. Recover it by hand; it is never replaced automatically."
+        fail_msg: "{{ bmh_user }} already has an access key that is not the one stored in SSM. Recover it by hand (store it or delete it); it is never replaced automatically."
+
+    - name: Read the SES region from the mail server, before any key exists
+      ansible.builtin.command: "aws ssm get-parameter --region {{ bmh_region }} --name /bmh/{{ bmh_environment }}/mail-server --query Parameter.Value --output text"
+      register: bmh_mail_server
+      changed_when: false
+      when: item == 'email'
+
+    - name: Stop when the mail server is not an SES SMTP endpoint
+      ansible.builtin.assert:
+        that: bmh_mail_server.stdout | trim == 'email-smtp.' ~ bmh_region ~ '.amazonaws.com'
+        fail_msg: "/bmh/{{ bmh_environment }}/mail-server must be email-smtp.{{ bmh_region }}.amazonaws.com; the SMTP password depends on the SES region, which is the Parameter Store region."
+      when: item == 'email'
 
     - name: Create the access key
       ansible.builtin.command: "aws iam create-access-key --user-name {{ bmh_user }} --output json"
       register: bmh_created
+      no_log: true
+
+    # AWS's documented SigV4 derivation of an SES SMTP password (date, service, terminal and message are fixed by AWS).
+    - name: Derive the SES SMTP password from the secret access key
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - |
+            import base64, hashlib, hmac, sys
+            signature = ('AWS4' + sys.stdin.read()).encode()
+            for message in ['11111111', sys.argv[1], 'ses', 'aws4_request', 'SendRawEmail']:
+                signature = hmac.new(signature, message.encode(), hashlib.sha256).digest()
+            print(base64.b64encode(b'\x04' + signature).decode())
+          - "{{ bmh_region }}"
+        stdin: "{{ (bmh_created.stdout | from_json).AccessKey.SecretAccessKey }}"
+        stdin_add_newline: false  # a newline would change the derived password
+      register: bmh_smtp
+      changed_when: false
+      no_log: true
+      when: item == 'email'
+
+    # Deleting (not overwriting) also drops the old login's version history. If a later step fails, the parameters stay
+    # missing: the next Configure refuses loudly, and a rerun of create-secrets stores them.
+    - name: Delete the old shared login so the new one is stored fresh
+      ansible.builtin.command: "aws ssm delete-parameters --region {{ bmh_region }} --names {{ bmh_access_name }} {{ bmh_secret_name }}"
+      register: bmh_cleared
+      when: bmh_foreign
       no_log: true
 
     - name: Store both halves
@@ -37,15 +101,20 @@
         argv: [aws, ssm, put-parameter, --region, "{{ bmh_region }}", --cli-input-json, file:///dev/stdin, --no-overwrite]
         stdin: "{{ {'Name': part.name, 'Type': part.type, 'Value': part.value} | to_json }}"
       loop:
-        - {name: "{{ bmh_access_name }}", type: String, value: "{{ (bmh_created.stdout | from_json).AccessKey.AccessKeyId }}"}
-        - {name: "{{ bmh_secret_name }}", type: SecureString, value: "{{ (bmh_created.stdout | from_json).AccessKey.SecretAccessKey }}"}
+        - {name: "{{ bmh_secret_name }}", type: "{{ (bmh_wanted | selectattr('full', 'eq', bmh_secret_name) | first).type }}", value: "{{ bmh_smtp.stdout | trim if item == 'email' else (bmh_created.stdout | from_json).AccessKey.SecretAccessKey }}"}
+        - {name: "{{ bmh_access_name }}", type: "{{ (bmh_wanted | selectattr('full', 'eq', bmh_access_name) | first).type }}", value: "{{ (bmh_created.stdout | from_json).AccessKey.AccessKeyId }}"}
       loop_control: {loop_var: part, label: "{{ part.name }}"}
       no_log: true
   rescue:
     - name: Remove the half-stored parameters and the new key, only when a key was created
       ansible.builtin.shell: |
+        {# Never delete the shared login that still works: only when this run did not start replacing it, or already cleared it. #}
+        {% if not bmh_foreign or (bmh_cleared.rc | default(1)) == 0 %}
         aws ssm delete-parameters --region {{ bmh_region }} --names {{ bmh_access_name }} {{ bmh_secret_name }}
         parameters=$?
+        {% else %}
+        parameters=0
+        {% endif %}
         aws iam delete-access-key --user-name {{ bmh_user }} --access-key-id {{ (bmh_created.stdout | from_json).AccessKey.AccessKeyId }}
         key=$?
         [ $parameters = 0 ] && [ $key = 0 ]

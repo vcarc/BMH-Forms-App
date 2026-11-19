@@ -11,8 +11,7 @@
 #   BMH_DB_CONTAINER                 optional; otherwise found by Compose labels
 # The S3 key is mysql/<kind>/bmh-<env>-YYYY-MM-DD-HH-MM-<8 hex>.sql.gz; the time is always UTC (see main).
 # Self-contained on purpose: scripts/restore.sh has the same in_database and find_database_container.
-# Two AWS profiles, because the backup writer may only upload objects and cannot publish metrics:
-#   bmh-backup-<env> uploads to S3, bmh-app-<env> publishes the metric.
+# One AWS profile, bmh-server-<env>: it uploads to S3 (upload only, no read or delete) and publishes the metric.
 set -euo pipefail
 
 DATABASE=bmh_db
@@ -78,14 +77,14 @@ verify_dump() {
 }
 
 upload() {
-    aws --profile "bmh-backup-$BMH_ENVIRONMENT" --region "$BMH_BACKUP_REGION" s3 cp "$1" "s3://$BMH_BACKUP_BUCKET/$2" \
+    aws --profile "bmh-server-$BMH_ENVIRONMENT" --region "$BMH_BACKUP_REGION" s3 cp "$1" "s3://$BMH_BACKUP_BUCKET/$2" \
         --sse AES256 --checksum-algorithm SHA256 --only-show-errors
 }
 
 # One alarm watches BackupHealthy and fires when no value arrives for a day, so only a
 # verified, uploaded daily backup may publish it.
 publish_success() {
-    aws --profile "bmh-app-$BMH_ENVIRONMENT" --region "$BMH_BACKUP_METRIC_REGION" cloudwatch put-metric-data \
+    aws --profile "bmh-server-$BMH_ENVIRONMENT" --region "$BMH_BACKUP_METRIC_REGION" cloudwatch put-metric-data \
         --namespace "$NAMESPACE" --metric-name BackupHealthy --unit Count --value 1 \
         --dimensions "Environment=$BMH_ENVIRONMENT,Server=$BMH_BACKUP_SERVER"
 }

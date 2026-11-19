@@ -6,6 +6,8 @@ locals {
     app_policy     = "bmh-${environment}-app-policy"
     backup_policy  = "bmh-${environment}-backup-policy"
     restore_policy = "bmh-${environment}-restore-policy"
+    server_policy  = "bmh-${environment}-server-policy"
+    email_policy   = "bmh-${environment}-email-policy"
     bucket         = "bmh-${environment}-backups-${var.aws_account_id}-${var.aws_region}"
     sns_topic      = "bmh-${environment}-backup-alerts"
     alarm_prefix   = "bmh-${environment}-backup"
@@ -15,6 +17,8 @@ locals {
     { for environment in keys(var.provisioning) : "${environment}-app" => { environment = environment, kind = "app" } },
     { for environment in keys(var.provisioning) : "${environment}-backup" => { environment = environment, kind = "backup" } },
     { for environment in keys(var.provisioning) : "${environment}-restore" => { environment = environment, kind = "restore" } },
+    { for environment in keys(var.provisioning) : "${environment}-server" => { environment = environment, kind = "server" } },
+    { for environment in keys(var.provisioning) : "${environment}-email" => { environment = environment, kind = "email" } },
   )
   state_keys = { for environment in keys(var.provisioning) : environment => "bmh/${environment}/terraform.tfstate" }
 }

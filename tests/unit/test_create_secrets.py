@@ -2,11 +2,15 @@
 
 The static checks need only PyYAML; the runs use a fake `aws` on PATH and need ansible-playbook (infra/ansible/requirements.txt).
 """
+import base64
+import hashlib
+import hmac
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -38,19 +42,31 @@ if action == 'describe-parameters':
     print(json.dumps(sorted(n.replace('%', '/') for n in os.listdir(store))))
 elif action == 'put-parameter':
     body = json.load(open('/dev/stdin'))
-    if os.environ.get('FAIL_PUT') and body['Name'].endswith('aws-secret-key'):
+    if os.environ.get('FAIL_PUT') and body['Name'].endswith(('server-secret-key', 'mail-password')):
         sys.exit(1)
     path = store + '/' + body['Name'].replace('/', '%')
     if os.path.exists(path):
         sys.exit(254)
     open(path, 'w').write(body['Value'])
+elif action == 'get-parameter':
+    name = args[args.index('--name') + 1]
+    print('email-smtp.sa-east-1.amazonaws.com' if name.endswith('mail-server') else open(store + '/' + name.replace('/', '%')).read())
 elif action == 'get-caller-identity':
     print(os.environ.get('FAKE_ACCOUNT', '128902946203'))
 elif action == 'list-access-keys':
-    print(os.environ.get('USER_KEYS', ''))
+    user = args[args.index('--user-name') + 1]
+    created = home + '/key-' + user
+    print(os.environ.get('USER_KEYS', '') if user == os.environ.get('KEYS_USER', user) else '', 'AKIAFAKEKEY' if os.path.exists(created) else '')
 elif action in ('delete-parameters', 'delete-access-key'):
+    if action == 'delete-parameters' and not os.environ.get('FAIL_DELETE'):
+        for name in args[args.index('--names') + 1:]:
+            if os.path.exists(store + '/' + name.replace('/', '%')):
+                os.remove(store + '/' + name.replace('/', '%'))
+    if action == 'delete-access-key' and not os.environ.get('FAIL_DELETE') and os.path.exists(home + '/key-' + args[args.index('--user-name') + 1]):
+        os.remove(home + '/key-' + args[args.index('--user-name') + 1])
     sys.exit(1 if os.environ.get('FAIL_DELETE') else 0)
 elif action == 'create-access-key':
+    open(home + '/key-' + args[args.index('--user-name') + 1], 'w').close()
     print(json.dumps({'AccessKey': {'AccessKeyId': 'AKIAFAKEKEY', 'SecretAccessKey': 'fake-secret-value'}}))
 '''
 
@@ -92,8 +108,12 @@ class TestCreateSecretsStatic(unittest.TestCase):
             if entry['creator'] == 'iam-key':
                 self.assertIn("'iam-key'", text)
         iam = FILES[1].read_text()
-        self.assertIn('bmh-{{ \'app\' if item.path == \'app\' else \'backup\' }}-{{ bmh_environment }}', iam)
-        self.assertIn("replace('aws-access-key', 'aws-secret-key')", iam)
+        self.assertIn('bmh-{{ item }}-{{ bmh_environment }}', iam)
+        for user, names in {'server': ('server-access-key', 'server-secret-key'), 'email': ('mail-username', 'mail-password')}.items():
+            declared = [e['name'] for e in yaml.safe_load((ROOT / 'infra/parameters.yml').read_text()) if e.get('user') == user]
+            self.assertEqual(declared, list(names))
+            for name in names:
+                self.assertIn(f"'{name}'", iam)
 
 
 @unittest.skipUnless(yaml is not None, "Requires PyYAML on the workflow runner")
@@ -127,9 +147,15 @@ class TestCreateSecretsRun(unittest.TestCase):
     def test_creates_what_is_missing_then_changes_nothing(self):
         first = self.run_playbook()
         self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
-        for name in ('secret-key', 'db-password', 'db-root-password', 'redis-password', 'aws-access-key', 'aws-secret-key'):
+        for name in ('secret-key', 'db-password', 'db-root-password', 'redis-password', 'server-access-key', 'server-secret-key', 'mail-username', 'mail-password'):
             self.assertIn(f'%bmh%staging%{name}', self.stored())
-        self.assertIn('%bmh%backup%staging%aws-secret-key', self.stored())
+        self.assertEqual(Path(self.home, 'ssm/%bmh%staging%server-secret-key').read_text(), 'fake-secret-value')
+        self.assertEqual(Path(self.home, 'ssm/%bmh%staging%mail-username').read_text(), 'AKIAFAKEKEY')
+        # The SES SMTP password is AWS's SigV4 derivation of the secret, never the secret itself.
+        signature = b'AWS4fake-secret-value'
+        for message in ('11111111', 'sa-east-1', 'ses', 'aws4_request', 'SendRawEmail'):
+            signature = hmac.new(signature, message.encode(), hashlib.sha256).digest()
+        self.assertEqual(Path(self.home, 'ssm/%bmh%staging%mail-password').read_text(), base64.b64encode(b'\x04' + signature).decode())
         self.assertIn('Not created here', first.stdout)
         self.assertNotIn('fake-secret-value', first.stdout + first.stderr)
         before = {n: Path(self.home, 'ssm', n).read_text() for n in self.stored()}
@@ -138,8 +164,47 @@ class TestCreateSecretsRun(unittest.TestCase):
         self.assertRegex(second.stdout, r'changed=0\b')
         self.assertEqual(before, {n: Path(self.home, 'ssm', n).read_text() for n in self.stored()})
 
+    def smtp_password(self):
+        return Path(self.home, 'ssm/%bmh%staging%mail-password').read_text()
+
+    def test_replaces_a_login_that_is_not_a_key_of_the_email_user(self):
+        Path(self.home, 'ssm/%bmh%staging%mail-username').write_text('AKIASHAREDOLD')
+        Path(self.home, 'ssm/%bmh%staging%mail-password').write_text('old-password')
+        result = self.run_playbook()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(Path(self.home, 'ssm/%bmh%staging%mail-username').read_text(), 'AKIAFAKEKEY')
+        self.assertNotEqual(self.smtp_password(), 'old-password')
+        self.assertNotIn('AKIASHAREDOLD', result.stdout + result.stderr)
+        calls = Path(self.home, 'calls').read_text().splitlines()
+        deleted = calls.index('ssm delete-parameters --region sa-east-1 --names /bmh/staging/mail-username /bmh/staging/mail-password')
+        self.assertTrue(any(c.startswith('ssm put-parameter') for c in calls[deleted:]))
+
+    def test_keeps_the_old_login_when_a_step_fails_before_it_was_cleared(self):
+        Path(self.home, 'ssm/%bmh%staging%mail-username').write_text('AKIASHAREDOLD')
+        Path(self.home, 'ssm/%bmh%staging%mail-password').write_text('old-password')
+        # The SMTP derivation (the only python3 call with SendRawEmail) fails after the new key exists.
+        fake = Path(self.home, 'bin/python3')
+        fake.write_text('#!/bin/sh\ncase "$*" in *SendRawEmail*) exit 1;; esac\nexec ' + sys.executable + ' "$@"\n')
+        fake.chmod(0o755)
+        result = self.run_playbook()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(Path(self.home, 'ssm/%bmh%staging%mail-username').read_text(), 'AKIASHAREDOLD')
+        self.assertEqual(self.smtp_password(), 'old-password')
+        calls = Path(self.home, 'calls').read_text()
+        self.assertIn('iam delete-access-key --user-name bmh-email-staging --access-key-id AKIAFAKEKEY', calls)
+        self.assertNotIn('delete-parameters', calls)
+
+    def test_never_touches_a_login_that_is_a_key_of_the_email_user(self):
+        Path(self.home, 'ssm/%bmh%staging%mail-username').write_text('AKIAOWN')
+        Path(self.home, 'ssm/%bmh%staging%mail-password').write_text('own-password')
+        result = self.run_playbook(USER_KEYS='AKIAOWN', KEYS_USER='bmh-email-staging')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(Path(self.home, 'ssm/%bmh%staging%mail-username').read_text(), 'AKIAOWN')
+        self.assertEqual(self.smtp_password(), 'own-password')
+        self.assertNotIn('--user-name bmh-email-staging --output json', Path(self.home, 'calls').read_text())
+
     def test_stops_when_only_one_half_of_a_pair_exists(self):
-        Path(self.home, 'ssm/%bmh%staging%aws-access-key').write_text('AKIAOLD')
+        Path(self.home, 'ssm/%bmh%staging%server-access-key').write_text('AKIAOLD')
         result = self.run_playbook()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('Only one of', result.stdout)
@@ -154,7 +219,7 @@ class TestCreateSecretsRun(unittest.TestCase):
         result = self.run_playbook(FAIL_PUT='1')
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('The new key and the stored parameters were removed', result.stdout)
-        self.assertIn('iam delete-access-key --user-name bmh-app-staging --access-key-id AKIAFAKEKEY', Path(self.home, 'calls').read_text())
+        self.assertIn('iam delete-access-key --user-name bmh-email-staging --access-key-id AKIAFAKEKEY', Path(self.home, 'calls').read_text())
         self.assertNotIn('fake-secret-value', result.stdout + result.stderr)
 
     def test_says_to_delete_by_hand_when_the_cleanup_fails(self):

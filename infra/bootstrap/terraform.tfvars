@@ -18,7 +18,6 @@ provisioning = {
     dns_record = { zone_id = "Z040567839JI8VB7FWVGY", name = "staging-forms.casadosinsights.com.br" }
   }
 }
-enable_credential_setup = true
 
 # Existing IAM user allowed to assume the staging infrastructure role with MFA.
 operator_user_arn = "arn:aws:iam::128902946203:user/Vitoria"
