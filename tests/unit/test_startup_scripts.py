@@ -125,7 +125,7 @@ if 'current' in sys.argv:
             "Name with spaces",
             "123.456.789-00",
             "synthetic $ password",
-            "--skip-confirmation",
+            "--cvs-member",
         )
         self.environment["BMH_FAIL_COMMAND"] = "create-admin"
         result = self.run_script(script, *args)
