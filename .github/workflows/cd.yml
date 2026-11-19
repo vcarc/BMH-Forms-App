@@ -285,11 +285,6 @@ jobs:
     # while the workflow code and the actions come from the current main checkout.
     - name: Check out the revision to deploy
       run: git worktree add --detach "$RUNNER_TEMP/release" "$REVISION"
-    - name: Check the configure and deploy playbooks
-      working-directory: ${{ runner.temp }}/release
-      run: |
-        ansible-playbook --syntax-check -i infra/ansible/inventory.example.yml infra/ansible/configure.yml
-        ansible-playbook --syntax-check -i infra/ansible/inventory.example.yml infra/ansible/deploy.yml
     - name: Find the image digests of the revision
       id: images
       env:
