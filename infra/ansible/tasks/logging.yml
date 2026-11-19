@@ -11,6 +11,7 @@
   ansible.builtin.get_url:
     url: "https://amazoncloudwatch-agent.s3.amazonaws.com/ubuntu/{{ 'amd64' if ansible_facts.architecture == 'x86_64' else 'arm64' }}/{{ bmh_cloudwatch_version }}/amazon-cloudwatch-agent.deb"
     dest: /var/tmp/bmh-cloudwatch-agent.deb
+    checksum: "sha256:{{ bmh_cloudwatch_sha256[ansible_facts.architecture] }}"
     mode: '0600'
   when: bmh_cloudwatch_version not in (bmh_agent_version.stdout | default(''))
 
@@ -69,13 +70,11 @@
       MemoryMax=192M
       CPUQuota=10%
       Environment=AWS_EC2_METADATA_DISABLED=true
-  register: bmh_agent_limits
   notify: Load CloudWatch configuration
 
 - name: Reload service definitions
   ansible.builtin.systemd_service:
     daemon_reload: true
-  when: bmh_agent_limits.changed
 
 - name: Configure container logging for the next deployment
   ansible.builtin.template:

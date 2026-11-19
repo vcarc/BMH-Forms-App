@@ -24,6 +24,28 @@ except ImportError:
 ROOT = Path(__file__).resolve().parents[2]
 ANSIBLE = ROOT / 'infra/ansible'
 
+# Stands in for ansible.builtin.systemd_service, which needs a running systemd. It logs what the real module would do
+# to CALL_LOG, and fails the enable call when FAIL_BACKUP_SETUP is 1.
+FAKE_SYSTEMD_MODULE = """
+import os
+from ansible.module_utils.basic import AnsibleModule
+
+module = AnsibleModule(argument_spec=dict(name=dict(), enabled=dict(type='bool'), state=dict(), daemon_reload=dict(type='bool')))
+if module.params['enabled'] and os.environ.get('FAIL_BACKUP_SETUP') == '1':
+    module.fail_json(msg='forced failure')
+with open(os.environ['CALL_LOG'], 'a') as log:
+    log.write('systemctl daemon-reload\\n' if module.params['daemon_reload'] else 'systemctl enable --now ' + module.params['name'] + '\\n')
+module.exit_json(changed=False)
+"""
+
+
+def fake_systemd(folder):
+    """Return (library folder, backups.yml text using the stand-in module) for an Ansible rehearsal in `folder`."""
+    library = folder / 'library'
+    library.mkdir()
+    (library / 'fake_systemd.py').write_text(FAKE_SYSTEMD_MODULE)
+    return library, (ANSIBLE / 'tasks/backups.yml').read_text().replace('ansible.builtin.systemd_service', 'fake_systemd')
+
 
 SYNTHETIC_PARAMETERS = {'/bmh/staging/' + name: {'Type': 'String', 'Value': 'synthetic-' + name} for name in [
     'server-access-key', 'server-secret-key', 'db-user', 'db-password', 'db-root-password', 'redis-password', 'domain',
@@ -217,8 +239,6 @@ class TestHostConfiguration(unittest.TestCase):
             units.mkdir()
             for name, body in {
                 'docker': 'case "$*" in *"compose version"*) exit 0 ;; *) echo fixture-image ;; esac',
-                # The enable call is the last backup step: failing it shows a resumed release finishes the job.
-                'systemctl': 'printf "systemctl %s\\n" "$*" >> "$CALL_LOG"; case "$*" in *enable*) test "$FAIL_BACKUP_SETUP" != 1 ;; esac',
             }.items():
                 command = tools / name
                 command.write_text('#!/bin/sh\nset -eu\n' + body + '\n')
@@ -231,7 +251,9 @@ class TestHostConfiguration(unittest.TestCase):
             release_tasks = folder / 'release-tasks.yml'
             release_tasks.write_text((ANSIBLE / 'tasks/release.yml').read_text()
                 .replace('import_tasks: https.yml', 'import_tasks: ' + str(ANSIBLE / 'tasks/https.yml'))
-                .replace('import_tasks: backups.yml', 'import_tasks: ' + str(ANSIBLE / 'tasks/backups.yml')))
+                .replace('import_tasks: backups.yml', 'import_tasks: ' + str(folder / 'backup-tasks.yml')))
+            library, backups_text = fake_systemd(folder)
+            (folder / 'backup-tasks.yml').write_text(backups_text)
             play.write_text(yaml.safe_dump([dict(
                 name='Release rehearsal', hosts='localhost', gather_facts=False,
                 vars=variables,
@@ -239,7 +261,7 @@ class TestHostConfiguration(unittest.TestCase):
                                  CALL_LOG=str(calls), FAIL_BACKUP_SETUP='{{ fail_backup_setup }}'),
                 tasks=[{'ansible.builtin.import_tasks': str(release_tasks)}])]))
             env = dict(os.environ, ANSIBLE_LOCAL_TEMP=str(folder / 'local'),
-                       ANSIBLE_REMOTE_TEMP=str(folder / 'remote'))
+                       ANSIBLE_REMOTE_TEMP=str(folder / 'remote'), ANSIBLE_LIBRARY=str(library))
             env.pop('PROJECT_ROOT', None)
 
             def run(success=True, fail_backup=False):
@@ -278,21 +300,22 @@ class TestHostConfiguration(unittest.TestCase):
 
         with tempfile.TemporaryDirectory(prefix='bmh-backup-units-') as temporary:
             folder = Path(temporary)
-            root, units, tools = folder / 'app', folder / 'systemd', folder / 'bin'
-            for path in (root / 'deploy/systemd', units, tools):
+            root, units = folder / 'app', folder / 'systemd'
+            for path in (root / 'deploy/systemd', units):
                 path.mkdir(parents=True)
             for unit in ('bmh-backup@.service', 'bmh-backup@.timer'):
                 shutil.copyfile(ROOT / 'deploy/systemd' / unit, root / 'deploy/systemd' / unit)
             calls = folder / 'calls'
-            (tools / 'systemctl').write_text('#!/bin/sh\nprintf "systemctl %s\\n" "$*" >> "$CALL_LOG"\n')
-            (tools / 'systemctl').chmod(0o755)
+            library, backups_text = fake_systemd(folder)
+            (folder / 'backup-tasks.yml').write_text(backups_text)
             play = folder / 'backups.yml'
             play.write_text(yaml.safe_dump([dict(
                 name='Backup units rehearsal', hosts='localhost', gather_facts=False,
                 vars=dict(bmh_root=str(root), bmh_user=getpass.getuser()),
-                environment=dict(PATH=str(tools) + ':' + os.environ['PATH'], CALL_LOG=str(calls)),
-                tasks=[{'ansible.builtin.import_tasks': str(ANSIBLE / 'tasks/backups.yml')}])]))
-            env = dict(os.environ, ANSIBLE_LOCAL_TEMP=str(folder / 'local'), ANSIBLE_REMOTE_TEMP=str(folder / 'remote'))
+                environment=dict(CALL_LOG=str(calls)),
+                tasks=[{'ansible.builtin.import_tasks': str(folder / 'backup-tasks.yml')}])]))
+            env = dict(os.environ, ANSIBLE_LOCAL_TEMP=str(folder / 'local'), ANSIBLE_REMOTE_TEMP=str(folder / 'remote'),
+                       ANSIBLE_LIBRARY=str(library))
 
             def run():
                 result = subprocess.run(['ansible-playbook', '-i', 'localhost,', '-c', 'local', str(play),
@@ -305,8 +328,25 @@ class TestHostConfiguration(unittest.TestCase):
             first = run()
             self.assertEqual(first, ['systemctl daemon-reload', 'systemctl enable --now bmh-backup@' + user + '.timer'])
             self.assertEqual(sorted(p.name for p in units.iterdir()), ['bmh-backup@.service', 'bmh-backup@.timer'])
-            # A second run changes nothing but the harmless enable call.
-            self.assertEqual(run()[len(first):], ['systemctl enable --now bmh-backup@' + user + '.timer'])
+            # A second run changes nothing; the reload and the enable call are harmless repeats.
+            self.assertEqual(run()[len(first):], first)
+
+    def test_every_download_is_checked_against_a_sha256(self):
+        import yaml
+
+        def tasks(items):
+            for task in items:
+                yield task
+                for key in ('block', 'rescue', 'always'):
+                    yield from tasks(task.get(key, []))
+
+        found = 0
+        for path in (ANSIBLE / 'tasks').glob('*.yml'):
+            for task in tasks(yaml.safe_load(path.read_text())):
+                if 'ansible.builtin.get_url' in task:
+                    found += 1
+                    self.assertTrue(task['ansible.builtin.get_url'].get('checksum', '').startswith('sha256:'), path.name + ': ' + task['name'])
+        self.assertEqual(found, 3)
 
     @unittest.skipUnless(shutil.which('ansible-playbook') and shutil.which('openssl'), 'Install infra/ansible/requirements.txt and openssl')
     def test_placeholder_certificate_is_made_once_and_never_replaces_a_real_one(self):
