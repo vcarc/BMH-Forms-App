@@ -26,11 +26,10 @@ if [ $# -lt 3 ]; then
     echo "Flags:"
     echo "  --password-stdin     - Read the password from standard input (recommended)"
     echo "  --cvs-member         - Mark user as CVS member"
-    echo "  --skip-confirmation  - Skip email confirmation (user can login immediately)"
     echo ""
     echo "Examples:"
-    echo "  printf '%s\n' \"\$admin_password\" | $0 admin@example.com 'Admin Name' '123.456.789-00' --password-stdin --skip-confirmation"
-    echo "  $0 admin@example.com 'Admin Name' '123.456.789-00' --cvs-member --skip-confirmation"
+    echo "  printf '%s\n' \"\$admin_password\" | $0 admin@example.com 'Admin Name' '123.456.789-00' --password-stdin"
+    echo "  $0 admin@example.com 'Admin Name' '123.456.789-00' --cvs-member"
     exit 1
 fi
 

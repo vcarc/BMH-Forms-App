@@ -257,9 +257,8 @@ def run_scheduler_job_command(job_id):
 @click.option('--password', help='Admin user password (optional - if not provided, user will be pre-registered)')
 @click.option('--password-stdin', is_flag=True, help='Read one password line from standard input')
 @click.option('--cvs-member', is_flag=True, help='Mark user as CVS member')
-@click.option('--skip-confirmation', is_flag=True, help='Skip email confirmation (user can login immediately)')
 @with_appcontext
-def create_admin_command(email, name, cpf, password, password_stdin, cvs_member, skip_confirmation):
+def create_admin_command(email, name, cpf, password, password_stdin, cvs_member):
     """Create a new admin user. If no password is provided, user will be pre-registered."""
     from app.blueprints.auth.utils import validate_cpf, validate_email_format
 
@@ -303,7 +302,7 @@ def create_admin_command(email, name, cpf, password, password_stdin, cvs_member,
             is_admin=True,
             is_cvs_member=cvs_member,
             is_preregistered=not password,  # Pre-registered if no password provided
-            is_confirmed=skip_confirmation or bool(password)  # Confirmed if password provided or skip_confirmation is True
+            is_confirmed=bool(password)  # A password makes the account usable; without one it waits for registration
         )
         
         # Set password if provided
@@ -328,7 +327,7 @@ def create_admin_command(email, name, cpf, password, password_stdin, cvs_member,
         click.echo(f"  - Admin: Yes")
         click.echo(f"  - CVS Member: {'Yes' if cvs_member else 'No'}")
         click.echo(f"  - Pre-registered: {'Yes' if not password else 'No'}")
-        click.echo(f"  - Confirmed: {'Yes' if (skip_confirmation or bool(password)) else 'No'}")
+        click.echo(f"  - Confirmed: {'Yes' if password else 'No'}")
         
     except Exception as e:
         db.session.rollback()
