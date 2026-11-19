@@ -1,10 +1,8 @@
 locals {
   # Two naming patterns, both derived here and in the environment module, never passed in:
   #   bmh-<env>-<purpose>  everything the environment owns: policies, bucket, topic, alarms, pipeline roles, instance.
-  #   bmh-<purpose>-<env>  IAM users (bmh-app-prod and its siblings, fixed by the live production users) and the operator role.
+  #   bmh-<purpose>-<env>  IAM users (bmh-server-<env>, bmh-email-<env>, bmh-restore-<env>) and the operator role.
   names = { for environment in keys(var.provisioning) : environment => {
-    app_policy     = "bmh-${environment}-app-policy"
-    backup_policy  = "bmh-${environment}-backup-policy"
     restore_policy = "bmh-${environment}-restore-policy"
     server_policy  = "bmh-${environment}-server-policy"
     email_policy   = "bmh-${environment}-email-policy"
@@ -14,8 +12,6 @@ locals {
   } }
   # Key: <environment>-<kind>; the user is named bmh-<kind>-<environment>.
   service_users = merge(
-    { for environment in keys(var.provisioning) : "${environment}-app" => { environment = environment, kind = "app" } },
-    { for environment in keys(var.provisioning) : "${environment}-backup" => { environment = environment, kind = "backup" } },
     { for environment in keys(var.provisioning) : "${environment}-restore" => { environment = environment, kind = "restore" } },
     { for environment in keys(var.provisioning) : "${environment}-server" => { environment = environment, kind = "server" } },
     { for environment in keys(var.provisioning) : "${environment}-email" => { environment = environment, kind = "email" } },
@@ -125,7 +121,7 @@ resource "aws_iam_policy" "infrastructure" {
       Effect = "Allow"
       Action = ["ssm:GetParameter", "ssm:GetParameters", "ssm:PutParameter", "ssm:ListTagsForResource", "ssm:AddTagsToResource", "ssm:RemoveTagsFromResource"]
       Resource = concat(
-        [for name in ["db-user", "domain", "mail-server", "mail-sender", "recaptcha-site-key"] : "arn:aws:ssm:${var.ssm_region}:${var.aws_account_id}:parameter/bmh/${each.key}/${name}"],
+        [for name in ["db-user", "domain"] : "arn:aws:ssm:${var.ssm_region}:${var.aws_account_id}:parameter/bmh/${each.key}/${name}"],
         [for name in ["bucket", "region"] : "arn:aws:ssm:${var.ssm_region}:${var.aws_account_id}:parameter/bmh/backup/${each.key}/${name}"]
       )
       }, {
