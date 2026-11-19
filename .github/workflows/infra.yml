@@ -110,7 +110,8 @@ jobs:
           if [ "$ACTION" = destroy ] && [ "$ENVIRONMENT" = staging ]; then args+=(-var instance_enabled=false); fi
           if [ "$KEEP_SERVER" = true ] && [ "$SERVER_EXISTS" != true ]; then args+=(-var instance_enabled=false); fi
           # A pull request only previews the code change against the saved state. It must not read the live firewall, which a running deploy opens for its runner.
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then args+=(-refresh=false); fi
+          # It also takes no state lock: its plan file is never applied, and a preview must not make a deploy fail on the lock.
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then args+=(-refresh=false -lock=false); fi
           mkdir -p "$RUNNER_TEMP/plan"
           exit_code=0
           terraform -chdir="$TF_DIR" plan -detailed-exitcode "${args[@]}" -out="$RUNNER_TEMP/plan/plan.tfplan" || exit_code=$?
