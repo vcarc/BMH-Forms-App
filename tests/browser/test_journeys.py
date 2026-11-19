@@ -257,7 +257,8 @@ def test_comparison_dates_clear_when_form_type_changes(context_factory):
     dropdown = page.locator("#patients-dates-dropdown")
     dropdown.locator(".dropdown-container").click()
     options = dropdown.locator(".dropdown-options [data-value]")
-    assert options.count() == 2
+    # expect() waits for the options to load; count() would read the page at once and see none.
+    expect(options).to_have_count(2)
     options.nth(0).click()
     options.nth(1).click()
     page.get_by_role("heading").first.click()
