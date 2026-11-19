@@ -17,6 +17,7 @@
   ansible.builtin.get_url:
     url: https://download.docker.com/linux/ubuntu/gpg
     dest: /etc/apt/keyrings/docker.asc
+    checksum: "sha256:{{ bmh_docker_key_sha256 }}"
     mode: '0644'
 
 - name: Configure the Docker package repository
@@ -55,6 +56,7 @@
       ansible.builtin.get_url:
         url: "https://awscli.amazonaws.com/awscli-exe-linux-{{ 'x86_64' if ansible_facts.architecture == 'x86_64' else 'aarch64' }}-{{ bmh_awscli_version }}.zip"
         dest: /var/tmp/bmh-awscli.zip
+        checksum: "sha256:{{ bmh_awscli_sha256[ansible_facts.architecture] }}"
         mode: '0600'
 
     - name: Extract the AWS CLI installer

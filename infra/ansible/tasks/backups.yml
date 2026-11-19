@@ -15,14 +15,13 @@
         group: root
         mode: '0644'
       loop: [bmh-backup@.service, bmh-backup@.timer]
-      register: bmh_backup_units
 
-    - name: Reload systemd after unit changes
-      ansible.builtin.command: systemctl daemon-reload
-      when: bmh_backup_units.changed
-      changed_when: true
+    - name: Reload systemd so it sees the unit files
+      ansible.builtin.systemd_service:
+        daemon_reload: true
 
-    # Enabling an enabled timer changes nothing, so this is safe on every deploy.
     - name: Enable the daily backup timer
-      ansible.builtin.command: systemctl enable --now bmh-backup@{{ bmh_user }}.timer
-      changed_when: false
+      ansible.builtin.systemd_service:
+        name: "bmh-backup@{{ bmh_user }}.timer"
+        enabled: true
+        state: started
