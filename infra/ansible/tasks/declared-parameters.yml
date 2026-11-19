@@ -1,0 +1,12 @@
+---
+# Included by configure.yml and create-secrets.yml: the one place that turns infra/parameters.yml into full Parameter Store names.
+# Sets bmh_wanted: every declared parameter, with `full` = /bmh/<env>/<name> (path app) or /bmh/backup/<env>/<name> (path backup).
+- name: List the declared parameters with their full names
+  ansible.builtin.set_fact:
+    bmh_wanted: >-
+      {%- set out = [] -%}
+      {%- for p in (lookup('ansible.builtin.file', playbook_dir ~ '/../parameters.yml') | from_yaml) -%}
+        {%- set prefix = '/bmh/' if p.path == 'app' else '/bmh/backup/' -%}
+        {%- set _ = out.append(p | combine({'full': prefix ~ bmh_environment ~ '/' ~ p.name})) -%}
+      {%- endfor -%}
+      {{ out }}

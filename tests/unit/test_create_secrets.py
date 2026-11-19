@@ -99,7 +99,7 @@ class TestCreateSecretsStatic(unittest.TestCase):
         for task in all_tasks():
             text = json.dumps(task)
             # The put task is the one exception: it prints only the AWS error code, so its result can be shown.
-            if 'block' not in task and 'sed -n' not in text and any(word in text for word in ('put-parameter', 'create-access-key', 'delete-access-key', 'bmh_created.stdout')):
+            if 'block' not in task and 'An error occurred' not in text and any(word in text for word in ('put-parameter', 'create-access-key', 'delete-access-key', 'bmh_created.stdout')):
                 self.assertIs(task.get('no_log'), True, task.get('name'))
 
     def test_never_overwrites(self):

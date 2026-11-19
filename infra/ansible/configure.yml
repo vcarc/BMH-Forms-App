@@ -5,20 +5,14 @@
   hosts: localhost
   connection: local
   gather_facts: false
-  vars:
-    bmh_declared: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../parameters.yml') | from_yaml }}"
-    bmh_wanted: >-
-      {%- set out = [] -%}
-      {%- for p in bmh_declared -%}
-        {%- set prefix = '/bmh/' ~ bmh_environment ~ '/' if p.path == 'app' else '/bmh/backup/' ~ bmh_environment ~ '/' -%}
-        {%- set _ = out.append({'path': prefix ~ p.name, 'type': p.type}) -%}
-      {%- endfor -%}
-      {{ out }}
   tasks:
+    - name: List the declared parameters
+      ansible.builtin.include_tasks: tasks/declared-parameters.yml
+
     - name: Read the parameters from Parameter Store
       ansible.builtin.command:
         argv: "{{ ['aws', 'ssm', 'get-parameters', '--with-decryption', '--output', 'json', '--region', bmh_ssm_region, '--names'] + item }}"
-      loop: "{{ bmh_wanted | map(attribute='path') | batch(10) | list }}"
+      loop: "{{ bmh_wanted | map(attribute='full') | batch(10) | list }}"
       register: bmh_read
       changed_when: false
       failed_when: false
@@ -47,12 +41,12 @@
           {%- set found = bmh_ssm_json | from_json -%}
           {%- set out = [] -%}
           {%- for p in bmh_wanted -%}
-            {%- if p.path not in found -%}
-              {%- set _ = out.append(p.path ~ ' (missing, must be ' ~ p.type ~ ')') -%}
-            {%- elif found[p.path].Type != p.type -%}
-              {%- set _ = out.append(p.path ~ ' (is ' ~ found[p.path].Type ~ ', must be ' ~ p.type ~ ')') -%}
-            {%- elif found[p.path].Value | trim == '' -%}
-              {%- set _ = out.append(p.path ~ ' (empty)') -%}
+            {%- if p.full not in found -%}
+              {%- set _ = out.append(p.full ~ ' (missing, must be ' ~ p.type ~ ')') -%}
+            {%- elif found[p.full].Type != p.type -%}
+              {%- set _ = out.append(p.full ~ ' (is ' ~ found[p.full].Type ~ ', must be ' ~ p.type ~ ')') -%}
+            {%- elif found[p.full].Value | trim == '' -%}
+              {%- set _ = out.append(p.full ~ ' (empty)') -%}
             {%- endif -%}
           {%- endfor -%}
           {{ out }}
@@ -71,8 +65,17 @@
   serial: 1
   vars:
     bmh_ssm: "{{ hostvars['localhost'].bmh_ssm_json | from_json }}"
+    # Every download is pinned by version and checked against a SHA-256 taken from the vendor file. Change both together.
     bmh_awscli_version: 2.31.0
+    bmh_awscli_sha256:
+      x86_64: f5fbb3304307ce008756356fadf7855d377b4342da9911728669265ec1ec36dc
+      aarch64: daec73b304ffafa595172a6a598a85bd92bde145c25acf97270d44430e42bcd6
     bmh_cloudwatch_version: "1.300074.0b1920"
+    bmh_cloudwatch_sha256:
+      x86_64: 58a89402e572c8ae3b0d1456b520d7f5a565dfeacab51e6ad35548298b984177
+      aarch64: 2043c89aaf4693c90f9db2a32f45ac250f943a292a1ec0038fc07a07d1095dcd
+    # Docker's key has no version: if Docker republishes it, hash the new file from https://download.docker.com/linux/ubuntu/gpg.
+    bmh_docker_key_sha256: 1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570
   pre_tasks:
     - name: Wait for SSH to become available
       ansible.builtin.wait_for_connection:
