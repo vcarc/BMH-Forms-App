@@ -123,7 +123,12 @@ jobs:
         "$RUNNER_TEMP/ansible/bin/pip" install --require-hashes -r infra/ansible/requirements.txt
         printf '%s\n' "$RUNNER_TEMP/ansible/bin" >> "$GITHUB_PATH"
     - name: Check Playbook Syntax
-      run: ansible-playbook -i infra/ansible/inventory.example.yml infra/ansible/configure.yml infra/ansible/deploy.yml --syntax-check
+      run: ansible-playbook -i infra/ansible/inventory.example.yml infra/ansible/configure.yml infra/ansible/deploy.yml infra/ansible/create-secrets.yml --syntax-check
+    - name: Lint Ansible
+      working-directory: infra/ansible
+      run: |
+        "$RUNNER_TEMP/ansible/bin/pip" install --quiet --require-hashes -r lint.txt
+        ansible-lint --offline
     - name: Run Pipeline Unit Tests
       run: sudo -E "$RUNNER_TEMP/ansible/bin/python" -m unittest tests.unit.test_ansible_host tests.unit.test_infrastructure_workflow tests.unit.test_terraform_layout tests.unit.test_publish_images tests.unit.test_deploy_steps tests.unit.test_parameters_declaration tests.unit.test_create_secrets -v
   # Run the source tests and frontend checks without starting application services.

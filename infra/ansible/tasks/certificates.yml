@@ -49,6 +49,7 @@
         - name: Download the certificate archive
           ansible.builtin.command:
             argv: [aws, s3api, get-object, --bucket, "{{ bmh_certificate_bucket }}", --key, "bmh/staging/certificates/{{ bmh_domain }}.tar.gz", --region, "{{ bmh_certificate_region }}", "{{ bmh_certificate_local.path }}/certificates.tar.gz"]
+          changed_when: false
           delegate_to: localhost
           become: false
           no_log: true
@@ -75,6 +76,7 @@
           ansible.builtin.shell: >-
             python3 {{ bmh_certificate_remote.path | quote }}/certificates.py restore {{ bmh_domain | quote }}
             < {{ bmh_certificate_remote.path | quote }}/certificates.tar.gz
+          changed_when: true
           no_log: true
 
     - name: Save the staging certificate
@@ -113,6 +115,7 @@
         - name: Store the encrypted certificate archive
           ansible.builtin.command:
             argv: [aws, s3api, put-object, --bucket, "{{ bmh_certificate_bucket }}", --key, "bmh/staging/certificates/{{ bmh_domain }}.tar.gz", --body, "{{ bmh_certificate_local.path }}/certificates.tar.gz", --server-side-encryption, AES256, --region, "{{ bmh_certificate_region }}"]
+          changed_when: true
           delegate_to: localhost
           become: false
           when: bmh_certificate_archive.rc == 0

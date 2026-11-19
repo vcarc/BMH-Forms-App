@@ -67,6 +67,7 @@
     - name: Create the access key
       ansible.builtin.command: "aws iam create-access-key --user-name {{ bmh_user }} --output json"
       register: bmh_created
+      changed_when: true
       no_log: true
 
     # AWS's documented SigV4 derivation of an SES SMTP password (date, service, terminal and message are fixed by AWS).
@@ -94,6 +95,7 @@
     - name: Delete the old shared login so the new one is stored fresh
       ansible.builtin.command: "aws ssm delete-parameters --region {{ bmh_region }} --names {{ bmh_access_name }} {{ bmh_secret_name }}"
       register: bmh_cleared
+      changed_when: true
       when: bmh_foreign
       no_log: true
 
@@ -124,7 +126,8 @@
           ansible.builtin.shell: |
             # Only the AWS error code is printed: neither stderr nor the value can reach the log, even with -v.
             error=$(aws ssm put-parameter --region {{ bmh_region }} --cli-input-json file://{{ file.0 }} --no-overwrite 2>&1 >/dev/null) && exit 0
-            printf '%s\n' "$error" | sed -n 's/.*An error occurred (\([A-Za-z]*\)).*/\1/p' | head -n 1
+            code=${error#*An error occurred (}
+            case "$error" in *"An error occurred ("*) printf '%s\n' "${code%%)*}" ;; esac
             exit 1
           loop: "{{ bmh_files.results | map(attribute='path') | zip(bmh_parts | map(attribute='name')) | list }}"
           loop_control: {label: "{{ file.1 }}", loop_var: file}
@@ -157,6 +160,7 @@
         [ $parameters = 0 ] && [ $key = 0 ]
       register: bmh_removed
       failed_when: false
+      changed_when: true
       when: bmh_created.rc | default(1) == 0
       no_log: true
 
