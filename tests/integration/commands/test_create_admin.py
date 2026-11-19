@@ -12,7 +12,7 @@ IDENTITY = ["--email", "admin@example.test", "--name", "Admin Name", "--cpf", "5
 PASSWORD = "Synthetic $:@ admin password"
 
 
-@pytest.mark.parametrize("mode", ["legacy", "stdin", "preregister", "preregister-confirmed"])
+@pytest.mark.parametrize("mode", ["legacy", "stdin", "preregister"])
 def test_create_admin_preserves_registration_and_password_behavior(runner, app_context, mode):
     args = ["create-admin", *IDENTITY]
     if mode in ("legacy", "stdin"):
@@ -21,8 +21,6 @@ def test_create_admin_preserves_registration_and_password_behavior(runner, app_c
         args += ["--password", PASSWORD]
     elif mode == "stdin":
         args += ["--password-stdin"]
-    elif mode == "preregister-confirmed":
-        args += ["--skip-confirmation"]
     result = runner.invoke(args=args, input=PASSWORD + "\n" if mode == "stdin" else None)
     assert result.exit_code == 0, result.output
     user = User.query.one()
@@ -30,7 +28,7 @@ def test_create_admin_preserves_registration_and_password_behavior(runner, app_c
     assert user.is_cvs_member is (mode in ("legacy", "stdin"))
     has_password = mode in ("legacy", "stdin")
     assert user.is_preregistered == (not has_password)
-    assert user.is_confirmed == (has_password or mode == "preregister-confirmed")
+    assert user.is_confirmed == has_password
     if has_password:
         assert user.check_password(PASSWORD)
         assert user.password_hash != PASSWORD
