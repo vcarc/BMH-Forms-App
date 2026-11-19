@@ -189,7 +189,6 @@ resource "aws_iam_role_policy" "runner_access" {
   for_each = local.infrastructure_roles
   name     = "bmh-runner-access"
   role     = aws_iam_role.infra_apply[each.key].id
-  # Provisioning and credential setup are separately enabled below.
   # None of these grants permit changing the GitHub roles or trust.
   policy = jsonencode({
     Version = "2012-10-17"
@@ -228,56 +227,6 @@ resource "aws_iam_role_policy" "runner_access" {
     ]
   })
 }
-resource "aws_iam_role_policy" "credentials" {
-  depends_on = [aws_iam_user.service]
-  for_each   = var.enable_credential_setup ? toset(keys(var.provisioning)) : toset([])
-  name       = "bmh-credential-setup"
-  role       = aws_iam_role.infra_apply[each.key].id
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = concat([
-      {
-        Sid    = "ReadEnvironmentParameters"
-        Effect = "Allow"
-        Action = ["ssm:GetParameter"]
-        Resource = concat(
-          [for name in ["aws-access-key", "aws-secret-key", "secret-key", "db-password", "db-root-password", "redis-password", "mail-username", "mail-password", "recaptcha-secret-key", "db-user", "domain", "mail-server", "mail-sender", "recaptcha-site-key"] : "arn:aws:ssm:${var.ssm_region}:${var.aws_account_id}:parameter/bmh/${each.key}/${name}"],
-          [for name in ["aws-access-key", "aws-secret-key", "bucket", "region"] : "arn:aws:ssm:${var.ssm_region}:${var.aws_account_id}:parameter/bmh/backup/${each.key}/${name}"]
-        )
-      },
-      {
-        Sid      = "InspectEnvironmentKeys"
-        Effect   = "Allow"
-        Action   = ["iam:ListAccessKeys"]
-        Resource = [for user in ["app", "backup"] : "arn:aws:iam::${var.aws_account_id}:user/bmh-${user}-${each.key}"]
-      }
-      ], [for statement in [
-        {
-          Sid      = "CreateStagingKeys"
-          Effect   = "Allow"
-          Action   = ["iam:CreateAccessKey", "iam:DeleteAccessKey"]
-          Resource = [for user in ["app", "backup"] : "arn:aws:iam::${var.aws_account_id}:user/bmh-${user}-staging"]
-        },
-        {
-          Sid    = "CreateStagingParameters"
-          Effect = "Allow"
-          Action = ["ssm:PutParameter"]
-          Resource = concat(
-            [for name in ["aws-access-key", "aws-secret-key", "secret-key", "db-password", "db-root-password", "redis-password", "mail-username", "mail-password", "recaptcha-secret-key", "db-user", "domain", "mail-server", "mail-sender", "recaptcha-site-key"] : "arn:aws:ssm:${var.ssm_region}:${var.aws_account_id}:parameter/bmh/staging/${name}"],
-            [for name in ["aws-access-key", "aws-secret-key"] : "arn:aws:ssm:${var.ssm_region}:${var.aws_account_id}:parameter/bmh/backup/staging/${name}"]
-          )
-          Condition = { StringEquals = { "ssm:Overwrite" = "false" } }
-        },
-        {
-          Sid      = "RecoverFailedStagingKeyWrites"
-          Effect   = "Allow"
-          Action   = ["ssm:DeleteParameter"]
-          Resource = flatten([for prefix in ["/bmh/staging", "/bmh/backup/staging"] : [for name in ["aws-access-key", "aws-secret-key"] : "arn:aws:ssm:${var.ssm_region}:${var.aws_account_id}:parameter${prefix}/${name}"]])
-        }
-    ] : statement if each.key == "staging"])
-  })
-}
-
 resource "aws_iam_role" "deploy" {
   for_each             = local.infrastructure_roles
   name                 = "bmh-${each.key}-deploy"

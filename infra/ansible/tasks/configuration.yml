@@ -36,6 +36,15 @@
     group: "{{ bmh_user }}"
     mode: '0600'
   no_log: true
+  notify: Load CloudWatch configuration
+
+- name: Verify the server profile and account
+  ansible.builtin.command:
+    argv: [aws, --profile, "bmh-server-{{ bmh_environment }}", --region, "{{ bmh_ssm_region }}", sts, get-caller-identity, --query, Account, --output, text]
+  become_user: "{{ bmh_user }}"
+  register: bmh_identity
+  changed_when: false
+  failed_when: bmh_identity.stdout | trim != bmh_account_id
 
 - name: Write the Compose settings
   ansible.builtin.template:

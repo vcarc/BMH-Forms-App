@@ -1,5 +1,5 @@
-# Service IAM identities of each environment, owned here and applied by an admin: the user the application signs in as, the backup writer
-# and the restore operator. The environment pipeline holds no IAM permission, so it can
+# Service IAM identities of each environment, owned here and applied by an admin: the one user the server signs in as, the app's SES SMTP
+# login, the restore operator, and the app and backup users the server is moving away from. The environment pipeline holds no IAM permission, so it can
 # never widen them. Each policy is static least privilege: a statement for a resource that does not exist yet is inert.
 resource "aws_iam_user" "service" {
   for_each = local.service_users
@@ -82,5 +82,61 @@ resource "aws_iam_user_policy_attachment" "restore" {
   for_each   = var.provisioning
   user       = aws_iam_user.service["${each.key}-restore"].name
   policy_arn = aws_iam_policy.restore[each.key].arn
+  lifecycle { create_before_destroy = true }
+}
+
+# The one identity of the server: backup upload, backup metric and logs. It can read and list nothing.
+resource "aws_iam_policy" "server" {
+  for_each    = var.provisioning
+  name        = local.names[each.key].server_policy
+  description = "Upload MySQL backups and publish configured logs and backup metrics from the server."
+  policy = jsonencode({ Version = "2012-10-17", Statement = [
+    {
+      Sid      = "S3BackupUpload"
+      Effect   = "Allow"
+      Action   = ["s3:PutObject", "s3:AbortMultipartUpload"]
+      Resource = "arn:aws:s3:::${local.names[each.key].bucket}/mysql/*"
+    },
+    {
+      Sid       = "PublishBackupHealth"
+      Effect    = "Allow"
+      Action    = "cloudwatch:PutMetricData"
+      Resource  = "*"
+      Condition = { StringEquals = { "cloudwatch:namespace" = "BMH/Backups", "aws:RequestedRegion" = var.aws_region } }
+    },
+    {
+      Sid      = "PublishApplicationLogs"
+      Effect   = "Allow"
+      Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+      Resource = [for service in ["app", "nginx", "backup"] : "arn:aws:logs:${var.aws_region}:${var.aws_account_id}:log-group:/bmh/${each.key}/${service}:log-stream:*"]
+    }
+  ] })
+  lifecycle { create_before_destroy = true }
+}
+resource "aws_iam_user_policy_attachment" "server" {
+  for_each   = var.provisioning
+  user       = aws_iam_user.service["${each.key}-server"].name
+  policy_arn = aws_iam_policy.server[each.key].arn
+  lifecycle { create_before_destroy = true }
+}
+
+# The application's SES SMTP login. Bootstrap does not know the sending domain, so the resource is "*", limited to the SES region.
+resource "aws_iam_policy" "email" {
+  for_each    = var.provisioning
+  name        = local.names[each.key].email_policy
+  description = "Send the application's email through SES SMTP."
+  policy = jsonencode({ Version = "2012-10-17", Statement = [{
+    Sid       = "SendApplicationEmail"
+    Effect    = "Allow"
+    Action    = "ses:SendRawEmail"
+    Resource  = "*"
+    Condition = { StringEquals = { "aws:RequestedRegion" = var.ssm_region } }
+  }] })
+  lifecycle { create_before_destroy = true }
+}
+resource "aws_iam_user_policy_attachment" "email" {
+  for_each   = var.provisioning
+  user       = aws_iam_user.service["${each.key}-email"].name
+  policy_arn = aws_iam_policy.email[each.key].arn
   lifecycle { create_before_destroy = true }
 }

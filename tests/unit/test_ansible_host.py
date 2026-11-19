@@ -26,10 +26,10 @@ ANSIBLE = ROOT / 'infra/ansible'
 
 
 SYNTHETIC_PARAMETERS = {'/bmh/staging/' + name: {'Type': 'String', 'Value': 'synthetic-' + name} for name in [
-    'aws-access-key', 'aws-secret-key', 'db-user', 'db-password', 'db-root-password', 'redis-password', 'domain',
+    'server-access-key', 'server-secret-key', 'db-user', 'db-password', 'db-root-password', 'redis-password', 'domain',
     'secret-key', 'recaptcha-site-key', 'recaptcha-secret-key', 'mail-server', 'mail-username', 'mail-password', 'mail-sender']}
 BACKUP_PARAMETERS = {'/bmh/backup/staging/' + name: {'Type': 'String', 'Value': 'synthetic-backup-' + name} for name in [
-    'aws-access-key', 'aws-secret-key', 'bucket']}
+    'bucket']}
 # Configure checks the backup region's format before writing it, so it must look like a real region.
 BACKUP_PARAMETERS['/bmh/backup/staging/region'] = {'Type': 'String', 'Value': 'sa-east-1'}
 
@@ -148,19 +148,13 @@ class TestHostConfiguration(unittest.TestCase):
         self.assertIn('DB_PASSWORD', str(raised.exception))
         self.assertNotIn('secret', str(raised.exception))
 
-    def test_credentials_file_has_the_environment_profile(self):
+    def test_credentials_file_has_the_one_server_profile(self):
         text = self.render('aws-credentials.j2')
-        self.assertEqual(text.splitlines()[0], '[bmh-app-staging]')
-        self.assertIn('aws_access_key_id = synthetic-aws-access-key', text)
+        self.assertEqual(text.splitlines()[0], '[bmh-server-staging]')
+        self.assertIn('aws_access_key_id = synthetic-server-access-key', text)
+        self.assertIn('aws_secret_access_key = synthetic-server-secret-key', text)
         self.assertIn('region = us-east-1', text)
-
-    def test_credentials_file_has_a_backup_writer_profile(self):
-        text = self.render('aws-credentials.j2')
-        profile = text[text.index('[bmh-backup-staging]'):]
-        self.assertIn('aws_access_key_id = synthetic-backup-aws-access-key', profile)
-        self.assertIn('aws_secret_access_key = synthetic-backup-aws-secret-key', profile)
-        self.assertIn('region = sa-east-1', profile)
-        self.assertIn('aws_access_key_id = synthetic-aws-access-key', text.split('[bmh-backup-staging]')[0])
+        self.assertEqual(text.count('['), 1)
 
     def test_swapfile_is_private_persistent_and_skipped_when_swap_exists(self):
         import yaml
@@ -187,7 +181,7 @@ class TestHostConfiguration(unittest.TestCase):
         self.values.update(bmh_environment='prod', bmh_server='synthetic-prod')
         self.assertNotIn('/staging/', self.render('cloudwatch.json.j2'))
         self.assertIn('/bmh/prod/app', self.render('cloudwatch.json.j2'))
-        self.assertIn('bmh-app-prod', self.render('cloudwatch-common.toml.j2'))
+        self.assertIn('bmh-server-prod', self.render('cloudwatch-common.toml.j2'))
 
     def test_logging_override_is_bounded_and_does_not_change_stateful_services(self):
         content = self.render('compose.logging.yml.j2')
@@ -416,7 +410,9 @@ class TestHostConfiguration(unittest.TestCase):
             git('init')
             git('add', '.')
             git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-m', 'synthetic fixture')
-            for name, body in [('aws', 'echo 000000000000'), ('docker', 'cat >/dev/null')]:
+            for name, body in [('aws', '# Like the real CLI, a profile must exist in the credentials file.\n'
+                                 'grep -q "^\\[$2\\]" "$FAKE_AWS_HOME/.aws/credentials" 2>/dev/null || { echo "The config profile ($2) could not be found" >&2; exit 255; }\n'
+                                 'echo 000000000000'), ('docker', 'cat >/dev/null')]:
                 path = tools / name
                 path.write_text('#!/bin/sh\n' + body + '\n')
                 path.chmod(0o755)
@@ -436,7 +432,7 @@ class TestHostConfiguration(unittest.TestCase):
                 vars=variables, environment={'PATH': str(tools) + ':' + os.environ['PATH']},
                 tasks=[{'ansible.builtin.import_tasks': str(taskfile)}])]))
             env = dict(os.environ, GHCR_USERNAME='synthetic', GHCR_TOKEN='synthetic-token',
-                       ANSIBLE_LOCAL_TEMP=str(folder / 'local'), ANSIBLE_REMOTE_TEMP=str(folder / 'remote'))
+                       FAKE_AWS_HOME=str(home), ANSIBLE_LOCAL_TEMP=str(folder / 'local'), ANSIBLE_REMOTE_TEMP=str(folder / 'remote'))
             configuration = (ANSIBLE / 'tasks/configuration.yml').read_text().replace(
                 'src: environment.j2', 'src: ' + str(ANSIBLE / 'templates/environment.j2')).replace(
                 'src: env.j2', 'src: ' + str(ANSIBLE / 'templates/env.j2')).replace(
@@ -451,6 +447,7 @@ class TestHostConfiguration(unittest.TestCase):
                 vars=dict(self.values, bmh_root=str(target), bmh_home=str(home),
                           bmh_user=getpass.getuser()),
                 environment={'PATH': str(tools) + ':' + os.environ['PATH']},
+                handlers=[{'name': 'Load CloudWatch configuration', 'ansible.builtin.debug': {'msg': 'agent reload'}}],
                 tasks=[{'ansible.builtin.import_tasks': str(configuration_tasks)}])]))
 
             def run(playbook=play, success=True):

@@ -44,10 +44,12 @@ class TestParametersDeclaration(unittest.TestCase):
     def test_every_entry_is_well_formed_and_unique(self):
         seen = set()
         for entry in declared():
-            self.assertEqual(set(entry), {'name', 'path', 'type', 'creator'})
+            self.assertEqual(set(entry), {'name', 'path', 'type', 'creator'} | ({'user'} if entry['creator'] == 'iam-key' else set()))
             self.assertIn(entry['path'], ('app', 'backup'))
             self.assertIn(entry['type'], ('String', 'SecureString'))
             self.assertIn(entry['creator'], ('person', 'terraform', 'generated', 'iam-key'))
+            if entry['creator'] == 'iam-key':
+                self.assertIn(entry['user'], ('server', 'email'))
             self.assertNotIn((entry['path'], entry['name']), seen)
             seen.add((entry['path'], entry['name']))
 
@@ -61,9 +63,9 @@ class TestParametersDeclaration(unittest.TestCase):
 
     def test_covers_what_the_server_files_need(self):
         names = {(e['path'], e['name']) for e in declared()}
-        for name in ['db-root-password', 'domain', 'aws-access-key', 'aws-secret-key']:
+        for name in ['db-root-password', 'domain', 'server-access-key', 'server-secret-key', 'mail-username', 'mail-password']:
             self.assertIn(('app', name), names)
-        for name in ['bucket', 'region', 'aws-access-key', 'aws-secret-key', 'alert-recipient']:
+        for name in ['bucket', 'region', 'alert-recipient']:
             self.assertIn(('backup', name), names)
 
     def test_tasks_that_handle_values_do_not_log_them(self):

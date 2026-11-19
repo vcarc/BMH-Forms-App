@@ -61,15 +61,6 @@ variable "create_github_oidc_provider" {
   type        = bool
   default     = false
 }
-variable "enable_credential_setup" {
-  description = "Allow environment credential commissioning after reviewing the host IAM policies."
-  type        = bool
-  default     = false
-  validation {
-    condition     = !var.enable_credential_setup || length(var.provisioning) > 0
-    error_message = "Credential setup requires bootstrap-owned bounded users in the provisioning map."
-  }
-}
 variable "ssm_region" {
   description = "AWS region where application parameters are stored in Parameter Store."
   type        = string

@@ -1,5 +1,5 @@
 ---
-# Imported by configuration.yml and source.yml, after the AWS CLI is installed and before release files are written.
+# Imported by configuration.yml and source.yml, before release files are written.
 - name: Check managed paths before writing
   ansible.builtin.stat:
     path: "{{ item }}"
@@ -55,11 +55,3 @@
       - "('BMH_ENVIRONMENT=' ~ bmh_environment) in (bmh_environment_file.content | b64decode).splitlines()"
       - "not (bmh_require_existing_configuration | default(false) | bool) or ('BMH_BACKUP_METRIC_REGION=' ~ bmh_region) in (bmh_environment_file.content | b64decode).splitlines()"
   when: bmh_existing_environment.stat.exists
-
-- name: Verify the selected AWS profile and account
-  ansible.builtin.command:
-    argv: [aws, --profile, "bmh-app-{{ bmh_environment }}", --region, "{{ bmh_ssm_region }}", sts, get-caller-identity, --query, Account, --output, text]
-  become_user: "{{ bmh_user }}"
-  register: bmh_identity
-  changed_when: false
-  failed_when: bmh_identity.stdout | trim != bmh_account_id
