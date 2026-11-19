@@ -36,7 +36,8 @@
       ],
       "matchFileNames": [
         "requirements/*.txt",
-        "infra/ansible/requirements.txt"
+        "infra/ansible/requirements.txt",
+        "infra/ansible/lint.txt"
       ],
       "enabled": false
     }
@@ -178,7 +179,7 @@
   "pip-compile": {
     "managerFilePatterns": [
       "/^requirements\\/(base|dev|prod)\\.txt$/",
-      "/^infra/ansible/requirements\\.txt$/"
+      "/^infra/ansible/(requirements|lint)\\.txt$/"
     ]
   }
 }

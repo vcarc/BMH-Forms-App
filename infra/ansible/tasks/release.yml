@@ -4,7 +4,8 @@
 - name: Read the images running before this deploy
   ansible.builtin.shell: |
     for service in web nginx; do
-      id=$(docker ps -q --filter "label=com.docker.compose.service=$service" --filter status=running | head -n 1)
+      running=$(docker ps -q --filter "label=com.docker.compose.service=$service" --filter status=running)
+      id=${running%%$'\n'*}
       if [ -n "$id" ]; then docker inspect -f '{% raw %}{{.Config.Image}}{% endraw %}' "$id"; else echo; fi
     done
   args:

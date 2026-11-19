@@ -1,0 +1,7 @@
+---
+# Run in CI: ansible-lint (inside infra/ansible). Two rules are off on purpose.
+skip_list:
+  # Playbooks turn become on for the whole play and the tasks that use become_user rely on it; the rule only sees one file at a time.
+  - partial-become
+  # Long lines are mostly Jinja expressions and AWS CLI arguments, which are clearer on one line than split.
+  - yaml[line-length]
