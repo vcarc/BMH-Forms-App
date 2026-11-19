@@ -84,7 +84,7 @@ variable "app_parameters" {
   default     = {}
   validation {
     condition = alltrue([for name in keys(var.app_parameters) : contains([
-      "db-user", "domain", "mail-server", "mail-sender", "recaptcha-site-key"
+      "db-user", "domain"
     ], name)])
     error_message = "Only the documented non-secret application parameters are allowed."
   }
