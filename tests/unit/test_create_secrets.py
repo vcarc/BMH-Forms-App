@@ -41,9 +41,15 @@ store = home + '/ssm'
 if action == 'describe-parameters':
     print(json.dumps(sorted(n.replace('%', '/') for n in os.listdir(store))))
 elif action == 'put-parameter':
-    body = json.load(open('/dev/stdin'))
+    source = args[args.index('--cli-input-json') + 1]
+    if source == 'file:///dev/stdin':
+        sys.stderr.write('An error occurred (ParamValidation) when calling the PutParameter operation: Invalid JSON received.\n')
+        sys.exit(252)
+    body = json.load(open(source[len('file://'):]))
+    open(home + '/putfiles', 'a').write(source[len('file://'):] + '\n')
     if os.environ.get('FAIL_PUT') and body['Name'].endswith(('server-secret-key', 'mail-password')):
-        sys.exit(1)
+        sys.stderr.write('An error occurred (AccessDenied) when calling the PutParameter operation: ' + body['Value'] + '\n')
+        sys.exit(254)
     path = store + '/' + body['Name'].replace('/', '%')
     if os.path.exists(path):
         sys.exit(254)
@@ -92,7 +98,8 @@ class TestCreateSecretsStatic(unittest.TestCase):
     def test_value_tasks_use_no_log(self):
         for task in all_tasks():
             text = json.dumps(task)
-            if 'block' not in task and any(word in text for word in ('put-parameter', 'create-access-key', 'delete-access-key', 'bmh_created.stdout')):
+            # The put task is the one exception: it prints only the AWS error code, so its result can be shown.
+            if 'block' not in task and 'sed -n' not in text and any(word in text for word in ('put-parameter', 'create-access-key', 'delete-access-key', 'bmh_created.stdout')):
                 self.assertIs(task.get('no_log'), True, task.get('name'))
 
     def test_never_overwrites(self):
@@ -157,6 +164,7 @@ class TestCreateSecretsRun(unittest.TestCase):
             signature = hmac.new(signature, message.encode(), hashlib.sha256).digest()
         self.assertEqual(Path(self.home, 'ssm/%bmh%staging%mail-password').read_text(), base64.b64encode(b'\x04' + signature).decode())
         self.assertIn('Not created here', first.stdout)
+        self.assert_temp_files_removed()
         self.assertNotIn('fake-secret-value', first.stdout + first.stderr)
         before = {n: Path(self.home, 'ssm', n).read_text() for n in self.stored()}
         second = self.run_playbook()
@@ -221,6 +229,15 @@ class TestCreateSecretsRun(unittest.TestCase):
         self.assertIn('The new key and the stored parameters were removed', result.stdout)
         self.assertIn('iam delete-access-key --user-name bmh-email-staging --access-key-id AKIAFAKEKEY', Path(self.home, 'calls').read_text())
         self.assertNotIn('fake-secret-value', result.stdout + result.stderr)
+        # Only the AWS error code and the parameter name are shown; the temp files are gone.
+        self.assertIn('Could not store /bmh/staging/mail-password: AccessDenied', result.stdout)
+        self.assertNotIn('An error occurred', result.stdout + result.stderr)
+        self.assert_temp_files_removed()
+
+    def assert_temp_files_removed(self):
+        paths = Path(self.home, 'putfiles').read_text().split()
+        self.assertTrue(paths)
+        self.assertFalse([p for p in paths if os.path.exists(p)])
 
     def test_says_to_delete_by_hand_when_the_cleanup_fails(self):
         result = self.run_playbook(FAIL_PUT='1', FAIL_DELETE='1')
