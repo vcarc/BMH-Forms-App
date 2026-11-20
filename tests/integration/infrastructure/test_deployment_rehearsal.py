@@ -50,17 +50,18 @@ class TestDeploymentRehearsal(unittest.TestCase):
     def install_certificate_like_a_server(self):
         """The layout the certificate task of https.yml leaves: a root-only live/ folder and links the deploy user cannot follow."""
         domain = 'synthetic.example.test'
-        alpine = re.search(r'^ALPINE_VERSION=(.+)$', (ROOT / 'versions.env').read_text(), re.M).group(1)
+        # The image the server task runs these commands in.
+        certbot = 'certbot/certbot:' + re.search(r'^CERTBOT_VERSION=(.+)$', (ROOT / 'versions.env').read_text(), re.M).group(1)
         issued = Path(tempfile.mkdtemp(prefix=self.project + '-issued-'))
         self.addCleanup(shutil.rmtree, issued, ignore_errors=True)
         self.run_command(['openssl', 'req', '-x509', '-nodes', '-newkey', 'rsa:2048', '-days', '1',
             '-keyout', str(issued / 'privkey.pem'), '-out', str(issued / 'fullchain.pem'), '-subj', '/CN=' + domain])
         ssl_folder = self.work / 'nginx/ssl'
         # Root made these files: the same container removes them, or the temporary folder cannot be deleted.
-        self.addCleanup(lambda: subprocess.run([self.engine, 'run', '--rm', '--user', '0', '-v', f'{ssl_folder}:/ssl',
-            'alpine:' + alpine, 'sh', '-c', 'rm -rf /ssl/live /ssl/cert.pem /ssl/key.pem'], capture_output=True, check=False))
-        self.docker('run', '--rm', '--user', '0', '-v', f'{ssl_folder}:/ssl', '-v', f'{issued}:/in:ro', 'alpine:' + alpine,
-            'sh', '-ec', f'mkdir -p /ssl/live/{domain}; cp /in/fullchain.pem /in/privkey.pem /ssl/live/{domain}/; '
+        self.addCleanup(lambda: subprocess.run([self.engine, 'run', '--rm', '--user', '0', '--entrypoint', 'sh', '-v', f'{ssl_folder}:/ssl',
+            certbot, '-c', 'rm -rf /ssl/live /ssl/cert.pem /ssl/key.pem'], capture_output=True, check=False))
+        self.docker('run', '--rm', '--user', '0', '--entrypoint', 'sh', '-v', f'{ssl_folder}:/ssl', '-v', f'{issued}:/in:ro', certbot,
+            '-ec', f'mkdir -p /ssl/live/{domain}; cp /in/fullchain.pem /in/privkey.pem /ssl/live/{domain}/; '
             f'chmod 644 /ssl/live/{domain}/fullchain.pem; chmod 600 /ssl/live/{domain}/privkey.pem; chmod 700 /ssl/live; '
             f'ln -sf live/{domain}/fullchain.pem /ssl/cert.pem; ln -sf live/{domain}/privkey.pem /ssl/key.pem')
         self.assertTrue(os.path.lexists(ssl_folder / 'cert.pem'))
@@ -326,7 +327,7 @@ with app.app_context():
         volume_text = text.replace('    volumes: !reset []\n    tmpfs: [/var/lib/mysql]\n', '    volumes: !override [db_data:/var/lib/mysql]\n', 1)
         self.assertNotEqual(volume_text, text)
         override.write_text(volume_text)
-        services = ('db', 'redis', 'nginx', 'phpmyadmin', 'certbot', 'mysql-slowlog-rotator')
+        services = ('db', 'redis', 'nginx', 'phpmyadmin', 'certbot')
         containers = lambda: {service: self.compose('ps', '-q', service) for service in services}
         self.deploy(self.images[0])
         first = containers()

@@ -17,16 +17,18 @@ class TestRuntimeDependencies(unittest.TestCase):
         self.assertIn('FROM base AS dev', dockerfile)
         self.assertIn('FROM base AS prod', dockerfile)
         self.assertFalse((ROOT / 'Dockerfile.prod').exists())
-        for key in ('PYTHON_VERSION', 'NODE_VERSION', 'DB_VERSION', 'NGINX_VERSION'):
-            self.assertTrue(versions[key])
         # A floating tag gets a new digest upstream, which rebuilds every layer and changes the pushed image.
-        for key in ('PYTHON_VERSION', 'NODE_VERSION', 'DB_VERSION', 'REDIS_VERSION', 'NGINX_VERSION'):
-            self.assertRegex(versions[key], r'^[\w.-]+@sha256:[0-9a-f]{64}$', key + ' must pin a tag and digest')
-        # Renovate must be able to update tag and digest of each pinned image together.
-        managers = json.loads((ROOT / 'renovate.json').read_text())['customManagers']
-        for key in ('PYTHON_VERSION', 'NODE_VERSION', 'DB_VERSION', 'REDIS_VERSION', 'NGINX_VERSION'):
-            self.assertTrue(any(key + '=' in m['matchStrings'][0] and '(?<currentDigest>' in m['matchStrings'][0]
-                                for m in managers), key + ' needs a Renovate manager with currentDigest')
+        # Terraform is a binary, not an image, so it has no digest.
+        lines = (ROOT / 'versions.env').read_text().splitlines()
+        for key, value in versions.items():
+            if key != 'TERRAFORM_VERSION':
+                self.assertRegex(value, r'^[\w.-]+@sha256:[0-9a-f]{64}$', key + ' must pin a tag and digest')
+            # Renovate reads the comment above the line to know what it is; without it the pin goes stale unnoticed.
+            self.assertRegex(lines[lines.index(f'{key}={value}') - 1], r'^# renovate: datasource=\S+ depName=\S+', key)
+        manager = json.loads((ROOT / 'renovate.json').read_text())['customManagers'][0]['matchStrings'][0]
+        # Renovate uses JavaScript group syntax, Python spells it (?P<name>).
+        found = re.findall(manager.replace('(?<', '(?P<'), (ROOT / 'versions.env').read_text())
+        self.assertEqual(len(found), len(versions), 'Renovate must match every line of versions.env')
         production = dockerfile.split('FROM base AS prod', 1)[1]
         self.assertNotIn('requirements/dev.txt', production)
         self.assertIn('USER appuser', production)
