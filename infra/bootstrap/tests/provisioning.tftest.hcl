@@ -108,7 +108,7 @@ run "service_policies_are_static_least_privilege" {
     error_message = "The restore operator must stay read-only and prefix-restricted."
   }
   assert {
-    condition     = [for s in jsondecode(aws_iam_policy.server["staging"].policy).Statement : s.Sid] == ["S3BackupUpload", "PublishBackupHealth", "PublishApplicationLogs"] && toset(jsondecode(aws_iam_policy.server["staging"].policy).Statement[0].Action) == toset(["s3:PutObject", "s3:AbortMultipartUpload"]) && jsondecode(aws_iam_policy.server["staging"].policy).Statement[0].Resource == "arn:aws:s3:::bmh-staging-backups-000000000000-us-east-1/mysql/*"
+    condition     = [for s in jsondecode(aws_iam_policy.server["staging"].policy).Statement : s.Sid] == ["S3BackupUpload", "PublishBackupHealth", "PublishApplicationLogs", "SendServerAlerts"] && toset(jsondecode(aws_iam_policy.server["staging"].policy).Statement[0].Action) == toset(["s3:PutObject", "s3:AbortMultipartUpload"]) && jsondecode(aws_iam_policy.server["staging"].policy).Statement[0].Resource == "arn:aws:s3:::bmh-staging-backups-000000000000-us-east-1/mysql/*"
     error_message = "The server identity uploads backups only under mysql/, publishes the metric and writes logs."
   }
   assert {
