@@ -147,7 +147,7 @@ data_service_changed() {
     fi
 }
 
-# MySQL series of an image reference: mysql:8.0.46@sha256:... gives 8.0. Prints nothing for any other form
+# MySQL series of an image reference: mysql:9.7.4@sha256:... gives 9.7. Prints nothing for any other form
 # (mysql:latest, mysql:8, a digest alone): an unknown series is never "the same".
 mysql_series() {
     [[ "$1" =~ ^mysql:([0-9]+\.[0-9]+)(\.[0-9]+)?(@sha256:[0-9a-f]+)?$ ]] && printf '%s\n' "${BASH_REMATCH[1]}"
@@ -312,7 +312,7 @@ back_up_database_if_needed() {
 }
 
 # MySQL or Redis changed (image or Compose definition): the only case with a short outage. A MySQL in-place
-# data upgrade (8.0 to 8.4) cannot be undone by starting the old version; that is the manual runbook.
+# data upgrade to a new series cannot be undone by starting the old version; that is the manual runbook.
 update_data_services() {
     local previous_db previous_redis state restore_db=true restore_redis=true failed='' service series restored='' dbid
     heading 'Updating MySQL and Redis'

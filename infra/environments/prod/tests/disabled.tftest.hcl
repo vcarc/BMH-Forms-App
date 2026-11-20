@@ -8,7 +8,7 @@ variables {
   ssm_region            = "sa-east-1"
   instance_name         = "bmh-prod"
   availability_zone     = "us-east-1a"
-  blueprint_id          = "ubuntu_22_04"
+  blueprint_id          = "ubuntu_24_04"
   bundle_id             = "small_3_0"
   ssh_key_pair_name     = "YOUR_LIGHTSAIL_KEY_PAIR"
   ssh_cidrs             = ["203.0.113.10/32"]
