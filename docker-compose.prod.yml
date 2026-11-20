@@ -158,39 +158,6 @@ services:
       --collation-server=utf8mb4_unicode_ci
       --innodb-buffer-pool-size=256M
       --max-connections=200
-      --slow-query-log=1
-      --slow-query-log-file=/var/lib/mysql/slow.log
-      --long-query-time=2
-    logging: *default-logging
-
-  # Rotate MySQL slow-query logs and remove old copies.
-  mysql-slowlog-rotator:
-    image: alpine:${ALPINE_VERSION:?Load versions.env}
-    init: true  # a shell as PID 1 ignores the stop signal
-    depends_on:
-      db:
-        condition: service_healthy
-    restart: unless-stopped
-    command: >
-      /bin/sh -c '
-      INTERVAL_SECONDS=$${SLOW_LOG_ROTATE_INTERVAL_SECONDS:-21600};
-      KEEP_FILES=$${SLOW_LOG_ROTATE_KEEP_FILES:-14};
-      while true; do
-        sleep "$${INTERVAL_SECONDS}";
-        if [ -f /var/lib/mysql/slow.log ]; then
-          TS=$$(date +%Y%m%d-%H%M%S);
-          cp /var/lib/mysql/slow.log /var/lib/mysql/slow.log.$${TS} || true;
-          : > /var/lib/mysql/slow.log || true;
-          ls -1t /var/lib/mysql/slow.log.* 2>/dev/null | sed -n "$$((KEEP_FILES + 1)),\$$p" | xargs -r rm -f;
-        fi;
-      done'
-    environment:
-      - SLOW_LOG_ROTATE_INTERVAL_SECONDS=${SLOW_LOG_ROTATE_INTERVAL_SECONDS:-21600}  # 6h
-      - SLOW_LOG_ROTATE_KEEP_FILES=${SLOW_LOG_ROTATE_KEEP_FILES:-14}
-    volumes:
-      - db_data:/var/lib/mysql
-    networks:
-      - bmh-network
     logging: *default-logging
 
   # Run the shared cache and rate-limit counters.

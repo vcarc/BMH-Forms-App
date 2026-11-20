@@ -121,11 +121,11 @@ class TestComposeStartup(unittest.TestCase):
         for name in ("web", "scheduler", "db", "redis"):
             self.assertFalse(services[name].get("ports"))
 
-    def test_init_process_forwards_stop_signal_for_app_and_rotator_only(self):
+    def test_init_process_forwards_stop_signal_for_app_only(self):
         # Without an init process, a container stopped within a second of starting ignores the
         # stop signal and is killed after its whole grace period.
         services = self.services()
-        for name in ("web", "scheduler", "mysql-slowlog-rotator"):
+        for name in ("web", "scheduler"):
             self.assertIs(services[name].get("init"), True, name)
         for name in ("db", "redis", "nginx", "phpmyadmin", "certbot"):
             self.assertNotIn("init", services[name], name)

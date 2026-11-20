@@ -13,10 +13,9 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 R1, R2 = 'ghcr.io/bmh/app:r1', 'ghcr.io/bmh/app:r2'
 VERSIONS = {'DB_VERSION': '8.0', 'REDIS_VERSION': '7-alpine', 'PHPMYADMIN_VERSION': '5.2',
-            'CERTBOT_VERSION': 'v5.8.0', 'ALPINE_VERSION': '3.20'}
+            'CERTBOT_VERSION': 'v5.8.0'}
 THIRD_PARTY = {'db': 'mysql:8.0', 'redis': 'redis:7-alpine', 'nginx': 'bmh-production-nginx:local',
-               'phpmyadmin': 'phpmyadmin/phpmyadmin:5.2', 'certbot': 'certbot/certbot:v5.8.0',
-               'mysql-slowlog-rotator': 'alpine:3.20'}
+               'phpmyadmin': 'phpmyadmin/phpmyadmin:5.2', 'certbot': 'certbot/certbot:v5.8.0'}
 
 
 NGINX = THIRD_PARTY['nginx']
@@ -95,7 +94,7 @@ open(sys.argv[sys.argv.index('-D') + 1], 'w').write(f'HTTP/2 200\\r\\nx-bmh-rele
         self.state['schema'] = schema
         self.state['containers'] = [
             {'id': s + '-old', 'service': s, 'image': ref if s in ('web', 'scheduler') else THIRD_PARTY[s], 'running': True}
-            for s in ('db', 'redis', 'web', 'scheduler', 'nginx', 'phpmyadmin', 'certbot', 'mysql-slowlog-rotator')]
+            for s in ('db', 'redis', 'web', 'scheduler', 'nginx', 'phpmyadmin', 'certbot')]
 
     def deploy(self, *args):
         self.state_file.write_text(json.dumps(self.state))
@@ -253,12 +252,11 @@ class TestRollingDeploy(DeployHarness):
 
     def test_third_party_version_bumps_reach_the_running_server(self):
         self.live(R2)
-        self.write_versions(PHPMYADMIN_VERSION='5.3', CERTBOT_VERSION='v5.9.0', ALPINE_VERSION='3.21')
+        self.write_versions(PHPMYADMIN_VERSION='5.3', CERTBOT_VERSION='v5.9.0')
         result = self.deploy(R2)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.running('phpmyadmin')[0]['image'], 'phpmyadmin/phpmyadmin:5.3')
         self.assertEqual(self.running('certbot')[0]['image'], 'certbot/certbot:v5.9.0')
-        self.assertEqual(self.running('mysql-slowlog-rotator')[0]['image'], 'alpine:3.21')
         self.assertEqual(self.running('web')[0]['id'], 'web-old')
         self.assertEqual(self.running('db')[0]['id'], 'db-old')
 

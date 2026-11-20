@@ -421,12 +421,12 @@ cache_release_assets() {
 }
 
 # ---- After the release ----
-# Proxy, phpMyAdmin, Certbot and the log rotator: Compose recreates only what changed.
+# Proxy, phpMyAdmin and Certbot: Compose recreates only what changed.
 update_other_services() {
     heading 'Updating the other services'
     local pma_before
     pma_before=$(dc ps -q phpmyadmin)
-    dc up -d --no-deps nginx phpmyadmin certbot mysql-slowlog-rotator
+    dc up -d --no-deps nginx phpmyadmin certbot
     # Nginx resolves phpMyAdmin when it loads its configuration: reload after phpMyAdmin was recreated.
     if [ "$(dc ps -q phpmyadmin)" != "$pma_before" ]; then
         reload_nginx || echo 'WARNING: nginx could not be reloaded; check /admin/phpmyadmin.' >&2
