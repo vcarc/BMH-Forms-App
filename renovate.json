@@ -7,7 +7,7 @@
   "automerge": false,
   "timezone": "Europe/Madrid",
   "schedule": [
-    "before 7am on monday"
+    "before 7am on the first day of the month"
   ],
   "pip_requirements": {
     "enabled": false
@@ -23,7 +23,7 @@
         "!mysql",
         "!redis"
       ],
-      "groupName": "weekly dependency updates"
+      "groupName": "monthly dependency updates"
     },
     {
       "matchDepNames": [
