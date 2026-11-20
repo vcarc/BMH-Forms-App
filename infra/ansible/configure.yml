@@ -75,6 +75,14 @@
       x86_64: 58a89402e572c8ae3b0d1456b520d7f5a565dfeacab51e6ad35548298b984177
       aarch64: 2043c89aaf4693c90f9db2a32f45ac250f943a292a1ec0038fc07a07d1095dcd
     # Docker's key has no version: if Docker republishes it, hash the new file from https://download.docker.com/linux/ubuntu/gpg.
+    # Docker is pinned like the downloads above and changes only through a pull request: set the versions to the ones in the Docker repository
+    # (apt-cache madison docker-ce), without the Ubuntu suffix. Staging proves a bump before prod gets it. Docker's packages are not security-updated
+    # by Ubuntu, so a bump is also how its security fixes arrive.
+    bmh_docker_version: "5:29.9.3-1"
+    bmh_containerd_version: "2.4.2-3"
+    bmh_buildx_version: "0.38.1-1"
+    bmh_compose_version: "5.7.0-1"
+    bmh_docker_suffix: "~ubuntu.{{ ansible_facts.distribution_version }}~{{ ansible_facts.distribution_release }}"
     bmh_docker_key_sha256: 1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570
   pre_tasks:
     - name: Wait for SSH to become available
