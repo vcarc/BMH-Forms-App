@@ -100,7 +100,7 @@ jobs:
             echo "Staging is off. Run Infra - Terraform with action Apply to create it." >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      # Only a destroy, or a run that must keep a missing server missing, switches the staging server off; plan and apply use the value in terraform.tfvars.json.
+      # Only a destroy, or a run that must keep a missing server missing, switches the staging server off; plan and apply use the variable's default (true).
       - name: Create the Terraform plan file
         id: plan
         env:

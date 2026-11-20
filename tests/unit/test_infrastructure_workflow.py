@@ -364,8 +364,8 @@ class TestCdWorkflow(unittest.TestCase):
         self.assertIn("terraform -chdir=\"$TF_DIR\" output -json", (ROOT / "scripts/ci/read_host_outputs.sh").read_text())
         manual = next(step for step in steps if step["name"] == "Require an active host for a manual deployment")
         self.assertIn("github.event_name == 'workflow_dispatch'", manual["if"])
-        note = next(step for step in steps if "GITHUB_STEP_SUMMARY" in step.get("run", ""))
-        self.assertIn("github.event_name == 'push'", note["if"])
+        # On a push this job only runs when the server exists, so it needs no "no server" note.
+        self.assertFalse(any("GITHUB_STEP_SUMMARY" in step.get("run", "") for step in steps))
         self.assertEqual(steps[-1]["if"], "${{ always() && github.ref == 'refs/heads/main' }}")
 
     def test_deploy_job_steps_run_in_the_safe_order(self):
