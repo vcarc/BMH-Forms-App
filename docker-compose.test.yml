@@ -31,7 +31,8 @@ services:
     tmpfs: [/var/lib/mysql]
     volumes: [./tests/stack/init-databases.sql:/docker-entrypoint-initdb.d/init-databases.sql:ro]
     healthcheck:
-      test: [CMD, mysql, -ubmh_test, -psynthetic-test-user, bmh_db, -e, 'SELECT 1']
+      # Over TCP like the real healthcheck: the socket also answers during the image's temporary start-up server, which has no network port.
+      test: [CMD, mysql, --protocol=TCP, -h127.0.0.1, -ubmh_test, -psynthetic-test-user, bmh_db, -e, 'SELECT 1']
       interval: 2s
       timeout: 3s
       retries: 60
