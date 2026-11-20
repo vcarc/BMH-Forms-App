@@ -20,18 +20,25 @@ case "$mode" in update | check) ;; *) echo "Usage: $0 update|check" >&2; exit 2 
 minimum_certificate_days=21
 
 alerted=0
+# $1 is what went wrong, $2 the email subject. The email also says which server it is and where to look.
 alert() {
   alerted=1
   echo "ALERT: $1" >&2
+  local message
+  message="$1
+
+Server: $BMH_DOMAIN ($BMH_ENVIRONMENT)
+Time: $(date -u '+%Y-%m-%d %H:%M UTC')
+Details: ssh to the server and run: journalctl -u 'bmh-maintenance-*' --since today"
   aws sns publish --topic-arn "$BMH_ALERT_TOPIC_ARN" --region "$BMH_BACKUP_METRIC_REGION" \
-    --subject "BMH $BMH_ENVIRONMENT server: $2" --message "$1" > /dev/null \
+    --subject "BMH $BMH_ENVIRONMENT: $2" --message "$message" > /dev/null \
     || echo "The alert could not be sent." >&2
 }
 
 # Any failure that did not send its own alert (a failed apt run, for example) still sends one.
 finish() {
   local code=$?
-  [ "$code" -eq 0 ] || [ "$alerted" -eq 1 ] || alert "The $mode run failed with exit code $code; see: journalctl -u 'bmh-maintenance-$mode@*'" "$mode failed"
+  [ "$code" -eq 0 ] || [ "$alerted" -eq 1 ] || alert "The $mode run stopped with exit code $code." "server $mode failed"
 }
 trap finish EXIT
 
@@ -62,7 +69,7 @@ check() {
     problem=$(containers_are_healthy && site_answers && certificate_is_valid) && return 0
     sleep 15
   done
-  alert "$problem" "needs attention"
+  alert "The health check still failed after 5 minutes of retries. Problem: $problem" "server health check failed"
   return 1
 }
 
