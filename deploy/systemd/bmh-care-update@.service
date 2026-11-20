@@ -1,0 +1,17 @@
+# Installed by Ansible (infra/ansible/tasks/timers.yml) together with bmh-care-update@.timer; the timer starts this unit.
+# The instance is the Linux user whose AWS credentials send the alert email. It runs as root because it installs updates and may reboot.
+[Unit]
+Description=BMH weekly server updates (%i)
+Wants=network-online.target
+# After Ubuntu's own daily update jobs, which also hold the apt lock (the server runs on UTC, so they fire around 06:00 UTC).
+After=network-online.target docker.service apt-daily.service apt-daily-upgrade.service
+
+[Service]
+Type=oneshot
+Environment=AWS_SHARED_CREDENTIALS_FILE=/home/%i/.aws/credentials
+# Up to 30 minutes waiting for a deploy or backup, then the updates and the five-minute health check.
+ExecStart=/opt/bmh-forms-app/scripts/server-care.sh update
+TimeoutStartSec=90min
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=bmh-care-update-%i

@@ -26,6 +26,8 @@ ANSIBLE = ROOT / 'infra/ansible'
 
 # Stands in for ansible.builtin.systemd_service, which needs a running systemd. It logs what the real module would do
 # to CALL_LOG, and fails the enable call when FAIL_BACKUP_SETUP is 1.
+UNITS = ['bmh-backup@.service', 'bmh-backup@.timer', 'bmh-care-check@.service', 'bmh-care-update@.service', 'bmh-care-update@.timer']
+
 FAKE_SYSTEMD_MODULE = """
 import os
 from ansible.module_utils.basic import AnsibleModule
@@ -34,17 +36,20 @@ module = AnsibleModule(argument_spec=dict(name=dict(), enabled=dict(type='bool')
 if module.params['enabled'] and os.environ.get('FAIL_BACKUP_SETUP') == '1':
     module.fail_json(msg='forced failure')
 with open(os.environ['CALL_LOG'], 'a') as log:
-    log.write('systemctl daemon-reload\\n' if module.params['daemon_reload'] else 'systemctl enable --now ' + module.params['name'] + '\\n')
+    if module.params['daemon_reload']:
+        log.write('systemctl daemon-reload\\n')
+    else:
+        log.write('systemctl enable ' + ('--now ' if module.params['state'] == 'started' else '') + module.params['name'] + '\\n')
 module.exit_json(changed=False)
 """
 
 
 def fake_systemd(folder):
-    """Return (library folder, backups.yml text using the stand-in module) for an Ansible rehearsal in `folder`."""
+    """Return (library folder, timers.yml text using the stand-in module) for an Ansible rehearsal in `folder`."""
     library = folder / 'library'
     library.mkdir()
     (library / 'fake_systemd.py').write_text(FAKE_SYSTEMD_MODULE)
-    return library, (ANSIBLE / 'tasks/backups.yml').read_text().replace('ansible.builtin.systemd_service', 'fake_systemd')
+    return library, (ANSIBLE / 'tasks/timers.yml').read_text().replace('ansible.builtin.systemd_service', 'fake_systemd')
 
 
 SYNTHETIC_PARAMETERS = {'/bmh/staging/' + name: {'Type': 'String', 'Value': 'synthetic-' + name} for name in [
@@ -61,7 +66,7 @@ class TestHostConfiguration(unittest.TestCase):
         # trim_blocks is what Ansible's template module uses: a tag on its own line leaves no blank line.
         self.engine = Environment(loader=FileSystemLoader(str(ANSIBLE / 'templates')), undefined=StrictUndefined, trim_blocks=True)
         self.values = dict(bmh_ssm=dict(SYNTHETIC_PARAMETERS, **BACKUP_PARAMETERS), bmh_environment='staging', bmh_server='synthetic-staging',
-                          bmh_user='ubuntu', bmh_home='/home/ubuntu',
+                          bmh_user='ubuntu', bmh_home='/home/ubuntu', bmh_domain='staging.example.test',
                           bmh_region='us-east-1', bmh_ssm_region='sa-east-1',
                           bmh_account_id='000000000000')
 
@@ -123,6 +128,11 @@ class TestHostConfiguration(unittest.TestCase):
                          ('synthetic-backup-bucket', 'sa-east-1'))
         for name in ('BMH_ENVIRONMENT', 'BMH_BACKUP_SERVER', 'BMH_BACKUP_METRIC_REGION'):
             self.assertIn(name, on)
+
+    def test_environment_gives_server_care_the_domain_and_the_alert_topic(self):
+        on = dict(line.split('=', 1) for line in self.render('environment.j2').splitlines())
+        self.assertEqual(on['BMH_DOMAIN'], 'staging.example.test')
+        self.assertEqual(on['BMH_ALERT_TOPIC_ARN'], 'arn:aws:sns:us-east-1:000000000000:bmh-staging-backup-alerts')
 
     def test_compose_settings_hold_every_value_compose_and_the_app_need(self):
         values = dict(line.split('=', 1) for line in self.render('env.j2').splitlines() if line)
@@ -233,7 +243,7 @@ class TestHostConfiguration(unittest.TestCase):
                 (target / 'scripts' / name).write_text(
                     '#!/bin/bash\nset -eu\nprintf "%s\\n" "' + name + ' $*" >> "$CALL_LOG"\n' + body + '\n')
             (target / 'deploy/systemd').mkdir(parents=True)
-            for unit in ('bmh-backup@.service', 'bmh-backup@.timer'):
+            for unit in UNITS:
                 shutil.copyfile(ROOT / 'deploy/systemd' / unit, target / 'deploy/systemd' / unit)
             units = folder / 'systemd'
             units.mkdir()
@@ -251,9 +261,9 @@ class TestHostConfiguration(unittest.TestCase):
             release_tasks = folder / 'release-tasks.yml'
             release_tasks.write_text((ANSIBLE / 'tasks/release.yml').read_text()
                 .replace('import_tasks: https.yml', 'import_tasks: ' + str(ANSIBLE / 'tasks/https.yml'))
-                .replace('import_tasks: backups.yml', 'import_tasks: ' + str(folder / 'backup-tasks.yml')))
-            library, backups_text = fake_systemd(folder)
-            (folder / 'backup-tasks.yml').write_text(backups_text)
+                .replace('import_tasks: timers.yml', 'import_tasks: ' + str(folder / 'timer-tasks.yml')))
+            library, timers_text = fake_systemd(folder)
+            (folder / 'timer-tasks.yml').write_text(timers_text)
             play.write_text(yaml.safe_dump([dict(
                 name='Release rehearsal', hosts='localhost', gather_facts=False,
                 vars=variables,
@@ -280,7 +290,7 @@ class TestHostConfiguration(unittest.TestCase):
             self.assertIn('deploy.sh ' + image, first)
             enable = 'systemctl enable --now bmh-backup@' + getpass.getuser() + '.timer'
             self.assertIn(enable, first)
-            self.assertEqual(sorted(p.name for p in units.iterdir()), ['bmh-backup@.service', 'bmh-backup@.timer'])
+            self.assertEqual(sorted(p.name for p in units.iterdir()), UNITS)
             # No backup is taken at install: the timer's first run is the next 06:00 UTC.
             self.assertFalse(any('start bmh-backup@' in line and '.service' in line for line in first))
             # deploy.sh decides by itself that nothing changed: Ansible always calls it, and without a migration flag.
@@ -303,17 +313,17 @@ class TestHostConfiguration(unittest.TestCase):
             root, units = folder / 'app', folder / 'systemd'
             for path in (root / 'deploy/systemd', units):
                 path.mkdir(parents=True)
-            for unit in ('bmh-backup@.service', 'bmh-backup@.timer'):
+            for unit in UNITS:
                 shutil.copyfile(ROOT / 'deploy/systemd' / unit, root / 'deploy/systemd' / unit)
             calls = folder / 'calls'
-            library, backups_text = fake_systemd(folder)
-            (folder / 'backup-tasks.yml').write_text(backups_text)
-            play = folder / 'backups.yml'
+            library, timers_text = fake_systemd(folder)
+            (folder / 'timer-tasks.yml').write_text(timers_text)
+            play = folder / 'timers.yml'
             play.write_text(yaml.safe_dump([dict(
                 name='Backup units rehearsal', hosts='localhost', gather_facts=False,
                 vars=dict(bmh_root=str(root), bmh_user=getpass.getuser()),
                 environment=dict(CALL_LOG=str(calls)),
-                tasks=[{'ansible.builtin.import_tasks': str(folder / 'backup-tasks.yml')}])]))
+                tasks=[{'ansible.builtin.import_tasks': str(folder / 'timer-tasks.yml')}])]))
             env = dict(os.environ, ANSIBLE_LOCAL_TEMP=str(folder / 'local'), ANSIBLE_REMOTE_TEMP=str(folder / 'remote'),
                        ANSIBLE_LIBRARY=str(library))
 
@@ -326,8 +336,10 @@ class TestHostConfiguration(unittest.TestCase):
 
             user = getpass.getuser()
             first = run()
-            self.assertEqual(first, ['systemctl daemon-reload', 'systemctl enable --now bmh-backup@' + user + '.timer'])
-            self.assertEqual(sorted(p.name for p in units.iterdir()), ['bmh-backup@.service', 'bmh-backup@.timer'])
+            self.assertEqual(first, ['systemctl daemon-reload', 'systemctl enable --now bmh-backup@' + user + '.timer',
+                                     'systemctl enable --now bmh-care-update@' + user + '.timer',
+                                     'systemctl enable bmh-care-check@' + user + '.service'])
+            self.assertEqual(sorted(p.name for p in units.iterdir()), UNITS)
             # A second run changes nothing; the reload and the enable call are harmless repeats.
             self.assertEqual(run()[len(first):], first)
 
