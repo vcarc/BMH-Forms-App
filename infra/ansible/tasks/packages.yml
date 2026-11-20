@@ -61,6 +61,11 @@
     groups: docker
     append: true
 
+# A new group applies only to new logins, and SSH keeps one connection open for the whole run: without this, the deploy that follows the first
+# configuration of a fresh server is denied access to Docker. A reset costs about a second, so it runs every time.
+- name: Open a new connection so the Docker group applies to later commands
+  ansible.builtin.meta: reset_connection
+
 - name: Inspect the installed AWS CLI
   ansible.builtin.command: /usr/local/bin/aws --version
   register: bmh_awscli
