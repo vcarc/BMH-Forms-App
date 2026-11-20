@@ -23,7 +23,7 @@ variable "availability_zone" {
   type        = string
 }
 variable "blueprint_id" {
-  description = "Lightsail blueprint (operating system image) for the instance, such as ubuntu_22_04."
+  description = "Lightsail blueprint (operating system image) for the instance, such as ubuntu_24_04."
   type        = string
 }
 variable "bundle_id" {

@@ -4,7 +4,7 @@
   ansible.builtin.assert:
     that:
       - ansible_facts.distribution == 'Ubuntu'
-      - ansible_facts.distribution_version in ['22.04', '24.04']
+      - ansible_facts.distribution_version == '24.04'
       - ansible_facts.architecture in ['x86_64', 'aarch64']
       - bmh_environment in ['staging', 'prod']
       - bmh_server is match('^[A-Za-z0-9_-]+$')
