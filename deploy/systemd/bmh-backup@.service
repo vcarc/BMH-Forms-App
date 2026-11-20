@@ -1,4 +1,4 @@
-# Installed by Ansible (infra/ansible/tasks/backups.yml) together with bmh-backup@.timer; the timer starts this unit.
+# Installed by Ansible (infra/ansible/tasks/timers.yml) together with bmh-backup@.timer; the timer starts this unit.
 # The instance is the Linux user with AWS credentials and Docker access.
 [Unit]
 Description=BMH daily MySQL backup to S3 (%i)

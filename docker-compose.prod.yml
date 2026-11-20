@@ -280,7 +280,7 @@ services:
         trap exit TERM;
         while :; do
           sleep 12h & wait $${!};
-          certbot renew --webroot --webroot-path=/var/www/certbot --quiet || true;
+          certbot renew --webroot --webroot-path=/var/www/certbot;
         done
     restart: unless-stopped
     networks:

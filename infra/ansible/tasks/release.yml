@@ -80,5 +80,5 @@
 - name: Configure application HTTPS
   ansible.builtin.import_tasks: https.yml
 
-- name: Configure scheduled backups after database startup
-  ansible.builtin.import_tasks: backups.yml
+- name: Set up the scheduled jobs after the database starts
+  ansible.builtin.import_tasks: timers.yml
