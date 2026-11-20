@@ -5,7 +5,7 @@ Description=Weekly BMH server updates, Wednesday 03:30 Sao Paulo (%i)
 OnCalendar=Wed *-*-* 03:30:00 America/Sao_Paulo
 AccuracySec=1min
 Persistent=true
-Unit=bmh-care-update@%i.service
+Unit=bmh-maintenance-update@%i.service
 
 [Install]
 WantedBy=timers.target

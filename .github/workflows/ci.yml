@@ -57,7 +57,7 @@ jobs:
           - '!tests/unit/test_deploy_steps.py'
           - '!tests/unit/test_parameters_declaration.py'
           - '!tests/unit/test_create_secrets.py'
-          - '!tests/unit/test_server_care.py'
+          - '!tests/unit/test_server_maintenance.py'
           - '!requirements/base.txt'
           # The parameter table in the infrastructure guide is tested with the app checks (an exclusion above cannot be undone, so it is listed here).
           app_shared:
@@ -67,7 +67,7 @@ jobs:
           - 'infra/**'
           - 'scripts/ci/**'
           - 'scripts/deploy.sh'
-          - 'scripts/server-care.sh'
+          - 'scripts/server-maintenance.sh'
           - 'deploy/systemd/**'
           - '.github/workflows/**'
           - '.github/actions/**'
@@ -78,7 +78,7 @@ jobs:
           - 'tests/unit/test_deploy_steps.py'
           - 'tests/unit/test_parameters_declaration.py'
           - 'tests/unit/test_create_secrets.py'
-          - 'tests/unit/test_server_care.py'
+          - 'tests/unit/test_server_maintenance.py'
           - 'tests/staging/acceptance.py'
           - 'versions.env'
           - 'requirements/base.txt'
@@ -148,7 +148,7 @@ jobs:
         ansible-lint --offline
 
     - name: Run pipeline unit tests
-      run: sudo -E "$RUNNER_TEMP/ansible/bin/python" -m unittest tests.unit.test_ansible_host tests.unit.test_infrastructure_workflow tests.unit.test_terraform_layout tests.unit.test_publish_images tests.unit.test_deploy_steps tests.unit.test_parameters_declaration tests.unit.test_create_secrets tests.unit.test_server_care -v
+      run: sudo -E "$RUNNER_TEMP/ansible/bin/python" -m unittest tests.unit.test_ansible_host tests.unit.test_infrastructure_workflow tests.unit.test_terraform_layout tests.unit.test_publish_images tests.unit.test_deploy_steps tests.unit.test_parameters_declaration tests.unit.test_create_secrets tests.unit.test_server_maintenance -v
 
   # Run the source tests and frontend checks without starting application services.
   unit:
@@ -175,7 +175,7 @@ jobs:
     - name: Check Python and shell scripts
       run: |
         git diff --check
-        shellcheck -x scripts/deploy.sh scripts/backup.sh scripts/restore.sh scripts/server-care.sh tests/integration/outage_recovery.sh
+        shellcheck -x scripts/deploy.sh scripts/backup.sh scripts/restore.sh scripts/server-maintenance.sh tests/integration/outage_recovery.sh
         find scripts -name '*.sh' -print0 | xargs -0 -n1 bash -n
         docker run --rm --network none -v "$PWD:/workspace:ro" -w /workspace bmh-verify-tools:test python -X pycache_prefix=/tmp/pyc -m compileall -q app scripts tests config.py
 

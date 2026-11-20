@@ -7,7 +7,7 @@
     update_cache: true
     cache_valid_time: 3600
 
-# Ubuntu security updates are installed by unattended-upgrades; the weekly bmh-care-update job also runs it and decides about the reboot.
+# Ubuntu security updates are installed by unattended-upgrades; the weekly bmh-maintenance-update job also runs it and decides about the reboot.
 # Rebooting stays off here so that a reboot never happens in the middle of a deploy or a backup.
 - name: Turn on the daily Ubuntu security updates
   ansible.builtin.copy:
@@ -36,10 +36,18 @@
     filename: docker
     state: present
 
-- name: Install Docker without upgrading an existing engine
+# The versions are pinned in configure.yml; Docker's own package versions end in the Ubuntu release (for example ~ubuntu.22.04~jammy).
+# allow_downgrade makes reverting a version bump a real rollback. Nothing else upgrades these packages: Ubuntu's unattended updates only use Ubuntu's own sources.
+- name: Install the pinned Docker packages
   ansible.builtin.apt:
-    name: [docker-ce, docker-ce-cli, containerd.io, docker-buildx-plugin, docker-compose-plugin]
+    name:
+      - "docker-ce={{ bmh_docker_version }}{{ bmh_docker_suffix }}"
+      - "docker-ce-cli={{ bmh_docker_version }}{{ bmh_docker_suffix }}"
+      - "containerd.io={{ bmh_containerd_version }}{{ bmh_docker_suffix }}"
+      - "docker-buildx-plugin={{ bmh_buildx_version }}{{ bmh_docker_suffix }}"
+      - "docker-compose-plugin={{ bmh_compose_version }}{{ bmh_docker_suffix }}"
     state: present
+    allow_downgrade: true
 
 - name: Enable the Docker daemon
   ansible.builtin.systemd_service:
@@ -84,15 +92,3 @@
         path: "{{ item }}"
         state: absent
       loop: [/var/tmp/bmh-awscli.zip, /var/tmp/aws]
-
-- name: Verify supported host tooling
-  ansible.builtin.shell: |
-    set -euo pipefail
-    version=$(docker version -f '{% raw %}{{.Server.Version}}{% endraw %}')
-    test "${version%%.*}" -ge 25
-    compose_version=$(docker compose version --short | sed 's/^v//')
-    test "$(printf '%s\n' 2.24.4 "$compose_version" | sort -V | head -1)" = 2.24.4
-    docker buildx version
-  args:
-    executable: /bin/bash
-  changed_when: false

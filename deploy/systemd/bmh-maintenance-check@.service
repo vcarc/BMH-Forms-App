@@ -8,12 +8,12 @@ After=network-online.target docker.service
 [Service]
 Type=oneshot
 Environment=AWS_SHARED_CREDENTIALS_FILE=/home/%i/.aws/credentials
-ExecStart=/opt/bmh-forms-app/scripts/server-care.sh check
+ExecStart=/opt/bmh-forms-app/scripts/server-maintenance.sh check
 # Up to five minutes of retries, so the script sends its own alert well before systemd would stop it.
 TimeoutStartSec=15min
 StandardOutput=journal
 StandardError=journal
-SyslogIdentifier=bmh-care-check-%i
+SyslogIdentifier=bmh-maintenance-check-%i
 
 [Install]
 WantedBy=multi-user.target

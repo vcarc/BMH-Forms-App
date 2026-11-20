@@ -26,7 +26,7 @@ ANSIBLE = ROOT / 'infra/ansible'
 
 # Stands in for ansible.builtin.systemd_service, which needs a running systemd. It logs what the real module would do
 # to CALL_LOG, and fails the enable call when FAIL_BACKUP_SETUP is 1.
-UNITS = ['bmh-backup@.service', 'bmh-backup@.timer', 'bmh-care-check@.service', 'bmh-care-update@.service', 'bmh-care-update@.timer']
+UNITS = ['bmh-backup@.service', 'bmh-backup@.timer', 'bmh-maintenance-check@.service', 'bmh-maintenance-update@.service', 'bmh-maintenance-update@.timer']
 
 FAKE_SYSTEMD_MODULE = """
 import os
@@ -129,7 +129,7 @@ class TestHostConfiguration(unittest.TestCase):
         for name in ('BMH_ENVIRONMENT', 'BMH_BACKUP_SERVER', 'BMH_BACKUP_METRIC_REGION'):
             self.assertIn(name, on)
 
-    def test_environment_gives_server_care_the_domain_and_the_alert_topic(self):
+    def test_environment_gives_server_maintenance_the_domain_and_the_alert_topic(self):
         on = dict(line.split('=', 1) for line in self.render('environment.j2').splitlines())
         self.assertEqual(on['BMH_DOMAIN'], 'staging.example.test')
         self.assertEqual(on['BMH_ALERT_TOPIC_ARN'], 'arn:aws:sns:us-east-1:000000000000:bmh-staging-backup-alerts')
@@ -337,8 +337,8 @@ class TestHostConfiguration(unittest.TestCase):
             user = getpass.getuser()
             first = run()
             self.assertEqual(first, ['systemctl daemon-reload', 'systemctl enable --now bmh-backup@' + user + '.timer',
-                                     'systemctl enable --now bmh-care-update@' + user + '.timer',
-                                     'systemctl enable bmh-care-check@' + user + '.service'])
+                                     'systemctl enable --now bmh-maintenance-update@' + user + '.timer',
+                                     'systemctl enable bmh-maintenance-check@' + user + '.service'])
             self.assertEqual(sorted(p.name for p in units.iterdir()), UNITS)
             # A second run changes nothing; the reload and the enable call are harmless repeats.
             self.assertEqual(run()[len(first):], first)
