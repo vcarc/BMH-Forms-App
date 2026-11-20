@@ -1,0 +1,19 @@
+# Installed by Ansible (infra/ansible/tasks/timers.yml) and enabled, so it runs after every boot.
+# Checks that the containers, the site and the certificate are fine, and sends one alert email if not.
+[Unit]
+Description=BMH health check after boot (%i)
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+Environment=AWS_SHARED_CREDENTIALS_FILE=/home/%i/.aws/credentials
+ExecStart=/opt/bmh-forms-app/scripts/server-care.sh check
+# Up to five minutes of retries, so the script sends its own alert well before systemd would stop it.
+TimeoutStartSec=15min
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=bmh-care-check-%i
+
+[Install]
+WantedBy=multi-user.target

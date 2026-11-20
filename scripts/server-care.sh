@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# Keeps the server patched and tells the operator when it is not healthy. Run by systemd (see deploy/systemd/bmh-care-*), as root.
+#   update  Wednesday 03:30 Sao Paulo: wait for any deploy or backup, install Ubuntu and Docker updates, reboot if one is pending.
+#   check   after every boot (and at the end of update): containers healthy, the site answers over HTTPS, the certificate is not about to expire.
+# Silent when everything works. A failure sends one email through the alert topic and fails the unit, so it shows in the journal too.
+# BMH_REBOOT_FLAG only exists so the tests can point at a fake reboot-required file. Reads .deploy/environment (written by Ansible) for BMH_ENVIRONMENT, BMH_DOMAIN, BMH_ALERT_TOPIC_ARN and BMH_BACKUP_METRIC_REGION.
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+set -a
+# shellcheck source=/dev/null
+. .deploy/environment
+set +a
+# The alert goes out with the server's own AWS profile (the units point AWS_SHARED_CREDENTIALS_FILE at the deploy user's file).
+export AWS_PROFILE="bmh-server-$BMH_ENVIRONMENT" AWS_PAGER=
+
+mode=${1:-}
+case "$mode" in update | check) ;; *) echo "Usage: $0 update|check" >&2; exit 2 ;; esac
+# Renewal starts 30 days before expiry, so under 21 days left means several attempts have already failed.
+minimum_certificate_days=21
+
+alerted=0
+alert() {
+  alerted=1
+  echo "ALERT: $1" >&2
+  aws sns publish --topic-arn "$BMH_ALERT_TOPIC_ARN" --region "$BMH_BACKUP_METRIC_REGION" \
+    --subject "BMH $BMH_ENVIRONMENT server: $2" --message "$1" > /dev/null \
+    || echo "The alert could not be sent." >&2
+}
+
+# Any failure that did not send its own alert (a failed apt run, for example) still sends one.
+finish() {
+  local code=$?
+  [ "$code" -eq 0 ] || [ "$alerted" -eq 1 ] || alert "The $mode run failed with exit code $code; see: journalctl -u 'bmh-care-$mode@*'" "$mode failed"
+}
+trap finish EXIT
+
+# Every container of the stack is running and none is unhealthy.
+containers_are_healthy() {
+  local service
+  for service in web scheduler nginx db redis; do
+    [ -n "$(docker ps -q --filter "label=com.docker.compose.service=$service" --filter status=running)" ] || { echo "$service is not running"; return 1; }
+  done
+  [ -z "$(docker ps -q --filter health=unhealthy)" ] || { echo "a container is unhealthy"; return 1; }
+}
+
+site_answers() {
+  curl -fsS --max-time 15 -o /dev/null --resolve "$BMH_DOMAIN:443:127.0.0.1" "https://$BMH_DOMAIN/login" \
+    || { echo "https://$BMH_DOMAIN/login does not answer"; return 1; }
+}
+
+certificate_is_valid() {
+  echo | timeout 15 openssl s_client -connect 127.0.0.1:443 -servername "$BMH_DOMAIN" 2> /dev/null \
+    | openssl x509 -noout -checkend $((minimum_certificate_days * 86400)) > /dev/null \
+    || { echo "the certificate expires in under $minimum_certificate_days days"; return 1; }
+}
+
+# The stack may still be starting (after a boot or a Docker upgrade): try for five minutes before reporting.
+check() {
+  local problem
+  for _ in $(seq 1 20); do
+    problem=$(containers_are_healthy && site_answers && certificate_is_valid) && return 0
+    sleep 15
+  done
+  alert "$problem" "needs attention"
+  return 1
+}
+
+update() {
+  # deploy.sh holds this lock for a whole deploy and the backup holds it too: never patch in the middle of either.
+  exec 9> .deploy/deploy.lock
+  flock -w 1800 9 || { alert "A deploy or backup held the lock for 30 minutes, so the weekly update was skipped." "weekly update skipped"; return 1; }
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get -o DPkg::Lock::Timeout=1800 update -qq
+  # Docker is upgraded with the other packages; its own packages are listed so that a held-back upgrade still moves them.
+  apt-get -o DPkg::Lock::Timeout=1800 install -y -qq --only-upgrade docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+  unattended-upgrade
+  if [ -f "${BMH_REBOOT_FLAG:-/var/run/reboot-required}" ]; then
+    echo "A reboot is pending: rebooting. bmh-care-check runs after the boot."
+    systemctl reboot
+    return 0
+  fi
+  check
+}
+
+"$mode"   # update or check, validated at the top

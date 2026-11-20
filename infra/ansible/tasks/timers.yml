@@ -1,0 +1,36 @@
+---
+# Imported by release.yml after the deploy: the systemd units that run by themselves.
+#   bmh-backup@    daily database backup at 06:00 UTC (scripts/backup.sh)
+#   bmh-care-*@    weekly updates on Wednesday 03:30 Sao Paulo, and a health check after every boot (scripts/server-care.sh)
+# The unit files come from the checkout the deploy just updated. Ansible runs as root here, so no sudo is needed.
+# Nothing runs now: the first backup is at the next 06:00 UTC, the first update at the next Wednesday, the first check at the next boot.
+- name: Set up the scheduled jobs
+  vars:
+    bmh_systemd_dir: /etc/systemd/system
+  block:
+    - name: Install the backup and server care units
+      ansible.builtin.copy:
+        src: "{{ bmh_root }}/deploy/systemd/{{ item }}"
+        dest: "{{ bmh_systemd_dir }}/{{ item }}"
+        remote_src: true
+        owner: root
+        group: root
+        mode: '0644'
+      loop: [bmh-backup@.service, bmh-backup@.timer, bmh-care-update@.service, bmh-care-update@.timer, bmh-care-check@.service]
+
+    - name: Reload systemd so it sees the unit files
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+
+    - name: Enable the backup and weekly update timers
+      ansible.builtin.systemd_service:
+        name: "{{ item }}@{{ bmh_user }}.timer"
+        enabled: true
+        state: started
+      loop: [bmh-backup, bmh-care-update]
+
+    # Enabled, not started: it runs after the next boot, and a deploy does not wait for it.
+    - name: Enable the health check after boot
+      ansible.builtin.systemd_service:
+        name: "bmh-care-check@{{ bmh_user }}.service"
+        enabled: true

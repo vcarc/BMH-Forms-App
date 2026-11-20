@@ -2,10 +2,20 @@
 # Imported by configure.yml: installs Docker, the AWS CLI and the other host prerequisites.
 - name: Install system prerequisites
   ansible.builtin.apt:
-    name: [ca-certificates, curl, git, openssl, python3, sudo, unzip, util-linux, psmisc]
+    name: [ca-certificates, curl, git, openssl, python3, sudo, unzip, util-linux, psmisc, unattended-upgrades]
     state: present
     update_cache: true
     cache_valid_time: 3600
+
+# Ubuntu security updates are installed by unattended-upgrades; the weekly bmh-care-update job also runs it and decides about the reboot.
+# Rebooting stays off here so that a reboot never happens in the middle of a deploy or a backup.
+- name: Turn on the daily Ubuntu security updates
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/20auto-upgrades
+    mode: '0644'
+    content: |
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
 
 - name: Create the APT key directory
   ansible.builtin.file:
