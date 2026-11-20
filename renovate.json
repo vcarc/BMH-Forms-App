@@ -1,19 +1,27 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
-    "config:recommended"
+    "config:recommended",
+    "helpers:pinGitHubActionDigests"
   ],
   "automerge": false,
   "timezone": "Europe/Madrid",
   "schedule": [
     "before 7am on monday"
   ],
+  "pip_requirements": {
+    "enabled": false
+  },
   "packageRules": [
     {
       "matchUpdateTypes": [
         "minor",
         "patch",
         "digest"
+      ],
+      "matchDepNames": [
+        "!mysql",
+        "!redis"
       ],
       "groupName": "weekly dependency updates"
     },
@@ -22,24 +30,28 @@
         "mysql",
         "redis"
       ],
-      "matchUpdateTypes": [
-        "major"
-      ],
-      "commitMessagePrefix": "major database update: plan a quiet hour:",
+      "groupName": "database updates: plan a quiet hour",
       "addLabels": [
-        "major-update"
+        "database-update"
       ]
     },
     {
-      "matchManagers": [
-        "pip_requirements"
+      "matchDepNames": [
+        "python"
       ],
-      "matchFileNames": [
-        "requirements/*.txt",
-        "infra/ansible/requirements.txt",
-        "infra/ansible/lint.txt"
+      "allowedVersions": "/^3\\.12-/"
+    },
+    {
+      "matchDepNames": [
+        "nginx"
       ],
-      "enabled": false
+      "allowedVersions": "/^1\\.\\d*[02468]-alpine$/"
+    },
+    {
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "dependencyDashboardApproval": true
     }
   ],
   "customManagers": [
@@ -49,149 +61,8 @@
         "/^versions\\.env$/"
       ],
       "matchStrings": [
-        "PYTHON_VERSION=(?<currentValue>[^\\s@]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
-      ],
-      "depNameTemplate": "python",
-      "datasourceTemplate": "docker",
-      "versioningTemplate": "docker"
-    },
-    {
-      "customType": "regex",
-      "managerFilePatterns": [
-        "/^versions\\.env$/"
-      ],
-      "matchStrings": [
-        "NODE_VERSION=(?<currentValue>[^\\s@]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
-      ],
-      "depNameTemplate": "node",
-      "datasourceTemplate": "docker",
-      "versioningTemplate": "docker"
-    },
-    {
-      "customType": "regex",
-      "managerFilePatterns": [
-        "/^versions\\.env$/"
-      ],
-      "matchStrings": [
-        "DB_VERSION=(?<currentValue>[^\\s@]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
-      ],
-      "depNameTemplate": "mysql",
-      "datasourceTemplate": "docker",
-      "versioningTemplate": "docker"
-    },
-    {
-      "customType": "regex",
-      "managerFilePatterns": [
-        "/^versions\\.env$/"
-      ],
-      "matchStrings": [
-        "REDIS_VERSION=(?<currentValue>[^\\s@]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
-      ],
-      "depNameTemplate": "redis",
-      "datasourceTemplate": "docker",
-      "versioningTemplate": "docker"
-    },
-    {
-      "customType": "regex",
-      "managerFilePatterns": [
-        "/^versions\\.env$/"
-      ],
-      "matchStrings": [
-        "NGINX_VERSION=(?<currentValue>[^\\s@]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
-      ],
-      "depNameTemplate": "nginx",
-      "datasourceTemplate": "docker",
-      "versioningTemplate": "docker"
-    },
-    {
-      "customType": "regex",
-      "managerFilePatterns": [
-        "/^versions\\.env$/"
-      ],
-      "matchStrings": [
-        "MAILPIT_VERSION=(?<currentValue>[^\\s@]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
-      ],
-      "depNameTemplate": "axllent/mailpit",
-      "datasourceTemplate": "docker",
-      "versioningTemplate": "docker"
-    },
-    {
-      "customType": "regex",
-      "managerFilePatterns": [
-        "/^versions\\.env$/"
-      ],
-      "matchStrings": [
-        "CERTBOT_VERSION=(?<currentValue>[^\\s@]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
-      ],
-      "depNameTemplate": "certbot/certbot",
-      "datasourceTemplate": "docker",
-      "versioningTemplate": "docker"
-    },
-    {
-      "customType": "regex",
-      "managerFilePatterns": [
-        "/^versions\\.env$/"
-      ],
-      "matchStrings": [
-        "PHPMYADMIN_VERSION=(?<currentValue>[^\\s]+)"
-      ],
-      "depNameTemplate": "phpmyadmin/phpmyadmin",
-      "datasourceTemplate": "docker",
-      "versioningTemplate": "docker"
-    },
-    {
-      "customType": "regex",
-      "managerFilePatterns": [
-        "/^versions\\.env$/"
-      ],
-      "matchStrings": [
-        "ALPINE_VERSION=(?<currentValue>[^\\s]+)"
-      ],
-      "depNameTemplate": "alpine",
-      "datasourceTemplate": "docker",
-      "versioningTemplate": "docker"
-    },
-    {
-      "customType": "regex",
-      "managerFilePatterns": [
-        "/^versions\\.env$/"
-      ],
-      "matchStrings": [
-        "TERRAFORM_VERSION=(?<currentValue>[^\\s]+)"
-      ],
-      "depNameTemplate": "hashicorp/terraform",
-      "datasourceTemplate": "github-releases",
-      "versioningTemplate": "semver"
-    },
-    {
-      "customType": "regex",
-      "managerFilePatterns": [
-        "/^versions\\.env$/"
-      ],
-      "matchStrings": [
-        "ACTIONLINT_VERSION=(?<currentValue>[^\\s@]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
-      ],
-      "depNameTemplate": "rhysd/actionlint",
-      "datasourceTemplate": "docker",
-      "versioningTemplate": "docker"
-    },
-    {
-      "customType": "regex",
-      "managerFilePatterns": [
-        "/^versions\\.env$/"
-      ],
-      "matchStrings": [
-        "TFLINT_VERSION=(?<currentValue>[^\\s@]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
-      ],
-      "depNameTemplate": "ghcr.io/terraform-linters/tflint",
-      "datasourceTemplate": "docker",
-      "versioningTemplate": "docker"
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)(?: versioning=(?<versioning>\\S+))?(?: extractVersion=(?<extractVersion>\\S+))?\\n[A-Z_]+_VERSION=(?<currentValue>[^\\s@]+)(?:@(?<currentDigest>sha256:[a-f0-9]{64}))?"
+      ]
     }
-  ],
-  "pip-compile": {
-    "managerFilePatterns": [
-      "/^requirements\\/(base|dev|prod)\\.txt$/",
-      "/^infra/ansible/(requirements|lint)\\.txt$/"
-    ]
-  }
+  ]
 }

@@ -18,12 +18,11 @@ import sys
 from pathlib import Path
 
 APP_SERVICES = ('web', 'scheduler')
-ALL_SERVICES = ('db', 'redis', 'web', 'scheduler', 'nginx', 'certbot', 'phpmyadmin', 'mysql-slowlog-rotator')
+ALL_SERVICES = ('db', 'redis', 'web', 'scheduler', 'nginx', 'certbot', 'phpmyadmin')
 # Third-party service: image name and the versions.env key that selects its tag.
 VERSIONED = {'db': ('mysql', 'DB_VERSION'), 'redis': ('redis', 'REDIS_VERSION'),
              'phpmyadmin': ('phpmyadmin/phpmyadmin', 'PHPMYADMIN_VERSION'),
-             'certbot': ('certbot/certbot', 'CERTBOT_VERSION'),
-             'mysql-slowlog-rotator': ('alpine', 'ALPINE_VERSION')}
+             'certbot': ('certbot/certbot', 'CERTBOT_VERSION')}
 
 
 def load():
@@ -58,7 +57,7 @@ def planned_image(service):
     if service == 'nginx':
         return os.environ.get('BMH_NGINX_IMAGE', 'bmh-production-nginx:local')
     name, key = VERSIONED[service]
-    values = dict(line.split('=', 1) for line in Path('versions.env').read_text().splitlines() if '=' in line)
+    values = dict(line.split('=', 1) for line in Path('versions.env').read_text().splitlines() if '=' in line and not line.startswith('#'))
     return f'{name}:{os.environ.get(key, values[key])}'
 
 
