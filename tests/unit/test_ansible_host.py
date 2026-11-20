@@ -188,6 +188,16 @@ class TestHostConfiguration(unittest.TestCase):
         self.assertIn('region = us-east-1', text)
         self.assertEqual(text.count('['), 1)
 
+    def test_a_new_docker_group_applies_before_the_deploy_that_follows(self):
+        import yaml
+        tasks = yaml.safe_load((ANSIBLE / 'tasks/packages.yml').read_text())
+        names = [task['name'] for task in tasks]
+        group = tasks[names.index('Give the deployment user Docker access')]
+        reset = tasks[names.index('Give the deployment user Docker access') + 1]
+        # A group added during this run reaches only new logins; the open SSH connection would keep denying Docker access.
+        self.assertEqual(group['ansible.builtin.user']['groups'], 'docker')
+        self.assertEqual(reset, {'name': reset['name'], 'ansible.builtin.meta': 'reset_connection'})
+
     def test_swapfile_is_private_persistent_and_skipped_when_swap_exists(self):
         import yaml
         tasks = yaml.safe_load((ANSIBLE / 'tasks/swap.yml').read_text())
