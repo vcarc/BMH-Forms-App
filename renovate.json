@@ -43,6 +43,12 @@
     },
     {
       "matchDepNames": [
+        "mysql"
+      ],
+      "allowedVersions": "/^9\\.7\\./"
+    },
+    {
+      "matchDepNames": [
         "nginx"
       ],
       "allowedVersions": "/^1\\.\\d*[02468]-alpine$/"

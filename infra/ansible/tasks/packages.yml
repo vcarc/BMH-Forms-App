@@ -36,7 +36,7 @@
     filename: docker
     state: present
 
-# The versions are pinned in configure.yml; Docker's own package versions end in the Ubuntu release (for example ~ubuntu.22.04~jammy).
+# The versions are pinned in configure.yml; Docker's own package versions end in the Ubuntu release (for example ~ubuntu.24.04~noble).
 # allow_downgrade makes reverting a version bump a real rollback. Nothing else upgrades these packages: Ubuntu's unattended updates only use Ubuntu's own sources.
 - name: Install the pinned Docker packages
   ansible.builtin.apt:
