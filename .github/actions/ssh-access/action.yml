@@ -34,6 +34,7 @@ runs:
         aws lightsail get-instance --region "$REGION" --instance-name "$INSTANCE" --query 'instance.tags' --output json \
           | jq -e --arg environment "$ENVIRONMENT" 'map({(.key): .value}) | add // {} | .Project == "BMH" and .Environment == $environment' > /dev/null \
           || { echo "::error::$INSTANCE is not tagged Project=BMH and Environment=$ENVIRONMENT."; exit 1; }
+
     # No trust on first use: the host keys come from the AWS API. A brand-new server may not have published them yet, so wait up to 5 minutes.
     - name: Get the temporary certificate and host keys
       id: credentials
@@ -100,6 +101,7 @@ runs:
           echo "ANSIBLE_CONFIG=$GITHUB_WORKSPACE/infra/ansible/ansible.cfg"
           echo "ANSIBLE_SSH_ARGS=-F $dir/ssh_config"
         } >> "$GITHUB_ENV"
+
     - name: Open the ports for this runner only
       shell: bash
       env:
@@ -119,6 +121,7 @@ runs:
           opened="${opened:+$opened }$port"
           echo "BMH_SSH_PORTS=$opened" >> "$GITHUB_ENV"
         done
+
     - name: Wait until the server accepts SSH
       shell: bash
       run: |

@@ -79,6 +79,7 @@ jobs:
           - 'tests/staging/acceptance.py'
           - 'versions.env'
           - 'requirements/base.txt'
+
   # Check the infrastructure and server setup files without changing AWS.
   infrastructure:
     name: Infra Lint & Test
@@ -89,48 +90,63 @@ jobs:
     permissions:
       contents: read
     steps:
-    - name: Check Out
+    - name: Check out
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
-    - name: Load Tool Versions
+
+    - name: Load tool versions
       run: grep -E '^[A-Z_]+=' versions.env >> "$GITHUB_ENV"
-    - name: Check Workflows With actionlint
-      run: docker run --rm -v "$PWD":/repo -w /repo rhysd/actionlint:"$ACTIONLINT_VERSION" -shellcheck= -pyflakes=
+
+    - name: Check workflows with actionlint
+      run: docker run --rm -v "$PWD":/repo -w /repo rhysd/actionlint:"$ACTIONLINT_VERSION" -pyflakes=
+
+    - name: Check the CI shell scripts
+      run: shellcheck -x scripts/ci/*.sh
+
     - name: Install Terraform
       uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
       with:
         terraform_version: ${{ env.TERRAFORM_VERSION }}
         terraform_wrapper: false
-    - name: Check Terraform Format
+
+    - name: Check Terraform format
       run: terraform fmt -check -recursive infra
-    - name: Validate And Test Each Terraform Root
+
+    - name: Validate and test each Terraform root
       run: |
         for root in infra/bootstrap infra/environments/staging infra/environments/prod; do
           terraform -chdir="$root" init -backend=false -input=false -lockfile=readonly
           terraform -chdir="$root" validate
           terraform -chdir="$root" test
         done
-    - name: Test Terraform Module
+
+    - name: Test Terraform module
       run: |
         terraform -chdir=infra/modules/environment init -backend=false -input=false -lockfile=readonly
         terraform -chdir=infra/modules/environment test
-    - name: Lint Terraform With tflint
-      run: docker run --rm -v "$PWD":/repo -w /repo/infra ghcr.io/terraform-linters/tflint:v"$TFLINT_VERSION" --recursive --format=compact
+
+    - name: Lint Terraform with tflint
+      run: docker run --rm -v "$PWD":/repo -w /repo/infra ghcr.io/terraform-linters/tflint:"$TFLINT_VERSION" --recursive --format=compact
+
     - name: Install Ansible
       run: |
         python3 -m venv "$RUNNER_TEMP/ansible"
         "$RUNNER_TEMP/ansible/bin/pip" install --require-hashes -r infra/ansible/requirements.txt
         printf '%s\n' "$RUNNER_TEMP/ansible/bin" >> "$GITHUB_PATH"
-    - name: Check Playbook Syntax
+
+    - name: Check playbook syntax
       run: ansible-playbook -i infra/ansible/inventory.example.yml infra/ansible/configure.yml infra/ansible/deploy.yml infra/ansible/create-secrets.yml --syntax-check
+
     - name: Lint Ansible
       working-directory: infra/ansible
       run: |
         "$RUNNER_TEMP/ansible/bin/pip" install --quiet --require-hashes -r lint.txt
         ansible-lint --offline
-    - name: Run Pipeline Unit Tests
+
+    - name: Run pipeline unit tests
       run: sudo -E "$RUNNER_TEMP/ansible/bin/python" -m unittest tests.unit.test_ansible_host tests.unit.test_infrastructure_workflow tests.unit.test_terraform_layout tests.unit.test_publish_images tests.unit.test_deploy_steps tests.unit.test_parameters_declaration tests.unit.test_create_secrets -v
+
   # Run the source tests and frontend checks without starting application services.
   unit:
     name: Unit Tests
@@ -143,22 +159,25 @@ jobs:
     env:
       BMH_VERIFICATION_ARTIFACTS: ${{ github.workspace }}/test-artifacts/verification
     steps:
-    - name: Check Out
+    - name: Check out
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
-    - name: Build Test Tools
+
+    - name: Build test tools
       uses: ./.github/actions/bake
       with:
         targets: tools
-    - name: Check Python And Shell Scripts
+
+    - name: Check Python and shell scripts
       run: |
         git diff --check
         shellcheck -x scripts/deploy.sh scripts/backup.sh scripts/restore.sh tests/integration/outage_recovery.sh
         find scripts -name '*.sh' -print0 | xargs -0 -n1 bash -n
         docker run --rm --network none -v "$PWD:/workspace:ro" -w /workspace bmh-verify-tools:test python -X pycache_prefix=/tmp/pyc -m compileall -q app scripts tests config.py
+
     # One worker per CPU, each test file kept on one worker; the 30 slowest tests are listed in the log.
-    - name: Run Python Tests
+    - name: Run Python tests
       run: |
         docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 -e COVERAGE_FILE=/artifacts/.coverage \
           -v "$PWD:/workspace:ro" -v "$PWD/test-artifacts/verification:/artifacts" -w /workspace \
@@ -166,11 +185,13 @@ jobs:
           -m "not (needs_mysql or needs_redis or needs_docker or needs_host or needs_browser)" \
           -n auto --dist loadfile --durations=30 --cov=app --cov-report=json:/artifacts/coverage.json \
           -p no:cacheprovider -p tests.support.verification_plugin --junitxml=/artifacts/python.xml
-    - name: Run CSS And JavaScript Tests
+
+    - name: Run CSS and JavaScript tests
       run: |
         docker run --rm --network none -v "$PWD/tests/frontend:/app/tests/frontend:ro" bmh-verify-tools:test npm run test:css
         docker run --rm --network none -v "$PWD/tests/frontend:/app/tests/frontend:ro" bmh-verify-tools:test npm run test:js
-    - name: Upload Reports
+
+    - name: Upload reports
       if: ${{ always() }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
@@ -178,6 +199,7 @@ jobs:
         path: test-artifacts/verification/
         retention-days: 7
         if-no-files-found: warn
+
   # Check the built app against real MySQL, Redis and SMTP, then complete all browser journeys.
   integration:
     name: Integration & Browser Tests
@@ -195,45 +217,58 @@ jobs:
       COMPOSE_ENV_FILES: versions.env
       BMH_VERIFICATION_ARTIFACTS: ${{ github.workspace }}/test-artifacts/verification
     steps:
-    - name: Check Out
+    - name: Check out
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
-    - name: Build App, Nginx And Test Tools
+
+    - name: Build app, Nginx and test tools
       uses: ./.github/actions/bake
       with:
         targets: full
+
     - name: Fingerprint the production CSS
       id: css
       run: |
         css=$(docker run --rm --network none --entrypoint sha256sum "$BMH_TEST_APP_IMAGE" /app/app/static/dist/css/output.css)
         echo "css_sha256=${css%% *}" >> "$GITHUB_OUTPUT"
-    - name: Check PDF Rendering And Screenshot Comparator
+
+    - name: Check PDF rendering and screenshot comparator
       run: |
         docker run --rm --network none -e BMH_TEST_PDF_RUNTIME=1 -e BMH_PDF_ARTIFACTS=/artifacts/pdf \
           -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/workspace:ro" -v "$PWD/test-artifacts/verification:/artifacts" \
           -w /workspace bmh-verify-tools:test python -m unittest \
           tests.integration.infrastructure.test_pdf_runtime tests.visual.check_comparator -v
-    - name: Start Test Stack
+
+    - name: Start test stack
       run: docker compose up -d --wait --wait-timeout 180 db redis mail web nginx
-    - name: Check Test Network Has No Internet Access
+
+    - name: Check test network has no internet access
       run: test "$(docker network inspect --format '{{.Internal}}' "$COMPOSE_PROJECT_NAME"_verification)" = true
-    - name: Run MySQL Tests
+
+    - name: Run MySQL tests
       run: docker compose run --rm --no-deps mysql-tests
-    - name: Run Redis Tests
+
+    - name: Run Redis tests
       run: docker compose run --rm --no-deps redis-tests
-    - name: Check Email Delivery
+
+    - name: Check email delivery
       run: docker compose exec -T web python /test-support/assert_smtp_transport.py
-    - name: Run All Browser Journeys
+
+    - name: Run all browser journeys
       run: docker compose run --rm --no-deps browser
-    - name: Check Outage Recovery
+
+    - name: Check outage recovery
       run: bash tests/integration/outage_recovery.sh
-    - name: Save Stack Logs
+
+    - name: Save stack logs
       if: ${{ always() }}
       run: docker compose logs --no-color > test-artifacts/verification/stack.log
-    - name: Check Approved Screenshots Were Not Modified
+
+    - name: Check approved screenshots were not modified
       run: python3 tests/support/artifacts.py --check-baseline
-    - name: Upload Reports
+
+    - name: Upload reports
       if: ${{ always() }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
@@ -241,6 +276,7 @@ jobs:
         path: test-artifacts/verification/
         retention-days: 7
         if-no-files-found: warn
+
   # Check the real deployment and recovery procedures on their own disposable containers.
   recovery:
     name: Deployment & Recovery Tests
@@ -253,27 +289,32 @@ jobs:
     env:
       BMH_VERIFICATION_ARTIFACTS: ${{ github.workspace }}/test-artifacts/verification
     steps:
-    - name: Check Out
+    - name: Check out
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
-    - name: Build App And Nginx
+
+    - name: Build app and Nginx
       uses: ./.github/actions/bake
       with:
         targets: runtime
-    - name: Check Proxy Reload And Shutdown
+
+    - name: Check proxy reload and shutdown
       run: |
         BMH_TEST_COMPOSE_CONFIG=1 python3 -m unittest tests.integration.infrastructure.test_compose_startup -v
         BMH_TEST_CONTAINER_RUNTIME=1 BMH_RUNTIME_WEB_IMAGE="$BMH_TEST_APP_IMAGE" BMH_RUNTIME_NGINX_IMAGE="$BMH_TEST_NGINX_IMAGE" \
           python3 -m unittest tests.integration.infrastructure.test_container_runtime -v
-    - name: Restore A Backup Into Empty MySQL
+
+    - name: Restore a backup into empty MySQL
       run: BMH_TEST_BACKUP_RESTORE=1 python3 -m unittest tests.integration.database.test_backup_restore -v
-    - name: Rehearse Deploy And Rollback
+
+    - name: Rehearse deploy and rollback
       run: |
         BMH_TEST_DEPLOYMENT_REHEARSAL=1 BMH_REHEARSAL_WEB_IMAGE="$BMH_TEST_APP_IMAGE" \
           BMH_REHEARSAL_NGINX_IMAGE="$BMH_TEST_NGINX_IMAGE" python3 -m unittest \
           tests.integration.infrastructure.test_deployment_rehearsal -v
-    - name: Upload Reports
+
+    - name: Upload reports
       if: ${{ always() }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
@@ -281,6 +322,7 @@ jobs:
         path: test-artifacts/verification/
         retention-days: 7
         if-no-files-found: warn
+
   # Take screenshots and compare them with the approved images in the repository.
   visual:
     name: Visual Tests
@@ -293,18 +335,21 @@ jobs:
     outputs:
       css_sha256: ${{ steps.visual.outputs.css_sha256 }}
     steps:
-    - name: Check Out
+    - name: Check out
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
+
     # Use the same browser and fonts as the approved screenshots.
-    - name: Build Screenshot Tools
+    - name: Build screenshot tools
       uses: ./.github/actions/bake
       with:
         targets: tools
-    - name: Check Approved Screenshots Are Unmodified
+
+    - name: Check approved screenshots are unmodified
       run: python3 tests/support/artifacts.py --check-baseline
-    - name: Compare All Approved Screenshots
+
+    - name: Compare all approved screenshots
       id: visual
       run: |
         mkdir -p test-artifacts
@@ -314,15 +359,18 @@ jobs:
           --css /app/app/static/dist/css/output.css --baseline tests/visual/baseline --extra-states
         css=$(docker run --rm --network none --entrypoint sha256sum bmh-verify-tools:test /app/app/static/dist/css/output.css)
         printf 'css_sha256=%s\n' "${css%% *}" >> "$GITHUB_OUTPUT"
-    - name: Check Approved Screenshots Were Not Modified
+
+    - name: Check approved screenshots were not modified
       run: python3 tests/support/artifacts.py --check-baseline
-    - name: Upload Comparisons
+
+    - name: Upload comparisons
       if: ${{ always() }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: visual-${{ github.run_attempt }}
         path: test-artifacts/visual/
         retention-days: 7
+
   # Fail when the screenshots were taken with different CSS than the tested app image.
   css:
     name: Compare Screenshot CSS

@@ -105,8 +105,8 @@ class TestInfrastructureWorkflow(unittest.TestCase):
 
     def test_server_existence_is_read_from_state_before_planning_when_asked(self):
         names = [step["name"] for step in self.jobs["plan"]["steps"]]
-        self.assertLess(names.index("Check Whether Staging Server Exists"), names.index("Create the Terraform plan file"))
-        step = self.jobs["plan"]["steps"][names.index("Check Whether Staging Server Exists")]
+        self.assertLess(names.index("Check whether staging server exists"), names.index("Create the Terraform plan file"))
+        step = self.jobs["plan"]["steps"][names.index("Check whether staging server exists")]
         self.assertEqual(step["if"], "${{ inputs.keep_server_as_is }}")
         self.assertIn("output -json", step["run"])
         self.assertIn("instance_enabled", step["run"])
@@ -360,7 +360,8 @@ class TestCdWorkflow(unittest.TestCase):
         self.assertEqual(guard["if"], "${{ github.ref != 'refs/heads/main' }}")
         self.assertIn("::error::CD only publishes and deploys from main.", guard["run"])
         self.assertIn("exit 1", guard["run"])
-        self.assertIn("terraform -chdir=\"$TF_DIR\" output -json", next(step for step in steps if step.get("id") == "host")["run"])
+        self.assertEqual(next(step for step in steps if step.get("id") == "host")["run"], "bash scripts/ci/read_host_outputs.sh")
+        self.assertIn("terraform -chdir=\"$TF_DIR\" output -json", (ROOT / "scripts/ci/read_host_outputs.sh").read_text())
         manual = next(step for step in steps if step["name"] == "Require an active host for a manual deployment")
         self.assertIn("github.event_name == 'workflow_dispatch'", manual["if"])
         note = next(step for step in steps if "GITHUB_STEP_SUMMARY" in step.get("run", ""))
@@ -619,11 +620,28 @@ class TestInfrastructureScripts(unittest.TestCase):
         for name in ("env.out", "output.out", "summary.out"):
             (self.temp / name).touch()
 
+    def read_settings(self):
+        return subprocess.run(["bash", str(ROOT / "scripts/ci/read_environment_settings.sh")], env=self.env,
+                              capture_output=True, text=True, cwd=ROOT)
+
+    def test_environment_settings_come_from_tfvars_and_are_checked(self):
+        settings = json.loads((self.tf_dir / "terraform.tfvars.json").read_text())
+        self.assertEqual(self.read_settings().returncode, 0)
+        written = (self.temp / "env.out").read_text()
+        self.assertIn("AWS_ACCOUNT_ID=" + settings["aws_account_id"], written)
+        self.assertIn("SSM_REGION=" + settings["ssm_region"], written)
+        for key, bad in (("aws_account_id", "123"), ("aws_region", "nowhere"), ("ssm_region", "")):
+            with self.subTest(key=key):
+                (self.temp / "env.out").write_text("")
+                (self.tf_dir / "terraform.tfvars.json").write_text(json.dumps(dict(settings, **{key: bad})))
+                result = self.read_settings()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(key, result.stdout)
+                self.assertEqual((self.temp / "env.out").read_text(), "")
+
     def host_info(self, outputs):
         (self.temp / "outputs.json").write_text(json.dumps(outputs))
-        cd = yaml.safe_load((ROOT / ".github/workflows/cd.yml").read_text())
-        script = next(step["run"] for step in cd["jobs"]["host"]["steps"] if step.get("id") == "host")
-        return subprocess.run(["bash", "-eo", "pipefail", "-c", script],
+        return subprocess.run(["bash", str(ROOT / "scripts/ci/read_host_outputs.sh")], cwd=ROOT,
                               env=dict(self.env, FAKE_OUTPUTS=str(self.temp / "outputs.json")), capture_output=True, text=True)
 
     def test_host_info_treats_an_unapplied_environment_as_having_no_host(self):

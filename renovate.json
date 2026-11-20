@@ -109,7 +109,7 @@
         "/^versions\\.env$/"
       ],
       "matchStrings": [
-        "MAILPIT_VERSION=(?<currentValue>[^\\s]+)"
+        "MAILPIT_VERSION=(?<currentValue>[^\\s@]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
       ],
       "depNameTemplate": "axllent/mailpit",
       "datasourceTemplate": "docker",
@@ -121,7 +121,7 @@
         "/^versions\\.env$/"
       ],
       "matchStrings": [
-        "CERTBOT_VERSION=(?<currentValue>[^\\s]+)"
+        "CERTBOT_VERSION=(?<currentValue>[^\\s@]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
       ],
       "depNameTemplate": "certbot/certbot",
       "datasourceTemplate": "docker",
@@ -169,11 +169,23 @@
         "/^versions\\.env$/"
       ],
       "matchStrings": [
-        "ACTIONLINT_VERSION=(?<currentValue>[^\\s]+)"
+        "ACTIONLINT_VERSION=(?<currentValue>[^\\s@]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
       ],
       "depNameTemplate": "rhysd/actionlint",
-      "datasourceTemplate": "github-releases",
-      "versioningTemplate": "semver"
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^versions\\.env$/"
+      ],
+      "matchStrings": [
+        "TFLINT_VERSION=(?<currentValue>[^\\s@]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ],
+      "depNameTemplate": "ghcr.io/terraform-linters/tflint",
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "docker"
     }
   ],
   "pip-compile": {

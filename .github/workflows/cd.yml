@@ -1,16 +1,11 @@
 # Purpose: Publish the application images after a merge, bring the staging infrastructure up to date with Terraform and deploy to staging with Ansible. Production is not deployed here (Phase 2).
-# Trigger: Every push to main except documentation and bootstrap changes; a manual dispatch (only main can publish, apply or deploy); a pull request that changes
-#   the staging infrastructure (Terraform plan only, nothing is changed).
-# Flow: Docker Build, Test & Push Images To GHCR (build once, smoke-test, push; skipped when both sha-<commit> images exist) and Terraform Sync Infrastructure
-#   (first checks whether the staging server exists; plan on every run; apply on main only when the plan has changes) run in parallel
-#   → Terraform Reads S3 Remote State (server settings) → Ansible Configure Server & Deploy App (open temporary SSH and HTTPS access for the runner,
-#   check the secrets and configure the server, deploy the image digests, check staging over HTTPS, close the access).
-# Actions: Build & Deploy = publish the checked-out main commit, then deploy it ·
-#   Deploy Existing Image = deploy the images already published for the given revision (a full commit on main). CD never creates or deletes the server: when staging is off the
-#   plan keeps it off, the run says so in its summary, and a push run skips the host and deploy jobs (it stays green); a manual run fails loudly instead. Deploy Existing Image skips the Terraform job (the host job still reads the state, read-only), so it also works as a manual rollback. When the live-site check fails after a deploy, the deploy job puts the previous release back and still ends red. Only Infra - Terraform creates it.
-# Prerequisites: the STAGING_ALLOWED_CIDRS repository variable; the staging GitHub Environment; the bmh-staging-plan, bmh-staging-apply and bmh-staging-deploy roles from infra/bootstrap (the deploy role also needs ssm:DescribeParameters for the secrets check);
-#   a server created by Infra - Terraform. The deploy job shares its concurrency group with that workflow
-#   (<env>-host): a newer waiting run replaces an older waiting one in that group.
+# Trigger: a push to main (not documentation or bootstrap changes); a manual run (only main can publish, apply or deploy); a pull request that changes the staging infrastructure (Terraform plan only).
+# Flow: Docker build and push (skipped when both sha-<commit> images exist) and Terraform plan/apply run in parallel
+#   → read the server and settings from the Terraform state → Ansible configure and deploy (temporary SSH and HTTPS access, secrets check, deploy by image digest, live-site check, access closed).
+# Actions: Build & Deploy publishes the checked-out main commit and deploys it; Deploy Existing Image deploys the images already published for a full commit on main (also the manual rollback; it skips Terraform).
+#   CD never creates or deletes the server: when staging is off a push run stays green and says so in its summary, a manual run fails. A failed live-site check puts the previous release back and ends red.
+# Prerequisites: the STAGING_ALLOWED_CIDRS variable, the staging GitHub Environment, the bmh-staging-plan/apply/deploy roles from infra/bootstrap, and a server created by Infra - Terraform.
+#   The deploy job shares the <env>-host concurrency group with that workflow: a newer waiting run replaces an older waiting one.
 name: CD
 run-name: '${{ github.event_name == ''pull_request'' && format(''PR #{0}'', github.event.pull_request.number) || inputs.environment || ''staging'' }}: ${{ github.event_name == ''pull_request'' && ''Terraform Plan'' || inputs.action || ''Build & Deploy'' }}'
 'on':
@@ -29,6 +24,7 @@ run-name: '${{ github.event_name == ''pull_request'' && format(''PR #{0}'', gith
       - '.github/workflows/cd.yml'
       - '.github/workflows/infra.yml'
       - '.github/actions/infra-setup/**'
+      - 'scripts/ci/read_environment_settings.sh'
   workflow_dispatch:
     inputs:
       environment:
@@ -82,6 +78,7 @@ jobs:
       with:
         persist-credentials: false
         fetch-depth: 0
+
     # Both images of this commit may already exist (a re-run); then nothing is built, tested or pushed.
     - name: Check whether the images are already published
       id: status
@@ -89,6 +86,7 @@ jobs:
         GHCR_USER: ${{ github.actor }}
         GHCR_TOKEN: ${{ github.token }}
       run: python3 scripts/ci/publish_images.py status >> "$GITHUB_OUTPUT"
+
     # Build once here; the following steps use these exact images.
     - name: Build the application, Nginx and test tools
       id: candidate
@@ -96,21 +94,25 @@ jobs:
       uses: ./.github/actions/bake
       with:
         targets: full
+
     # Start a temporary copy of the app with its database, cache and email server.
     - name: Start disposable application, MySQL, Redis and SMTP
       if: ${{ steps.status.outputs.exists != 'true' }}
       run: |
         docker compose up -d --wait --wait-timeout 180 db redis mail web nginx
         test "$(docker network inspect --format '{{.Internal}}' "$COMPOSE_PROJECT_NAME"_verification)" = true
+
     - name: Check fresh database startup
       if: ${{ steps.status.outputs.exists != 'true' }}
       run: |
         docker compose exec -T web \
           python -c 'from application import configure_test_secrets; configure_test_secrets(); from app.database import main; raise SystemExit(main(["--validate-only"]))'
+
     - name: Check SMTP delivery, certificate rejection and timeout
       if: ${{ steps.status.outputs.exists != 'true' }}
       run: |
         docker compose exec -T web python /test-support/assert_smtp_transport.py
+
     - name: Smoke-test login, PDF/email sharing and CSRF/AJAX
       if: ${{ steps.status.outputs.exists != 'true' }}
       run: |
@@ -119,16 +121,19 @@ jobs:
           tests/browser/test_journeys.py::test_report_download_and_email_otp_sharing \
           tests/browser/test_journeys.py::test_missing_csrf_is_rejected_but_browser_ajax_works \
           -q -p no:cacheprovider -p tests.support.verification_plugin --junitxml=/artifacts/browser.xml --timeout=180
+
     # Save the service logs and remove the temporary services, even if a test failed.
     - name: Collect disposable-stack logs
       if: ${{ always() && steps.candidate.outcome != 'skipped' }}
       run: |
         docker compose unpause db redis || true
         docker compose logs --no-color > test-artifacts/verification/stack.log || true
+
     - name: Remove disposable containers and volumes
       if: ${{ always() && steps.candidate.outcome != 'skipped' }}
       run: |
         docker compose down --volumes --remove-orphans
+
     # Push the images that passed the release tests; the script checks the registry copy is the tested image.
     - name: Push the tested images to GHCR
       if: ${{ steps.status.outputs.exists != 'true' }}
@@ -136,6 +141,7 @@ jobs:
         GHCR_USER: ${{ github.actor }}
         GHCR_TOKEN: ${{ github.token }}
       run: python3 scripts/ci/publish_images.py publish >> "$GITHUB_OUTPUT"
+
     - name: Upload test reports and failure traces
       if: ${{ always() && steps.candidate.outcome != 'skipped' }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -144,6 +150,7 @@ jobs:
         path: test-artifacts/verification/
         retention-days: 7
         if-no-files-found: warn
+
   # Plan on every run. On main, apply the saved plan when it has changes (staging needs no approval). A pull request only plans.
   terraform:
     name: Terraform Sync Infrastructure
@@ -157,6 +164,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
+
   # Terraform reads the remote state in S3 (read-only plan role): is there a server, its domain, settings and certificate bucket. Nothing is deployed here.
   host:
     name: Terraform Reads S3 Remote State
@@ -185,50 +193,35 @@ jobs:
       run: |
         echo "::error::CD only publishes and deploys from main."
         exit 1
+
     - name: Check out source
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
+
     - name: Set up Terraform with the plan role
       uses: ./.github/actions/infra-setup
       with:
         role: plan
-    # An environment that was never applied has no outputs at all: it counts as having no server.
+
     - name: Read the staging server and settings from remote state
       id: host
-      run: |
-        terraform -chdir="$TF_DIR" output -json > "$RUNNER_TEMP/infra-outputs.json"
-        outputs="$RUNNER_TEMP/infra-outputs.json"
-        active=$(jq -er '.instance_enabled.value as $enabled | if . == {} then "false" elif $enabled == true or $enabled == false then ($enabled | tostring) else error("Invalid instance_enabled output") end' "$outputs")
-        instance='' region='' configuration=''
-        if [ "$active" = true ]; then
-          # The outputs must describe this environment and this AWS account.
-          jq -e --arg environment "$ENVIRONMENT" --arg account "$AWS_ACCOUNT_ID" \
-            '.host_configuration.value | .bmh_environment == $environment and .bmh_account_id == $account' "$outputs" > /dev/null \
-            || { echo "::error::The Terraform host outputs do not match the $ENVIRONMENT environment."; exit 1; }
-          # The shared state bucket also holds the certificate cache.
-          jq --arg bucket "bmh-terraform-state-$AWS_ACCOUNT_ID-$AWS_REGION" --arg region "$AWS_REGION" \
-            '.host_configuration.value + {bmh_certificate_bucket: $bucket, bmh_certificate_region: $region, bmh_domain: (.domain.value | rtrimstr("."))}' \
-            "$outputs" > "$RUNNER_TEMP/configuration.json"
-          # Without the account ID and the bucket name that contains it; the deploy job rebuilds the bucket from its own settings.
-          configuration=$(jq -c 'del(.bmh_account_id, .bmh_certificate_bucket)' "$RUNNER_TEMP/configuration.json")
-          case "$configuration" in *"$AWS_ACCOUNT_ID"*) echo "::error::The host configuration still contains the AWS account ID."; exit 1 ;; esac
-          instance=$(jq -r .instance_name.value "$outputs")
-          region=$(jq -r .host_configuration.value.bmh_region "$outputs")
-        fi
-        printf 'active=%s\ninstance=%s\nregion=%s\nconfiguration=%s\n' "$active" "$instance" "$region" "$configuration" >> "$GITHUB_OUTPUT"
-        printf 'HOST_ACTIVE=%s\nHOST_INSTANCE=%s\nHOST_REGION=%s\n' "$active" "$instance" "$region" >> "$GITHUB_ENV"
+      run: bash scripts/ci/read_host_outputs.sh
+
     - name: Require an active host for a manual deployment
       if: ${{ github.event_name == 'workflow_dispatch' && steps.host.outputs.active != 'true' }}
       run: |
         echo "::error::There is no active $ENVIRONMENT host. Run Infra - Terraform with the action Apply first."
         exit 1
+
     - name: Skip automatic deployment when there is no host
       if: ${{ github.event_name == 'push' && steps.host.outputs.active == 'false' }}
       run: echo "⏭️ There is no $ENVIRONMENT server; the images were published without a deployment." >> "$GITHUB_STEP_SUMMARY"
+
     - name: Remove temporary files
       if: ${{ always() && github.ref == 'refs/heads/main' }}
       run: rm -f "$RUNNER_TEMP/infra-outputs.json" "$RUNNER_TEMP/configuration.json"
+
   # Deploy the published image digests of REVISION to the existing server with the deploy role, then check HTTPS, page assets and the running version.
   deploy:
     name: Ansible Configure Server & Deploy App
@@ -261,36 +254,38 @@ jobs:
       with:
         persist-credentials: false
         fetch-depth: 0
+
     - name: Require main
       run: |
         [[ "$REVISION" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::The revision must be a full 40-character commit hash."; exit 1; }
         git cat-file -e "$REVISION^{commit}" 2> /dev/null || { echo "::error::Revision $REVISION is not in this checkout."; exit 1; }
         git merge-base --is-ancestor "$REVISION" origin/main || { echo "::error::Revision $REVISION is not on main. Deploys are only made from main."; exit 1; }
+
     - name: Read the account and regions from the environment configuration
-      run: |
-        tfvars="$TF_DIR/terraform.tfvars.json"
-        printf 'AWS_ACCOUNT_ID=%s\nAWS_REGION=%s\nSSM_REGION=%s\n' \
-          "$(jq -r .aws_account_id "$tfvars")" "$(jq -r .aws_region "$tfvars")" "$(jq -r .ssm_region "$tfvars")" >> "$GITHUB_ENV"
+      run: bash scripts/ci/read_environment_settings.sh
+
     - name: Sign in to AWS with the deploy role
       uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
       with:
         role-to-assume: arn:aws:iam::${{ env.AWS_ACCOUNT_ID }}:role/bmh-${{ env.ENVIRONMENT }}-deploy
         aws-region: ${{ env.AWS_REGION }}
         role-session-name: bmh-${{ env.ENVIRONMENT }}-deploy-${{ github.run_id }}
+
     - name: Install Ansible, the checks and the browser
       uses: ./.github/actions/install-tools
-      with:
-        browser: 'true'
+
     # The revision goes into its own folder: the playbooks and the acceptance tests come from the revision being deployed,
     # while the workflow code and the actions come from the current main checkout.
     - name: Check out the revision to deploy
       run: git worktree add --detach "$RUNNER_TEMP/release" "$REVISION"
+
     - name: Find the image digests of the revision
       id: images
       env:
         GHCR_USER: ${{ github.actor }}
         GHCR_TOKEN: ${{ github.token }}
       run: python3 scripts/ci/publish_images.py resolve >> "$GITHUB_OUTPUT"
+
     - name: Write the release settings
       env:
         HOST_CONFIGURATION: ${{ needs.host.outputs.configuration }}
@@ -302,6 +297,7 @@ jobs:
           --arg image "$IMAGE" --arg nginx "$NGINX_IMAGE" \
           '$host + {bmh_account_id: $account, bmh_certificate_bucket: "bmh-terraform-state-\($account)-\($region)", bmh_certificate_region: $region, bmh_commit: $revision, bmh_image: $image, bmh_nginx_image: $nginx}' \
           > "$RUNNER_TEMP/release.json"
+
     # HTTPS is opened as well: the deploy and the acceptance test both check the site from this runner.
     - name: Open temporary SSH and HTTPS access
       uses: ./.github/actions/ssh-access
@@ -310,11 +306,13 @@ jobs:
         instance: ${{ needs.host.outputs.instance }}
         region: ${{ needs.host.outputs.region }}
         ports: '22 443'
+
     # The first play checks every SSM parameter with the deploy role; the second writes the server's settings and installs its software.
     - name: Configure the server with Ansible
       working-directory: ${{ runner.temp }}/release
       timeout-minutes: 20
       run: ansible-playbook -i infra/ansible/inventory.example.yml infra/ansible/configure.yml --extra-vars "@$RUNNER_TEMP/release.json"
+
     - name: Deploy the release with Ansible
       working-directory: ${{ runner.temp }}/release
       timeout-minutes: 45
@@ -322,11 +320,13 @@ jobs:
         GHCR_USERNAME: ${{ github.actor }}
         GHCR_TOKEN: ${{ github.token }}
       run: ansible-playbook -i infra/ansible/inventory.example.yml infra/ansible/deploy.yml --extra-vars "@$RUNNER_TEMP/release.json"
+
     - name: Check staging HTTPS, assets and deployed version
       id: acceptance
       working-directory: ${{ runner.temp }}/release
       timeout-minutes: 5
       run: python tests/staging/acceptance.py --url "https://$(jq -r .bmh_domain "$RUNNER_TEMP/release.json")" --revision "$REVISION"
+
     # The run stays red (the acceptance step failed); this puts the previous release back. deploy.sh refuses it when the older image no longer fits the database schema.
     - name: Roll back to the previous release
       if: ${{ failure() && steps.acceptance.outcome == 'failure' }}
@@ -341,52 +341,24 @@ jobs:
         digest='^ghcr\.io/[a-z0-9_./-]+@sha256:[0-9a-f]{64}$'
         [[ "$image" =~ $digest && "$nginx" =~ $digest ]] || { echo "::warning::No previous release by digest was recorded (first deploy?); the site stays on the new release."; exit 0; }
         ansible-playbook -i infra/ansible/inventory.example.yml infra/ansible/deploy.yml --extra-vars "@$RUNNER_TEMP/release.json" --extra-vars "bmh_image=$image bmh_nginx_image=$nginx"
+
     # Read-only server facts in the job log when the deploy or the acceptance check failed; needs no registry token.
-    # No compose (it needs the secrets), no inspect, no environment, no credentials, no .env. Application logs can hold personal data, so staging only.
     - name: Collect server diagnostics
       if: ${{ failure() }}
       continue-on-error: true
       timeout-minutes: 3
-      run: |
-        [ -f "${BMH_SSH_CONFIG:-}" ] || { echo "There is no SSH access to collect diagnostics."; exit 0; }
-        echo "::group::Server diagnostics for $ENVIRONMENT"
-        ssh -F "$BMH_SSH_CONFIG" bmh-target bash -s -- "$ENVIRONMENT" 2>&1 <<'REMOTE' | sed -n '1,400p' || echo "Server diagnostics could not be collected."
-        cd /opt/bmh-forms-app || exit 0
-        step() { printf '\n--- %s\n' "$*"; }
-        step date; date -u || true
-        step uptime; uptime || true
-        step memory; free -m || true
-        step disk; df -h / || true
-        step containers; docker ps -a --format 'table {{.Names}}\t{{.Status}}\t{{.Image}}' || true
-        step 'container resources'; docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' || true
-        step .deploy; ls -la .deploy || true
-        # Read-only: fuser/lsof only list the processes holding the file open. Testing it with flock would
-        # take the lock for a moment and could make a deploy starting right then fail.
-        step 'deploy and backup lock (.deploy/deploy.lock, flock: held by a deploy or by the daily backup; a deploy stops at once, a backup waits up to 30 minutes)'
-        if [ ! -e .deploy/deploy.lock ]; then echo 'no lock file'
-        elif holders=$(fuser .deploy/deploy.lock 2> /dev/null) || holders=$(lsof -t .deploy/deploy.lock 2> /dev/null); then echo "held by pid: $holders"
-        elif command -v fuser > /dev/null || command -v lsof > /dev/null; then echo 'not held'
-        else echo 'cannot tell: neither fuser nor lsof is installed'; fi
-        step 'backup services'; systemctl list-units 'bmh-backup*' --all --no-pager 2>&1 | head -n 12 || true
-        if [ "$1" = staging ]; then
-          step 'last failed deploy'; tail -n 50 .deploy/last-failed-deploy.log || true
-          step migrations; tail -n 30 migrations.log || true
-          step 'backup journal'; journalctl -u 'bmh-backup*' --no-pager -n 30 2>&1 | tail -n 30 || true
-          for name in $(docker ps -a --format '{{.Names}}' 2> /dev/null | grep -E 'web|nginx' | head -n 4); do
-            step "logs $name"; docker logs --tail 30 "$name" 2>&1 || true
-          done
-        fi
-        exit 0
-        REMOTE
-        echo "::endgroup::"
+      run: bash scripts/ci/server_diagnostics.sh
+
     # The ssh connection closes first, then the ports; the key files are deleted last.
     - name: Close temporary SSH and HTTPS access
       if: ${{ always() }}
       uses: ./.github/actions/ssh-close
       timeout-minutes: 5
+
     - name: Remove temporary files
       if: ${{ always() }}
       run: rm -f "$RUNNER_TEMP/release.json" "$RUNNER_TEMP/previous-images.json"
+
     - name: Upload staging acceptance results
       if: ${{ always() }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

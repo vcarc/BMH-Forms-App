@@ -11,14 +11,17 @@ runs:
     - name: Load pinned versions
       shell: bash
       run: grep -E '^[A-Z_]+=' versions.env >> "$GITHUB_ENV"
+
     - name: Set up Docker builds
       uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
     - name: Build the images
       uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
       with:
         source: .
         files: docker-bake.hcl
         targets: ${{ inputs.targets }}
+
     # Check the app image belongs to this commit, then give the tests the image ids.
     - name: Select the exact images to test
       if: ${{ inputs.targets == 'full' || inputs.targets == 'runtime' }}
@@ -28,6 +31,7 @@ runs:
         test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$app")" = "$GITHUB_SHA"
         echo "BMH_TEST_APP_IMAGE=$(docker image inspect --format '{{.Id}}' "$app")" >> "$GITHUB_ENV"
         echo "BMH_TEST_NGINX_IMAGE=$(docker image inspect --format '{{.Id}}' bmh-verify-nginx:test)" >> "$GITHUB_ENV"
+
     - name: Create the test report folder
       shell: bash
       run: mkdir -p test-artifacts/verification
