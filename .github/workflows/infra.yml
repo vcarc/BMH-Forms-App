@@ -90,7 +90,7 @@ jobs:
           role: plan
 
       # Read-only: instance_enabled in the state is true only while the server exists; no outputs at all or false mean it does not.
-      - name: Check Whether Staging Server Exists
+      - name: Check whether staging server exists
         id: exists
         if: ${{ inputs.keep_server_as_is }}
         run: |

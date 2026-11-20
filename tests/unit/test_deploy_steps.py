@@ -77,7 +77,8 @@ class TestDeploySteps(unittest.TestCase):
             "bmh_image": f"ghcr.io/owner/repo@{APP_DIGEST}", "bmh_nginx_image": f"ghcr.io/owner/repo-nginx@{NGINX_DIGEST}"})
 
     def test_diagnostics_are_read_only_and_copy_application_logs_for_staging_only(self):
-        script = deploy_step("Collect server diagnostics")["run"]
+        # Comments explain what the script avoids, so only its commands are checked.
+        script = "\n".join(line for line in (ROOT / "scripts/ci/server_diagnostics.sh").read_text().splitlines() if not line.lstrip().startswith("#"))
         for forbidden in ("inspect", ".deploy/environment", "printenv", "compose", ".env", "credentials", "GHCR"):
             self.assertNotIn(forbidden, script)
         self.assertIn(".deploy/deploy.lock", script)
@@ -209,8 +210,7 @@ class TestHostJobOutput(unittest.TestCase):
             terraform.chmod(0o755)
             env = dict(os.environ, PATH=f"{temp / 'bin'}:{os.environ['PATH']}", RUNNER_TEMP=str(temp), GITHUB_OUTPUT=str(temp / "out"),
                        GITHUB_ENV=str(temp / "genv"), TF_DIR="x", ENVIRONMENT="staging", AWS_ACCOUNT_ID="123456789012", AWS_REGION="eu-west-1")
-            script = next(step["run"] for step in yaml.safe_load((ROOT / ".github/workflows/cd.yml").read_text())["jobs"]["host"]["steps"] if step.get("id") == "host")
-            result = subprocess.run(["bash", "-eo", "pipefail", "-c", script], env=env, capture_output=True, text=True)
+            result = subprocess.run(["bash", str(ROOT / "scripts/ci/read_host_outputs.sh")], env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             configuration = next(line for line in (temp / "out").read_text().splitlines() if line.startswith("configuration="))
             self.assertNotRegex(configuration, r"\d{12}")

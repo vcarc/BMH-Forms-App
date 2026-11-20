@@ -10,6 +10,7 @@ runs:
         if [ -n "${BMH_SSH_CONFIG:-}" ] && [ -f "$BMH_SSH_CONFIG" ]; then
           ssh -F "$BMH_SSH_CONFIG" -O exit bmh-target 2> /dev/null || true
         fi
+
     - name: Close the ports for this runner
       shell: bash
       run: |
