@@ -113,10 +113,10 @@ CREATE PROCEDURE restore_probe() SELECT 'routine-restored';
 CREATE EVENT restore_disabled_event ON SCHEDULE EVERY 1 DAY DISABLE
 DO INSERT INTO restore_audit VALUES ('event-fired');
 """)
-        # Compare every table definition and row, including Alembic and binary sessions.
+        # Compare every table definition and row, including Alembic and binary sessions. As backup.sh does, leave out the GTID counter: it grows with every transaction.
         source_snapshot = self.docker("exec", self.container, "mysqldump", "-uroot",
             "-psynthetic-test-root", "--skip-comments", "--hex-blob",
-            "--skip-triggers", "bmh_db").stdout
+            "--skip-triggers", "--set-gtid-purged=OFF", "bmh_db").stdout
 
         with tempfile.TemporaryDirectory(prefix="bmh-backup-") as temporary:
             work = Path(temporary)
@@ -155,7 +155,7 @@ DO INSERT INTO restore_audit VALUES ('event-fired');
             self.assertEqual(restored.returncode, 0, restored.stderr)
             after = self.docker("exec", self.container, "mysqldump", "-uroot",
                                 "-psynthetic-test-root", "--skip-comments", "--hex-blob",
-                                "--skip-triggers", "bmh_db").stdout
+                                "--skip-triggers", "--set-gtid-purged=OFF", "bmh_db").stdout
             self.assertEqual(source_snapshot, after)
             self.assertEqual(self.sql("bmh_db", "CALL restore_probe();").strip(), "routine-restored")
             self.sql("bmh_db", "INSERT INTO user (email, cpf, full_name) VALUES ('third@example.test', '111.444.777-35', 'Third synthetic user');")
