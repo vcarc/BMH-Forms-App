@@ -36,7 +36,8 @@ resource "aws_iam_user_policy_attachment" "restore" {
   lifecycle { create_before_destroy = true }
 }
 
-# The one identity of the server: backup upload, backup metric and logs. It can read and list nothing.
+# The one identity of the server: backup upload, backup metric, logs and the alert email. It can read and list nothing.
+# The description below is the original one: AWS cannot edit a policy description, so changing it would replace the policy.
 resource "aws_iam_policy" "server" {
   for_each    = var.provisioning
   name        = local.names[each.key].server_policy
@@ -60,6 +61,12 @@ resource "aws_iam_policy" "server" {
       Effect   = "Allow"
       Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
       Resource = [for service in ["app", "nginx", "backup"] : "arn:aws:logs:${var.aws_region}:${var.aws_account_id}:log-group:/bmh/${each.key}/${service}:log-stream:*"]
+    },
+    {
+      Sid      = "SendServerAlerts"
+      Effect   = "Allow"
+      Action   = "sns:Publish"
+      Resource = "arn:aws:sns:${var.aws_region}:${var.aws_account_id}:${local.names[each.key].sns_topic}"
     }
   ] })
   lifecycle { create_before_destroy = true }
