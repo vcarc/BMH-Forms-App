@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Keeps the server patched and tells the operator when it is not healthy. Run by systemd (see deploy/systemd/bmh-care-*), as root.
-#   update  Wednesday 03:30 Sao Paulo: wait for any deploy or backup, install Ubuntu and Docker updates, reboot if one is pending.
+# Keeps the server patched and tells the operator when it is not healthy. Run by systemd (see deploy/systemd/bmh-maintenance-*), as root.
+#   update  Wednesday 03:30 Sao Paulo: wait for any deploy or backup, install Ubuntu security updates, reboot if one is pending.
 #   check   after every boot (and at the end of update): containers healthy, the site answers over HTTPS, the certificate is not about to expire.
 # Silent when everything works. A failure sends one email through the alert topic and fails the unit, so it shows in the journal too.
 # BMH_REBOOT_FLAG only exists so the tests can point at a fake reboot-required file. Reads .deploy/environment (written by Ansible) for BMH_ENVIRONMENT, BMH_DOMAIN, BMH_ALERT_TOPIC_ARN and BMH_BACKUP_METRIC_REGION.
@@ -31,7 +31,7 @@ alert() {
 # Any failure that did not send its own alert (a failed apt run, for example) still sends one.
 finish() {
   local code=$?
-  [ "$code" -eq 0 ] || [ "$alerted" -eq 1 ] || alert "The $mode run failed with exit code $code; see: journalctl -u 'bmh-care-$mode@*'" "$mode failed"
+  [ "$code" -eq 0 ] || [ "$alerted" -eq 1 ] || alert "The $mode run failed with exit code $code; see: journalctl -u 'bmh-maintenance-$mode@*'" "$mode failed"
 }
 trap finish EXIT
 
@@ -72,11 +72,10 @@ update() {
   flock -w 1800 9 || { alert "A deploy or backup held the lock for 30 minutes, so the weekly update was skipped." "weekly update skipped"; return 1; }
   export DEBIAN_FRONTEND=noninteractive
   apt-get -o DPkg::Lock::Timeout=1800 update -qq
-  # Docker is upgraded with the other packages; its own packages are listed so that a held-back upgrade still moves them.
-  apt-get -o DPkg::Lock::Timeout=1800 install -y -qq --only-upgrade docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+  # Docker is not upgraded here: its version is pinned in infra/ansible/configure.yml and changes only through a pull request.
   unattended-upgrade
   if [ -f "${BMH_REBOOT_FLAG:-/var/run/reboot-required}" ]; then
-    echo "A reboot is pending: rebooting. bmh-care-check runs after the boot."
+    echo "A reboot is pending: rebooting. bmh-maintenance-check runs after the boot."
     systemctl reboot
     return 0
   fi

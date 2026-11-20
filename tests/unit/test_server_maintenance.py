@@ -1,4 +1,4 @@
-"""scripts/server-care.sh with stub commands: silent when healthy, one alert email when not, reboot only when pending."""
+"""scripts/server-maintenance.sh with stub commands: silent when healthy, one alert email when not, reboot only when pending."""
 import os
 from pathlib import Path
 import shutil
@@ -18,12 +18,12 @@ ROOT = Path(__file__).resolve().parents[2]
 @unittest.skipUnless(shutil.which('flock') and shutil.which('bash'), 'Needs flock (Linux)')
 class TestServerCare(unittest.TestCase):
     def setUp(self):
-        self.directory = tempfile.TemporaryDirectory(prefix='bmh-care-')
+        self.directory = tempfile.TemporaryDirectory(prefix='bmh-maintenance-')
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
         (self.root / 'scripts').mkdir()
         (self.root / '.deploy').mkdir()
-        shutil.copy(ROOT / 'scripts/server-care.sh', self.root / 'scripts')
+        shutil.copy(ROOT / 'scripts/server-maintenance.sh', self.root / 'scripts')
         (self.root / '.deploy/environment').write_text(
             'BMH_ENVIRONMENT=staging\nBMH_DOMAIN=staging.example.test\nBMH_BACKUP_METRIC_REGION=us-east-1\n'
             'BMH_ALERT_TOPIC_ARN=arn:aws:sns:us-east-1:000000000000:bmh-staging-backup-alerts\n')
@@ -50,7 +50,7 @@ class TestServerCare(unittest.TestCase):
     def run_script(self, mode, **extra):
         env = dict(os.environ, PATH=f'{self.bin}:{os.environ["PATH"]}', CALLS=str(self.calls),
                    BMH_REBOOT_FLAG=str(self.root / 'reboot-required'), **extra)
-        return subprocess.run(['bash', str(self.root / 'scripts/server-care.sh'), mode], env=env,
+        return subprocess.run(['bash', str(self.root / 'scripts/server-maintenance.sh'), mode], env=env,
                               capture_output=True, text=True, timeout=60)
 
     def alerts(self):
@@ -76,7 +76,7 @@ class TestServerCare(unittest.TestCase):
         result = self.run_script('update')
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = self.calls.read_text()
-        self.assertIn('--only-upgrade docker-ce', calls)
+        self.assertNotIn('docker', calls)
         self.assertIn('unattended-upgrade', calls)
         self.assertNotIn('systemctl reboot', calls)
         self.assertEqual(self.alerts(), [])

@@ -16,7 +16,8 @@ class TestConfigurationContract(unittest.TestCase):
 
     def test_host_template_uses_only_supported_nonsecret_selectors(self):
         template = (ROOT / 'infra/ansible/templates/environment.j2').read_text()
-        consumer = (ROOT / 'scripts/backup.sh').read_text()
+        # The scripts that read .deploy/environment: every key in the template must be used by one of them.
+        consumer = ''.join((ROOT / 'scripts' / name).read_text() for name in ('backup.sh', 'server-maintenance.sh'))
         for key in re.findall(r'^([A-Z_]+)=', template, re.M):
             self.assertIn(key, consumer)
         self.assertNotIn('AWS_SECRET_ACCESS_KEY=', template)
