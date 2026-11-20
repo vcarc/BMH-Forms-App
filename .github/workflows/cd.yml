@@ -214,10 +214,6 @@ jobs:
         echo "::error::There is no active $ENVIRONMENT host. Run Infra - Terraform with the action Apply first."
         exit 1
 
-    - name: Skip automatic deployment when there is no host
-      if: ${{ github.event_name == 'push' && steps.host.outputs.active == 'false' }}
-      run: echo "⏭️ There is no $ENVIRONMENT server; the images were published without a deployment." >> "$GITHUB_STEP_SUMMARY"
-
     - name: Remove temporary files
       if: ${{ always() && github.ref == 'refs/heads/main' }}
       run: rm -f "$RUNNER_TEMP/infra-outputs.json" "$RUNNER_TEMP/configuration.json"
