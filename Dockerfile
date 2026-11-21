@@ -20,12 +20,8 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 FLASK_DEBUG=0 \
     FLASK_APP=app:create_app FLASK_SKIP_DOTENV=1 PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 WORKDIR /app
 RUN apt-get update && apt-get install -y \
-    build-essential \
-    libffi-dev \
     shared-mime-info \
     fonts-liberation \
-    wget \
-    unzip \
     curl \
     # System dependencies for Playwright Chromium
     libnss3 \
@@ -88,6 +84,4 @@ ENV APP_ENV=production STATIC_FILE_VERSION=${BMH_VERSION} BMH_VERSIONED_ASSETS=t
 LABEL io.bmh.app="true" org.opencontainers.image.revision="${BMH_VERSION}"
 USER appuser
 EXPOSE 5000
-HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD curl -f http://localhost:5000/health || exit 1
 CMD ["gunicorn", "--config", "gunicorn.conf.py", "app:create_app()"]
