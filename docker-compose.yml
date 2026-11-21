@@ -41,7 +41,6 @@ services:
       - "127.0.0.1:443:443"
     volumes:
       - ./nginx/ssl:/etc/nginx/ssl
-      - ./nginx/certbot:/var/www/certbot
       - ./app/static:/app/static:ro
     environment:
       SSL_MODE: development

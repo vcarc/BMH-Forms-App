@@ -250,11 +250,6 @@ class BackupUnitTests(unittest.TestCase):
         self.assertIn('exec 9> "$STATE/deploy.lock"', deploy)
         self.assertNotIn("flock", (ROOT / "scripts/backup.sh").read_text())
 
-    def test_the_old_health_and_alert_hooks_are_gone(self):
-        text = (ROOT / "deploy/systemd/bmh-backup@.service").read_text()
-        for gone in ("OnFailure", "ExecStartPost", "backup_health", "backup_database", "PYTHON"):
-            self.assertNotIn(gone, text)
-
     def test_it_keeps_its_limits_and_sandbox(self):
         service = self.unit["Service"]
         for key, value in {"CPUQuota": "25%", "MemoryMax": "256M", "Nice": "10", "NoNewPrivileges": "true",

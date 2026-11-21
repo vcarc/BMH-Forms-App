@@ -4,14 +4,14 @@
 ARG NGINX_VERSION
 FROM nginx:${NGINX_VERSION}
 
-# Install certbot and openssl for SSL certificate management
-RUN apk add --no-cache certbot openssl
+# Install openssl for the development certificate
+RUN apk add --no-cache openssl
 
 # Copy the local server configuration.
 COPY dev/nginx.conf /etc/nginx/nginx.conf
 
-# Create directories for SSL certificates and certbot
-RUN mkdir -p /etc/nginx/ssl /var/www/certbot
+# Create the directory for the development certificate
+RUN mkdir -p /etc/nginx/ssl
 
 # Copy the script that prepares HTTPS and starts Nginx.
 COPY start-nginx.sh /start-nginx.sh

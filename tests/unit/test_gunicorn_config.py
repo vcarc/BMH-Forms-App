@@ -1,4 +1,4 @@
-"""Keep production server settings compatible with the previous Docker CMD."""
+"""Keep the production server settings and their environment overrides stable."""
 
 import os
 import runpy
@@ -14,7 +14,7 @@ class TestGunicornConfig(unittest.TestCase):
                 str(Path(__file__).resolve().parents[2] / "gunicorn.conf.py")
             )
 
-    def test_previous_defaults_are_preserved(self):
+    def test_defaults(self):
         config = self.load_config()
         expected = {
             "bind": "0.0.0.0:5000",
@@ -32,7 +32,7 @@ class TestGunicornConfig(unittest.TestCase):
         for name, value in expected.items():
             self.assertEqual(config[name], value)
 
-    def test_existing_environment_overrides_are_preserved(self):
+    def test_environment_overrides(self):
         config = self.load_config(
             GUNICORN_WORKERS="3",
             GUNICORN_THREADS="4",
@@ -44,7 +44,7 @@ class TestGunicornConfig(unittest.TestCase):
         self.assertEqual(config["worker_class"], "gthread")
         self.assertEqual(config["timeout"], 180)
 
-    def test_empty_environment_values_use_previous_shell_defaults(self):
+    def test_empty_environment_values_fall_back_to_the_defaults(self):
         config = self.load_config(
             GUNICORN_WORKERS="",
             GUNICORN_THREADS="",
