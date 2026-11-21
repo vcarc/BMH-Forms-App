@@ -103,12 +103,15 @@ jobs:
           - 'run_scheduler.py'
           - 'tests/integration/infrastructure/**'
           - 'tests/integration/database/test_backup_restore.py'
+          - 'tests/stack/**'
           - 'tests/support/**'
+          - '.env.example'
           - '.github/actions/bake/**'
           - '.github/workflows/ci.yml'
           # Visual tests render real app pages with synthetic data, so any app change can alter them.
           visual:
           - 'app/**'
+          - 'config.py'
           - 'tests/visual/**'
           - 'tests/fixtures/**'
           - 'tests/support/**'
