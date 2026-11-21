@@ -76,7 +76,12 @@ check() {
 update() {
   # deploy.sh holds this lock for a whole deploy and the backup holds it too: never patch in the middle of either.
   exec 9> .deploy/deploy.lock
-  flock -w 1800 9 || { alert "A deploy or backup held the lock for 30 minutes, so the weekly update was skipped." "weekly update skipped"; return 1; }
+  # Say it when waiting, so a quiet wait is not mistaken for a hang.
+  if ! flock -n 9; then
+    echo "A deploy or backup holds the lock: waiting up to 30 minutes."
+    flock -w 1800 9 || { alert "A deploy or backup held the lock for 30 minutes, so the weekly update was skipped." "weekly update skipped"; return 1; }
+  fi
+  echo "Installing the Ubuntu updates."
   export DEBIAN_FRONTEND=noninteractive
   apt-get -o DPkg::Lock::Timeout=1800 update -qq
   # Docker is not upgraded here: its version is pinned in infra/ansible/configure.yml and changes only through a pull request.

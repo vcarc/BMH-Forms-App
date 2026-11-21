@@ -483,6 +483,10 @@ on_exit() {
     exit "$status"
 }
 
+# CD reads this marker when a deploy fails: only a release that already took traffic needs to be rolled back by CD.
+MARKER=new-release-live
+mark_traffic_moved() { : > "$STATE/$MARKER"; }
+
 # What a failed or interrupted deploy leaves behind depends only on the path it took and the phase it reached.
 recover_from_failure() {
     local scheduler_stopped=false
@@ -573,6 +577,7 @@ deploy_with_maintenance_page() {
     prepare_candidate
     select_upstream "$candidate"
     phase=live
+    mark_traffic_moved
     if [ -n "$(dc ps -q --status running nginx)" ]; then
         reload_nginx
     fi
@@ -604,6 +609,7 @@ deploy_rolling() {
     drain_nginx
     # From here the new container is the live one: a cancel must not route back to the old one.
     phase=live
+    mark_traffic_moved
     echo 'Old proxy requests drained; stopping the previous web container.'
     docker stop --time 150 "$old_web" >/dev/null
     docker rm "$old_web" >/dev/null
@@ -612,7 +618,8 @@ deploy_rolling() {
 main() {
     parse_arguments "$@"
     prepare_environment
-    # Installed here, as before: a failure before this point has changed nothing and prints no recovery text.
+    rm -f "$STATE/$MARKER"
+    # Installed here: a failure before this point has changed nothing and prints no recovery text.
     trap on_exit EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
@@ -648,6 +655,7 @@ main() {
     if [ -n "$path" ]; then
         remove_old_images_and_assets
     fi
+    rm -f "$STATE/$MARKER"
     echo "Deployed release $release ($image)."
 }
 

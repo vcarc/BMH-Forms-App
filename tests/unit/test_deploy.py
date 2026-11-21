@@ -140,6 +140,8 @@ class TestRollingDeploy(DeployHarness):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.web_images(), [R2])
         self.assertEqual(self.running('scheduler')[0]['image'], R2)
+        # A complete deploy leaves no marker: CD reads it only after a failed deploy.
+        self.assertFalse((self.root / '.deploy/new-release-live').exists())
         self.assertEqual(self.running('nginx')[0]['id'], 'nginx-old')
         self.assertEqual(sorted(self.state['images']), [NGINX, R1, R2])
         self.assertFalse(self.ran(lambda a: a[:1] == ['backup']))
@@ -239,6 +241,8 @@ class TestRollingDeploy(DeployHarness):
         self.assertIn('Public HTTPS check failed', result.stderr)
         self.assertEqual(self.web_images(), [R2])
         self.assertEqual(self.running('scheduler')[0]['image'], R2)
+        # Traffic moved before the check failed, so CD must put the previous release back.
+        self.assertTrue((self.root / '.deploy/new-release-live').exists())
 
     def test_changed_proxy_image_is_recreated_even_without_a_healthcheck(self):
         self.live(R2)
@@ -366,6 +370,8 @@ class TestSchema(DeployHarness):
         self.assertEqual(self.running('scheduler'), [])
         self.assertEqual([c['id'] for c in self.running('web')], ['web-old'])
         self.assertFalse(self.ran(lambda a: '--scale' in a))
+        # The old release kept serving: there is nothing for CD to roll back.
+        self.assertFalse((self.root / '.deploy/new-release-live').exists())
 
     def test_failure_after_a_migration_restarts_the_old_scheduler(self):
         self.live(R1)
