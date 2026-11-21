@@ -96,28 +96,6 @@ if 'current' in sys.argv:
         shutil.copy(ROOT / "scripts" / name, path)
         return path
 
-    def test_development_certificate_has_localhost_subject_alternative_names(self):
-        script = self.copy_script("generate_dev_certificate.sh")
-        result = self.run_script(script, "dev")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        certificate = self.root / "nginx/ssl/cert.pem"
-        details = subprocess.check_output(
-            [
-                "openssl",
-                "x509",
-                "-in",
-                str(certificate),
-                "-noout",
-                "-ext",
-                "subjectAltName",
-            ],
-            text=True,
-            timeout=10,
-        )
-        self.assertIn("DNS:localhost", details)
-        self.assertIn("IP Address:127.0.0.1", details)
-        self.assertEqual(self.commands(), [])
-
     def test_admin_command_preserves_arguments_and_failure(self):
         script = self.copy_script("create_admin.sh")
         args = (
@@ -261,22 +239,6 @@ if 'certonly' in sys.argv:
                 self.assertIn("Invalid certificate domain", result.stderr)
                 self.assertEqual(self.commands(), [])
 
-    def test_development_certificate_cannot_overwrite_production_symlinks(self):
-        ssl = self.root / "nginx/ssl"
-        target = ssl / "live/synthetic.example.test"
-        target.mkdir(parents=True)
-        for link, name in (("cert.pem", "fullchain.pem"), ("key.pem", "privkey.pem")):
-            (target / name).write_text("existing production certificate material")
-            (ssl / link).symlink_to("live/synthetic.example.test/" + name)
-        result = self.run_script(self.copy_script("generate_dev_certificate.sh"), "dev")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("separate development checkout", result.stderr)
-        for path in target.iterdir():
-            self.assertEqual(path.read_text(), "existing production certificate material")
-        self.assertTrue((ssl / "cert.pem").is_symlink())
-        self.assertTrue((ssl / "key.pem").is_symlink())
-        self.assertEqual(self.commands(), [])
-
     def test_invalid_nginx_config_prevents_certificate_reload(self):
         target = self.root / "nginx/ssl/live/synthetic.example.test"
         target.mkdir(parents=True)
@@ -309,5 +271,5 @@ if 'certonly' in sys.argv:
         # Ansible's release task is the only place that creates a placeholder certificate.
         owners = [path.relative_to(ROOT).as_posix() for folder in ('scripts', 'infra')
                   for path in (ROOT / folder).rglob('*') if path.is_file() and path.suffix in ('.sh', '.yml', '.j2') and 'openssl req -x509' in path.read_text()]
-        self.assertEqual(sorted(owners), ['infra/ansible/tasks/release.yml', 'scripts/generate_dev_certificate.sh'])
+        self.assertEqual(sorted(owners), ['infra/ansible/tasks/release.yml'])
         self.assertNotIn('openssl', (ROOT / 'scripts/deploy.sh').read_text())
