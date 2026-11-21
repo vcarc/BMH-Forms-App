@@ -3,7 +3,7 @@
 # Flow: Docker build and push (skipped when both sha-<commit> images exist) and Terraform plan/apply run in parallel
 #   → read the server and settings from the Terraform state → Ansible configure and deploy (temporary SSH and HTTPS access, secrets check, deploy by image digest, live-site check, access closed).
 # Actions: Build & Deploy publishes the checked-out main commit and deploys it; Deploy Existing Image deploys the images already published for a full commit on main (also the manual rollback; it skips Terraform).
-#   CD never creates or deletes the server: when staging is off a push run stays green and says so in its summary, a manual run fails. A failed live-site check puts the previous release back and ends red.
+#   CD never creates or deletes the server: when staging is off a push run stays green and says so in its summary, a manual run fails. A failed live-site check, or a deploy that failed after the new release took traffic, puts the previous release back and ends red.
 # Prerequisites: the STAGING_ALLOWED_CIDRS variable, the staging GitHub Environment, the bmh-staging-plan/apply/deploy roles from infra/bootstrap, and a server created by Infra - Terraform.
 #   The deploy job shares the <env>-host concurrency group with that workflow: a newer waiting run replaces an older waiting one.
 name: CD
@@ -77,7 +77,6 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
-        fetch-depth: 0
 
     # Both images of this commit may already exist (a re-run); then nothing is built, tested or pushed.
     - name: Check whether the images are already published
@@ -126,13 +125,7 @@ jobs:
     - name: Collect disposable-stack logs
       if: ${{ always() && steps.candidate.outcome != 'skipped' }}
       run: |
-        docker compose unpause db redis || true
         docker compose logs --no-color > test-artifacts/verification/stack.log || true
-
-    - name: Remove disposable containers and volumes
-      if: ${{ always() && steps.candidate.outcome != 'skipped' }}
-      run: |
-        docker compose down --volumes --remove-orphans
 
     # Push the images that passed the release tests; the script checks the registry copy is the tested image.
     - name: Push the tested images to GHCR
@@ -214,10 +207,6 @@ jobs:
         echo "::error::There is no active $ENVIRONMENT host. Run Infra - Terraform with the action Apply first."
         exit 1
 
-    - name: Remove temporary files
-      if: ${{ always() && github.ref == 'refs/heads/main' }}
-      run: rm -f "$RUNNER_TEMP/infra-outputs.json" "$RUNNER_TEMP/configuration.json"
-
   # Deploy the published image digests of REVISION to the existing server with the deploy role, then check HTTPS, page assets and the running version.
   deploy:
     name: Ansible Configure Server & Deploy App
@@ -288,10 +277,10 @@ jobs:
         IMAGE: ${{ steps.images.outputs.image }}
         NGINX_IMAGE: ${{ steps.images.outputs.nginx_image }}
       run: |
-        # The host job output has no account ID (GitHub drops outputs that contain it), so the bucket is rebuilt here.
-        jq -n --argjson host "$HOST_CONFIGURATION" --arg account "$AWS_ACCOUNT_ID" --arg region "$AWS_REGION" --arg revision "$REVISION" \
+        # The host job output has no account ID (GitHub drops outputs that contain it), so it is added here.
+        jq -n --argjson host "$HOST_CONFIGURATION" --arg account "$AWS_ACCOUNT_ID" --arg revision "$REVISION" \
           --arg image "$IMAGE" --arg nginx "$NGINX_IMAGE" \
-          '$host + {bmh_account_id: $account, bmh_certificate_bucket: "bmh-terraform-state-\($account)-\($region)", bmh_certificate_region: $region, bmh_commit: $revision, bmh_image: $image, bmh_nginx_image: $nginx}' \
+          '$host + {bmh_account_id: $account, bmh_commit: $revision, bmh_image: $image, bmh_nginx_image: $nginx}' \
           > "$RUNNER_TEMP/release.json"
 
     # HTTPS is opened as well: the deploy and the acceptance test both check the site from this runner.
@@ -310,6 +299,7 @@ jobs:
       run: ansible-playbook -i infra/ansible/inventory.example.yml infra/ansible/configure.yml --extra-vars "@$RUNNER_TEMP/release.json"
 
     - name: Deploy the release with Ansible
+      id: deploy
       working-directory: ${{ runner.temp }}/release
       timeout-minutes: 45
       env:
@@ -323,15 +313,26 @@ jobs:
       timeout-minutes: 5
       run: python tests/staging/acceptance.py --url "https://$(jq -r .bmh_domain "$RUNNER_TEMP/release.json")" --revision "$REVISION"
 
-    # The run stays red (the acceptance step failed); this puts the previous release back. deploy.sh refuses it when the older image no longer fits the database schema.
+    # The run stays red (the deploy or the acceptance step failed); this puts the previous release back once the new one took traffic.
+    # deploy.sh's own HTTPS check runs after the switch, so a failure there needs this too. deploy.sh refuses it when the older image no longer fits the database schema.
     - name: Roll back to the previous release
-      if: ${{ failure() && steps.acceptance.outcome == 'failure' }}
+      if: ${{ failure() && (steps.deploy.outcome == 'failure' || steps.acceptance.outcome == 'failure') }}
       working-directory: ${{ runner.temp }}/release
       timeout-minutes: 45
       env:
         GHCR_USERNAME: ${{ github.actor }}
         GHCR_TOKEN: ${{ github.token }}
+        DEPLOY_OUTCOME: ${{ steps.deploy.outcome }}
       run: |
+        # deploy.sh puts back what it changed itself unless the new release already took traffic, and then it leaves this marker.
+        # Only a connection error (exit 255) leaves the question open: then roll back anyway.
+        marker=0
+        ssh -F "$BMH_SSH_CONFIG" bmh-target test -e /opt/bmh-forms-app/.deploy/new-release-live || marker=$?
+        if [ "$DEPLOY_OUTCOME" = failure ] && [ "$marker" = 1 ]; then
+          echo "::notice::The deploy stopped before the new release took traffic; the previous release is still serving."
+          exit 0
+        fi
+        [ -f "$RUNNER_TEMP/previous-images.json" ] || { echo "::warning::The deploy failed before the running release was recorded; nothing to put back."; exit 0; }
         image=$(jq -r .image "$RUNNER_TEMP/previous-images.json")
         nginx=$(jq -r .nginx_image "$RUNNER_TEMP/previous-images.json")
         digest='^ghcr\.io/[a-z0-9_./-]+@sha256:[0-9a-f]{64}$'
@@ -350,10 +351,6 @@ jobs:
       if: ${{ always() }}
       uses: ./.github/actions/ssh-close
       timeout-minutes: 5
-
-    - name: Remove temporary files
-      if: ${{ always() }}
-      run: rm -f "$RUNNER_TEMP/release.json" "$RUNNER_TEMP/previous-images.json"
 
     - name: Upload staging acceptance results
       if: ${{ always() }}

@@ -17,10 +17,6 @@ inputs:
   ports:
     description: Ports to open for this runner, separated by spaces. 22 for SSH; add 443 only for the live acceptance test.
     default: '22'
-outputs:
-  expires_at:
-    description: When the temporary certificate expires.
-    value: ${{ steps.credentials.outputs.expires_at }}
 runs:
   using: composite
   steps:
@@ -37,7 +33,6 @@ runs:
 
     # No trust on first use: the host keys come from the AWS API. A brand-new server may not have published them yet, so wait up to 5 minutes.
     - name: Get the temporary certificate and host keys
-      id: credentials
       shell: bash
       env:
         ENVIRONMENT: ${{ inputs.environment }}
@@ -75,7 +70,6 @@ runs:
         jq -r .privateKey "$dir/details.json" > "$dir/identity"
         jq -r .certKey "$dir/details.json" > "$dir/identity-cert.pub"
         jq -r '.ipAddress as $ip | .hostKeys[] | "\($ip) \(.algorithm) \(.publicKey)"' "$dir/details.json" > "$dir/known_hosts"
-        echo "expires_at=$expires" >> "$GITHUB_OUTPUT"
         rm -f "$dir/details.json"
         cat > "$dir/ssh_config" <<CONFIG
         Host bmh-target
