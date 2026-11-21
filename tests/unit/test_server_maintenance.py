@@ -101,6 +101,7 @@ class TestServerCare(unittest.TestCase):
         (self.bin / 'flock').chmod(0o755)
         result = self.run_script('update')
         self.assertNotEqual(result.returncode, 0)
+        self.assertIn('waiting up to 30 minutes', result.stdout)
         self.assertEqual(len(self.alerts()), 1)
         self.assertNotIn('apt-get', self.calls.read_text())
 
