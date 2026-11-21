@@ -28,7 +28,7 @@ if [ $# -lt 3 ]; then
     echo "  --cvs-member         - Mark user as CVS member"
     echo ""
     echo "Examples:"
-    echo "  printf '%s\n' \"\$admin_password\" | $0 admin@example.com 'Admin Name' '123.456.789-00' --password-stdin"
+    printf '%s\n' "  printf '%s\\n' \"\$admin_password\" | $0 admin@example.com 'Admin Name' '123.456.789-00' --password-stdin"
     echo "  $0 admin@example.com 'Admin Name' '123.456.789-00' --cvs-member"
     exit 1
 fi
