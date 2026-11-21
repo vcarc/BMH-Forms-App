@@ -26,7 +26,6 @@ if [ "$SSL_MODE" = "production" ]; then
         log "SSL certificates found at /etc/nginx/ssl (flat layout)"
     else
         log "SSL certificate paths missing or broken: $CERT_FLAT and $KEY_FLAT"
-        log "For existing Let's Encrypt certificates, run the deployment script on the host to create cert.pem/key.pem symlinks."
         log "Run the HTTPS configuration in infra/ansible/deploy.yml on this host."
         log "Or place cert.pem and key.pem in nginx/ssl/ then restart nginx."
         exit 1
@@ -64,6 +63,8 @@ if [ -n "$DOMAIN" ]; then
         BMH_UPSTREAM_FILE=/etc/nginx/routing/web.conf
     fi
     export BMH_UPSTREAM_FILE
+    # envsubst needs the variable names as literal text, so the single quotes are intended.
+    # shellcheck disable=SC2016
     envsubst '${DOMAIN} ${BMH_UPSTREAM_FILE}' < /etc/nginx/nginx.conf > /tmp/nginx.conf
     mv /tmp/nginx.conf /etc/nginx/nginx.conf
 fi
