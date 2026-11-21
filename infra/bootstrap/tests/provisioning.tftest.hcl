@@ -39,10 +39,6 @@ run "staging_provisioning_is_scoped" {
     error_message = "DNS changes must be restricted to the staging A record in the existing zone."
   }
   assert {
-    condition     = jsondecode(aws_iam_role_policy.staging_certificates["staging"].policy).Statement[0].Resource == "arn:aws:s3:::synthetic-state/bmh/staging/certificates/staging.example.test.tar.gz" && jsondecode(aws_iam_role_policy.staging_certificates["staging"].policy).Statement[1].Condition.StringEquals["s3:prefix"] == "bmh/staging/certificates/staging.example.test.tar.gz" && one(aws_s3_bucket_lifecycle_configuration.certificates.rule).filter[0].prefix == "bmh/staging/certificates/"
-    error_message = "Certificate access and retention must not include production certificates or Terraform state."
-  }
-  assert {
     condition     = length(aws_iam_policy.infrastructure["staging"].policy) <= 6144 && length(aws_iam_policy.restore["staging"].policy) <= 6144 && length(aws_iam_policy.server["staging"].policy) <= 6144 && length(aws_iam_policy.email["staging"].policy) <= 6144
     error_message = "Provisioning policies must fit IAM's managed policy size limit."
   }

@@ -37,7 +37,7 @@ run "operator_trust_and_security_scopes" {
   }
   assert {
     condition     = aws_iam_role_policy_attachment.operator_infrastructure[0].policy_arn == aws_iam_policy.infrastructure["staging"].arn && aws_iam_role_policy.operator_dns[0].policy == aws_iam_role_policy.dns["staging"].policy
-    error_message = "Human access must reuse the reviewed staging scopes, without granting application secrets or certificate-cache access."
+    error_message = "Human access must reuse the reviewed staging scopes, without granting application secrets."
   }
   assert {
     condition     = jsondecode(aws_iam_role_policy.operator_security[0].policy).Statement[0].Effect == "Deny" && contains(jsondecode(aws_iam_role_policy.operator_security[0].policy).Statement[0].Resource, "arn:aws:iam::000000000000:role/bmh-infra-staging") && contains(jsondecode(aws_iam_role_policy.operator_security[0].policy).Statement[0].Resource, "arn:aws:iam::000000000000:role/bmh-staging-plan") && contains(jsondecode(aws_iam_role_policy.operator_security[0].policy).Statement[0].Resource, "arn:aws:iam::000000000000:role/bmh-staging-apply") && contains(jsondecode(aws_iam_role_policy.operator_security[0].policy).Statement[0].Resource, "arn:aws:iam::000000000000:policy/bmh-staging-restore-policy") && contains(jsondecode(aws_iam_role_policy.operator_security[0].policy).Statement[0].Resource, "arn:aws:iam::000000000000:policy/bmh-staging-server-policy") && contains(jsondecode(aws_iam_role_policy.operator_security[0].policy).Statement[0].Resource, "arn:aws:iam::000000000000:policy/bmh-staging-email-policy")

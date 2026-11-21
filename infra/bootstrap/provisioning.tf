@@ -186,21 +186,3 @@ resource "aws_iam_role_policy" "dns" {
     }
   ] })
 }
-# Only the staging runner can persist its certificate state; hosts get no grant.
-resource "aws_iam_role_policy" "staging_certificates" {
-  for_each = { for environment, config in var.provisioning : environment => config if environment == "staging" && config.dns_record != null }
-  name     = "bmh-staging-certificates"
-  role     = aws_iam_role.infra_apply[each.key].id
-  policy = jsonencode({ Version = "2012-10-17", Statement = [{
-    Effect   = "Allow"
-    Action   = ["s3:GetObject", "s3:PutObject"]
-    Resource = "${aws_s3_bucket.state.arn}/bmh/staging/certificates/${each.value.dns_record.name}.tar.gz"
-    }, {
-    Effect   = "Allow"
-    Action   = "s3:ListBucket"
-    Resource = aws_s3_bucket.state.arn
-    Condition = { StringEquals = {
-      "s3:prefix" = "bmh/staging/certificates/${each.value.dns_record.name}.tar.gz"
-    } }
-  }] })
-}

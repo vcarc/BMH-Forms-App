@@ -39,12 +39,4 @@
       ansible.builtin.import_tasks: tasks/source.yml
 
     - name: Deploy and verify the application
-      block:
-        - name: Run the release procedure
-          ansible.builtin.import_tasks: tasks/release.yml
-      always:
-        - name: Save the staging certificates
-          ansible.builtin.include_tasks: tasks/certificates.yml
-          vars:
-            bmh_certificate_operation: save
-          when: bmh_environment == 'staging'
+      ansible.builtin.import_tasks: tasks/release.yml
