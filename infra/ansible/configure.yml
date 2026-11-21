@@ -111,20 +111,6 @@
 
     - name: Configure log collection
       ansible.builtin.import_tasks: tasks/logging.yml
-
-    - name: Look for an existing certificate
-      ansible.builtin.stat:
-        path: "{{ bmh_root }}/nginx/ssl/live/{{ bmh_domain }}/fullchain.pem"
-      register: bmh_certificate_present
-      when: bmh_environment == 'staging'
-
-    - name: Restore staging certificates when none exists on the host
-      ansible.builtin.include_tasks: tasks/certificates.yml
-      vars:
-        bmh_certificate_operation: restore
-      when:
-        - bmh_environment == 'staging'
-        - not bmh_certificate_present.stat.exists
   handlers:
     - name: Load CloudWatch configuration
       ansible.builtin.command:
