@@ -4,6 +4,12 @@ from pathlib import Path
 import re
 import unittest
 
+try:
+    import pytest
+    pytestmark = pytest.mark.needs_host
+except ImportError:
+    pass
+
 ROOT = Path(__file__).resolve().parents[2]
 INFRA = ROOT / "infra"
 MODULE = INFRA / "modules/environment"
