@@ -133,9 +133,8 @@ run "deploy_role_is_exact_environment_and_narrow" {
       "lightsail:GetInstance", "lightsail:GetInstancePortStates",
       "lightsail:GetInstanceAccessDetails", "lightsail:OpenInstancePublicPorts", "lightsail:CloseInstancePublicPorts",
       "ssm:GetParameter", "ssm:GetParameters", "ssm:DescribeParameters", "kms:Decrypt",
-      "s3:GetObject", "s3:PutObject", "s3:ListBucket",
     ])
-    error_message = "Deploy policy must allow exactly server access, parameter reads, decrypt and the certificate cache, nothing else."
+    error_message = "Deploy policy must allow exactly server access, parameter reads and decrypt, nothing else."
   }
   assert {
     condition     = jsondecode(aws_iam_role_policy.deploy["staging"].policy).Statement[1].Condition.StringEquals["aws:ResourceTag/Environment"] == "staging" && join(",", jsondecode(aws_iam_role_policy.deploy["staging"].policy).Statement[2].Resource) == join(",", ["arn:aws:ssm:sa-east-1:000000000000:parameter/bmh/staging/*", "arn:aws:ssm:sa-east-1:000000000000:parameter/bmh/backup/staging/*"])

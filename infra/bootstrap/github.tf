@@ -252,7 +252,7 @@ resource "aws_iam_role_policy" "deploy" {
   role     = aws_iam_role.deploy[each.key].id
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = concat([
+    Statement = [
       {
         Sid       = "InspectServer"
         Effect    = "Allow"
@@ -293,21 +293,6 @@ resource "aws_iam_role_policy" "deploy" {
         Resource  = "*"
         Condition = { StringEquals = { "kms:ViaService" = "ssm.${var.ssm_region}.amazonaws.com", "kms:CallerAccount" = var.aws_account_id } }
       }
-      # Only staging keeps its certificate state in S3 (same grant as bmh-staging-certificates on the apply role).
-      ], [for statement in [
-        {
-          Sid      = "SaveStagingCertificates"
-          Effect   = "Allow"
-          Action   = ["s3:GetObject", "s3:PutObject"]
-          Resource = "${aws_s3_bucket.state.arn}/bmh/staging/certificates/${try(var.provisioning[each.key].dns_record.name, "")}.tar.gz"
-        },
-        {
-          Sid       = "ListStagingCertificates"
-          Effect    = "Allow"
-          Action    = ["s3:ListBucket"]
-          Resource  = aws_s3_bucket.state.arn
-          Condition = { StringEquals = { "s3:prefix" = "bmh/staging/certificates/${try(var.provisioning[each.key].dns_record.name, "")}.tar.gz" } }
-        }
-    ] : statement if each.key == "staging" && try(var.provisioning[each.key].dns_record, null) != null])
+    ]
   })
 }
