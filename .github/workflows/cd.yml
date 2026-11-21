@@ -329,7 +329,7 @@ jobs:
         marker=0
         ssh -F "$BMH_SSH_CONFIG" bmh-target test -e /opt/bmh-forms-app/.deploy/new-release-live || marker=$?
         if [ "$DEPLOY_OUTCOME" = failure ] && [ "$marker" = 1 ]; then
-          echo "::notice::The deploy stopped before the new release took traffic; the previous release is still serving."
+          echo "::notice::The new release is not marked as taking traffic (deploy.sh stopped before the switch, or finished); nothing to put back."
           exit 0
         fi
         [ -f "$RUNNER_TEMP/previous-images.json" ] || { echo "::warning::The deploy failed before the running release was recorded; nothing to put back."; exit 0; }
