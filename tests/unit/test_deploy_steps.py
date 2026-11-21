@@ -72,8 +72,7 @@ class TestDeploySteps(unittest.TestCase):
                                IMAGE=f"ghcr.io/owner/repo@{APP_DIGEST}", NGINX_IMAGE=f"ghcr.io/owner/repo-nginx@{NGINX_DIGEST}")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads((self.temp / "release.json").read_text()), {
-            **host, "bmh_account_id": "123456789012", "bmh_certificate_bucket": "bmh-terraform-state-123456789012-eu-west-1",
-            "bmh_certificate_region": "eu-west-1", "bmh_commit": self.main,
+            **host, "bmh_account_id": "123456789012", "bmh_commit": self.main,
             "bmh_image": f"ghcr.io/owner/repo@{APP_DIGEST}", "bmh_nginx_image": f"ghcr.io/owner/repo-nginx@{NGINX_DIGEST}"})
 
     def test_diagnostics_are_read_only_and_copy_application_logs_for_staging_only(self):
@@ -218,7 +217,7 @@ class TestHostJobOutput(unittest.TestCase):
             release = subprocess.run(["bash", "-eo", "pipefail", "-c", deploy_step("Write the release settings")["run"]], capture_output=True, text=True,
                                      env=dict(env, HOST_CONFIGURATION=configuration.split("=", 1)[1], REVISION="a" * 40, IMAGE="i", NGINX_IMAGE="n"))
             self.assertEqual(release.returncode, 0, release.stderr)
-            self.assertEqual(json.loads((temp / "release.json").read_text())["bmh_certificate_bucket"], "bmh-terraform-state-123456789012-eu-west-1")
+            self.assertEqual(json.loads((temp / "release.json").read_text())["bmh_account_id"], "123456789012")
 
 
 if __name__ == "__main__":
