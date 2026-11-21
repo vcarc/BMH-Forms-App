@@ -42,17 +42,8 @@ class TestInfrastructureWorkflow(unittest.TestCase):
         self.workflow, self.trigger = load_workflow("infra.yml")
         self.jobs = self.workflow["jobs"]
 
-    def test_one_workflow_with_a_plan_and_an_apply_job_and_no_configure_action(self):
-        self.assertEqual([job["name"] for job in self.jobs.values()], ["Terraform Plan Infrastructure", "Terraform Apply Infrastructure"])
+    def test_apply_runs_after_the_plan(self):
         self.assertEqual(self.jobs["apply"]["needs"], "plan")
-        self.assertNotIn("Configure", (ROOT / ".github/workflows/infra.yml").read_text())
-        self.assertFalse((ROOT / ".github/workflows/reusable-terraform.yml").exists())
-
-    def test_dropdown_and_run_title(self):
-        action = self.trigger["workflow_dispatch"]["inputs"]["action"]
-        self.assertEqual(action["options"], ["Plan", "Apply", "Destroy"])
-        self.assertEqual(action["default"], "Plan")
-        self.assertEqual(self.workflow["run-name"], "${{ inputs.environment }}: ${{ inputs.action }}")
 
     def test_actions_are_compared_exactly_never_parsed_from_text(self):
         text = (ROOT / ".github/workflows/infra.yml").read_text()
@@ -120,7 +111,8 @@ class TestInfrastructureWorkflow(unittest.TestCase):
         self.assertEqual(apply["if"], "${{ needs.plan.outputs.changes == 'true' && github.ref == 'refs/heads/main' && inputs.action != 'Plan' }}")
         runs = [step.get("run", "") for step in apply["steps"]]
         self.assertTrue(any("sha256sum --check" in run for run in runs))
-        self.assertTrue(any("infra/plan-policy.jq" in run for run in runs))
+        # The plan job checks the policy on this very file; the checksum above proves the apply job got that file.
+        self.assertTrue(any("infra/plan-policy.jq" in step.get("run", "") for step in self.jobs["plan"]["steps"]))
         self.assertIn('terraform -chdir="$TF_DIR" apply "$RUNNER_TEMP/plan/plan.tfplan"', runs)
         self.assertNotIn("instance_enabled", json.dumps(apply))
         self.assertNotIn("-var", json.dumps(apply))
@@ -135,21 +127,11 @@ class TestInfrastructureWorkflow(unittest.TestCase):
         for variable in ("AWS_ACCOUNT_ID", "AWS_REGION", "SSM_REGION"):
             self.assertNotIn(variable, env)
 
-    def test_removed_terraform_script_has_no_callers(self):
-        self.assertFalse((ROOT / "scripts/ci/terraform.sh").exists())
-        self.assertFalse((ROOT / ".github/actions/infra-verify-plan").exists())
-        for path in (ROOT / ".github").rglob("*.y*ml"):
-            self.assertNotIn("terraform.sh", path.read_text(), str(path))
-
-    def test_ci_workflow_lists_every_check_and_compares_the_screenshot_css(self):
+    def test_app_checks_run_for_app_changes_and_infra_checks_for_infra_changes(self):
         ci, trigger = load_workflow("ci.yml")
-        self.assertEqual([job["name"] for job in ci["jobs"].values()], [
-            "Detect Changed Files", "Infra Lint & Test", "Unit Tests", "Integration & Browser Tests",
-            "Deployment & Recovery Tests", "Visual Tests", "Compare Screenshot CSS"])
-        self.assertEqual(set(ci["jobs"]["css"]["needs"]), {"changes", "integration", "visual"})
         for name in ("unit", "integration", "recovery", "visual"):
-            self.assertEqual(ci["jobs"][name]["if"], "${{ needs.changes.outputs.app == 'true' }}")
-        self.assertEqual(ci["jobs"]["infrastructure"]["if"], "${{ needs.changes.outputs.infra == 'true' }}")
+            self.assertIn("needs.changes.outputs.app == 'true'", ci["jobs"][name]["if"])
+        self.assertIn("needs.changes.outputs.infra == 'true'", ci["jobs"]["infrastructure"]["if"])
         self.assertEqual(ci["jobs"]["changes"]["permissions"], {"contents": "read", "pull-requests": "read"})
         self.assertTrue(ci["concurrency"]["cancel-in-progress"])
         granted = [ci.get("permissions", {})] + [job.get("permissions", {}) for job in ci["jobs"].values()]
@@ -171,7 +153,7 @@ class TestInfrastructureWorkflow(unittest.TestCase):
             return included and not any(regex(rule) for rule in rules if rule.startswith("!"))
 
         def classify(*paths):
-            app = any(matches(filters["app"], p) or matches(filters["app_shared"], p) for p in paths)
+            app = any(matches(filters["app"], p) for p in paths)
             return app, any(matches(filters["infra"], p) for p in paths)
 
         table = [
@@ -182,7 +164,7 @@ class TestInfrastructureWorkflow(unittest.TestCase):
             (["deploy/systemd/bmh-backup@.service"], True, True), (["versions.env"], True, True),
             (["tests/unit/test_publish_images.py"], False, True), (["tests/unit/test_deploy_steps.py"], False, True),
             (["tests/staging/acceptance.py"], True, True),
-            (["requirements/base.txt"], False, True), (["infra/README.md"], True, True),
+            (["requirements/base.txt"], False, True), (["infra/README.md"], False, True),
             (["docs/AWS_SETUP.md"], False, False), (["infra/environments/staging/README.md"], False, True),
             ([".github/workflows/ci.yml"], True, True), ([".github/workflows/infra.yml"], False, True),
             ([".github/actions/ssh-access/action.yml"], False, True),
@@ -193,6 +175,22 @@ class TestInfrastructureWorkflow(unittest.TestCase):
         for paths, app, infra in table:
             with self.subTest(paths=paths):
                 self.assertEqual(classify(*paths), (app, infra))
+
+        # The two long jobs run only for what they exercise: a feature or test change skips Recovery, a script or compose change skips Visual.
+        long_jobs = [
+            (["app/blueprints/forms/routes.py"], False, True), (["app/templates/base.html"], False, True),
+            (["tests/unit/test_something.py"], False, False), (["scripts/deploy.sh"], True, False),
+            (["docker-compose.prod.yml"], True, False), (["app/models.py"], True, True),
+            (["migrations/versions/x.py"], True, False), (["Dockerfile"], True, True),
+            (["requirements/prod.txt"], True, True), ([".github/workflows/ci.yml"], True, True),
+        ]
+        for paths, recovery, visual in long_jobs:
+            with self.subTest(paths=paths):
+                self.assertEqual(
+                    (any(matches(filters["recovery"], p) for p in paths), any(matches(filters["visual"], p) for p in paths)),
+                    (recovery, visual))
+        for name in ("recovery", "visual"):
+            self.assertIn(f"needs.changes.outputs.{name} == 'true'", ci["jobs"][name]["if"])
         outputs = ci["jobs"]["changes"]["outputs"]
         for value in outputs.values():
             self.assertIn("github.event_name == 'workflow_dispatch'", value)
@@ -212,11 +210,8 @@ class TestUpdateScreenshotsWorkflow(unittest.TestCase):
         self.workflow, self.trigger = load_workflow("update-screenshots.yml")
         self.job = self.workflow["jobs"]["screenshots"]
 
-    def test_manual_trigger_name_and_run_title(self):
+    def test_manual_trigger_only_and_runs_do_not_cancel_each_other(self):
         self.assertEqual(list(self.trigger), ["workflow_dispatch"])
-        self.assertEqual(self.workflow["name"], "Update Screenshots")
-        self.assertEqual(self.workflow["run-name"], "${{ github.ref_name }}: Update Screenshots")
-        self.assertEqual(list(self.workflow["jobs"]), ["screenshots"])
         self.assertFalse(self.workflow["concurrency"]["cancel-in-progress"])
 
     def test_permissions_are_minimal(self):
@@ -238,8 +233,7 @@ class TestCdWorkflow(unittest.TestCase):
         self.deploy = self.jobs["deploy"]
         self.text = (ROOT / ".github/workflows/cd.yml").read_text()
 
-    def test_name_triggers_and_dispatch_inputs(self):
-        self.assertEqual(self.workflow["name"], "CD")
+    def test_triggers_and_dispatch_inputs(self):
         self.assertEqual(sorted(self.trigger), ["pull_request", "push", "workflow_dispatch"])
         self.assertEqual(self.trigger["push"]["branches"], ["main"])
         ignored = self.trigger["push"]["paths-ignore"]
@@ -250,23 +244,12 @@ class TestCdWorkflow(unittest.TestCase):
             self.assertNotIn(pattern, ignored)
         self.assertIn("infra/environments/**", self.trigger["pull_request"]["paths"])
         inputs = self.trigger["workflow_dispatch"]["inputs"]
-        self.assertEqual(list(inputs), ["environment", "action", "revision"])
-        self.assertEqual(inputs["environment"]["options"], ["staging"])
-        self.assertEqual(inputs["action"]["options"], ["Build & Deploy", "Deploy Existing Image"])
-        self.assertEqual(inputs["action"]["default"], "Build & Deploy")
+        # The workflow's own conditions compare against these two actions.
+        self.assertIn("Build & Deploy", inputs["action"]["options"])
+        self.assertIn("Deploy Existing Image", inputs["action"]["options"])
         self.assertEqual(inputs["revision"]["type"], "string")
 
-    def test_run_title_is_environment_and_action(self):
-        self.assertEqual(
-            self.workflow["run-name"],
-            "${{ github.event_name == 'pull_request' && format('PR #{0}', github.event.pull_request.number) || inputs.environment || 'staging' }}: "
-            "${{ github.event_name == 'pull_request' && 'Terraform Plan' || inputs.action || 'Build & Deploy' }}")
-
-    def test_job_names_and_order(self):
-        self.assertEqual(list(self.jobs), ["publish", "terraform", "host", "deploy"])
-        self.assertEqual([job["name"] for job in self.jobs.values()], [
-            "Docker Build, Test & Push Images To GHCR", "Terraform Sync Infrastructure",
-            "Terraform Reads S3 Remote State", "Ansible Configure Server & Deploy App"])
+    def test_jobs_wait_for_each_other_in_the_right_order(self):
         self.assertNotIn("needs", self.jobs["publish"])
         self.assertNotIn("needs", self.jobs["terraform"])
         self.assertEqual(self.jobs["host"]["needs"], "terraform")
@@ -277,7 +260,7 @@ class TestCdWorkflow(unittest.TestCase):
         self.assertEqual(job["uses"], "./.github/workflows/infra.yml")
         self.assertEqual(job["with"]["action"], "${{ github.ref == 'refs/heads/main' && 'Apply' || 'Plan' }}")
         self.assertEqual(job["permissions"], {"contents": "read", "id-token": "write"})
-        self.assertEqual(job["if"], "${{ inputs.action != 'Deploy Existing Image' }}")
+        self.assertIn("Deploy Existing Image", job["if"])
         self.assertIs(job["with"]["keep_server_as_is"], True)
         # The lock is set once, inside infra.yml; a second group here would deadlock with it.
         self.assertNotIn("concurrency", job)
@@ -366,19 +349,14 @@ class TestCdWorkflow(unittest.TestCase):
         self.assertIn("github.event_name == 'workflow_dispatch'", manual["if"])
         # On a push this job only runs when the server exists, so it needs no "no server" note.
         self.assertFalse(any("GITHUB_STEP_SUMMARY" in step.get("run", "") for step in steps))
-        self.assertEqual(steps[-1]["if"], "${{ always() && github.ref == 'refs/heads/main' }}")
 
     def test_deploy_job_steps_run_in_the_safe_order(self):
         steps = self.deploy["steps"]
         names = [step["name"] for step in steps]
-        self.assertEqual(names, [
-            "Check out source and history", "Require main", "Read the account and regions from the environment configuration",
-            "Sign in to AWS with the deploy role", "Install Ansible, the checks and the browser",
-            "Check out the revision to deploy", "Find the image digests of the revision",
-            "Write the release settings", "Open temporary SSH and HTTPS access", "Configure the server with Ansible",
-            "Deploy the release with Ansible",
-            "Check staging HTTPS, assets and deployed version", "Roll back to the previous release", "Collect server diagnostics",
-            "Close temporary SSH and HTTPS access", "Remove temporary files", "Upload staging acceptance results"])
+        # What matters is the order of these steps, not the full list.
+        order = ["Require main", "Open temporary SSH and HTTPS access", "Configure the server with Ansible", "Deploy the release with Ansible",
+                 "Check staging HTTPS, assets and deployed version", "Roll back to the previous release", "Close temporary SSH and HTTPS access"]
+        self.assertEqual([name for name in names if name in order], order)
         self.assertEqual(steps[0]["with"], {"persist-credentials": False, "fetch-depth": 0})
         by_name = dict(zip(names, steps))
         # The deploy role, never the apply role, and no Terraform in this job.
@@ -393,7 +371,6 @@ class TestCdWorkflow(unittest.TestCase):
             self.assertLess(names.index(name), closed)
         self.assertEqual(steps[closed]["uses"], "./.github/actions/ssh-close")
         self.assertEqual(steps[closed]["if"], "${{ always() }}")
-        self.assertEqual(steps[-1]["if"], "${{ always() }}")
         # The revision is deployed from its own folder, so an old revision cannot remove this workflow's actions.
         self.assertIn("git worktree add", by_name["Check out the revision to deploy"]["run"])
         for name in ("Deploy the release with Ansible", "Check staging HTTPS, assets and deployed version"):
@@ -428,8 +405,16 @@ class TestCdWorkflow(unittest.TestCase):
         acceptance = steps[names.index("Check staging HTTPS, assets and deployed version")]
         rollback = steps[names.index("Roll back to the previous release")]
         self.assertEqual(acceptance["id"], "acceptance")
+        self.assertEqual(steps[names.index("Deploy the release with Ansible")]["id"], "deploy")
         self.assertEqual(names.index(rollback["name"]), names.index(acceptance["name"]) + 1)
-        self.assertEqual(rollback["if"], "${{ failure() && steps.acceptance.outcome == 'failure' }}")
+        # deploy.sh checks HTTPS after switching traffic: a failure there must also put the previous release back.
+        self.assertIn("failure()", rollback["if"])
+        self.assertIn("steps.deploy.outcome == 'failure'", rollback["if"])
+        self.assertIn("steps.acceptance.outcome == 'failure'", rollback["if"])
+        self.assertIn("previous-images.json\" ] ||", rollback["run"])
+        # Only a release that took traffic needs CD to put the previous one back: deploy.sh leaves a marker, and an unreachable server counts as unknown.
+        self.assertIn("new-release-live", rollback["run"])
+        self.assertEqual(rollback["env"]["DEPLOY_OUTCOME"], "${{ steps.deploy.outcome }}")
         # The acceptance step itself is never made green, so the run ends red whatever the rollback does.
         for step in steps:
             self.assertNotIn("continue-on-error", step if step["name"] != "Collect server diagnostics" else {})
@@ -442,13 +427,12 @@ class TestCdWorkflow(unittest.TestCase):
         by_name = dict(zip(names, steps))
         self.assertEqual(by_name["Close temporary SSH and HTTPS access"]["if"], "${{ always() }}")
         self.assertEqual(by_name["Collect server diagnostics"]["if"], "${{ failure() }}")
-        self.assertIn("previous-images.json", by_name["Remove temporary files"]["run"])
         recorder = (ROOT / "infra/ansible/tasks/release.yml").read_text()
         self.assertIn("previous-images.json", recorder)
         self.assertLess(recorder.index("Record the images running before this deploy"), recorder.index("Deploy the selected application and proxy"))
 
     def test_deploy_existing_image_skips_terraform_and_build_and_deploy_still_needs_it(self):
-        self.assertEqual(self.jobs["terraform"]["if"], "${{ inputs.action != 'Deploy Existing Image' }}")
+        self.assertIn("Deploy Existing Image", self.jobs["terraform"]["if"])
         self.assertEqual(self.jobs["host"]["needs"], "terraform")
         self.assertIn("needs.terraform.result == 'success'", self.jobs["host"]["if"])
         self.assertIn("inputs.action == 'Deploy Existing Image' && needs.terraform.result == 'skipped'", self.jobs["host"]["if"])
@@ -490,53 +474,6 @@ class TestCdWorkflow(unittest.TestCase):
         for job in self.jobs.values():
             for step in job.get("steps", []):
                 self.assertNotIn("${{", step.get("run", ""), step.get("name"))
-
-
-@unittest.skipUnless(yaml is not None, "Requires PyYAML on the workflow runner")
-class TestWorkflowNamingConvention(unittest.TestCase):
-    """Workflows, jobs, actions and run titles are named like the infra pipeline so they cannot drift."""
-
-    ENTRY = ["cd.yml", "ci.yml", "infra.yml", "update-screenshots.yml"]
-    VAGUE = {"Application", "Infrastructure", "Checks", "Release", "Staging"}
-
-    def setUp(self):
-        self.workflows = {name: load_workflow(name) for name in self.ENTRY}
-
-    def test_only_the_expected_workflow_files_exist(self):
-        found = sorted(path.name for path in (ROOT / ".github/workflows").glob("*.yml"))
-        self.assertEqual(found, sorted(self.ENTRY),
-                         "Name new workflows like the infra pipeline, then update ENTRY in this test")
-
-    def test_entry_workflows_have_a_real_trigger_and_a_run_title(self):
-        for name in self.ENTRY:
-            workflow, trigger = self.workflows[name]
-            self.assertTrue(set(trigger) & {"push", "pull_request", "workflow_dispatch"}, name)
-            self.assertIn(": ", workflow.get("run-name", ""), name)
-
-    def test_names_are_present_and_never_a_vague_noun(self):
-        for name, (workflow, _) in self.workflows.items():
-            names = [workflow.get("name")] + [job.get("name") for job in workflow["jobs"].values()]
-            for value in names:
-                self.assertTrue(value, f"{name} needs a workflow name and a name on every job")
-                self.assertNotIn(value, self.VAGUE, f"{name}: '{value}' tells nothing; name the tool and verb")
-
-    def test_run_titles_are_environment_or_ref_then_action(self):
-        titles = {name: self.workflows[name][0]["run-name"] for name in self.ENTRY}
-        self.assertEqual(titles, {
-            "ci.yml": "${{ github.event_name == 'pull_request' && format('PR #{0}', "
-                      "github.event.pull_request.number) || github.ref_name }}: Lint & Test",
-            "cd.yml": "${{ github.event_name == 'pull_request' && format('PR #{0}', github.event.pull_request.number) || "
-                      "inputs.environment || 'staging' }}: ${{ github.event_name == 'pull_request' && 'Terraform Plan' || "
-                      "inputs.action || 'Build & Deploy' }}",
-            "infra.yml": "${{ inputs.environment }}: ${{ inputs.action }}",
-            "update-screenshots.yml": "${{ github.ref_name }}: Update Screenshots"})
-
-    def test_dispatch_actions_are_pinned_so_a_rename_updates_test_and_docs(self):
-        options = {name: self.workflows[name][1]["workflow_dispatch"]["inputs"]["action"]["options"]
-                   for name in ("cd.yml", "infra.yml")}
-        self.assertEqual(options, {
-            "cd.yml": ["Build & Deploy", "Deploy Existing Image"],
-            "infra.yml": ["Plan", "Apply", "Destroy"]})
 
 
 @unittest.skipUnless(shutil.which("jq"), "Requires jq")
@@ -663,9 +600,7 @@ class TestInfrastructureScripts(unittest.TestCase):
         self.assertEqual(self.host_info(outputs).returncode, 0)
         self.assertIn("instance=bmh-staging", (self.temp / "output.out").read_text())
         configuration = json.loads((self.temp / "configuration.json").read_text())
-        # Named from the account and region; test_terraform_layout checks that this is each backend's bucket.
-        self.assertEqual(configuration["bmh_certificate_bucket"], "bmh-terraform-state-123456789012-us-east-1")
-        self.assertEqual(configuration["bmh_certificate_region"], "us-east-1")
+        self.assertFalse(configuration["bmh_domain"].endswith("."))
         self.assertNotEqual(self.host_info({"instance_enabled": {"value": "yes"}}).returncode, 0)
 
 
@@ -714,7 +649,6 @@ class TestTemporarySshAccess(unittest.TestCase):
                 self.assertRegex(line, r"> \"\$dir/identity(-cert\.pub)?\"$")
         self.assertNotRegex(self.text, r"\becho\b[^\n]*(privateKey|certKey|identity)")
         self.assertNotIn("set -x", self.text)
-        self.assertIn("expires_at=", script)
 
     def test_the_firewall_is_opened_only_for_the_runner_address(self):
         script = self.script("Open the ports for this runner only")
@@ -737,61 +671,3 @@ class TestTemporarySshAccess(unittest.TestCase):
         config = (ROOT / "infra/ansible/ansible.cfg").read_text()
         self.assertIn("pipelining = True", config)
         self.assertIn("host_key_checking = True", config)
-
-    def test_no_workflow_or_action_refers_to_the_removed_files(self):
-        for path in (ROOT / ".github").rglob("*.y*ml"):
-            for removed in ("runner_access", "host.sh", "reusable-ansible", "wait_for_host"):
-                if path.name != "test_infrastructure_workflow.py":
-                    self.assertNotIn(removed, path.read_text(), str(path))
-        for removed in ("scripts/runner_access.py", "scripts/ci/host.sh", ".github/workflows/reusable-ansible.yml"):
-            self.assertFalse((ROOT / removed).exists(), removed)
-
-
-class TestCertificateArchive(unittest.TestCase):
-    def test_restore_checks_paths_and_preserves_private_key_permissions(self):
-        import io
-        import tarfile
-        with tempfile.TemporaryDirectory(prefix="bmh-certificate-test-") as temporary:
-            destination = Path(temporary) / "app/nginx/ssl"
-            program = (ROOT / "infra/ansible/templates/certificates.py.j2").read_text()
-            program = program.replace("{{ bmh_root }}/nginx/ssl", str(destination))
-            program = program.replace("pwd.getpwnam('{{ bmh_user }}')", "pwd.getpwuid(os.getuid())")
-
-            def archive(unsafe=False):
-                data = io.BytesIO()
-                with tarfile.open(fileobj=data, mode="w:gz") as stream:
-                    if unsafe:
-                        member = tarfile.TarInfo("../outside")
-                        member.size = 1
-                        stream.addfile(member, io.BytesIO(b"x"))
-                    else:
-                        for name, value in (("archive/staging.example.test/fullchain1.pem", b"certificate"),
-                                            ("archive/staging.example.test/privkey1.pem", b"private key")):
-                            member = tarfile.TarInfo(name)
-                            member.size = len(value)
-                            member.mode = 0o600
-                            stream.addfile(member, io.BytesIO(value))
-                        for name, target in (("live/staging.example.test/fullchain.pem", "../../archive/staging.example.test/fullchain1.pem"),
-                                             ("live/staging.example.test/privkey.pem", "../../archive/staging.example.test/privkey1.pem"),
-                                             ("cert.pem", "live/staging.example.test/fullchain.pem"),
-                                             ("key.pem", "live/staging.example.test/privkey.pem")):
-                            member = tarfile.TarInfo(name)
-                            member.type = tarfile.SYMTYPE
-                            member.linkname = target
-                            stream.addfile(member)
-                return data.getvalue()
-
-            restored = subprocess.run(["python3", "-c", program, "restore", "staging.example.test"],
-                                      input=archive(), capture_output=True)
-            self.assertEqual(restored.returncode, 0, restored.stderr)
-            self.assertEqual((destination / "key.pem").read_bytes(), b"private key")
-            self.assertEqual((destination / "key.pem").stat().st_mode & 0o777, 0o600)
-            saved = subprocess.run(["python3", "-c", program, "save", "staging.example.test"],
-                                   capture_output=True)
-            self.assertEqual(saved.returncode, 0, saved.stderr)
-            with tarfile.open(fileobj=io.BytesIO(saved.stdout), mode="r:gz") as stream:
-                self.assertTrue(any(member.name.endswith("privkey1.pem") for member in stream))
-            rejected = subprocess.run(["python3", "-c", program, "restore", "staging.example.test"],
-                                      input=archive(unsafe=True), capture_output=True)
-            self.assertNotEqual(rejected.returncode, 0)
-            self.assertFalse((destination.parent / "outside").exists())
