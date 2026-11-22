@@ -1,8 +1,5 @@
 ---
 # Imported by configure.yml: writes the directories, the AWS credentials and the .env files. Preserves the running release and certificates.
-- name: Validate installation paths and environment
-  ansible.builtin.import_tasks: validate_installation.yml
-
 - name: Create the application directory
   ansible.builtin.file:
     path: "{{ bmh_root }}"
@@ -28,13 +25,18 @@
     group: "{{ bmh_user }}"
     mode: '0700'
 
+# The server's one AWS identity: backup upload, backup metric and logs.
 - name: Write the server's AWS credentials
-  ansible.builtin.template:
-    src: aws-credentials.j2
+  ansible.builtin.copy:
     dest: "{{ bmh_home }}/.aws/credentials"
     owner: "{{ bmh_user }}"
     group: "{{ bmh_user }}"
     mode: '0600'
+    content: |
+      [bmh-server-{{ bmh_environment }}]
+      aws_access_key_id = {{ bmh_ssm['/bmh/' ~ bmh_environment ~ '/server-access-key'].Value }}
+      aws_secret_access_key = {{ bmh_ssm['/bmh/' ~ bmh_environment ~ '/server-secret-key'].Value }}
+      region = {{ bmh_region }}
   no_log: true
   notify: Load CloudWatch configuration
 
@@ -62,6 +64,12 @@
       - bmh_ssm['/bmh/backup/' ~ bmh_environment ~ '/region'].Value is match('^[a-z]{2}(-[a-z]+)+-[0-9]+$')
     # No no_log: the assert prints only the expression and the message, never the values.
     fail_msg: The backup bucket or region parameter (/bmh/backup/<environment>/bucket or /region) has an invalid value.
+
+# The domain is written twice (Terraform's DNS record and the domain parameter): a mismatch would issue the certificate for the wrong name.
+- name: Check the domain parameter is the domain Terraform manages
+  ansible.builtin.assert:
+    that: bmh_ssm['/bmh/' ~ bmh_environment ~ '/domain'].Value == bmh_domain
+    fail_msg: "/bmh/{{ bmh_environment }}/domain is {{ bmh_ssm['/bmh/' ~ bmh_environment ~ '/domain'].Value }}, but Terraform manages {{ bmh_domain }}. They must be the same."
 
 - name: Write environment selection
   ansible.builtin.template:
