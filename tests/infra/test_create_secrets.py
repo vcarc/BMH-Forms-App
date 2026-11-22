@@ -1,6 +1,6 @@
 """create-secrets.yml fills in only what is missing, never overwrites, never prints a value and accepts only staging and prod.
 
-The runs use a fake `aws` on PATH and need ansible-playbook (infra/ansible/requirements.txt).
+The runs use a fake `aws` on PATH. Run from the repo root with `python -m unittest discover -s tests/infra -t .` in a venv with infra/ansible/requirements.txt, as root for the host tests.
 """
 import base64
 import hashlib
@@ -12,13 +12,6 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-
-# Keep direct unittest execution available on hosts without pytest.
-try:
-    import pytest
-    pytestmark = pytest.mark.needs_host
-except ImportError:
-    pass
 
 ROOT = Path(__file__).resolve().parents[2]
 ANSIBLE = ROOT / 'infra/ansible'
@@ -80,7 +73,6 @@ class TestCreateSecretsStatic(unittest.TestCase):
         self.assertNotIn('--overwrite', ''.join(f.read_text() for f in files).replace('--no-overwrite', ''))
 
 
-@unittest.skipUnless(shutil.which('ansible-playbook'), 'needs ansible-playbook')
 class TestCreateSecretsRun(unittest.TestCase):
     def setUp(self):
         self.home = tempfile.mkdtemp()
