@@ -96,7 +96,7 @@ main() {
 
     # An S3 key never starts with a slash, so a leading slash means a local file.
     case "$source" in
-        /*.sql.gz) [ -f "$source" ] && [ -r "$source" ] || die "Cannot read the dump file: $source"
+        /*.sql.gz) { [ -f "$source" ] && [ -r "$source" ]; } || die "Cannot read the dump file: $source"
                    dump=$source ;;
         /*) die "A local dump must end in .sql.gz: $source" ;;
         *) check_key "$source"
