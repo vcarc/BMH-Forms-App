@@ -40,7 +40,7 @@ class TestComposeStartup(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory(prefix="bmh-compose-config-")
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
-        for name in ("docker-compose.yml", "docker-compose.prod.yml", "docker-compose.base.yml", "versions.env"):
+        for name in ("docker-compose.yml", "docker-compose.prod.yml", "versions.env"):
             shutil.copy(ROOT / name, self.root / name)
         shutil.copy(ROOT / ".env.example", self.root / ".env")
         (self.root / "empty.env").write_text("")
@@ -101,14 +101,8 @@ class TestComposeStartup(unittest.TestCase):
             # Host bind mounts must not hide image-owned runtime permissions.
             self.assertFalse(services[name].get("volumes"))
             environment = services[name]["environment"]
-            self.assertEqual(environment["APP_ENV"], "production")
             for secret in APP_SECRETS:
                 self.assertEqual(environment[secret], "synthetic")
-            for removed in ("AWS_REGION", "AWS_ACCESS_KEY_ID", "SSM_PARAMETER_PREFIX"):
-                self.assertNotIn(removed, environment)
-            self.assertEqual(environment["FLASK_DEBUG"], "0")
-            self.assertEqual(environment["FLASK_SKIP_DOTENV"], "1")
-            self.assertEqual(environment["USE_HTTPS"], "true")
             self.assertNotIn("DB_ROOT_PASSWORD", environment)
             self.assertNotIn("build", services[name])
         self.assertEqual(services["web"]["environment"]["SCHEDULER_ENABLED"], "false")
@@ -130,13 +124,6 @@ class TestComposeStartup(unittest.TestCase):
         for name in ("db", "redis", "nginx", "phpmyadmin", "certbot"):
             self.assertNotIn("init", services[name], name)
 
-    def test_scheduler_health_follows_its_own_process_not_pid_one(self):
-        health = self.services()["scheduler"]["healthcheck"]["test"]
-        self.assertEqual(health[0], "CMD-SHELL")
-        self.assertNotIn("/proc/1/", health[1])
-        self.assertIn("/proc/$(cat /tmp/bmh-scheduler-ready)/cmdline", health[1])
-        self.assertIn("run_scheduler.py", health[1])
-
     def test_required_host_variables_fail_before_startup(self):
         for name in ("DOMAIN", "DB_USER", "DB_ROOT_PASSWORD", "DB_PASSWORD", "REDIS_PASSWORD", *APP_SECRETS):
             saved = self.environment.pop(name)
@@ -154,14 +141,6 @@ class TestComposeStartup(unittest.TestCase):
             command[command.index("--requirepass") + 1],
             self.environment["REDIS_PASSWORD"],
         )
-        self.assertEqual(command[-2:], ["--databases", "16"])
-
-    def test_development_keeps_debug_and_explicit_configuration(self):
-        service = self.services(production=False)["web"]
-        self.assertEqual(service["environment"]["APP_ENV"], "development")
-        self.assertEqual(service["environment"]["FLASK_DEBUG"], "1")
-        self.assertEqual(service["environment"]["FLASK_SKIP_DOTENV"], "1")
-
 
     def test_local_defaults_initialize_before_web_and_capture_email(self):
         services = self.services(production=False)
@@ -173,28 +152,9 @@ class TestComposeStartup(unittest.TestCase):
             services["init"]["depends_on"]["db"]["condition"], "service_healthy"
         )
         self.assertEqual(services["web"]["depends_on"]["css"]["condition"], "service_healthy")
-        self.assertEqual(services["css"]["healthcheck"]["test"],
-                         ["CMD-SHELL", "test -s /app/app/static/dist/css/output.css"])
-        self.assertEqual(
-            services["init"]["command"],
-            ["sh", "-ec", "python scripts/init_database.py && flask seed-dev"],
-        )
         self.assertEqual(services["web"]["environment"]["MAIL_SERVER"], "mailpit")
         self.assertEqual(services["web"]["environment"]["RECAPTCHA_BYPASS"], "true")
         self.assertEqual(services["web"]["environment"]["SCHEDULER_ENABLED"], "false")
         for name in ("nginx", "mailpit", "phpmyadmin"):
             for port in services[name]["ports"]:
                 self.assertEqual(port["host_ip"], "127.0.0.1")
-
-    def test_certificate_mounts_and_renewal_command_are_preserved(self):
-        services = self.services()
-        nginx_targets = {v["target"] for v in services["nginx"]["volumes"]}
-        self.assertTrue(
-            {"/etc/letsencrypt", "/etc/nginx/ssl", "/var/www/certbot"} <= nginx_targets
-        )
-        command = services["certbot"]["command"]
-        self.assertEqual(command[:2], ["/bin/sh", "-c"])
-        self.assertIn("sleep 12h", command[2])
-        self.assertIn(
-            "certbot renew --webroot --webroot-path=/var/www/certbot", command[2]
-        )

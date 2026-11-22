@@ -81,8 +81,7 @@ class TestDeploymentRehearsal(unittest.TestCase):
         shutil.copytree(ROOT / 'scripts', self.work / 'scripts')
         shutil.copytree(ROOT / 'tests/stack', self.work / 'support')
         shutil.copy(ROOT / 'docker-compose.prod.yml', self.work)
-        for name in ('docker-compose.base.yml', 'versions.env'):
-            shutil.copy(ROOT / name, self.work)
+        shutil.copy(ROOT / 'versions.env', self.work)
         (self.work / 'support/sitecustomize.py').write_text(
             'from application import configure_test_secrets\nconfigure_test_secrets()\n')
         self.install_certificate_like_a_server()

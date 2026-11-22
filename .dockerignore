@@ -1,121 +1,77 @@
-# Development files
-tests/
-test-artifacts/
-.git/
-.gitignore
-README.md
-docs/
-*.md
-
-# Development dependencies
-node_modules/
-venv/
-.venv/
-__pycache__/
-*.pyc
-*.pyo
-*.pyd
-.Python
-env/
-pip-log.txt
-pip-delete-this-directory.txt
-.tox/
-.coverage
-.coverage.*
-.cache
-nosetests.xml
-coverage.xml
-*.cover
-*.log
-.git
-.mypy_cache
-.pytest_cache
-.hypothesis
-
-# IDE files
-.vscode/
-.idea/
-*.swp
-*.swo
-*~
-
-# OS files
-.DS_Store
-.DS_Store?
-._*
-.Spotlight-V100
-.Trashes
-ehthumbs.db
-Thumbs.db
-
-# Environment files
+# Secrets and data: never image inputs
 .env
 .env.*
 !.env.example
-
-# Development docker files
-docker-compose.yml
-docker-compose.override.yml
-Dockerfile.dev
-Dockerfile
-
-# Build artifacts
-dist/
-build/
-*.egg-info/
-
-# Logs
-logs/
-*.log
-
-# Temporary files
-app/static/tmp/
-tmp/
-temp/
-*.tmp
-*.temp
-
-# Backup files
-*.bak
-*.backup
-
-# Development scripts
-setup-env.sh
-
-# Nginx and SSL files
-# Keep nginx configs/scripts in build context (needed for prod nginx image),
-# but exclude certificate material.
+.aws/
+.deploy/
+/aws-credentials.json
+/credentials.json
+*.pem
+*.key
+*.crt
+*.cert
 nginx/ssl/
 nginx/**/*.pem
 nginx/**/*.key
 nginx/**/*.crt
-*.pem
-*.key
-*.crt
-
-setup-env.sh
-# Local data and host credentials are never image inputs.
 *.sql
 *.sql.gz
 *.dump
-flask_session/
-.aws/
-marketing/
-
-# Host-local manual release state and extracted public assets
-.deploy/
-
-# Match Git's exclusions for host credentials and local databases.
-/aws-credentials.json
-/credentials.json
 *.db
 *.sqlite
 *.sqlite3
 *.session
 cookies.txt
-*.cert
+flask_session/
+marketing/
 
-# Infrastructure configuration and local Terraform inputs never enter images.
+# Build noise
+.git/
+.gitignore
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+._*
+node_modules/
+venv/
+.venv/
+env/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.coverage
+.coverage.*
+.cache
+coverage.xml
+*.cover
+.mypy_cache
+.pytest_cache
+.hypothesis
+*.log
+logs/
+dist/
+build/
+*.egg-info/
+app/static/tmp/
+tmp/
+temp/
+*.tmp
+*.temp
+*.bak
+*.backup
+tests/
+test-artifacts/
+README.md
+docs/
+*.md
+docker-compose.yml
+Dockerfile
+
+# Infrastructure: configuration and Terraform inputs never enter images
 infra/
 **/.terraform/
 *.tfstate

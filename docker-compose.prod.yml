@@ -6,8 +6,13 @@ x-default-logging: &default-logging
     max-size: "10m"
     max-file: "5"
 
-# The app's secrets, rendered into .env by the Configure step. The app reads them as plain environment variables.
-x-app-secrets: &app-secrets
+# What web and scheduler read as plain environment variables; the secrets are rendered into .env by the Configure step.
+# The image and config.py supply the other settings. The scheduler ones are set here because app/tasks.py
+# defaults to the API on and UTC.
+x-app-environment: &app-environment
+  BMH_ENVIRONMENT: ${BMH_ENVIRONMENT:-}
+  SCHEDULER_API_ENABLED: "false"
+  SCHEDULER_TIMEZONE: "America/Sao_Paulo"
   SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env}
   RECAPTCHA_SITE_KEY: ${RECAPTCHA_SITE_KEY:?Set RECAPTCHA_SITE_KEY in .env}
   RECAPTCHA_SECRET_KEY: ${RECAPTCHA_SECRET_KEY:?Set RECAPTCHA_SECRET_KEY in .env}
@@ -27,14 +32,13 @@ services:
       - "80:80"
       - "443:443"
     volumes:
-      - ./nginx/ssl:/etc/letsencrypt:ro  # Mount Let's Encrypt directory structure (read-only)
-      - ./nginx/ssl:/etc/nginx/ssl:ro     # So start-nginx.sh finds cert.pem/key.pem
+      - ./nginx/ssl:/etc/nginx/ssl:ro
       - ./nginx/certbot:/var/www/certbot
       - ./.deploy/assets:/srv/bmh-releases:ro
       - ./.deploy/routing:/etc/nginx/routing:ro
     environment:
-      - DOMAIN=${DOMAIN:?Set DOMAIN in .env}
-      - SSL_MODE=production
+      DOMAIN: ${DOMAIN:?Set DOMAIN in .env}
+      SSL_MODE: production
     depends_on:
       web:
         condition: service_healthy
@@ -52,27 +56,15 @@ services:
 
   # Run the app, allowing old and new copies to overlap during deployment.
   web:
-    extends: {file: docker-compose.base.yml, service: web}
     image: ${BMH_APP_IMAGE:-bmh-production-app:local}
+    # Docker's init (tini) is PID 1 and forwards the stop signal at once. Without it, a container stopped
+    # within a second of starting ignores the signal and is killed after the whole grace period.
+    init: true
+    expose: ['5000']
     stop_grace_period: 150s
-    # The secrets are rendered into .env by the Configure step; the app only reads environment variables.
     environment:
-      APP_ENV: "production"
-      BMH_ENVIRONMENT: ${BMH_ENVIRONMENT:-}
-      <<: *app-secrets
-      FLASK_SKIP_DOTENV: "1"
-      FLASK_DEBUG: "0"
-      FLASK_APP: "app:create_app"
-      SCHEDULER_ENABLED: "false"  # Scheduler runs in dedicated scheduler service
-      SCHEDULER_API_ENABLED: "false"  # Disable scheduler API in production
-      SCHEDULER_TIMEZONE: "America/Sao_Paulo"  # Set to Brazil timezone
-      LOG_LEVEL: "INFO"
-      USE_HTTPS: "true"  # SSL configured for ${DOMAIN}
-      # Gunicorn configuration
-      GUNICORN_WORKERS: ${GUNICORN_WORKERS:-2}  # Number of worker processes
-      GUNICORN_THREADS: ${GUNICORN_THREADS:-2}  # Threads per worker
-      GUNICORN_WORKER_CLASS: ${GUNICORN_WORKER_CLASS:-sync}  # Worker class
-      GUNICORN_TIMEOUT: ${GUNICORN_TIMEOUT:-120}  # Request timeout
+      <<: *app-environment
+      SCHEDULER_ENABLED: "false"  # The scheduler service runs the scheduled tasks
     depends_on:
       db:
         condition: service_healthy
@@ -85,8 +77,7 @@ services:
       timeout: 10s
       retries: 3
       start_period: 40s
-      start_interval: 2s  # Docker Engine 25+; lets rolling updates switch within seconds
-    # Logs are written to stdout/stderr in containers (see LOG_TO_FILES in app)
+      start_interval: 2s  # While starting, check every 2 s so a new release is ready within seconds
     networks:
       - bmh-network
     logging: *default-logging
@@ -94,20 +85,11 @@ services:
   # Run scheduled tasks separately from web requests.
   scheduler:
     image: ${BMH_APP_IMAGE:-bmh-production-app:local}
-    init: true  # same reason as web in docker-compose.base.yml
+    init: true  # Same reason as web
     stop_grace_period: 150s
-    # Same env as web so app can connect to DB/Redis and load config; scheduler runs here only
     environment:
-      APP_ENV: "production"
-      BMH_ENVIRONMENT: ${BMH_ENVIRONMENT:-}
-      <<: *app-secrets
-      FLASK_SKIP_DOTENV: "1"
-      FLASK_DEBUG: "0"
+      <<: *app-environment
       SCHEDULER_ENABLED: "true"
-      SCHEDULER_API_ENABLED: "false"
-      SCHEDULER_TIMEZONE: "America/Sao_Paulo"
-      LOG_LEVEL: "INFO"
-      USE_HTTPS: "true"
     depends_on:
       db:
         condition: service_healthy
@@ -123,23 +105,21 @@ services:
       timeout: 5s
       retries: 3
       start_period: 30s
-    # Logs are written to stdout/stderr in containers (see LOG_TO_FILES in app)
     networks:
       - bmh-network
     logging: *default-logging
 
   # Store application data in MySQL.
   db:
-    extends: {file: docker-compose.base.yml, service: db}
+    image: mysql:${DB_VERSION:?Load versions.env}
     # Give MySQL time to flush and shut down cleanly before Docker kills it.
     stop_grace_period: 120s
     environment:
       # Rendered into .env by the Configure step.
+      MYSQL_DATABASE: bmh_db
       MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?Set DB_ROOT_PASSWORD in .env}
       MYSQL_USER: ${DB_USER:?Set DB_USER in .env}
       MYSQL_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
-    # Port 3306 not exposed externally for security
-    # Services communicate via internal network
     volumes:
       - db_data:/var/lib/mysql
     restart: unless-stopped
@@ -162,9 +142,7 @@ services:
 
   # Run the shared cache and rate-limit counters.
   redis:
-    extends: {file: docker-compose.base.yml, service: redis}
-    # Port 6379 not exposed externally for security
-    # Services communicate via internal network
+    image: redis:${REDIS_VERSION:?Load versions.env}
     environment:
       # Rendered into .env by the Configure step.
       - REDIS_PASSWORD=${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
@@ -230,16 +208,11 @@ services:
   # Check for certificate renewal every twelve hours.
   certbot:
     image: certbot/certbot:${CERTBOT_VERSION:?Load versions.env}
-    container_name: bmh-certbot
-    # Use exec-form command to avoid YAML/Compose token-splitting of multi-line shell loops.
+    # Clear certbot's own entrypoint so the command below runs in sh.
     entrypoint: []
     volumes:
-      # Mount the Let's Encrypt directory (certbot can see your existing cert)
       - ./nginx/ssl:/etc/letsencrypt
-      # Mount webroot for HTTP-01 challenge
-      - ./nginx/certbot:/var/www/certbot
-    environment:
-      - DOMAIN=${DOMAIN}
+      - ./nginx/certbot:/var/www/certbot  # Webroot for the HTTP-01 challenge
     command:
       - /bin/sh
       - -c
@@ -253,7 +226,6 @@ services:
     networks:
       - bmh-network
     logging: *default-logging
-
 
 volumes:
   db_data:

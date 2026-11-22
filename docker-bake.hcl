@@ -14,7 +14,7 @@ variable "RUNNER_ARCH" { default = "X64" }
 # Each architecture keeps its own build cache.
 variable "ARCH" { default = RUNNER_ARCH == "ARM64" ? "arm64" : "amd64" }
 
-# The three groups the jobs build: full, runtime and tools.
+# Two groups: full and runtime; tools is built alone.
 group "full" { targets = ["app", "nginx", "tools"] }
 group "runtime" { targets = ["app", "nginx"] }
 

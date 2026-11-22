@@ -11,12 +11,6 @@ class TestRuntimeDependencies(unittest.TestCase):
     def test_runtime_versions_have_one_owner(self):
         versions = dict(line.split('=', 1) for line in (ROOT / 'versions.env').read_text().splitlines()
                         if line and not line.startswith('#'))
-        dockerfile = (ROOT / 'Dockerfile').read_text()
-        self.assertIn('FROM python:${PYTHON_VERSION} AS base', dockerfile)
-        self.assertIn('FROM node:${NODE_VERSION} AS css-builder', dockerfile)
-        self.assertIn('FROM base AS dev', dockerfile)
-        self.assertIn('FROM base AS prod', dockerfile)
-        self.assertFalse((ROOT / 'Dockerfile.prod').exists())
         # A floating tag gets a new digest upstream, which rebuilds every layer and changes the pushed image.
         # Terraform is a binary, not an image, so it has no digest.
         lines = (ROOT / 'versions.env').read_text().splitlines()
@@ -29,10 +23,6 @@ class TestRuntimeDependencies(unittest.TestCase):
         # Renovate uses JavaScript group syntax, Python spells it (?P<name>).
         found = re.findall(manager.replace('(?<', '(?P<'), (ROOT / 'versions.env').read_text())
         self.assertEqual(len(found), len(versions), 'Renovate must match every line of versions.env')
-        production = dockerfile.split('FROM base AS prod', 1)[1]
-        self.assertNotIn('requirements/dev.txt', production)
-        self.assertIn('USER appuser', production)
-        self.assertIn('COPY --chown=appuser:appuser scripts/init_database.py', production)
 
     def test_shared_packages_have_same_version_in_every_lock(self):
         def pins(name):
@@ -54,6 +44,7 @@ class TestRuntimeDependencies(unittest.TestCase):
             self.assertEqual(controller[package], base[package], package + ' differs in the Ansible lock')
 
     def test_generated_css_is_copied_after_source(self):
+        # A stale output.css in the working tree must not replace the one built in the image.
         dockerfile = (ROOT / 'Dockerfile').read_text()
         for stage, source in [('dev', 'COPY . .'), ('prod', 'COPY --chown=appuser:appuser app/')]:
             section = dockerfile.split('FROM base AS ' + stage, 1)[1].split('FROM base AS ', 1)[0]

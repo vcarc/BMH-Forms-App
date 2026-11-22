@@ -1,7 +1,6 @@
 # check=skip=InvalidDefaultArgInFrom
-# The image versions come from versions.env through Compose, which stops if one is missing.
-# Build CSS, then build the development or production app image.
-# Load the Python and Node versions from versions.env.
+# Build CSS, then the development and production app images.
+# docker-bake.hcl and docker-compose.yml pass the versions from versions.env and stop if one is missing.
 ARG PYTHON_VERSION
 ARG NODE_VERSION
 # Compile the CSS copied into both app images.
@@ -55,6 +54,7 @@ RUN pip install --no-cache-dir --require-hashes -r requirements/prod.txt \
 FROM base AS dev
 # Keep the browser fonts used by the approved screenshots.
 RUN playwright install-deps chromium
+# Python is told not to write bytecode at run time, so compile the libraries once here.
 RUN python -m compileall -q /usr/local/lib
 RUN pip install --no-cache-dir --require-hashes -r requirements/dev.txt
 # Copy Node and npm to run JavaScript and CSS tests.

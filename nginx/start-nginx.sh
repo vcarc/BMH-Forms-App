@@ -30,14 +30,6 @@ if [ "$SSL_MODE" = "production" ]; then
         log "Or place cert.pem and key.pem in nginx/ssl/ then restart nginx."
         exit 1
     fi
-
-    # Config is baked in by prod/Dockerfile as /etc/nginx/nginx.conf — do not swap at runtime.
-    if [ ! -f /etc/nginx/nginx.conf ]; then
-        log "ERROR: /etc/nginx/nginx.conf missing (image build misconfigured)"
-        exit 1
-    fi
-    log "Using image nginx config (/etc/nginx/nginx.conf)"
-    
 else
     log "Development mode: Using self-signed certificates or HTTP only"
     
