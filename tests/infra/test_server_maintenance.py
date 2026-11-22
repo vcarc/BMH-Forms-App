@@ -1,4 +1,7 @@
-"""scripts/server-maintenance.sh with stub commands: silent when healthy, one alert email when not, reboot only when pending."""
+"""scripts/server-maintenance.sh with stub commands: silent when healthy, one alert email when not, reboot only when pending.
+
+Run from the repo root with `python -m unittest discover -s tests/infra -t .` in a venv with infra/ansible/requirements.txt, as root for the host tests.
+"""
 import os
 from pathlib import Path
 import shutil
@@ -6,16 +9,9 @@ import subprocess
 import tempfile
 import unittest
 
-try:
-    import pytest
-    pytestmark = pytest.mark.needs_host
-except ImportError:
-    pass
-
 ROOT = Path(__file__).resolve().parents[2]
 
 
-@unittest.skipUnless(shutil.which('flock') and shutil.which('bash'), 'Needs flock (Linux)')
 class TestServerCare(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory(prefix='bmh-maintenance-')

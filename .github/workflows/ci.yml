@@ -52,14 +52,7 @@ jobs:
           - '!.github/actions/infra-*/**'
           - '!.github/actions/ssh-*/**'
           - '!.github/actions/install-tools/**'
-          - '!tests/unit/test_infrastructure_workflow.py'
-          - '!tests/unit/test_terraform_layout.py'
-          - '!tests/unit/test_ansible_host.py'
-          - '!tests/unit/test_publish_images.py'
-          - '!tests/unit/test_deploy_steps.py'
-          - '!tests/unit/test_parameters_declaration.py'
-          - '!tests/unit/test_create_secrets.py'
-          - '!tests/unit/test_server_maintenance.py'
+          - '!tests/infra/**'
           - '!requirements/base.txt'
           # Infrastructure checks: the infrastructure, its scripts and tests, pinned tool versions, and every workflow and action.
           infra:
@@ -70,14 +63,7 @@ jobs:
           - 'deploy/systemd/**'
           - '.github/workflows/**'
           - '.github/actions/**'
-          - 'tests/unit/test_infrastructure_workflow.py'
-          - 'tests/unit/test_terraform_layout.py'
-          - 'tests/unit/test_ansible_host.py'
-          - 'tests/unit/test_publish_images.py'
-          - 'tests/unit/test_deploy_steps.py'
-          - 'tests/unit/test_parameters_declaration.py'
-          - 'tests/unit/test_create_secrets.py'
-          - 'tests/unit/test_server_maintenance.py'
+          - 'tests/infra/**'
           - 'tests/staging/acceptance.py'
           - 'versions.env'
           - 'requirements/base.txt'
@@ -188,7 +174,7 @@ jobs:
         ansible-lint --offline
 
     - name: Run pipeline unit tests
-      run: sudo -E "$RUNNER_TEMP/ansible/bin/python" -m unittest tests.unit.test_ansible_host tests.unit.test_infrastructure_workflow tests.unit.test_terraform_layout tests.unit.test_publish_images tests.unit.test_deploy_steps tests.unit.test_parameters_declaration tests.unit.test_create_secrets tests.unit.test_server_maintenance -v
+      run: sudo -E env "PATH=$PATH" "$RUNNER_TEMP/ansible/bin/python" -m unittest discover -s tests/infra -t . -v
 
   # Run the source tests and frontend checks without starting application services.
   unit:

@@ -1,21 +1,13 @@
-"""infra/parameters.yml is the one list of SSM parameters; the server files must use it and the playbooks keep values out of logs."""
+"""infra/parameters.yml is the one list of SSM parameters; the server files must use it and the playbooks keep values out of logs.
+
+Run from the repo root with `python -m unittest discover -s tests/infra -t .` in a venv with infra/ansible/requirements.txt, as root for the host tests.
+"""
 import ast
 from pathlib import Path
 import unittest
 
+import yaml
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
-
-# Keep direct unittest execution available on hosts without pytest.
-try:
-    import pytest
-    pytestmark = pytest.mark.needs_host
-except ImportError:
-    pass
-
-try:
-    import yaml
-except ImportError:
-    yaml = None
 
 ROOT = Path(__file__).resolve().parents[2]
 ANSIBLE = ROOT / 'infra/ansible'
@@ -50,7 +42,6 @@ def tasks_of(path):
     return [task for play in document for section in ('pre_tasks', 'tasks', 'handlers') for task in walk(play.get(section, []))]
 
 
-@unittest.skipUnless(yaml is not None, "Requires PyYAML on the workflow runner")
 class TestParametersDeclaration(unittest.TestCase):
     def test_every_entry_is_well_formed_and_unique(self):
         seen = set()

@@ -1,21 +1,15 @@
-"""Run the shell of the CD deploy job's steps (Require main, Write the release settings) on fixtures; no AWS or network."""
+"""Run the shell of the CD deploy job's steps (Require main, Write the release settings) on fixtures; no AWS or network.
+
+Run from the repo root with `python -m unittest discover -s tests/infra -t .` in a venv with infra/ansible/requirements.txt, as root for the host tests.
+"""
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
 import unittest
 
-try:
-    import pytest
-    pytestmark = pytest.mark.needs_host
-except ImportError:
-    pass
-try:
-    import yaml
-except ImportError:
-    yaml = None
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 APP_DIGEST, NGINX_DIGEST = "sha256:" + "1" * 64, "sha256:" + "2" * 64
@@ -26,7 +20,6 @@ def deploy_step(name):
     return next(step for step in workflow["jobs"]["deploy"]["steps"] if step.get("name") == name)
 
 
-@unittest.skipUnless(yaml is not None and shutil.which("jq") and shutil.which("git"), "Requires PyYAML, jq and git")
 class TestDeploySteps(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory(prefix="deploy-steps-")
@@ -108,7 +101,6 @@ STUBS = {
 SECRET = "SECRET-KEY-MATERIAL"
 
 
-@unittest.skipUnless(yaml is not None and shutil.which("jq"), "Requires PyYAML and jq")
 class TestSshSteps(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory(prefix="ssh-steps-")
@@ -195,7 +187,6 @@ class TestSshSteps(unittest.TestCase):
         self.assertEqual(self.run_script(script, expires="absent").returncode, 0)
 
 
-@unittest.skipUnless(yaml is not None and shutil.which("jq"), "Requires PyYAML and jq")
 class TestHostJobOutput(unittest.TestCase):
     def test_the_configuration_output_has_no_account_id_but_the_release_still_gets_the_bucket(self):
         with tempfile.TemporaryDirectory(prefix="host-job-") as directory:

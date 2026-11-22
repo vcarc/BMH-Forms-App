@@ -1,4 +1,7 @@
-"""Guard the Infra - Terraform workflow contract and destroy allowlist without AWS."""
+"""Guard the Infra - Terraform workflow contract and destroy allowlist without AWS.
+
+Run from the repo root with `python -m unittest discover -s tests/infra -t .` in a venv with infra/ansible/requirements.txt, as root for the host tests.
+"""
 import json
 import os
 import re
@@ -8,18 +11,9 @@ import subprocess
 import tempfile
 import unittest
 
-# Keep direct unittest execution available on hosts without pytest.
-try:
-    import pytest
-    pytestmark = pytest.mark.needs_host
-except ImportError:
-    pass
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-try:
-    import yaml
-except ImportError:
-    yaml = None
 
 
 def plan_change(actions, address="module.environment[0].aws_lightsail_instance.staging[0]",
@@ -34,7 +28,6 @@ def load_workflow(name):
     return workflow, workflow.get("on", workflow.get(True))
 
 
-@unittest.skipUnless(yaml is not None, "Requires PyYAML on the workflow runner")
 class TestInfrastructureWorkflow(unittest.TestCase):
     """infra.yml is the only Terraform workflow: run by hand or called by CD. CD does the Ansible work."""
 
@@ -162,7 +155,7 @@ class TestInfrastructureWorkflow(unittest.TestCase):
             (["Dockerfile"], True, False), (["infra/modules/environment/main.tf"], False, True),
             (["scripts/ci/publish_images.py"], False, True), (["scripts/deploy.sh"], True, True),
             (["deploy/systemd/bmh-backup@.service"], True, True), (["versions.env"], True, True),
-            (["tests/unit/test_publish_images.py"], False, True), (["tests/unit/test_deploy_steps.py"], False, True),
+            (["tests/infra/test_publish_images.py"], False, True), (["tests/infra/test_new_check.py"], False, True),
             (["tests/staging/acceptance.py"], True, True),
             (["requirements/base.txt"], False, True), (["infra/README.md"], False, True),
             (["docs/AWS_SETUP.md"], False, False), (["infra/environments/staging/README.md"], False, True),
@@ -202,7 +195,6 @@ class TestInfrastructureWorkflow(unittest.TestCase):
         self.assertNotIn("aws-actions", json.dumps(job))
 
 
-@unittest.skipUnless(yaml is not None, "Requires PyYAML on the workflow runner")
 class TestUpdateScreenshotsWorkflow(unittest.TestCase):
     """update-screenshots.yml is manual only and ends by starting ci.yml on the branch it pushed."""
 
@@ -223,7 +215,6 @@ class TestUpdateScreenshotsWorkflow(unittest.TestCase):
         self.assertEqual(self.job["steps"][-1]["run"].splitlines()[-1], 'gh workflow run ci.yml --ref "$branch"')
 
 
-@unittest.skipUnless(yaml is not None, "Requires PyYAML on the workflow runner")
 class TestCdWorkflow(unittest.TestCase):
     """cd.yml publishes the images after a merge to main and deploys them to staging; the work is in scripts/ci."""
 
@@ -476,7 +467,6 @@ class TestCdWorkflow(unittest.TestCase):
                 self.assertNotIn("${{", step.get("run", ""), step.get("name"))
 
 
-@unittest.skipUnless(shutil.which("jq"), "Requires jq")
 class TestPlanPolicy(unittest.TestCase):
     """infra/plan-policy.jq on sample saved-plan JSON, without AWS."""
 
@@ -531,7 +521,6 @@ class TestPlanPolicy(unittest.TestCase):
         self.assertNotEqual(self.check("destroy", [plan_change(["delete"])], environment="prod").returncode, 0)
 
 
-@unittest.skipUnless(shutil.which("jq") and yaml is not None, "Requires jq and PyYAML")
 class TestInfrastructureScripts(unittest.TestCase):
     """The CD host job's script without AWS; Terraform is a stub."""
 
@@ -608,7 +597,6 @@ def action_steps(name):
     return yaml.safe_load((ROOT / ".github/actions" / name / "action.yml").read_text())["runs"]["steps"]
 
 
-@unittest.skipUnless(yaml is not None, "Requires PyYAML on the workflow runner")
 class TestTemporarySshAccess(unittest.TestCase):
     """The ssh-access and ssh-close actions are plain steps; they keep the same security rules as the old script."""
 
