@@ -21,6 +21,8 @@ candidate=''                                  # the recipes: the new web contain
 draining_workers=''                           # reload_nginx: workers that must finish before the old web stops
 path=''                                       # rolling or maintenance; empty means nothing was replaced
 phase=preparing                               # how far the deploy got; see recover_from_failure
+# CD reads this marker when a deploy fails: only a release that already took traffic needs to be rolled back by CD.
+MARKER=new-release-live
 
 # ---- Setup ----
 heading() { printf '\n== %s ==\n' "$1"; }
@@ -60,9 +62,8 @@ prepare_environment() {
     cd "$ROOT"
     STATE=$ROOT/.deploy
     [ -f .env ] || die 'Missing .env: the server is not configured. Run the Configure step first.'
-    # One deploy at a time. The daily backup timer runs under flock on this same file, so a backup and a deploy
-    # never overlap; backup.sh itself takes no lock, so the one this script starts below cannot deadlock.
-    # The kernel releases the lock when the script ends, even when it is killed.
+    # One deploy at a time. The backup timer and restore.sh lock this file too; backup.sh itself takes no lock, so
+    # the one this script starts cannot deadlock. The kernel releases the lock when the script ends, even killed.
     mkdir -p "$STATE/routing" "$STATE/assets"
     chmod 755 "$STATE/routing" "$STATE/assets"
     exec 9> "$STATE/deploy.lock"
@@ -117,15 +118,10 @@ alive() {
 
 running_image() { local c; c=$(dc ps -q "$1"); [ -z "$c" ] || docker inspect -f '{{.Config.Image}}' "$c"; }
 
-# Compose labels every container with the hash of the whole service definition it was created from
-# (image, command, environment, healthcheck, volumes, stop_grace_period...), and `config --hash` computes
-# the same hash for the definition on disk: the two are equal exactly when `up` would keep the container.
-# One caveat, deliberate: the environment is part of the definition, so a rotated database or Redis secret
-# counts as a change. For Redis that is right (the password is a command flag, only a restart applies it).
-# For MySQL the user's password only changes with ALTER USER; recreating the container then fails its health
-# check until that was done, which stops the deploy with the app still stopped and the maintenance page up.
-# A Compose upgrade that changes how it hashes causes one extra restart behind the maintenance page, with a
-# backup first; the recreate rewrites the label, so the next deploy is quiet again.
+# Compose labels each container with the hash of its whole service definition; `config --hash` computes the
+# same for the definition on disk, so they are equal exactly when `up` would keep the container. The environment
+# is part of it: a rotated Redis secret is a real change (a command flag), but MySQL's password only changes
+# with ALTER USER, so a recreate then fails its health check and the app stays stopped.
 # Fails (status 1) when Compose cannot say: callers must stop the deploy, never read that as "changed".
 planned_hash() {
     local hash
@@ -212,17 +208,15 @@ check_server_is_ready() {
     if [ "$(printf '%s\n' "$old_web" | grep -c .)" -gt 1 ]; then
         die 'More than one web container is running; inspect "docker compose ps" first.'
     fi
-    # Certificates belong to Ansible (the deploy playbook makes sure one exists before this script runs).
-    # A symlink counts as present: on a server the pair links into Certbot's root-only live/ and archive/ folders,
-    # which this user cannot read (Nginx reads them as root).
+    # Certificates belong to Ansible. A symlink counts as present: on a server the pair links into Certbot's
+    # root-only live/ and archive/ folders, which this user cannot read (Nginx reads them as root).
     local file
     for file in nginx/ssl/cert.pem nginx/ssl/key.pem; do
         if [ ! -e "$file" ] && [ ! -L "$file" ]; then
             die 'No certificate for Nginx (nginx/ssl/cert.pem and key.pem): run the deploy playbook (infra/ansible/deploy.yml), which creates a placeholder until Certbot issues the real one.'
         fi
     done
-    # While only the placeholder certificate exists (the marker stays until the HTTPS step installs the real one,
-    # so a retried deploy too), the smoke check cannot verify the certificate.
+    # While only the placeholder certificate exists, the smoke check cannot verify the certificate.
     if [ -f nginx/ssl/.placeholder ]; then
         export BMH_SMOKE_INSECURE=1
     fi
@@ -231,8 +225,7 @@ check_server_is_ready() {
 detect_data_service_changes() {
     heading 'Checking MySQL and Redis'
     local db_hash_planned redis_hash_planned
-    # Resolved here, where a failure really stops the deploy before anything is touched (also before a stopped
-    # db or redis is started).
+    # Resolved before anything is touched, so a failure stops the deploy while nothing has changed.
     db_hash_planned=$(planned_hash db) || die 'Compose could not compute the configuration hash of db; nothing was changed.'
     redis_hash_planned=$(planned_hash redis) || die 'Compose could not compute the configuration hash of redis; nothing was changed.'
     # Start only what is stopped: a running service whose definition changed is handled below, with its backup.
@@ -299,8 +292,7 @@ back_up_database_if_needed() {
     # backup.sh skips quietly while the database has no tables; any other failure stops the deploy here.
     local database
     database=$(dc ps -q db)
-    # Configure writes the host settings (environment, backup bucket and region) to .deploy/environment. They are
-    # loaded in a subshell, as the systemd unit gets them, so they reach backup.sh and nothing else in the deploy.
+    # The host settings Configure wrote reach backup.sh only, as they do under the systemd unit.
     [ -f "$ROOT/.deploy/environment" ] || die 'Missing .deploy/environment: the server is not configured. Run the Configure step first.'
     (
         set -a
@@ -320,8 +312,8 @@ update_data_services() {
     previous_redis=$(running_image redis)
     # The old definition is not kept on disk. Starting a previous image brings it back only when that
     # reproduces the running container's hash, which proves that nothing but the image changed.
-    [ "$(DB_VERSION=${previous_db#mysql:} dc config --hash=db | awk '{print $2}')" = "$db_hash_before" ] || restore_db=false
-    [ "$(REDIS_VERSION=${previous_redis#redis:} dc config --hash=redis | awk '{print $2}')" = "$redis_hash_before" ] || restore_redis=false
+    [ "$(DB_VERSION=${previous_db#mysql:} planned_hash db)" = "$db_hash_before" ] || restore_db=false
+    [ "$(REDIS_VERSION=${previous_redis#redis:} planned_hash redis)" = "$redis_hash_before" ] || restore_redis=false
     # A newer mysqld may already have upgraded the data dictionary: only a patch release is restored by itself.
     series=$(mysql_series "$previous_db")
     [ -n "$series" ] && [ "$series" = "$(mysql_series "$(planned_image db)")" ] || restore_db=false
@@ -383,9 +375,9 @@ migrate_database() {
         risky=(--allow-risky)
     fi
     phase=migrating
-    touch migrations.log
-    chmod 600 migrations.log
-    BMH_APP_IMAGE=$image dc run --rm --no-deps -T web python scripts/init_database.py "${risky[@]}" 2>&1 | tee migrations.log
+    touch "$STATE/migrations.log"
+    chmod 600 "$STATE/migrations.log"
+    BMH_APP_IMAGE=$image dc run --rm --no-deps -T web python scripts/init_database.py "${risky[@]}" 2>&1 | tee "$STATE/migrations.log"
     phase=$phase_before
 }
 
@@ -407,16 +399,25 @@ check_release() {
     docker exec "$container" curl -fsS -o /dev/null http://127.0.0.1:5000/login
 }
 
-# Copy before routing traffic; an existing release stays as it is. Touch it: the two newest are kept.
+# Nginx serves a release's static files from its cache folder, so the folder must hold exactly this image's files.
+# Extract them every time; a folder cached earlier is kept only when identical. Fails before any traffic moves.
 cache_release_assets() {
-    local target=$STATE/assets/$release staging
-    if [ ! -d "$target" ]; then
-        staging=$(mktemp -d "$STATE/assets/.extract.XXXXXX")
-        if ! { docker cp "$1:/app/app/static/." "$staging/" && chmod -R a+rX "$staging" && mv "$staging" "$target"; }; then
-            rm -rf -- "$staging"
-            return 1
-        fi
+    local target=$STATE/assets/$release fresh
+    fresh=$(mktemp -d "$STATE/assets/.extract.XXXXXX")
+    if ! { docker cp "$1:/app/app/static/." "$fresh/" && chmod -R a+rX "$fresh"; }; then
+        rm -rf -- "$fresh"
+        return 1
     fi
+    if [ ! -d "$target" ]; then
+        mv "$fresh" "$target" || { rm -rf -- "$fresh"; return 1; }
+    elif ! diff -rq "$fresh" "$target" >/dev/null; then
+        rm -rf -- "$fresh"
+        echo "The cached assets in .deploy/assets/$release differ from image $image. Nothing was switched. Move that folder aside and deploy again." >&2
+        return 1
+    else
+        rm -rf -- "$fresh"
+    fi
+    # The two newest folders are kept.
     touch "$target"
 }
 
@@ -470,6 +471,8 @@ remove_old_images_and_assets() {
         printf '%s\n' "$keep" | grep -qxF "$id" || docker image rm "$id" >/dev/null 2>&1 || true
     done
     { ls -1dt "$STATE"/assets/*/ 2>/dev/null || true; } | tail -n +3 | while IFS= read -r directory; do rm -rf -- "$directory"; done
+    # Extractions an interrupted deploy left behind (the glob above skips dot folders).
+    rm -rf -- "$STATE"/assets/.extract.*
 }
 
 # ---- Failure recovery ----
@@ -483,8 +486,6 @@ on_exit() {
     exit "$status"
 }
 
-# CD reads this marker when a deploy fails: only a release that already took traffic needs to be rolled back by CD.
-MARKER=new-release-live
 mark_traffic_moved() { : > "$STATE/$MARKER"; }
 
 # What a failed or interrupted deploy leaves behind depends only on the path it took and the phase it reached.
@@ -514,7 +515,7 @@ recover_from_failure() {
                     echo 'The scheduler is still stopped.' >&2
                 fi
             fi
-            echo "Inspect: migrations.log, then: COMPOSE_FILE=docker-compose.prod.yml BMH_APP_IMAGE=$image docker compose --env-file versions.env --env-file .env run --rm --no-deps -T web flask --app app.database:create_migration_app db current" >&2
+            echo "Inspect: .deploy/migrations.log, then: COMPOSE_FILE=docker-compose.prod.yml BMH_APP_IMAGE=$image docker compose --env-file versions.env --env-file .env run --rm --no-deps -T web flask --app app.database:create_migration_app db current" >&2
             ;;
         scheduler_stopped | live)
             if [ "$scheduler_stopped" = true ]; then
