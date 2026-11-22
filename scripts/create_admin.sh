@@ -1,83 +1,47 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Create an administrator using a one-off container from the active release.
-
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+die() { echo "$*" >&2; exit 1; }
 
-cd "$PROJECT_ROOT"
-[ -f .env ] || { echo 'Missing .env: the server is not configured. Run the Configure step first.' >&2; exit 1; }
+usage() {
+    cat >&2 <<'USAGE'
+Usage: scripts/create_admin.sh EMAIL NAME CPF [--password-stdin] [--cvs-member]
 
-dc() { docker compose --env-file versions.env --env-file .env "$@"; }
+  EMAIL, NAME, CPF  The administrator; the CPF has the format 123.456.789-00.
+  --password-stdin  Read the password from standard input. Without it the user is only pre-registered.
+  --cvs-member      Mark the user as a CVS member.
 
-# Check if required arguments provided
-if [ $# -lt 3 ]; then
-    echo "Usage: $0 <email> <name> <cpf> [password] [options]"
-    echo ""
-    echo "Required:"
-    echo "  email    - Admin user email address"
-    echo "  name     - Admin user full name"
-    echo "  cpf      - Admin user CPF (format: 123.456.789-00)"
-    echo ""
-    echo "Optional:"
-    echo "  password - Admin user password (if not provided, user will be pre-registered)"
-    echo ""
-    echo "Flags:"
-    echo "  --password-stdin     - Read the password from standard input (recommended)"
-    echo "  --cvs-member         - Mark user as CVS member"
-    echo ""
-    echo "Examples:"
-    printf '%s\n' "  printf '%s\\n' \"\$admin_password\" | $0 admin@example.com 'Admin Name' '123.456.789-00' --password-stdin"
-    echo "  $0 admin@example.com 'Admin Name' '123.456.789-00' --cvs-member"
-    exit 1
-fi
+Example:
+  printf '%s\n' "$admin_password" | scripts/create_admin.sh admin@example.com 'Admin Name' '123.456.789-00' --password-stdin
+USAGE
+    exit 2
+}
 
-# Run the image the web container runs now; without one, Compose falls back to the local image.
-web=$(dc -f docker-compose.prod.yml ps -q web | head -n 1)
-if [ -n "$web" ]; then
-    BMH_APP_IMAGE=$(docker inspect -f '{{.Config.Image}}' "$web")
-    export BMH_APP_IMAGE
-fi
+dc() { docker compose -f docker-compose.prod.yml --env-file versions.env --env-file .env "$@"; }
 
-EMAIL="$1"
-NAME="$2"
-CPF="$3"
-shift 3
-
-# Build command arguments array
-ARGS=("flask" "create-admin" "--email" "$EMAIL" "--name" "$NAME" "--cpf" "$CPF")
-
-# Add password if provided (next argument is not a flag)
-if [ $# -gt 0 ] && [[ ! "$1" =~ ^-- ]]; then
-    ARGS+=("--password" "$1")
-    shift
-fi
-
-# Add remaining flags
-while [ $# -gt 0 ]; do
-    ARGS+=("$1")
-    shift
+[ "$#" -ge 3 ] || usage
+for argument in "${@:4}"; do
+    # Only these two. A password on the command line would show in the process list and the shell history.
+    case "$argument" in --password-stdin | --cvs-member) ;; *) usage ;; esac
 done
 
-echo "Creating admin user..."
-echo "Email: $EMAIL"
-echo "Name: $NAME"
-echo "CPF: $CPF"
-echo ""
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+[ -f .env ] || die 'Missing .env: the server is not configured. Run the Configure step first.'
 
-# Run in one-off container with no TTY
-if dc -f docker-compose.prod.yml run --rm --no-deps \
-    -T \
-    -e APP_ENV=production \
-    -e FLASK_DEBUG=0 \
-    web "${ARGS[@]}"; then
-    echo ""
-    echo "Admin user created successfully!"
-else
-    EXIT_CODE=$?
-    echo ""
-    echo "Failed to create admin user (exit code: $EXIT_CODE)"
-    exit $EXIT_CODE
-fi
+# Run the image the web container runs now.
+web=$(dc ps -q web | head -n 1)
+[ -n "$web" ] || die 'No web container is running; deploy first.'
+BMH_APP_IMAGE=$(docker inspect -f '{{.Config.Image}}' "$web")
+export BMH_APP_IMAGE
 
+ARGS=(flask create-admin --email "$1" --name "$2" --cpf "$3" "${@:4}")
+
+echo "Creating the administrator $1."
+# One-off container without a TTY, so the password can be piped in. docker-compose.prod.yml sets the production environment.
+dc run --rm --no-deps -T web "${ARGS[@]}" || {
+    code=$?
+    echo "Failed to create admin user (exit code: $code)" >&2
+    exit "$code"
+}
+echo 'Admin user created successfully!'

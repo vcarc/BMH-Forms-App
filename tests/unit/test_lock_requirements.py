@@ -32,8 +32,10 @@ class TestLockRequirements(unittest.TestCase):
             (self.root / "requirements" / (target + ".txt")).write_text("original-" + target)
         shutil.copy(ROOT / "versions.env", self.root / "versions.env")
         self.log = self.root / "commands.jsonl"
+        python_version = dict(line.split("=", 1) for line in (ROOT / "versions.env").read_text().splitlines()
+                              if "=" in line)["PYTHON_VERSION"]
         self.environment = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ["PATH"],
-                                BMH_LOCK_LOG=str(self.log), TMPDIR=str(self.root))
+                                BMH_LOCK_LOG=str(self.log), TMPDIR=str(self.root), EXPECTED_PYTHON=python_version)
         self.stub("pip", "pass\n")
         self.stub("pip-compile", '''import json, os, sys
 from pathlib import Path
@@ -52,7 +54,7 @@ if os.getenv('BMH_FAIL_LOCK') == output:
         # Execute the actual embedded shell with fake pip/pip-compile commands.
         self.stub("docker", '''import os, subprocess, sys
 args = sys.argv[1:]
-assert any(arg.startswith('python:3.12-slim-bookworm@sha256:') for arg in args)
+assert 'python:' + os.environ['EXPECTED_PYTHON'] in args
 mount = args[args.index('--mount') + 1]
 directory = mount.split('source=', 1)[1].split(',target=', 1)[0]
 environment = os.environ.copy()
