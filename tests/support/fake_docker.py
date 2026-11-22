@@ -14,6 +14,7 @@ config --hash=a,b` prints the hash of the definition on disk, and `up` recreates
 """
 import json
 import os
+import signal
 import sys
 from pathlib import Path
 
@@ -42,7 +43,7 @@ def find_image(state, ref):
 
 
 def container(state, ident):
-    return next((c for c in state['containers'] if c['id'] == ident or c.get('name') == ident), None)
+    return next((c for c in state['containers'] if c['id'] == ident), None)
 
 
 def service_containers(state, service, running_only=True):
@@ -137,8 +138,9 @@ def compose(state, args):
             if os.getenv('BMH_PARTIAL_SCALE'):
                 return 19
             if os.getenv('BMH_INTERRUPT_SCALE'):
-                import signal
                 os.kill(os.getppid(), signal.SIGTERM)
+            if os.getenv('BMH_HANGUP_SCALE'):
+                os.kill(os.getppid(), signal.SIGHUP)
         else:
             unhealthy = False
             for service in services or ALL_SERVICES:
@@ -189,9 +191,7 @@ def run(state, args):
     command = args[0]
     if command == 'compose':
         return compose(state, args[1:])
-    if command in ('info', 'buildx', 'logs'):
-        return 0
-    elif command == 'ps':
+    if command == 'ps':
         # Containers a Compose "run" left behind carry the one-off label.
         for c in state['containers']:
             if c.get('oneoff') and c['running']:
@@ -204,7 +204,7 @@ def run(state, args):
         if c is None:
             return 1
         if '.Name' in fmt:
-            print('/' + c.get('name', c['id']))
+            print('/' + c['id'])
         elif 'config-hash' in fmt:
             print(container_hash(c))
         elif '.State.Status' in fmt and 'Health' not in fmt:
@@ -230,14 +230,12 @@ def run(state, args):
     elif command == 'stop':
         container(state, args[-1])['running'] = False
         if os.getenv('BMH_INTERRUPT_STOP') and '150' in args:
-            import signal
             os.kill(os.getppid(), signal.SIGTERM)
     elif command == 'rm':
         names = [a for a in args[1:] if not a.startswith('-')]
         if not any(container(state, n) for n in names):
             return 1
-        state['containers'] = [c for c in state['containers']
-                               if c['id'] not in names and c.get('name') not in names]
+        state['containers'] = [c for c in state['containers'] if c['id'] not in names]
     elif command == 'cp':
         destination = Path(args[-1])
         destination.mkdir(parents=True, exist_ok=True)
@@ -263,9 +261,9 @@ def image_command(state, command, args):
             print(image['id'])
     elif command == 'ls':
         wanted = args[args.index('--filter') + 1].removeprefix('label=').split('=')[0]
-        for ref, image in state['images'].items():
+        for image in state['images'].values():
             if wanted in image.get('labels', ()):
-                print(ref if '--format' in args else image['id'])
+                print(image['id'])
     elif command == 'rm':
         image = find_image(state, args[-1])
         refs = [ref for ref, i in state['images'].items() if image and i['id'] == image['id']]

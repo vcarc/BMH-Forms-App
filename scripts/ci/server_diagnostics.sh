@@ -26,7 +26,7 @@ else echo 'cannot tell: neither fuser nor lsof is installed'; fi
 step 'backup services'; systemctl list-units 'bmh-backup*' --all --no-pager 2>&1 | head -n 12 || true
 if [ "$1" = staging ]; then
   step 'last failed deploy'; tail -n 50 .deploy/last-failed-deploy.log || true
-  step migrations; tail -n 30 migrations.log || true
+  step migrations; tail -n 30 .deploy/migrations.log || true
   step 'backup journal'; journalctl -u 'bmh-backup*' --no-pager -n 30 2>&1 | tail -n 30 || true
   for name in $(docker ps -a --format '{{.Names}}' 2> /dev/null | grep -E 'web|nginx' | head -n 4); do
     step "logs $name"; docker logs --tail 30 "$name" 2>&1 || true

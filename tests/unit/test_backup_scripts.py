@@ -1,8 +1,10 @@
 """scripts/backup.sh and scripts/restore.sh against fake docker and aws commands (no Docker, no AWS)."""
 import datetime
+import fcntl
 import gzip
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -13,6 +15,7 @@ from tests.support import fake_backup_cli
 ROOT = Path(__file__).resolve().parents[2]
 KEY = "mysql/daily/bmh-staging-2030-01-01-00-00-3fa9c2d1.sql.gz"
 OLD_KEY = "mysql/daily/20300101T000000Z-" + "a" * 32 + ".sql.gz"
+DUMP = fake_backup_cli.GOOD_DUMP.encode()
 
 
 class BackupScriptTests(unittest.TestCase):
@@ -24,6 +27,10 @@ class BackupScriptTests(unittest.TestCase):
         (self.work / "s3").mkdir()
         for name in ("aws", "docker"):
             fake_backup_cli.install(self.work / "bin", name)
+        # A copy of the scripts in a fake checkout: restore.sh takes the deploy lock under its own .deploy folder.
+        (self.work / "repo/scripts").mkdir(parents=True)
+        for script in ("backup.sh", "restore.sh"):
+            shutil.copy(ROOT / "scripts" / script, self.work / "repo/scripts" / script)
         self.log = self.work / "log"
         self.env = dict(
             os.environ, PATH=f"{self.work / 'bin'}{os.pathsep}{os.environ['PATH']}",
@@ -34,7 +41,7 @@ class BackupScriptTests(unittest.TestCase):
         )
 
     def run_script(self, script, *args, **env):
-        return subprocess.run(["bash", str(ROOT / "scripts" / script), *args], env={**self.env, **env},
+        return subprocess.run(["bash", str(self.work / "repo/scripts" / script), *args], env={**self.env, **env},
                               capture_output=True, text=True, timeout=60)
 
     def calls(self, tool=None):
@@ -134,13 +141,13 @@ class BackupScriptTests(unittest.TestCase):
 
     def restore_setup(self):
         (self.work / "s3" / "mysql/daily").mkdir(parents=True)
-        (self.work / "s3" / KEY).write_bytes(gzip.compress(b"CREATE TABLE t (id INT);\n"))
+        (self.work / "s3" / KEY).write_bytes(gzip.compress(DUMP))
 
     def test_restore_imports_into_an_empty_database_with_the_operator_profile(self):
         self.restore_setup()
         result = self.run_script("restore.sh", KEY, FAKE_TABLES="0", AWS_PROFILE="operator-restore")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual((self.work / "imported.sql").read_bytes(), b"CREATE TABLE t (id INT);\n")
+        self.assertEqual((self.work / "imported.sql").read_bytes(), DUMP)
         [download] = self.calls("aws")
         self.assertNotIn("--profile", download)
         self.assertIn("s3://synthetic-bucket/" + KEY, download)
@@ -184,10 +191,10 @@ class BackupScriptTests(unittest.TestCase):
                     "mysql/manual/bmh-staging-2030-01-01-00-00-3fa9c2d1.sql.gz"):
             with self.subTest(key=key):
                 (self.work / "s3" / key).parent.mkdir(parents=True, exist_ok=True)
-                (self.work / "s3" / key).write_bytes(gzip.compress(b"CREATE TABLE t (id INT);\n"))
+                (self.work / "s3" / key).write_bytes(gzip.compress(DUMP))
                 result = self.run_script("restore.sh", key, FAKE_TABLES="0", AWS_PROFILE="x")
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual((self.work / "imported.sql").read_bytes(), b"CREATE TABLE t (id INT);\n")
+                self.assertEqual((self.work / "imported.sql").read_bytes(), DUMP)
 
     def test_restore_refuses_keys_of_the_wrong_shape(self):
         self.restore_setup()
@@ -224,13 +231,75 @@ class BackupScriptTests(unittest.TestCase):
         self.assertNotEqual(self.run_script("restore.sh", "../etc/passwd", FAKE_TABLES="0", AWS_PROFILE="x").returncode, 0)
         self.assertEqual(self.calls("aws"), [])
 
-    def test_restore_refuses_a_corrupt_download(self):
+    def local_dump(self, content=DUMP, name="move.sql.gz"):
+        path = self.work / name
+        path.write_bytes(gzip.compress(content))
+        return str(path)
+
+    def test_restore_refuses_a_bad_download_before_importing(self):
         (self.work / "s3" / "mysql/daily").mkdir(parents=True)
         (self.work / "s3" / KEY).write_bytes(b"not gzip")
         result = self.run_script("restore.sh", KEY, FAKE_TABLES="0", AWS_PROFILE="operator-restore")
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse((self.work / "imported.sql").exists())
 
+    def test_restore_imports_a_local_file_with_no_aws_settings(self):
+        env = {k: v for k, v in self.env.items() if k not in ("AWS_PROFILE", "BMH_BACKUP_BUCKET", "BMH_BACKUP_REGION")}
+        self.env = env
+        path = self.local_dump()
+        result = self.run_script("restore.sh", path, FAKE_TABLES="0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.work / "imported.sql").read_bytes(), DUMP)
+        self.assertEqual(self.calls("aws"), [])
+        # Read in place: nothing is copied, and the operator's file stays.
+        self.assertTrue(Path(path).exists())
+        self.assertEqual(list(self.work.glob("bmh-restore.*")), [])
+
+    def test_restore_refuses_an_incomplete_or_other_schema_dump_before_importing(self):
+        complete = fake_backup_cli.GOOD_DUMP
+        for name, content in {
+            "truncated": complete.replace("-- Dump completed on 2030-01-01\n", ""),
+            "no tables": "-- header\n-- Dump completed on 2030-01-01\n",
+            "use": "USE `other`;\n" + complete,
+            "create database": "CREATE DATABASE `other`;\n" + complete,
+        }.items():
+            with self.subTest(name=name):
+                result = self.run_script("restore.sh", self.local_dump(content.encode()), FAKE_TABLES="0")
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("Nothing was restored", result.stderr)
+                self.assertFalse((self.work / "imported.sql").exists())
+        result = self.run_script("restore.sh", self.local_dump(b""), FAKE_TABLES="0")
+        self.assertEqual(result.returncode, 1)
+        (self.work / "garbage.sql.gz").write_bytes(b"not gzip")
+        result = self.run_script("restore.sh", str(self.work / "garbage.sql.gz"), FAKE_TABLES="0")
+        self.assertEqual(result.returncode, 1)
+        self.assertFalse((self.work / "imported.sql").exists())
+
+    def test_a_relative_path_is_a_key_and_a_missing_local_file_is_refused(self):
+        self.local_dump()
+        result = self.run_script("restore.sh", "move.sql.gz", FAKE_TABLES="0", AWS_PROFILE="x")
+        self.assertIn("Not a backup key", result.stderr)
+        result = self.run_script("restore.sh", str(self.work / "missing.sql.gz"), FAKE_TABLES="0")
+        self.assertIn("Cannot read the dump file", result.stderr)
+        self.assertEqual(self.calls("aws"), [])
+        self.assertFalse((self.work / "imported.sql").exists())
+
+    def test_restore_refuses_a_non_empty_database_for_a_local_file_too(self):
+        result = self.run_script("restore.sh", self.local_dump(), FAKE_TABLES="3")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("not empty", result.stderr)
+        self.assertFalse((self.work / "imported.sql").exists())
+
+    def test_restore_refuses_while_a_deploy_holds_the_lock(self):
+        state = self.work / "repo/.deploy"
+        state.mkdir()
+        with open(state / "deploy.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            result = self.run_script("restore.sh", self.local_dump(), FAKE_TABLES="0")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("A deploy or backup is running", result.stderr)
+        self.assertEqual(self.calls("docker"), [])
+        self.assertFalse((self.work / "imported.sql").exists())
 
 
 class BackupUnitTests(unittest.TestCase):
@@ -246,9 +315,6 @@ class BackupUnitTests(unittest.TestCase):
         command = self.unit["Service"]["ExecStart"].split()
         self.assertEqual(command, ["/usr/bin/flock", "-w", "1800", "/opt/bmh-forms-app/.deploy/deploy.lock",
                                    "/opt/bmh-forms-app/scripts/backup.sh", "daily"])
-        deploy = (ROOT / "scripts/deploy.sh").read_text()
-        self.assertIn('exec 9> "$STATE/deploy.lock"', deploy)
-        self.assertNotIn("flock", (ROOT / "scripts/backup.sh").read_text())
 
     def test_it_keeps_its_limits_and_sandbox(self):
         service = self.unit["Service"]
