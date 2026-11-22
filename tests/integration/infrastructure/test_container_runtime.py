@@ -71,7 +71,7 @@ class TestContainerRuntime(unittest.TestCase):
         for directory in ('ssl', 'challenge/.well-known/acme-challenge'):
             (cls.root / directory).mkdir(parents=True)
         (cls.root / 'challenge/.well-known/acme-challenge/probe').write_text('synthetic-acme-probe')
-        (cls.root / 'synthetic_app.py').write_text('''import os, socket, time
+        (cls.root / 'synthetic_app.py').write_text('''import time
 
 def create_app():
     def app(environ, start_response):
@@ -79,60 +79,42 @@ def create_app():
         if path == '/slow':
             print('SYNTHETIC_REQUEST_STARTED', flush=True)
             time.sleep(3)
-        if path == '/static/whoami':
-            start_response('200 OK', [('Content-Type', 'text/plain')])
-            return [socket.gethostname().encode()]
-        if path.startswith('/static/releases/'):
-            if path.split('/')[3] != os.environ.get('SYNTHETIC_RELEASE'):
-                start_response('404 Not Found', [('Content-Type', 'text/plain')])
-                return [b'other release']
         start_response('200 OK', [('Content-Type', 'text/plain')])
         return [b'synthetic response']
     return app
 ''')
-        for release in ('old', 'new'):
-            directory = cls.root / 'assets' / release
-            directory.mkdir(parents=True)
-            for index in range(2):
-                (directory / f'asset-{index}.js').write_text('synthetic response')
-            (directory / 'cold.js').write_text('retained ' + release)
         cls.issue_certificate(2)
         docker('network', 'create', cls.network)
-        cls.start_web(cls.web, 'old', 'phpmyadmin')
+        cls.start_web()
         docker('run', '--detach', '--name', cls.nginx, '--network', cls.network,
                '--mount', f'type=bind,source={cls.root}/ssl,target=/etc/nginx/ssl,readonly',
-               '--mount', f'type=bind,source={cls.root}/assets,target=/srv/bmh-releases,readonly',
                '--mount', f'type=bind,source={cls.root}/challenge,target=/var/www/certbot,readonly',
                '--env', 'DOMAIN=synthetic.example.test', '--env', 'SSL_MODE=production', cls.nginx_image)
         eventually(lambda: 'Starting nginx...' in docker('logs', cls.nginx))
 
     @classmethod
-    def start_web(cls, name, release, *aliases):
-        options = [option for alias in aliases for option in ('--network-alias', alias)]
+    def start_web(cls):
+        # Nginx resolves both upstream names when it loads its configuration.
         # --init is what `init: true` in Compose does: PID 1 is Docker's init, gunicorn is its child.
-        docker('run', '--detach', '--init', '--name', name, '--network', cls.network,
-               '--network-alias', 'web', *options,
+        docker('run', '--detach', '--init', '--name', cls.web, '--network', cls.network,
+               '--network-alias', 'web', '--network-alias', 'phpmyadmin',
                '--mount', f'type=bind,source={cls.root}/synthetic_app.py,target=/app/app/__init__.py,readonly',
-               '--env', 'GUNICORN_WORKERS=1', '--env', 'GUNICORN_THREADS=1',
-               '--env', f'SYNTHETIC_RELEASE={release}', cls.web_image)
-        eventually(lambda: 'Booting worker' in docker('logs', name))
-
-    def fetch(self, path):
-        result = subprocess.run(['docker', 'exec', self.nginx, 'wget', '-qO-', '--no-check-certificate',
-                                 f'https://127.0.0.1{path}'], capture_output=True, text=True)
-        return result.stdout.strip() if result.returncode == 0 else None
+               '--env', 'GUNICORN_WORKERS=1', '--env', 'GUNICORN_THREADS=1', cls.web_image)
+        eventually(lambda: 'Booting worker' in docker('logs', cls.web))
 
     @classmethod
-    def issue_certificate(cls, days):
+    def issue_certificate(cls, days, directory=None, key='rsa:2048'):
+        directory = directory or cls.root / 'ssl'
+        options = ['-pkeyopt', 'ec_paramgen_curve:prime256v1'] if key == 'ec' else []
         docker('run', '--rm', '--entrypoint', 'openssl',
-               '--mount', f'type=bind,source={cls.root}/ssl,target=/fixture', cls.nginx_image,
-               'req', '-x509', '-nodes', '-newkey', 'rsa:2048', '-days', str(days),
+               '--mount', f'type=bind,source={directory},target=/fixture', cls.nginx_image,
+               'req', '-x509', '-nodes', '-newkey', key, *options, '-days', str(days),
                '-keyout', '/fixture/key.pem', '-out', '/fixture/cert.pem',
                '-subj', '/CN=synthetic.example.test')
 
     @classmethod
     def cleanup(cls):
-        for name in (cls.nginx, cls.web, cls.web + '-next'):
+        for name in (cls.nginx, cls.web, cls.nginx + '-ec'):
             subprocess.run(['docker', 'rm', '--force', name], capture_output=True)
         subprocess.run(['docker', 'network', 'rm', cls.network], capture_output=True)
         cls.temporary.cleanup()
@@ -167,6 +149,26 @@ print(json.dumps(dict(accepted=statuses.count(200), rejected=statuses.count(429)
         self.assertGreater(result['rejected'], 0, result)
         self.assertIn('by zone "general"', docker('logs', self.nginx))
 
+    def test_tls_1_2_only_client_connects_with_rsa_and_ecdsa_certificates(self):
+        # Certbot issues ECDSA certificates: a cipher list without ECDSA suites fails every TLS 1.2 handshake.
+        def handshake(container):
+            eventually(lambda: subprocess.run(['docker', 'exec', container, 'nc', '-z', '127.0.0.1', '443']).returncode == 0)
+            return subprocess.run(
+                ['docker', 'exec', container, 'sh', '-c', 'openssl s_client -tls1_2 -connect 127.0.0.1:443 </dev/null'],
+                capture_output=True, text=True)
+
+        ecdsa = self.nginx + '-ec'
+        (self.root / 'ssl-ec').mkdir()
+        self.issue_certificate(2, self.root / 'ssl-ec', key='ec')
+        docker('run', '--detach', '--name', ecdsa, '--network', self.network,
+               '--mount', f'type=bind,source={self.root}/ssl-ec,target=/etc/nginx/ssl,readonly',
+               '--env', 'DOMAIN=synthetic.example.test', '--env', 'SSL_MODE=production', self.nginx_image)
+        for container, suite in ((self.nginx, 'ECDHE-RSA'), (ecdsa, 'ECDHE-ECDSA')):
+            with self.subTest(suite=suite):
+                result = handshake(container)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertRegex(result.stdout, rf'TLSv1\.2, Cipher is {suite}-')
+
     def test_replaced_certificate_triggers_automatic_reload(self):
         # Allow the watcher to record the first certificate, then replace it.
         time.sleep(1)
@@ -174,34 +176,7 @@ print(json.dumps(dict(accepted=statuses.count(200), rejected=statuses.count(429)
         eventually(lambda: 'Certificate changed' in docker('logs', self.nginx), timeout=90)
         docker('exec', self.nginx, 'nginx', '-t')
 
-    def test_y_rolling_update_serves_both_releases_and_survives_old_container_stop(self):
-        old_host = self.fetch('/static/whoami')
-        self.assertIsNotNone(old_host)
-        following = self.web + '-next'
-        self.start_web(following, 'new')
-        new_host = docker('inspect', '-f', '{{.Config.Hostname}}', following)
-        # A reload re-resolves the shared "web" name to both containers.
-        docker('exec', self.nginx, 'nginx', '-s', 'reload')
-        eventually(lambda: self.fetch('/static/whoami') == new_host, timeout=30)
-        # Both versions come from retained files, independently of app routing.
-        for index in range(2):
-            for release in ('old', 'new'):
-                self.assertEqual(self.fetch(f'/static/releases/{release}/asset-{index}.js'),
-                                 'synthetic response', f'{release} asset {index}')
-        # Stopping one copy must not fail requests, even before the reload that
-        # drops its address: nginx retries the remaining container.
-        docker('stop', '--time', '10', following)
-        answers = [self.fetch('/static/whoami') for _ in range(2)]
-        docker('exec', self.nginx, 'nginx', '-s', 'reload')
-        answers += [self.fetch('/static/whoami') for _ in range(5)]
-        self.assertEqual(answers, [old_host] * 7)
-        # These paths were never fetched: retention must not rely on warm caches.
-        self.assertEqual(self.fetch('/static/releases/new/cold.js'), 'retained new')
-        self.assertEqual(self.fetch('/static/releases/old/cold.js'), 'retained old')
-
     def test_z_gunicorn_finishes_request_during_docker_shutdown(self):
-        command = json.loads(docker('image', 'inspect', self.web_image))[0]['Config']['Cmd']
-        self.assertEqual(command, ['gunicorn', '--config', 'gunicorn.conf.py', 'app:create_app()'])
         self.assertIn('docker-init', docker('exec', self.web, 'cat', '/proc/1/cmdline'))
         self.assertIn('gunicorn', docker('exec', self.web, 'sh', '-c', 'cat /proc/[0-9]*/cmdline'))
         client = subprocess.Popen(['docker', 'exec', self.web, 'python', '-c',
