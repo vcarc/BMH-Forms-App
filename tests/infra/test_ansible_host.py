@@ -1,6 +1,6 @@
 """Host configuration and application release checks using a disposable filesystem.
 
-Run with infra/ansible/requirements.txt installed; no AWS, Docker daemon or SSH.
+No AWS, Docker daemon or SSH. Run from the repo root with `python -m unittest discover -s tests/infra -t .` in a venv with infra/ansible/requirements.txt, as root for the host tests.
 """
 import getpass
 import json
@@ -15,13 +15,6 @@ import unittest
 
 import yaml
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
-
-# Keep direct unittest execution available on hosts without pytest.
-try:
-    import pytest
-    pytestmark = pytest.mark.needs_host
-except ImportError:
-    pass
 
 ROOT = Path(__file__).resolve().parents[2]
 ANSIBLE = ROOT / 'infra/ansible'
@@ -209,7 +202,6 @@ class TestHostConfiguration(unittest.TestCase):
         self.assertNotIn('  redis:', content)
         self.assertNotIn('volumes:', content)
 
-    @unittest.skipUnless(shutil.which('ansible-playbook') and shutil.which('openssl'), 'Install infra/ansible/requirements.txt and openssl')
     def test_release_runs_in_deploy_order_with_certbot_only_when_dns_is_managed(self):
         user = getpass.getuser()
         image = 'ghcr.io/example/app@sha256:' + '1' * 64
@@ -282,7 +274,6 @@ class TestHostConfiguration(unittest.TestCase):
                     self.assertTrue(task['ansible.builtin.get_url'].get('checksum', '').startswith('sha256:'), path.name + ': ' + task['name'])
         self.assertEqual(found, 3)
 
-    @unittest.skipUnless(shutil.which('ansible-playbook') and shutil.which('openssl'), 'Install infra/ansible/requirements.txt and openssl')
     def test_placeholder_certificate_is_made_once_and_never_replaces_a_real_one(self):
         task = next(t for t in yaml.safe_load((ANSIBLE / 'tasks/release.yml').read_text())
                     if t['name'] == 'Make sure Nginx has a certificate to start with')
@@ -365,7 +356,6 @@ class TestHostConfiguration(unittest.TestCase):
             self.assertEqual((ssl / 'key.pem').read_text(), 'flat key')
             self.assertFalse((ssl / 'cert.pem').exists())
 
-    @unittest.skipUnless(shutil.which('ansible-playbook'), 'Install infra/ansible/requirements.txt')
     def test_source_delivery_and_rerun_preserve_runtime_state(self):
         # Real Git bundle transfer and real Ansible file operations. Only external
         # AWS and Docker commands are replaced; no application stack is started.

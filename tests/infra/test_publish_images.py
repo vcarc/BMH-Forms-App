@@ -1,13 +1,10 @@
-"""scripts/ci/publish_images.py with a fake docker; no Docker daemon, registry or network."""
+"""scripts/ci/publish_images.py with a fake docker; no Docker daemon, registry or network.
+
+Run from the repo root with `python -m unittest discover -s tests/infra -t .` in a venv with infra/ansible/requirements.txt, as root for the host tests.
+"""
 import importlib.util
 from pathlib import Path
 import unittest
-
-try:
-    import pytest
-    pytestmark = pytest.mark.needs_host
-except ImportError:
-    pass
 
 spec = importlib.util.spec_from_file_location("publish_images", Path(__file__).resolve().parents[2] / "scripts/ci/publish_images.py")
 publish = importlib.util.module_from_spec(spec)
