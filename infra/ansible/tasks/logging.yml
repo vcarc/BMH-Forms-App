@@ -7,23 +7,24 @@
   failed_when: false
   changed_when: false
 
-- name: Download the pinned CloudWatch agent
-  ansible.builtin.get_url:
-    url: "https://amazoncloudwatch-agent.s3.amazonaws.com/ubuntu/{{ 'amd64' if ansible_facts.architecture == 'x86_64' else 'arm64' }}/{{ bmh_cloudwatch_version }}/amazon-cloudwatch-agent.deb"
-    dest: /var/tmp/bmh-cloudwatch-agent.deb
-    checksum: "sha256:{{ bmh_cloudwatch_sha256[ansible_facts.architecture] }}"
-    mode: '0600'
+- name: Install the pinned CloudWatch agent when it is not the installed version
   when: bmh_cloudwatch_version not in (bmh_agent_version.stdout | default(''))
+  block:
+    - name: Download the pinned CloudWatch agent
+      ansible.builtin.get_url:
+        url: "https://amazoncloudwatch-agent.s3.amazonaws.com/ubuntu/{{ 'amd64' if ansible_facts.architecture == 'x86_64' else 'arm64' }}/{{ bmh_cloudwatch_version }}/amazon-cloudwatch-agent.deb"
+        dest: /var/tmp/bmh-cloudwatch-agent.deb
+        checksum: "sha256:{{ bmh_cloudwatch_sha256[ansible_facts.architecture] }}"
+        mode: '0600'
 
-- name: Install the CloudWatch agent
-  ansible.builtin.apt:
-    deb: /var/tmp/bmh-cloudwatch-agent.deb
-  when: bmh_cloudwatch_version not in (bmh_agent_version.stdout | default(''))
-
-- name: Remove the agent package after installation
-  ansible.builtin.file:
-    path: /var/tmp/bmh-cloudwatch-agent.deb
-    state: absent
+    - name: Install the CloudWatch agent
+      ansible.builtin.apt:
+        deb: /var/tmp/bmh-cloudwatch-agent.deb
+  always:
+    - name: Remove the agent package after installation
+      ansible.builtin.file:
+        path: /var/tmp/bmh-cloudwatch-agent.deb
+        state: absent
 
 - name: Prepare collector and journald configuration directories
   ansible.builtin.file:
@@ -44,12 +45,16 @@
       MaxRetentionSec=7day
   notify: Restart system journal
 
+# Points the agent at the server profile of the AWS credentials file that configuration.yml writes.
 - name: Configure the agent credential profile
-  ansible.builtin.template:
-    src: cloudwatch-common.toml.j2
+  ansible.builtin.copy:
     dest: /opt/aws/amazon-cloudwatch-agent/etc/common-config.toml
     owner: root
     mode: '0600'
+    content: |
+      [credentials]
+      shared_credential_profile = "bmh-server-{{ bmh_environment }}"
+      shared_credential_file = "{{ bmh_home }}/.aws/credentials"
   notify: Load CloudWatch configuration
 
 - name: Configure journal collection

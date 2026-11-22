@@ -26,7 +26,7 @@
 # Nginx cannot start without a certificate, and Certbot (in https.yml, after the deploy) needs Nginx running to answer
 # its challenge. This task is the only place that creates a certificate: a one-day self-signed placeholder, marked with
 # nginx/ssl/.placeholder so deploy.sh checks HTTPS insecurely until https.yml installs the real certificate and removes the marker.
-# A certificate that is already there (restored staging cache, Certbot's symlinks, a flat pair) is never touched; only a
+# A certificate that is already there (Certbot's symlinks or a flat pair) is never touched; only a
 # placeholder that is about to expire is replaced, so a retry days later never serves an expired one.
 - name: Make sure Nginx has a certificate to start with
   ansible.builtin.shell: |
@@ -76,9 +76,3 @@
 - name: Show the deployment output
   ansible.builtin.debug:
     var: bmh_deployment.stdout_lines
-
-- name: Configure application HTTPS
-  ansible.builtin.import_tasks: https.yml
-
-- name: Set up the scheduled jobs after the database starts
-  ansible.builtin.import_tasks: timers.yml
