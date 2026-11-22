@@ -22,7 +22,7 @@ x-app: &app
 services:
   # Start a fresh database containing only test data.
   db:
-    extends: {file: docker-compose.base.yml, service: db}
+    image: mysql:${DB_VERSION:?Load versions.env}
     environment:
       MYSQL_ROOT_PASSWORD: synthetic-test-root
       MYSQL_DATABASE: bmh_db
@@ -39,7 +39,7 @@ services:
     networks: [verification]
   # Start Redis with a test password and no saved data.
   redis:
-    extends: {file: docker-compose.base.yml, service: redis}
+    image: redis:${REDIS_VERSION:?Load versions.env}
     command: [redis-server, --requirepass, synthetic-test-redis, --save, '', --appendonly, 'no']
     healthcheck:
       test: [CMD, redis-cli, -a, synthetic-test-redis, ping]
@@ -75,8 +75,11 @@ services:
       redis: {condition: service_healthy}
   # Run the production application image with test settings.
   web:
-    extends: {file: docker-compose.base.yml, service: web}
     <<: *app
+    # Docker's init (tini) is PID 1 and forwards the stop signal at once. Without it, a container stopped
+    # within a second of starting ignores the signal and is killed after the whole grace period.
+    init: true
+    expose: ['5000']
     tmpfs: ['/tmp:rw,exec,size=256m']
     command: [gunicorn, --config, gunicorn.conf.py, 'application:create_stack_app()']
     depends_on:

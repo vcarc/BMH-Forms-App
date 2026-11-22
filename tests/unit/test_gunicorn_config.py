@@ -1,4 +1,4 @@
-"""Keep the production server settings and their environment overrides stable."""
+"""Keep the production server defaults and their environment overrides stable."""
 
 import os
 import runpy
@@ -32,29 +32,29 @@ class TestGunicornConfig(unittest.TestCase):
         for name, value in expected.items():
             self.assertEqual(config[name], value)
 
-    def test_environment_overrides(self):
+    def test_environment_overrides_and_empty_values_fall_back_to_defaults(self):
         config = self.load_config(
             GUNICORN_WORKERS="3",
             GUNICORN_THREADS="4",
             GUNICORN_WORKER_CLASS="gthread",
             GUNICORN_TIMEOUT="180",
         )
-        self.assertEqual(config["workers"], 3)
-        self.assertEqual(config["threads"], 4)
-        self.assertEqual(config["worker_class"], "gthread")
-        self.assertEqual(config["timeout"], 180)
+        self.assertEqual(
+            (config["workers"], config["threads"], config["worker_class"], config["timeout"]),
+            (3, 4, "gthread", 180),
+        )
 
-    def test_empty_environment_values_fall_back_to_the_defaults(self):
+        # An empty value, such as `GUNICORN_WORKERS=` in an env file, also means the default.
         config = self.load_config(
             GUNICORN_WORKERS="",
             GUNICORN_THREADS="",
             GUNICORN_WORKER_CLASS="",
             GUNICORN_TIMEOUT="",
         )
-        self.assertEqual(config["workers"], 2)
-        self.assertEqual(config["threads"], 2)
-        self.assertEqual(config["worker_class"], "sync")
-        self.assertEqual(config["timeout"], 120)
+        self.assertEqual(
+            (config["workers"], config["threads"], config["worker_class"], config["timeout"]),
+            (2, 2, "sync", 120),
+        )
 
 
 if __name__ == "__main__":
