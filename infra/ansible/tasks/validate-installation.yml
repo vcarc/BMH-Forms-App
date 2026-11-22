@@ -1,5 +1,6 @@
 ---
-# Imported by configuration.yml and source.yml, before release files are written.
+# Imported by the pre_tasks of configure.yml and deploy.yml, before anything is written to the installation.
+# deploy.yml sets bmh_require_existing_configuration: a release never commissions a server.
 - name: Check managed paths before writing
   ansible.builtin.stat:
     path: "{{ item }}"
@@ -28,20 +29,14 @@
     follow: false
   register: bmh_existing_environment
 
-# With follow: false, isreg is false for a symlink, so one check rejects both a missing file (on a deploy) and a link.
-- name: Require an existing installation for deployment
+# With follow: false, isreg is false for a symlink, so one check rejects both a link and (on a deploy) a missing file.
+- name: Require .deploy/environment to be a regular file, and to exist when deploying
   ansible.builtin.assert:
     that: bmh_existing_environment.stat.isreg | default(false)
     fail_msg: >-
-      This server was never configured. Run CD (Build & Deploy or Deploy Existing Image),
-      which runs configure.yml before the deploy.
-  when: bmh_require_existing_configuration | default(false) | bool
-
-- name: Reject an environment file that is not a regular file
-  ansible.builtin.assert:
-    that: bmh_existing_environment.stat.isreg
-    fail_msg: .deploy/environment must be a regular file (not a link) written by Configure.
-  when: bmh_existing_environment.stat.exists
+      .deploy/environment is not a regular file written by Configure: this server was never configured, or the file was replaced by a link.
+      Run CD (Build & Deploy or Deploy Existing Image), which runs configure.yml before the deploy.
+  when: bmh_existing_environment.stat.exists or (bmh_require_existing_configuration | default(false) | bool)
 
 - name: Read existing environment selection
   ansible.builtin.slurp:

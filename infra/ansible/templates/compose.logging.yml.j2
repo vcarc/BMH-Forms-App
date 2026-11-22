@@ -1,4 +1,4 @@
-# Applied only by the production Compose wrapper on commissioned hosts.
+# Added by scripts/deploy.sh to COMPOSE_FILE when present (servers configured by Ansible).
 services:
 {% for service in ['web', 'scheduler', 'nginx'] %}
   {{ service }}:

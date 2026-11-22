@@ -1,15 +1,19 @@
 ---
 # Run by CD against a configured host, with the commit and image that passed CI.
+# The order below is the order it runs: checks, source, release, HTTPS, scheduled jobs.
 - name: Deploy the BMH application
   hosts: all
   become: true
-  gather_facts: true
-  serial: 1
   vars:
     bmh_source: "{{ playbook_dir }}/../.."
   pre_tasks:
     - name: Check the target identity
       ansible.builtin.import_tasks: tasks/validate.yml
+
+    - name: Check the installation paths and that Configure already ran
+      ansible.builtin.import_tasks: tasks/validate-installation.yml
+      vars:
+        bmh_require_existing_configuration: true
 
     - name: Validate the selected release
       ansible.builtin.assert:
@@ -19,12 +23,13 @@
           - bmh_nginx_image is match('^ghcr\.io/[a-z0-9_./-]+@sha256:[0-9a-f]{64}$')
         fail_msg: Use the selected commit and the tested image digests.
 
+    # No no_log: an assert prints the expression, never the value of the token.
     - name: Require registry credentials
       ansible.builtin.assert:
         that:
           - lookup('ansible.builtin.env', 'GHCR_USERNAME') | length > 0
           - lookup('ansible.builtin.env', 'GHCR_TOKEN') | length > 0
-      no_log: true
+        fail_msg: Set GHCR_USERNAME and GHCR_TOKEN (CD passes github.actor and github.token).
 
     - name: Verify the runner checkout matches the selected commit
       ansible.builtin.command:
@@ -40,3 +45,15 @@
 
     - name: Deploy and verify the application
       ansible.builtin.import_tasks: tasks/release.yml
+
+    - name: Configure application HTTPS
+      ansible.builtin.import_tasks: tasks/https.yml
+      when: bmh_dns_managed | default(true)
+
+    - name: Say that the placeholder certificate stays
+      ansible.builtin.debug:
+        msg: Keeping the placeholder certificate until this environment manages its DNS record.
+      when: not (bmh_dns_managed | default(true))
+
+    - name: Set up the scheduled jobs after the database starts
+      ansible.builtin.import_tasks: tasks/timers.yml

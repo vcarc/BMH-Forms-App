@@ -1,10 +1,5 @@
 ---
 # Imported by deploy.yml: delivers the selected commit to the host without changing the commissioned environment.
-- name: Validate the existing installation before deployment
-  ansible.builtin.import_tasks: validate_installation.yml
-  vars:
-    bmh_require_existing_configuration: true
-
 - name: Transfer the runner checkout without GitHub credentials
   block:
     - name: Allocate a private bundle path on the runner

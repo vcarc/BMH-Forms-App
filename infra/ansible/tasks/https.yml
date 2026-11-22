@@ -1,5 +1,6 @@
 ---
-# Imported by release.yml after the deploy. deploy.sh has already started Nginx, so it can answer the HTTP-01 challenge.
+# Imported by deploy.yml after the release, unless the environment does not manage its DNS record. deploy.sh has already started Nginx,
+# so it can answer the HTTP-01 challenge.
 - name: Issue or refresh the application HTTPS certificate
   ansible.builtin.shell: |
     set -euo pipefail

@@ -1,9 +1,9 @@
-"""infra/parameters.yml is the one list of SSM parameters; Configure must cover it and keep values out of logs."""
+"""infra/parameters.yml is the one list of SSM parameters; the server files must use it and the playbooks keep values out of logs."""
 import ast
 from pathlib import Path
-import re
 import unittest
 
+from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 # Keep direct unittest execution available on hosts without pytest.
 try:
@@ -19,6 +19,10 @@ except ImportError:
 
 ROOT = Path(__file__).resolve().parents[2]
 ANSIBLE = ROOT / 'infra/ansible'
+
+# A task that touches one of these handles a secret value, so its output must not reach the log.
+SECRET_MARKERS = ('get-parameters', 'bmh_ssm_json', 'src: env.j2', 'aws_secret_access_key', 'create-access-key',
+                  'bmh_created.stdout', 'bmh_smtp', 'ansible.builtin.password', 'entry.1.value')
 
 
 def production_secrets():
@@ -39,6 +43,13 @@ def walk(tasks):
             yield from walk(task.get(key, []))
 
 
+def tasks_of(path):
+    document = yaml.safe_load(path.read_text())
+    if 'hosts' not in document[0]:
+        return list(walk(document))
+    return [task for play in document for section in ('pre_tasks', 'tasks', 'handlers') for task in walk(play.get(section, []))]
+
+
 @unittest.skipUnless(yaml is not None, "Requires PyYAML on the workflow runner")
 class TestParametersDeclaration(unittest.TestCase):
     def test_every_entry_is_well_formed_and_unique(self):
@@ -53,32 +64,23 @@ class TestParametersDeclaration(unittest.TestCase):
             self.assertNotIn((entry['path'], entry['name']), seen)
             seen.add((entry['path'], entry['name']))
 
-    def test_every_secret_the_app_requires_is_rendered_from_a_declared_parameter(self):
-        # env.j2 lines look like: quoted('MAIL_SERVER', bmh_ssm[app ~ 'mail-server'].Value)
-        rendered = dict(re.findall(r"quoted\('(\w+)', bmh_ssm\[app ~ '([\w-]+)'\]", (ANSIBLE / 'templates/env.j2').read_text()))
-        app = {e['name'] for e in declared() if e['path'] == 'app'}
-        for key in production_secrets():
-            self.assertIn(key, rendered)
-            self.assertIn(rendered[key], app)
+    def test_the_server_files_render_from_the_declared_parameters_and_hold_every_app_secret(self):
+        # Only the declared parameters exist: a name a template reads but nobody declares fails with StrictUndefined.
+        parameters = {('/bmh/staging/' if e['path'] == 'app' else '/bmh/backup/staging/') + e['name']: {'Type': e['type'], 'Value': 'x'} for e in declared()}
+        engine = Environment(loader=FileSystemLoader(str(ANSIBLE / 'templates')), undefined=StrictUndefined, trim_blocks=True)
+        values = dict(bmh_ssm=parameters, bmh_environment='staging', bmh_server='server', bmh_region='us-east-1', bmh_account_id='1', bmh_domain='x')
+        engine.get_template('environment.j2').render(**values)
+        keys = {line.split('=', 1)[0] for line in engine.get_template('env.j2').render(**values).splitlines()}
+        self.assertLessEqual(set(production_secrets()), keys)
 
-    def test_covers_what_the_server_files_need(self):
-        names = {(e['path'], e['name']) for e in declared()}
-        for name in ['db-root-password', 'domain', 'server-access-key', 'server-secret-key', 'mail-username', 'mail-password']:
-            self.assertIn(('app', name), names)
-        for name in ['bucket', 'region', 'alert-recipient']:
-            self.assertIn(('backup', name), names)
-
-    def test_tasks_that_handle_values_do_not_log_them(self):
-        markers = ('get-parameters', 'bmh_ssm_json', 'src: env.j2', 'src: aws-credentials.j2')
+    def test_tasks_that_handle_secret_values_do_not_log_them(self):
         checked = 0
-        for path in (ANSIBLE / 'configure.yml', ANSIBLE / 'tasks/configuration.yml'):
-            document = yaml.safe_load(path.read_text())
-            tasks = [t for play in document for t in play.get('tasks', [])] if 'hosts' in document[0] else document
-            for task in walk(tasks):
-                if any(marker in yaml.safe_dump(task) for marker in markers):
+        for path in [ANSIBLE / 'configure.yml', ANSIBLE / 'deploy.yml', ANSIBLE / 'create-secrets.yml', *(ANSIBLE / 'tasks').glob('*.yml')]:
+            for task in tasks_of(path):
+                if 'block' not in task and any(marker in yaml.safe_dump(task) for marker in SECRET_MARKERS):
                     checked += 1
-                    self.assertIs(task.get('no_log'), True, task['name'])
-        self.assertGreaterEqual(checked, 4)
+                    self.assertIs(task.get('no_log'), True, path.name + ': ' + task['name'])
+        self.assertGreaterEqual(checked, 8)
 
 
 if __name__ == '__main__':

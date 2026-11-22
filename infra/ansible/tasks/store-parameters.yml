@@ -1,0 +1,45 @@
+---
+# Included by create-secrets.yml and create-iam-key.yml: stores each parameter of bmh_parameters (a list of name, type and value)
+# in Parameter Store, never overwriting one that exists. Needs bmh_region.
+# aws reads each parameter from a private temp file (file:///dev/stdin fails on macOS, and a value in argv shows in the process list).
+# The temp files are removed whatever happens, and only the AWS error code reaches the message, never stderr or a value.
+- name: Store the parameters
+  block:
+    - name: Make a private temp file for each parameter
+      ansible.builtin.tempfile: {state: file, prefix: bmh-parameter-}
+      loop: "{{ bmh_parameters | map(attribute='name') | list }}"
+      loop_control: {loop_var: parameter_name}
+      register: bmh_files
+
+    - name: Write each parameter as JSON, owner-only
+      ansible.builtin.copy:
+        dest: "{{ entry.0.path }}"
+        content: "{{ {'Name': entry.1.name, 'Type': entry.1.type, 'Value': entry.1.value} | to_json }}"
+        mode: '0600'
+      loop: "{{ bmh_files.results | zip(bmh_parameters) | list }}"
+      loop_control: {label: "{{ entry.1.name }}", loop_var: entry}
+      no_log: true
+
+    - name: Put each parameter
+      ansible.builtin.shell: |
+        # Only the AWS error code is printed: neither stderr nor the value can reach the log, even with -v.
+        error=$(aws ssm put-parameter --region {{ bmh_region }} --cli-input-json file://{{ entry.0 }} --no-overwrite 2>&1 >/dev/null) && exit 0
+        code=${error#*An error occurred (}
+        case "$error" in *"An error occurred ("*) printf '%s\n' "${code%%)*}" ;; esac
+        exit 1
+      loop: "{{ bmh_files.results | map(attribute='path') | zip(bmh_parameters | map(attribute='name')) | list }}"
+      loop_control: {label: "{{ entry.1 }}", loop_var: entry}
+      register: bmh_put
+      failed_when: false
+      changed_when: true
+
+    - name: Stop with the AWS error code of each parameter that was not stored
+      ansible.builtin.fail:
+        msg: >-
+          {% for r in bmh_put.results if r.rc != 0 %}Could not store {{ r.entry.1 }}: {{ r.stdout | trim | default('unknown error', true) }}. {% endfor %}
+      when: bmh_put.results | map(attribute='rc') | select('ne', 0) | list | length > 0
+  always:
+    - name: Remove the temp files
+      ansible.builtin.file: {path: "{{ file.path }}", state: absent}
+      loop: "{{ (bmh_files | default({})).results | default([]) | selectattr('path', 'defined') | list }}"
+      loop_control: {label: "temp file", loop_var: file}
