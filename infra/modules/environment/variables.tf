@@ -35,13 +35,13 @@ variable "ssh_key_pair_name" {
   type        = string
 }
 variable "ssh_cidrs" {
-  description = "IPv4 CIDRs allowed to reach SSH. Empty lists and world-open ranges are rejected."
+  description = "IPv4 CIDRs allowed to reach SSH. World-open ranges are rejected, and the list may be empty only when the Lightsail browser SSH client is enabled."
   type        = set(string)
   validation {
-    condition = length(var.ssh_cidrs) > 0 && alltrue([
+    condition = (length(var.ssh_cidrs) > 0 || var.enable_lightsail_connect) && alltrue([
       for cidr in var.ssh_cidrs : can(cidrnetmask(cidr)) && cidr != "0.0.0.0/0"
     ])
-    error_message = "Provide restricted IPv4 SSH CIDRs; world-open SSH is forbidden."
+    error_message = "Provide restricted IPv4 SSH CIDRs (or enable the Lightsail browser SSH client); world-open SSH is forbidden."
   }
 }
 variable "https_cidrs" {
@@ -53,7 +53,7 @@ variable "https_cidrs" {
   }
 }
 variable "static_ip_name" {
-  description = "Name of the Lightsail static IP to attach, or null when the instance keeps its own public address (as staging does)."
+  description = "Name of the Lightsail static IP to attach, or null while the instance keeps its own public address."
   type        = string
   default     = null
 }
@@ -83,35 +83,6 @@ variable "app_parameters" {
   }
 }
 
-# Match the live address type when importing an existing instance.
-variable "ip_address_type" {
-  description = "Lightsail address type: ipv4 or dualstack. Match the live instance when importing it."
-  type        = string
-  default     = "ipv4"
-  validation {
-    condition     = contains(["ipv4", "dualstack"], var.ip_address_type)
-    error_message = "Choose ipv4 or dualstack; IPv6-only is not supported by the deployment scripts."
-  }
-}
-variable "ssh_ipv6_cidrs" {
-  description = "IPv6 CIDRs allowed to reach SSH. World-open ranges are rejected."
-  type        = set(string)
-  default     = []
-  validation {
-    condition     = alltrue([for cidr in var.ssh_ipv6_cidrs : can(cidrhost(cidr, 0)) && strcontains(cidr, ":") && cidr != "::/0"])
-    error_message = "Use restricted IPv6 SSH CIDRs, never ::/0."
-  }
-}
-variable "https_ipv6_cidrs" {
-  description = "IPv6 CIDRs allowed to reach HTTPS."
-  type        = set(string)
-  default     = []
-  validation {
-    condition     = alltrue([for cidr in var.https_ipv6_cidrs : can(cidrhost(cidr, 0)) && strcontains(cidr, ":")])
-    error_message = "Provide valid IPv6 HTTPS CIDRs."
-  }
-}
-
 variable "log_retention_days" {
   description = "Days to keep application logs in CloudWatch. Must be a retention period CloudWatch accepts."
   type        = number
@@ -123,7 +94,7 @@ variable "log_retention_days" {
 }
 
 variable "enable_lightsail_connect" {
-  description = "Let the Lightsail browser SSH client through the SSH firewall rule. Only staging uses it."
+  description = "Let the Lightsail browser SSH client through the SSH firewall rule."
   type        = bool
   default     = false
 }
@@ -145,11 +116,7 @@ variable "dns_record" {
 }
 
 variable "instance_enabled" {
-  description = "Keep durable configuration while creating or removing the staging server."
+  description = "Whether the server, its ports, DNS record and backup alarm exist. True is the real state; only the Destroy action passes false, to keep durable configuration while removing the server."
   type        = bool
   default     = true
-  validation {
-    condition     = var.environment != "prod" || var.instance_enabled
-    error_message = "Production cannot be disabled through the staging lifecycle."
-  }
 }

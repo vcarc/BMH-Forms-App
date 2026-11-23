@@ -5,11 +5,15 @@ mock_provider "aws" {
     defaults = { arn = "arn:aws:iam::000000000000:oidc-provider/token.actions.githubusercontent.com" }
   }
 }
+# Mock providers cannot import, so the adopted production address stands in as an existing resource.
+override_resource {
+  target = aws_lightsail_static_ip.environment["prod"]
+  values = { arn = "arn:aws:lightsail:us-east-1:000000000000:StaticIp/synthetic-prod", ip_address = "203.0.113.30" }
+}
 variables {
   # Test defaults override ignored operator inputs in local checkouts.
   operator_user_arn           = null
   create_github_oidc_provider = false
-  github_environments         = ["staging"]
   github_owner_id             = null
   github_repository_id        = null
   github_repository           = null
@@ -50,7 +54,7 @@ run "staging_trust_and_permissions" {
     error_message = "Plan must trust repository branches and pull requests, not a GitHub Environment."
   }
   assert {
-    condition     = jsondecode(aws_iam_role_policy.runner_access["staging"].policy).Statement[0].Resource == "arn:aws:s3:::synthetic-state/bmh/staging/terraform.tfstate" && jsondecode(aws_iam_role_policy.runner_access["staging"].policy).Statement[3].Condition.StringEquals["aws:ResourceTag/Environment"] == "staging"
+    condition     = one([for s in jsondecode(aws_iam_policy.infrastructure["staging"].policy).Statement : s if s.Sid == "WriteEnvironmentState"]).Resource == "arn:aws:s3:::synthetic-state/bmh/staging/terraform.tfstate" && one([for s in jsondecode(aws_iam_policy.infrastructure["staging"].policy).Statement : s if s.Sid == "ConfigureEnvironmentInstance"]).Condition.StringEquals["aws:ResourceTag/Environment"] == "staging"
     error_message = "Staging must not receive production state or server access."
   }
   assert {
@@ -90,8 +94,7 @@ run "reject_partial_subject_ids" {
 run "production_is_separate" {
   command = plan
   variables {
-    github_repository   = "synthetic-owner/synthetic-repo"
-    github_environments = ["staging", "prod"]
+    github_repository = "synthetic-owner/synthetic-repo"
     provisioning = {
       staging = {
       }
@@ -101,7 +104,7 @@ run "production_is_separate" {
     }
   }
   assert {
-    condition     = length(aws_iam_role.infra_apply) == 2 && aws_iam_role.infra_apply["prod"].name == "bmh-prod-apply" && jsondecode(aws_iam_role_policy.runner_access["prod"].policy).Statement[0].Resource == "arn:aws:s3:::synthetic-state/bmh/prod/terraform.tfstate" && jsondecode(aws_iam_role_policy.runner_access["prod"].policy).Statement[3].Condition.StringEquals["aws:ResourceTag/Environment"] == "prod"
+    condition     = length(aws_iam_role.infra_apply) == 2 && aws_iam_role.infra_apply["prod"].name == "bmh-prod-apply" && one([for s in jsondecode(aws_iam_policy.infrastructure["prod"].policy).Statement : s if s.Sid == "WriteEnvironmentState"]).Resource == "arn:aws:s3:::synthetic-state/bmh/prod/terraform.tfstate" && one([for s in jsondecode(aws_iam_policy.infrastructure["prod"].policy).Statement : s if s.Sid == "ConfigureEnvironmentInstance"]).Condition.StringEquals["aws:ResourceTag/Environment"] == "prod"
     error_message = "Production access must use a separate role, state path and server tag."
   }
 }

@@ -8,7 +8,6 @@ variables {
   # Test defaults override ignored operator inputs in local checkouts.
   operator_user_arn           = null
   create_github_oidc_provider = false
-  github_environments         = ["staging"]
   github_owner_id             = null
   github_repository_id        = null
   aws_region                  = "us-east-1"

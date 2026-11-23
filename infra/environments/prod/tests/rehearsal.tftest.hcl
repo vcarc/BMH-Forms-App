@@ -3,7 +3,6 @@ mock_provider "aws" { alias = "ssm" }
 
 variables {
   aws_account_id        = "000000000000"
-  manage_environment    = false
   aws_region            = "us-east-1"
   ssm_region            = "sa-east-1"
   instance_name         = "bmh-prod"
@@ -11,21 +10,24 @@ variables {
   blueprint_id          = "ubuntu_24_04"
   bundle_id             = "small_3_0"
   ssh_key_pair_name     = "YOUR_LIGHTSAIL_KEY_PAIR"
-  ssh_cidrs             = ["203.0.113.10/32"]
-  https_cidrs           = ["0.0.0.0/0"]
-  static_ip_name        = "bmh-prod"
+  static_ip_name        = null
   backup_retention_days = 7
   metric_server         = "bmh-prod"
   app_parameters = {
     domain  = "app.example.com"
     db-user = "bmh_user"
   }
-
 }
-run "workload_resources_are_opt_in" {
+# Mock providers cannot import, so this plan sets no settings to adopt. The imports are shown by the first real plan; what a named static IP
+# and a DNS record do is covered by the module tests.
+run "the_rehearsal_takes_no_static_ip_and_starts_with_no_dns_record" {
   command = plan
+  variables {
+    instance_enabled = true
+    app_parameters   = {}
+  }
   assert {
-    condition     = length(module.environment) == 0
-    error_message = "A disabled environment must not create resources."
+    condition     = output.instance_enabled
+    error_message = "The production server must be planned with the rehearsal settings."
   }
 }

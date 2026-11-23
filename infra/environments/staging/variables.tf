@@ -6,13 +6,6 @@ variable "aws_account_id" {
     error_message = "Enter a 12-digit AWS account ID."
   }
 }
-# Production stays disabled until its import inventory has been reviewed.
-# Do not turn this off after adoption: removing the module is not a pause action.
-variable "manage_environment" {
-  description = "Create the environment's resources. Keep false until the environment is ready to be managed by Terraform."
-  type        = bool
-  default     = false
-}
 variable "aws_region" {
   description = "AWS region for the workload: Lightsail, logs, alarms and backups."
   type        = string
@@ -41,82 +34,19 @@ variable "ssh_key_pair_name" {
   description = "Name of an existing Lightsail key pair for the instance, or null for the Lightsail default key pair."
   type        = string
 }
-variable "ssh_cidrs" {
-  description = "IPv4 CIDRs allowed to reach SSH. Empty lists and world-open ranges are rejected."
-  type        = set(string)
-  validation {
-    condition = length(var.ssh_cidrs) > 0 && alltrue([
-      for cidr in var.ssh_cidrs : can(cidrnetmask(cidr)) && cidr != "0.0.0.0/0"
-    ])
-    error_message = "Provide restricted IPv4 SSH CIDRs; world-open SSH is forbidden."
-  }
-}
-variable "https_cidrs" {
-  description = "IPv4 CIDRs allowed to reach HTTPS."
-  type        = set(string)
-  validation {
-    condition     = length(var.https_cidrs) > 0 && alltrue([for cidr in var.https_cidrs : can(cidrnetmask(cidr))])
-    error_message = "Enter the IPv4 CIDRs allowed to use HTTPS."
-  }
-}
-variable "static_ip_name" {
-  description = "Name of the Lightsail static IP to attach, or null when the instance keeps its own public address (as staging does)."
-  type        = string
-  default     = null
-}
 variable "backup_retention_days" {
   description = "Number of days to keep backups before they expire."
   type        = number
   default     = 35
-  validation {
-    condition     = var.backup_retention_days >= 1 && floor(var.backup_retention_days) == var.backup_retention_days
-    error_message = "Retention must be a positive integer number of days."
-  }
 }
 variable "metric_server" {
   description = "Server name used as the Server dimension of backup metrics and alarms."
   type        = string
 }
-# Relative application parameter names only. Never put secret values here.
 variable "app_parameters" {
   description = "Non-secret application settings written to Parameter Store, by relative name. Never put secret values here."
   type        = map(string)
   default     = {}
-  validation {
-    condition = alltrue([for name in keys(var.app_parameters) : contains([
-      "db-user", "domain"
-    ], name)])
-    error_message = "Only the documented non-secret application parameters are allowed."
-  }
-}
-
-# Match the live address type when importing an existing instance.
-variable "ip_address_type" {
-  description = "Lightsail address type: ipv4 or dualstack. Match the live instance when importing it."
-  type        = string
-  default     = "ipv4"
-  validation {
-    condition     = contains(["ipv4", "dualstack"], var.ip_address_type)
-    error_message = "Choose ipv4 or dualstack; IPv6-only is not supported by the deployment scripts."
-  }
-}
-variable "ssh_ipv6_cidrs" {
-  description = "IPv6 CIDRs allowed to reach SSH. World-open ranges are rejected."
-  type        = set(string)
-  default     = []
-  validation {
-    condition     = alltrue([for cidr in var.ssh_ipv6_cidrs : can(cidrhost(cidr, 0)) && strcontains(cidr, ":") && cidr != "::/0"])
-    error_message = "Use restricted IPv6 SSH CIDRs, never ::/0."
-  }
-}
-variable "https_ipv6_cidrs" {
-  description = "IPv6 CIDRs allowed to reach HTTPS."
-  type        = set(string)
-  default     = []
-  validation {
-    condition     = alltrue([for cidr in var.https_ipv6_cidrs : can(cidrhost(cidr, 0)) && strcontains(cidr, ":")])
-    error_message = "Provide valid IPv6 HTTPS CIDRs."
-  }
 }
 
 variable "log_retention_days" {
@@ -132,17 +62,10 @@ variable "dns_record" {
     name    = string
   })
   default = null
-  validation {
-    condition = var.dns_record == null ? true : (
-      can(regex("^Z[A-Z0-9]+$", var.dns_record.zone_id)) &&
-      can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", var.dns_record.name))
-    )
-    error_message = "Use a hosted zone ID and a lowercase DNS name without wildcards or a trailing dot."
-  }
 }
 
 variable "instance_enabled" {
-  description = "Whether the staging server and its DNS record, ports and alarms exist. True is the real state; only the Destroy action passes false to keep durable configuration while removing the server."
+  description = "Whether the server and its DNS record, ports and alarms exist. True is the real state; only the Destroy action passes false to keep durable configuration while removing the server."
   type        = bool
   default     = true
 }

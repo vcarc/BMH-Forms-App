@@ -1,6 +1,16 @@
+# Staging is open only to the addresses a person keeps in Parameter Store (a StringList such as "203.0.113.10/32,198.51.100.0/24"),
+# so a new address never needs a code change: update the parameter and run Infra Apply.
+data "aws_ssm_parameter" "allowed_cidrs" {
+  provider = aws.ssm
+  name     = "/bmh/staging/allowed-cidrs"
+}
+
+locals {
+  allowed_cidrs = [for cidr in split(",", data.aws_ssm_parameter.allowed_cidrs.insecure_value) : trimspace(cidr)]
+}
+
 module "environment" {
   source                   = "../../modules/environment"
-  count                    = var.manage_environment ? 1 : 0
   providers                = { aws = aws, aws.ssm = aws.ssm }
   environment              = "staging"
   enable_lightsail_connect = true
@@ -12,15 +22,17 @@ module "environment" {
   blueprint_id             = var.blueprint_id
   bundle_id                = var.bundle_id
   ssh_key_pair_name        = var.ssh_key_pair_name
-  ip_address_type          = var.ip_address_type
-  ssh_ipv6_cidrs           = var.ssh_ipv6_cidrs
-  https_ipv6_cidrs         = var.https_ipv6_cidrs
-  ssh_cidrs                = var.ssh_cidrs
-  https_cidrs              = var.https_cidrs
-  static_ip_name           = var.static_ip_name
+  ssh_cidrs                = local.allowed_cidrs
+  https_cidrs              = local.allowed_cidrs
   backup_retention_days    = var.backup_retention_days
   log_retention_days       = var.log_retention_days
   metric_server            = var.metric_server
   dns_record               = var.dns_record
   app_parameters           = var.app_parameters
+}
+
+# The module used to be switched on with a count. Remove this block once the first apply after this change has recorded the move.
+moved {
+  from = module.environment[0]
+  to   = module.environment
 }

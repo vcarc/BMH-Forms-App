@@ -1,13 +1,11 @@
 locals {
-  github_enabled      = var.github_repository != null
-  github_repository   = coalesce(var.github_repository, "unused/unused")
-  github_owner        = split("/", local.github_repository)[0]
-  github_name         = split("/", local.github_repository)[1]
-  github_subject_base = var.github_owner_id != null && var.github_repository_id != null ? "repo:${local.github_owner}@${var.github_owner_id}/${local.github_name}@${var.github_repository_id}" : "repo:${local.github_repository}"
-  github_provider_arn = "arn:aws:iam::${var.aws_account_id}:oidc-provider/token.actions.githubusercontent.com"
-  infrastructure_roles = local.github_enabled ? toset([
-    for name in var.github_environments : name if contains(keys(var.provisioning), name)
-  ]) : toset([])
+  github_enabled       = var.github_repository != null
+  github_repository    = coalesce(var.github_repository, "unused/unused")
+  github_owner         = split("/", local.github_repository)[0]
+  github_name          = split("/", local.github_repository)[1]
+  github_subject_base  = var.github_owner_id != null && var.github_repository_id != null ? "repo:${local.github_owner}@${var.github_owner_id}/${local.github_name}@${var.github_repository_id}" : "repo:${local.github_repository}"
+  github_provider_arn  = "arn:aws:iam::${var.aws_account_id}:oidc-provider/token.actions.githubusercontent.com"
+  infrastructure_roles = local.github_enabled ? toset(keys(var.provisioning)) : toset([])
 }
 # One provider per AWS account; import or reuse it if another repo already uses it.
 resource "aws_iam_openid_connect_provider" "github" {
@@ -116,7 +114,7 @@ resource "aws_iam_role_policy" "infra_plan" {
       {
         Sid    = "ReadEnvironmentLogTags"
         Effect = "Allow"
-        Action = ["logs:ListTagsForResource"]
+        Action = ["logs:ListTagsForResource", "logs:DescribeMetricFilters"]
         Resource = flatten([for service in ["app", "nginx", "backup"] : [
           "arn:aws:logs:${var.aws_region}:${var.aws_account_id}:log-group:/bmh/${each.key}/${service}",
           "arn:aws:logs:${var.aws_region}:${var.aws_account_id}:log-group:/bmh/${each.key}/${service}:*"
@@ -133,7 +131,7 @@ resource "aws_iam_role_policy" "infra_plan" {
         Sid      = "ReadEnvironmentAlarmTags"
         Effect   = "Allow"
         Action   = ["cloudwatch:ListTagsForResource"]
-        Resource = ["arn:aws:cloudwatch:${var.aws_region}:${var.aws_account_id}:alarm:${local.names[each.key].alarm_prefix}-health"]
+        Resource = ["arn:aws:cloudwatch:${var.aws_region}:${var.aws_account_id}:alarm:${local.names[each.key].alarm_prefix}-health", "arn:aws:cloudwatch:${var.aws_region}:${var.aws_account_id}:alarm:${local.names[each.key].nginx_alarm}"]
       },
       {
         Sid    = "ReadEnvironmentTopic"
@@ -163,7 +161,7 @@ resource "aws_iam_role_policy" "infra_plan" {
         Effect = "Allow"
         Action = ["ssm:GetParameter", "ssm:GetParameters", "ssm:ListTagsForResource"]
         Resource = concat(
-          [for name in ["db-user", "domain"] : "arn:aws:ssm:${var.ssm_region}:${var.aws_account_id}:parameter/bmh/${each.key}/${name}"],
+          [for name in ["db-user", "domain", "allowed-cidrs"] : "arn:aws:ssm:${var.ssm_region}:${var.aws_account_id}:parameter/bmh/${each.key}/${name}"],
           [for name in ["bucket", "region", "alert-recipient"] : "arn:aws:ssm:${var.ssm_region}:${var.aws_account_id}:parameter/bmh/backup/${each.key}/${name}"]
         )
       },
@@ -183,48 +181,6 @@ resource "aws_iam_role_policy" "infra_plan" {
         Resource = ["arn:aws:s3:::${local.names[each.key].bucket}"]
       }
     ])
-  })
-}
-resource "aws_iam_role_policy" "runner_access" {
-  for_each = local.infrastructure_roles
-  name     = "bmh-runner-access"
-  role     = aws_iam_role.infra_apply[each.key].id
-  # None of these grants permit changing the GitHub roles or trust.
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      {
-        Sid      = "ReadEnvironmentState"
-        Effect   = "Allow"
-        Action   = ["s3:GetObject"]
-        Resource = "${aws_s3_bucket.state.arn}/${local.state_keys[each.key]}"
-      },
-      {
-        Sid       = "ListEnvironmentState"
-        Effect    = "Allow"
-        Action    = "s3:ListBucket"
-        Resource  = aws_s3_bucket.state.arn
-        Condition = { StringEquals = { "s3:prefix" = local.state_keys[each.key] } }
-      },
-      {
-        # Same rule as the Plan role: these two reads cannot be tag-limited in Lightsail.
-        Sid       = "InspectServer"
-        Effect    = "Allow"
-        Action    = ["lightsail:GetInstance", "lightsail:GetInstancePortStates"]
-        Resource  = "*"
-        Condition = { StringEquals = { "aws:RequestedRegion" = var.aws_region } }
-      },
-      {
-        Sid      = "ConnectToEnvironment"
-        Effect   = "Allow"
-        Action   = ["lightsail:GetInstanceAccessDetails", "lightsail:OpenInstancePublicPorts", "lightsail:CloseInstancePublicPorts"]
-        Resource = "arn:aws:lightsail:${var.aws_region}:${var.aws_account_id}:Instance/*"
-        Condition = { StringEquals = {
-          "aws:ResourceTag/Project"     = "BMH"
-          "aws:ResourceTag/Environment" = each.key
-        } }
-      }
-    ]
   })
 }
 resource "aws_iam_role" "deploy" {
