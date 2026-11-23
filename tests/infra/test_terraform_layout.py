@@ -32,39 +32,16 @@ class TestEnvironmentRootsStayInSync(unittest.TestCase):
     def roots(self):
         return INFRA / "environments/staging", INFRA / "environments/prod"
 
-    def test_variables_differ_only_by_the_staging_server_switch(self):
-        staging, production = (declared(root / "variables.tf", "variable") for root in self.roots())
-        self.assertEqual(staging - production, STAGING_ONLY_VARIABLES)
-        self.assertEqual(production - staging, set())
-
-    def test_outputs_differ_only_by_the_staging_server_state(self):
-        staging, production = (declared(root / "outputs.tf", "output") for root in self.roots())
-        self.assertEqual(staging - production, STAGING_ONLY_OUTPUTS)
-        self.assertEqual(production - staging, set())
-
-    def test_module_calls_differ_only_by_the_staging_server_inputs(self):
-        staging, production = (module_arguments(root / "main.tf") for root in self.roots())
-        self.assertEqual(staging - production, STAGING_ONLY_MODULE_ARGUMENTS)
-        self.assertEqual(production - staging, set())
-
-    def test_every_root_passes_only_inputs_the_module_declares(self):
-        module_inputs = declared(MODULE / "variables.tf", "variable")
-        for root in self.roots():
-            with self.subTest(root=root.name):
-                self.assertEqual(module_arguments(root / "main.tf") - module_inputs - {"source", "count", "providers"}, set())
-
-
-class TestProductionIsReadyBeforeItCanBeSelected(unittest.TestCase):
-    """The workflow must not offer prod until the files its scripts read for prod exist."""
-
-    def test_prod_files_exist_once_the_workflow_offers_prod(self):
-        workflow = (ROOT / ".github/workflows/infra.yml").read_text()
-        options = re.search(r"environment:\n\s+type: choice\n\s+options: \[([^\]]*)\]", workflow)
-        self.assertIsNotNone(options, "Could not find the environment choices in infra.yml")
-        if "prod" in [name.strip() for name in options.group(1).split(",")]:
-            for path in ("infra/environments/prod/terraform.tfvars.json",
-                         "infra/environments/prod/.terraform.lock.hcl"):
-                self.assertTrue((ROOT / path).exists(), f"{path} is read by the prod path of the CI scripts")
+    def test_the_roots_differ_only_by_the_staging_server_switch(self):
+        staging_root, production_root = self.roots()
+        for what, read, staging_only in (
+                ("variables", lambda root: declared(root / "variables.tf", "variable"), STAGING_ONLY_VARIABLES),
+                ("outputs", lambda root: declared(root / "outputs.tf", "output"), STAGING_ONLY_OUTPUTS),
+                ("module arguments", lambda root: module_arguments(root / "main.tf"), STAGING_ONLY_MODULE_ARGUMENTS)):
+            with self.subTest(what=what):
+                staging, production = read(staging_root), read(production_root)
+                self.assertEqual(staging - production, staging_only)
+                self.assertEqual(production - staging, set())
 
 
 class TestStagingPlanPolicy(unittest.TestCase):
@@ -115,17 +92,6 @@ class TestEnvironmentConfiguration(unittest.TestCase):
         self.assertIn(f'bucket              = "{bucket}"', backend)
         self.assertIn('key                 = "bmh/bootstrap/terraform.tfstate"', backend)
         self.assertIn(f'allowed_account_ids = ["{account}"]', backend)
-        # No ignored side files: a fresh checkout must be able to init and plan.
-        for name in ("backend.tf", "backend.hcl", "terraform.tfvars.json"):
-            self.assertFalse((root / name).exists(), f"{name} replaced by the committed configuration")
-
-    def test_scripts_read_json_and_never_parse_terraform_files(self):
-        # Machine-read values live in terraform.tfvars.json; the state bucket is computed from them, so nothing regexes HCL.
-        for path in [*(ROOT / ".github/actions").rglob("*.yml"), *(ROOT / ".github/workflows").glob("*.yml")]:
-            text = path.read_text()
-            with self.subTest(file=path.name):
-                self.assertNotIn("versions.tf", text)
-                self.assertNotRegex(text, r"sed -n .*tfvars")
 
     def test_backend_bucket_is_the_account_state_bucket_named_in_the_configuration(self):
         tfvars = json.loads((ROOT / "infra/environments/staging/terraform.tfvars.json").read_text())

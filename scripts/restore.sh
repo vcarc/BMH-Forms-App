@@ -17,7 +17,7 @@
 #   2. Stop the app:  docker compose -f docker-compose.prod.yml --env-file versions.env --env-file .env stop web scheduler
 #   3. Empty the database as MySQL root:  DROP DATABASE bmh_db; CREATE DATABASE bmh_db   (the grants survive)
 #   4. scripts/restore.sh /var/tmp/bmh-move.sql.gz
-#   5. scripts/deploy.sh <image> --maintenance   (web is stopped, so it takes the maintenance path: backs up the
+#   5. bash scripts/deploy.sh <image> --maintenance   (web is stopped, so it takes the maintenance path: backs up the
 #      moved data, migrates an older schema, starts the app)
 #   6. Delete /var/tmp/bmh-move.sql.gz.
 set -euo pipefail
