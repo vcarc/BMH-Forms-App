@@ -29,7 +29,7 @@ resource "aws_sns_topic_policy" "backups" {
     Resource  = aws_sns_topic.backups.arn
     Condition = {
       StringEquals = { "aws:SourceAccount" = data.aws_caller_identity.current.account_id }
-      ArnLike      = { "aws:SourceArn" = "arn:${data.aws_partition.current.partition}:cloudwatch:${var.aws_region}:${data.aws_caller_identity.current.account_id}:alarm:${local.alarm_prefix}-*" }
+      ArnLike      = { "aws:SourceArn" = "arn:${data.aws_partition.current.partition}:cloudwatch:${var.aws_region}:${data.aws_caller_identity.current.account_id}:alarm:${local.name_prefix}-*" }
     }
   }] })
 }
@@ -55,6 +55,35 @@ resource "aws_cloudwatch_metric_alarm" "backup" {
   threshold           = 1
   treat_missing_data  = "breaching"
   dimensions          = { Environment = var.environment, Server = var.metric_server }
+  alarm_actions       = [aws_sns_topic.backups.arn]
+  ok_actions          = [aws_sns_topic.backups.arn]
+}
+
+# nginx writes its access log to the nginx log group as JSON, with the log line in body.MESSAGE. The pattern matches only a 5xx status that
+# follows the request ("... HTTP/1.1" 502 162), so error-log lines and other status codes do not count. One metric per environment: the
+# two environments share the account and region.
+resource "aws_cloudwatch_log_metric_filter" "server_errors" {
+  name           = "${local.name_prefix}-nginx-5xx"
+  log_group_name = aws_cloudwatch_log_group.app["nginx"].name
+  pattern        = "{ $.body.MESSAGE = %HTTP/[0-9.]+[^ ] 5[0-9][0-9] [0-9]+ % }"
+  metric_transformation {
+    name      = "ServerErrors-${var.environment}"
+    namespace = "BMH/Nginx"
+    value     = "1"
+  }
+}
+# Not tied to instance_enabled: with no server there is no traffic, so the alarm just stays OK.
+resource "aws_cloudwatch_metric_alarm" "server_errors" {
+  alarm_name          = "${local.name_prefix}-nginx-5xx"
+  alarm_description   = "${var.environment} answered at least 10 requests with a 5xx status in 5 minutes."
+  namespace           = "BMH/Nginx"
+  metric_name         = "ServerErrors-${var.environment}"
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  threshold           = 10
+  treat_missing_data  = "notBreaching"
   alarm_actions       = [aws_sns_topic.backups.arn]
   ok_actions          = [aws_sns_topic.backups.arn]
 }

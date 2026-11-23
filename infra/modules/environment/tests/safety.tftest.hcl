@@ -31,7 +31,6 @@ variables {
   ssh_key_pair_name = "synthetic-public-key"
   ssh_cidrs         = ["203.0.113.10/32"]
   https_cidrs       = ["203.0.113.10/32"]
-  static_ip_name    = "synthetic-staging"
   metric_server     = "synthetic-staging"
 }
 
@@ -156,19 +155,70 @@ run "inactive_staging_retains_durable_resources" {
     error_message = "Inactive staging must remove compute/DNS while keeping SSM parameters and retained logs."
   }
 }
-run "production_keeps_protected_instance_and_static_ip" {
+run "production_rehearsal_keeps_its_instance_protected_and_has_no_static_ip_yet" {
   command = plan
   variables { environment = "prod" }
   assert {
-    condition     = length(aws_lightsail_instance.app) == 1 && length(aws_lightsail_instance.staging) == 0 && length(aws_lightsail_static_ip_attachment.app) == 1 && aws_s3_bucket.backups.bucket == "bmh-prod-backups-000000000000-us-east-1" && aws_sns_topic.backups.name == "bmh-prod-backup-alerts" && aws_cloudwatch_metric_alarm.backup[0].alarm_name == "bmh-prod-backup-health"
-    error_message = "Production must keep its separate protected instance, static IP and backup alerting."
+    condition     = length(aws_lightsail_instance.app) == 1 && length(aws_lightsail_instance.staging) == 0 && length(aws_lightsail_static_ip_attachment.app) == 0 && aws_s3_bucket.backups.bucket == "bmh-prod-backups-000000000000-us-east-1" && aws_sns_topic.backups.name == "bmh-prod-backup-alerts" && aws_cloudwatch_metric_alarm.backup[0].alarm_name == "bmh-prod-backup-health"
+    error_message = "Production must keep its separate protected instance and backup alerting, and attach no static IP until one is named."
   }
 }
-run "reject_disabled_production" {
+run "naming_a_static_ip_attaches_it_and_points_dns_at_it" {
+  command = plan
+  variables {
+    environment    = "prod"
+    static_ip_name = "synthetic-prod"
+    dns_record     = { zone_id = "ZSYNTHETIC", name = "prod.example.test" }
+    app_parameters = { domain = "prod.example.test" }
+  }
+  assert {
+    condition     = length(aws_lightsail_static_ip_attachment.app) == 1 && aws_lightsail_static_ip_attachment.app[0].static_ip_name == "synthetic-prod" && length(aws_route53_record.app) == 1
+    error_message = "A named static IP must be attached and the DNS record must follow it."
+  }
+}
+run "staging_without_a_static_ip_publishes_the_instance_address" {
+  command = plan
+  variables {
+    dns_record     = { zone_id = "ZSYNTHETIC", name = "staging.example.test" }
+    app_parameters = { domain = "staging.example.test" }
+  }
+  assert {
+    condition     = length(aws_lightsail_static_ip_attachment.app) == 0 && length(aws_route53_record.app) == 1
+    error_message = "Without a static IP name nothing is attached and DNS uses the instance address."
+  }
+}
+run "production_follows_the_server_switch" {
   command = plan
   variables {
     environment      = "prod"
     instance_enabled = false
   }
-  expect_failures = [var.instance_enabled]
+  assert {
+    condition     = length(aws_lightsail_instance.app) == 0 && length(aws_lightsail_instance_public_ports.app) == 0
+    error_message = "A switched-off environment has no server or firewall, production included, so the first production run can start without one."
+  }
+}
+run "browser_ssh_client_can_replace_the_ssh_allow_list" {
+  command = plan
+  variables {
+    ssh_cidrs                = []
+    enable_lightsail_connect = true
+  }
+  assert {
+    condition     = alltrue([for rule in aws_lightsail_instance_public_ports.app[0].port_info : rule.from_port != 22 || (length(rule.cidrs) == 0 && rule.cidr_list_aliases == toset(["lightsail-connect"]))])
+    error_message = "With no allowed address, SSH must be reachable only through the Lightsail browser client."
+  }
+}
+run "reject_empty_ssh_allow_list_without_the_browser_client" {
+  command = plan
+  variables { ssh_cidrs = [] }
+  expect_failures = [var.ssh_cidrs]
+}
+run "server_errors_alert_exists_without_a_server_and_is_per_environment" {
+  command = plan
+  variables { instance_enabled = false }
+  assert {
+    condition     = aws_cloudwatch_log_metric_filter.server_errors.log_group_name == "/bmh/staging/nginx" && aws_cloudwatch_log_metric_filter.server_errors.metric_transformation[0].name == "ServerErrors-staging" && aws_cloudwatch_metric_alarm.server_errors.alarm_name == "bmh-staging-nginx-5xx" && aws_cloudwatch_metric_alarm.server_errors.metric_name == "ServerErrors-staging" && contains(aws_cloudwatch_metric_alarm.server_errors.alarm_actions, aws_sns_topic.backups.arn)
+    error_message = "Each environment counts its own 5xx answers and alerts the backup topic, even while its server is off."
+  }
 }

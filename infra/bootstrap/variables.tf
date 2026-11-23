@@ -47,15 +47,6 @@ variable "github_repository_id" {
     error_message = "GitHub repository ID must contain digits only."
   }
 }
-variable "github_environments" {
-  description = "Create production access only when production adoption is ready."
-  type        = set(string)
-  default     = ["staging"]
-  validation {
-    condition     = alltrue([for name in var.github_environments : contains(["staging", "prod"], name)])
-    error_message = "GitHub roles support staging and prod."
-  }
-}
 variable "create_github_oidc_provider" {
   description = "False reuses the account's existing GitHub OIDC provider."
   type        = bool
@@ -78,9 +69,7 @@ variable "operator_user_arn" {
     error_message = "Use an exact IAM user ARN from this account, without wildcards."
   }
   validation {
-    condition = var.operator_user_arn == null || (
-      contains(var.github_environments, "staging") && contains(keys(var.provisioning), "staging")
-    )
+    condition     = var.operator_user_arn == null || contains(keys(var.provisioning), "staging")
     error_message = "Configure the staging foundation before enabling its operator role."
   }
 }
@@ -93,10 +82,8 @@ variable "provisioning" {
   }))
   default = {}
   validation {
-    condition = alltrue([for environment in keys(var.provisioning) :
-      contains(var.github_environments, environment)
-    ]) && (length(var.provisioning) == 0 || var.github_repository != null)
-    error_message = "Provisioning requires a configured repository and a matching GitHub environment role."
+    condition     = length(var.provisioning) == 0 || var.github_repository != null
+    error_message = "Provisioning requires a configured repository: each environment gets its GitHub roles."
   }
   validation {
     condition = alltrue([for config in values(var.provisioning) :

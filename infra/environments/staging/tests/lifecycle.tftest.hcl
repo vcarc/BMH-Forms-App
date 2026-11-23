@@ -6,17 +6,16 @@ mock_provider "aws" {
   mock_resource "aws_s3_bucket" { defaults = { arn = "arn:aws:s3:::synthetic-backup-bucket" } }
   mock_resource "aws_sns_topic" { defaults = { arn = "arn:aws:sns:us-east-1:000000000000:synthetic-alerts" } }
 }
-mock_provider "aws" { alias = "ssm" }
+mock_provider "aws" {
+  alias = "ssm"
+  # The allow-list is a Parameter Store StringList; spaces after the commas must not matter.
+  mock_data "aws_ssm_parameter" { defaults = { insecure_value = "203.0.113.10/32, 198.51.100.0/24", value = "operator@example.test" } }
+}
 
 variables {
-  # Keep operator inputs in ignored tfvars files out of these mocked fixtures.
   dns_record            = null
   instance_enabled      = false
-  ip_address_type       = "ipv4"
-  ssh_ipv6_cidrs        = []
-  https_ipv6_cidrs      = []
   aws_account_id        = "000000000000"
-  manage_environment    = false
   aws_region            = "us-east-1"
   ssm_region            = "sa-east-1"
   instance_name         = "bmh-staging"
@@ -24,9 +23,6 @@ variables {
   blueprint_id          = "ubuntu_24_04"
   bundle_id             = "small_3_0"
   ssh_key_pair_name     = "YOUR_LIGHTSAIL_KEY_PAIR"
-  ssh_cidrs             = ["203.0.113.10/32"]
-  https_cidrs           = ["203.0.113.10/32"]
-  static_ip_name        = "bmh-staging"
   backup_retention_days = 7
   metric_server         = "bmh-staging"
   app_parameters = {
@@ -35,11 +31,12 @@ variables {
   }
 
 }
-run "workload_resources_are_opt_in" {
+run "staging_is_open_only_to_the_addresses_in_parameter_store" {
   command = plan
+  variables { instance_enabled = true }
   assert {
-    condition     = length(module.environment) == 0
-    error_message = "A disabled environment must not create resources."
+    condition     = local.allowed_cidrs == ["203.0.113.10/32", "198.51.100.0/24"]
+    error_message = "The allowed addresses must be read from Parameter Store, split on commas and trimmed."
   }
 }
 
@@ -47,9 +44,8 @@ run "workload_resources_are_opt_in" {
 run "create_disposable_staging" {
   command = apply
   variables {
-    manage_environment = true
-    instance_enabled   = true
-    app_parameters     = {}
+    instance_enabled = true
+    app_parameters   = {}
   }
   assert {
     condition     = output.instance_enabled && output.instance_name == "bmh-staging"
@@ -59,9 +55,8 @@ run "create_disposable_staging" {
 run "remove_compute_keep_foundation" {
   command = apply
   variables {
-    manage_environment = true
-    instance_enabled   = false
-    app_parameters     = {}
+    instance_enabled = false
+    app_parameters   = {}
   }
   assert {
     condition     = !output.instance_enabled && output.instance_name == null
@@ -71,9 +66,8 @@ run "remove_compute_keep_foundation" {
 run "recreate_after_cleanup" {
   command = apply
   variables {
-    manage_environment = true
-    instance_enabled   = true
-    app_parameters     = {}
+    instance_enabled = true
+    app_parameters   = {}
   }
   assert {
     condition     = output.instance_enabled && output.instance_name == "bmh-staging"

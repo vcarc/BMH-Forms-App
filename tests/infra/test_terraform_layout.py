@@ -11,10 +11,9 @@ ROOT = Path(__file__).resolve().parents[2]
 INFRA = ROOT / "infra"
 MODULE = INFRA / "modules/environment"
 
-# What staging has that production deliberately does not: the disposable server switch and its outputs.
-STAGING_ONLY_VARIABLES = {"instance_enabled"}
-STAGING_ONLY_OUTPUTS = {"instance_enabled"}
-STAGING_ONLY_MODULE_ARGUMENTS = {"instance_enabled", "enable_lightsail_connect"}
+# What production has that staging does not: the static IP, which stays null until the address moves to the new server.
+PRODUCTION_ONLY_VARIABLES = {"static_ip_name"}
+PRODUCTION_ONLY_MODULE_ARGUMENTS = {"static_ip_name"}
 
 
 def declared(path, kind):
@@ -32,16 +31,16 @@ class TestEnvironmentRootsStayInSync(unittest.TestCase):
     def roots(self):
         return INFRA / "environments/staging", INFRA / "environments/prod"
 
-    def test_the_roots_differ_only_by_the_staging_server_switch(self):
+    def test_the_roots_differ_only_by_the_static_ip(self):
         staging_root, production_root = self.roots()
-        for what, read, staging_only in (
-                ("variables", lambda root: declared(root / "variables.tf", "variable"), STAGING_ONLY_VARIABLES),
-                ("outputs", lambda root: declared(root / "outputs.tf", "output"), STAGING_ONLY_OUTPUTS),
-                ("module arguments", lambda root: module_arguments(root / "main.tf"), STAGING_ONLY_MODULE_ARGUMENTS)):
+        for what, read, production_only in (
+                ("variables", lambda root: declared(root / "variables.tf", "variable"), PRODUCTION_ONLY_VARIABLES),
+                ("outputs", lambda root: declared(root / "outputs.tf", "output"), set()),
+                ("module arguments", lambda root: module_arguments(root / "main.tf"), PRODUCTION_ONLY_MODULE_ARGUMENTS)):
             with self.subTest(what=what):
                 staging, production = read(staging_root), read(production_root)
-                self.assertEqual(staging - production, staging_only)
-                self.assertEqual(production - staging, set())
+                self.assertEqual(production - staging, production_only)
+                self.assertEqual(staging - production, set())
 
 
 class TestStagingPlanPolicy(unittest.TestCase):
@@ -53,7 +52,7 @@ class TestStagingPlanPolicy(unittest.TestCase):
         self.assertTrue(policy["disposable"])
         for entry in policy["disposable"]:
             with self.subTest(address=entry["address"]):
-                match = re.fullmatch(r'module\.environment\[0\]\.(\w+)\.(\w+)(?:\[(.+)\])?', entry["address"])
+                match = re.fullmatch(r'module\.environment\.(\w+)\.(\w+)(?:\[(.+)\])?', entry["address"])
                 self.assertIsNotNone(match, "Unexpected address shape")
                 resource_type, name, key = match.groups()
                 self.assertEqual(resource_type, entry["type"])
@@ -65,8 +64,6 @@ class TestStagingPlanPolicy(unittest.TestCase):
 class TestEnvironmentConfiguration(unittest.TestCase):
     """terraform.tfvars.json is the reviewed configuration: every key must be a declared variable, and nothing required may be missing."""
 
-    FROM_THE_ENVIRONMENT = {"ssh_cidrs", "https_cidrs"}  # *_ALLOWED_CIDRS repository variable, as TF_VAR_*
-
     def test_tfvars_match_the_declared_variables(self):
         for env in ("staging",):
             root = ROOT / "infra/environments" / env
@@ -76,9 +73,7 @@ class TestEnvironmentConfiguration(unittest.TestCase):
             keys = set(json.loads((root / "terraform.tfvars.json").read_text()))
             with self.subTest(environment=env):
                 self.assertFalse(keys - set(declared), "terraform.tfvars.json sets undeclared variables")
-                self.assertFalse(required - keys - self.FROM_THE_ENVIRONMENT, "required variables are not set anywhere")
-                self.assertFalse(keys & self.FROM_THE_ENVIRONMENT, "the allowed CIDRs come from the repository variable, not the file")
-                self.assertTrue(self.FROM_THE_ENVIRONMENT <= required, "the allowed CIDRs must have no default")
+                self.assertFalse(required - keys, "required variables are not set anywhere")
 
     def test_bootstrap_is_committed_configuration_with_the_literal_state_backend(self):
         root = ROOT / "infra/bootstrap"

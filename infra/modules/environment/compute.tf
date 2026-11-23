@@ -1,11 +1,11 @@
 resource "aws_lightsail_instance" "app" {
-  count             = var.environment == "prod" ? 1 : 0
+  count             = var.environment == "prod" && var.instance_enabled ? 1 : 0
   name              = var.instance_name
   availability_zone = var.availability_zone
   blueprint_id      = var.blueprint_id
   bundle_id         = var.bundle_id
   key_pair_name     = var.ssh_key_pair_name
-  ip_address_type   = var.ip_address_type
+  ip_address_type   = "ipv4"
 
   # Require a reviewed migration before replacing a server.
   lifecycle { prevent_destroy = true }
@@ -18,7 +18,7 @@ resource "aws_lightsail_instance" "staging" {
   blueprint_id      = var.blueprint_id
   bundle_id         = var.bundle_id
   key_pair_name     = var.ssh_key_pair_name
-  ip_address_type   = var.ip_address_type
+  ip_address_type   = "ipv4"
   tags = {
     Project     = "BMH"
     Environment = var.environment
@@ -28,10 +28,10 @@ locals {
   instance = try(aws_lightsail_instance.app[0], aws_lightsail_instance.staging[0], null)
 }
 
-# Only production gets a static IP (reserved in the operator-owned bootstrap); staging never does, even if one is passed in.
+# The static IP is reserved in the operator-owned bootstrap. Leave static_ip_name null until the address should move to this server.
 
 resource "aws_lightsail_static_ip_attachment" "app" {
-  count          = var.environment == "prod" ? 1 : 0
+  count          = var.static_ip_name != null && var.instance_enabled ? 1 : 0
   static_ip_name = var.static_ip_name
   instance_name  = local.instance.name
 }
@@ -44,23 +44,20 @@ resource "aws_lightsail_instance_public_ports" "app" {
     from_port         = 22
     to_port           = 22
     cidrs             = var.ssh_cidrs
-    ipv6_cidrs        = var.ip_address_type == "dualstack" ? var.ssh_ipv6_cidrs : []
     cidr_list_aliases = var.enable_lightsail_connect ? ["lightsail-connect"] : []
   }
   # HTTP must remain reachable for redirects and ACME HTTP-01 challenges.
   port_info {
-    protocol   = "tcp"
-    from_port  = 80
-    to_port    = 80
-    cidrs      = ["0.0.0.0/0"]
-    ipv6_cidrs = var.ip_address_type == "dualstack" ? ["::/0"] : []
+    protocol  = "tcp"
+    from_port = 80
+    to_port   = 80
+    cidrs     = ["0.0.0.0/0"]
   }
   port_info {
-    protocol   = "tcp"
-    from_port  = 443
-    to_port    = 443
-    cidrs      = var.https_cidrs
-    ipv6_cidrs = var.ip_address_type == "dualstack" ? var.https_ipv6_cidrs : []
+    protocol  = "tcp"
+    from_port = 443
+    to_port   = 443
+    cidrs     = var.https_cidrs
   }
 }
 
@@ -71,7 +68,7 @@ resource "aws_route53_record" "app" {
   name            = var.dns_record.name
   type            = "A"
   ttl             = 300
-  records         = [var.environment == "prod" ? aws_lightsail_static_ip_attachment.app[0].ip_address : local.instance.public_ip_address]
+  records         = [var.static_ip_name != null ? aws_lightsail_static_ip_attachment.app[0].ip_address : local.instance.public_ip_address]
   allow_overwrite = false
   lifecycle {
     precondition {

@@ -61,7 +61,6 @@ env:
   KEEP_SERVER: ${{ inputs.keep_server_as_is }}
   MODE: ${{ inputs.action == 'Destroy' && 'destroy' || 'apply' }}
   TF_DIR: infra/environments/${{ inputs.environment }}
-  ALLOWED_CIDRS: ${{ vars.STAGING_ALLOWED_CIDRS }}
   TF_IN_AUTOMATION: 'true'
   TF_INPUT: 'false'
 

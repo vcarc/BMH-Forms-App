@@ -5,11 +5,15 @@ mock_provider "aws" {
   mock_resource "aws_s3_bucket" { defaults = { arn = "arn:aws:s3:::synthetic-state" } }
   mock_resource "aws_lightsail_static_ip" { defaults = { arn = "arn:aws:lightsail:us-east-1:000000000000:StaticIp/synthetic-staging-id" } }
 }
+# Mock providers cannot import, so the adopted production address stands in as an existing resource.
+override_resource {
+  target = aws_lightsail_static_ip.environment["prod"]
+  values = { arn = "arn:aws:lightsail:us-east-1:000000000000:StaticIp/synthetic-prod", ip_address = "203.0.113.30" }
+}
 variables {
   # Test defaults override ignored operator inputs in local checkouts.
   operator_user_arn           = null
   create_github_oidc_provider = false
-  github_environments         = ["staging"]
   github_owner_id             = null
   github_repository_id        = null
   aws_region                  = "us-east-1"
@@ -63,15 +67,19 @@ run "staging_provisioning_is_scoped" {
     error_message = "The pipeline roles must hold no IAM permission: service users and policies belong to bootstrap."
   }
 }
-run "alert_recipient_is_read_only_and_environment_scoped" {
+run "person_owned_parameters_are_read_only_and_environment_scoped" {
   command = plan
   assert {
-    condition     = one([for s in jsondecode(aws_iam_policy.infrastructure["staging"].policy).Statement : s if s.Sid == "ReadAlertRecipient"]) == { Sid = "ReadAlertRecipient", Effect = "Allow", Action = ["ssm:GetParameter"], Resource = "arn:aws:ssm:sa-east-1:000000000000:parameter/bmh/backup/staging/alert-recipient" }
-    error_message = "The apply role may only read its own environment's alert recipient."
+    condition     = one([for s in jsondecode(aws_iam_policy.infrastructure["staging"].policy).Statement : s if s.Sid == "ReadPersonOwnedParameters"]) == { Sid = "ReadPersonOwnedParameters", Effect = "Allow", Action = ["ssm:GetParameter"], Resource = ["arn:aws:ssm:sa-east-1:000000000000:parameter/bmh/backup/staging/alert-recipient", "arn:aws:ssm:sa-east-1:000000000000:parameter/bmh/staging/allowed-cidrs"] }
+    error_message = "The apply role may only read its own environment's alert recipient and allow-list."
   }
   assert {
-    condition     = contains(one([for s in jsondecode(aws_iam_role_policy.infra_plan["staging"].policy).Statement : s.Resource if s.Sid == "ReadEnvironmentParameters"]), "arn:aws:ssm:sa-east-1:000000000000:parameter/bmh/backup/staging/alert-recipient") && !contains(flatten([for s in jsondecode(aws_iam_role_policy.infra_plan["staging"].policy).Statement : try(tolist(s.Action), [s.Action]) if s.Sid == "ReadEnvironmentParameters"]), "ssm:PutParameter")
-    error_message = "The plan role may read, never write, the alert recipient."
+    condition     = !strcontains(one([for s in jsondecode(aws_iam_policy.infrastructure["staging"].policy).Statement : jsonencode(s) if s.Sid == "ManageEnvironmentMetadata"]), "allowed-cidrs")
+    error_message = "No pipeline role may write the allow-list: a person owns it."
+  }
+  assert {
+    condition     = contains(one([for s in jsondecode(aws_iam_role_policy.infra_plan["staging"].policy).Statement : s.Resource if s.Sid == "ReadEnvironmentParameters"]), "arn:aws:ssm:sa-east-1:000000000000:parameter/bmh/backup/staging/alert-recipient") && contains(one([for s in jsondecode(aws_iam_role_policy.infra_plan["staging"].policy).Statement : s.Resource if s.Sid == "ReadEnvironmentParameters"]), "arn:aws:ssm:sa-east-1:000000000000:parameter/bmh/staging/allowed-cidrs") && !contains(flatten([for s in jsondecode(aws_iam_role_policy.infra_plan["staging"].policy).Statement : try(tolist(s.Action), [s.Action]) if s.Sid == "ReadEnvironmentParameters"]), "ssm:PutParameter")
+    error_message = "The plan role may read, never write, the alert recipient and the allow-list."
   }
   assert {
     condition     = contains(flatten([for s in jsondecode(aws_iam_role_policy.infra_plan["staging"].policy).Statement : try(tolist(s.Action), [s.Action]) if s.Sid == "ReadParameterList"]), "ssm:DescribeParameters")
@@ -85,12 +93,12 @@ run "plan_role_reads_every_setting_terraform_refreshes" {
     error_message = "The plan role needs ListBucket, GetEncryptionConfiguration and GetLifecycleConfiguration on the backup bucket: without them a refresh reports the bucket as deleted."
   }
   assert {
-    condition     = one([for s in jsondecode(aws_iam_role_policy.infra_plan["staging"].policy).Statement : s.Resource if s.Sid == "ReadEnvironmentInstances"]) == "*" && one([for s in jsondecode(aws_iam_role_policy.runner_access["staging"].policy).Statement : s.Resource if s.Sid == "InspectServer"]) == "*"
+    condition     = one([for s in jsondecode(aws_iam_role_policy.infra_plan["staging"].policy).Statement : s.Resource if s.Sid == "ReadEnvironmentInstances"]) == "*" && one([for s in jsondecode(aws_iam_policy.infrastructure["staging"].policy).Statement : s.Resource if s.Sid == "InspectLightsail"]) == "*"
     error_message = "Lightsail checks GetInstance and GetInstancePortStates against the wildcard resource, so only these two reads use Resource *, limited by region."
   }
   assert {
-    condition     = alltrue([for s in jsondecode(aws_iam_role_policy.runner_access["staging"].policy).Statement : s.Resource != "*" && s.Condition.StringEquals["aws:ResourceTag/Project"] == "BMH" if s.Sid == "ConnectToEnvironment"])
-    error_message = "Connecting to an instance and changing its ports stay limited to instances tagged for this project and environment."
+    condition     = alltrue([for s in jsondecode(aws_iam_policy.infrastructure["staging"].policy).Statement : s.Resource != "*" && s.Condition.StringEquals["aws:ResourceTag/Project"] == "BMH" if s.Sid == "ConfigureEnvironmentInstance"]) && contains(one([for s in jsondecode(aws_iam_policy.infrastructure["staging"].policy).Statement : s.Action if s.Sid == "ConfigureEnvironmentInstance"]), "lightsail:CloseInstancePublicPorts")
+    error_message = "Changing an instance's ports, which includes closing the old rules when the firewall is replaced, stays limited to instances tagged for this project and environment."
   }
 }
 run "service_policies_are_static_least_privilege" {
@@ -119,7 +127,6 @@ run "service_policies_are_static_least_privilege" {
 run "production_provisioning_has_separate_state" {
   command = plan
   variables {
-    github_environments = ["staging", "prod"]
     provisioning = {
       prod = {
         static_ip_name = "synthetic-prod"
@@ -134,7 +141,6 @@ run "production_provisioning_has_separate_state" {
 run "production_has_no_instance_deletion_grant" {
   command = plan
   variables {
-    github_environments = ["prod"]
     provisioning = {
       prod = {
         static_ip_name = "synthetic-production"
@@ -146,10 +152,23 @@ run "production_has_no_instance_deletion_grant" {
     error_message = "Only staging may delete its tagged instance; production keeps its protected static IP."
   }
 }
-run "reject_provisioning_without_matching_role" {
+run "reject_provisioning_without_a_repository" {
   command = plan
-  variables { github_environments = [] }
+  variables {
+    github_repository = null
+    provisioning      = { staging = {} }
+  }
   expect_failures = [var.provisioning]
+}
+run "the_existing_static_ip_is_adopted_not_allocated" {
+  command = plan
+  variables {
+    provisioning = { prod = { static_ip_name = "synthetic-prod" } }
+  }
+  assert {
+    condition     = aws_lightsail_static_ip.environment["prod"].name == "synthetic-prod"
+    error_message = "The production static IP must be the named, existing one."
+  }
 }
 
 run "names_follow_the_convention" {

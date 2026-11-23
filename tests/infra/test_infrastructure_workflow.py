@@ -16,7 +16,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def plan_change(actions, address="module.environment[0].aws_lightsail_instance.staging[0]",
+def plan_change(actions, address="module.environment.aws_lightsail_instance.staging[0]",
                 type_="aws_lightsail_instance", before=None):
     return {"address": address, "type": type_, "mode": "managed",
             "change": {"actions": actions, "before": before or {
@@ -218,8 +218,7 @@ class TestCdWorkflow(unittest.TestCase):
         self.assertEqual(self.deploy["timeout-minutes"], 75)
         env = self.deploy["env"]
         # The deploy job never touches Terraform: the server settings come from the host job.
-        for name in ("TF_IN_AUTOMATION", "ALLOWED_CIDRS"):
-            self.assertNotIn(name, env)
+        self.assertNotIn("TF_IN_AUTOMATION", env)
         # The registry token is visible only to the steps that talk to the registry.
         self.assertNotIn("GHCR_TOKEN", env)
         self.assertNotIn("GHCR_USERNAME", env)
@@ -387,7 +386,7 @@ class TestPlanPolicy(unittest.TestCase):
         self.assertNotEqual(self.check("apply", [plan_change(["create", "delete"])]).returncode, 0)
 
     def test_apply_may_replace_the_firewall_of_this_server_so_a_new_allowed_address_applies(self):
-        ports = dict(address="module.environment[0].aws_lightsail_instance_public_ports.app[0]", type_="aws_lightsail_instance_public_ports")
+        ports = dict(address="module.environment.aws_lightsail_instance_public_ports.app[0]", type_="aws_lightsail_instance_public_ports")
         mine = {"instance_name": "bmh-staging"}
         self.assertEqual(self.check("apply", [plan_change(["delete", "create"], before=mine, **ports)]).returncode, 0)
         # Only this resource, only for this server, only outside production.
@@ -397,11 +396,23 @@ class TestPlanPolicy(unittest.TestCase):
         bucket = plan_change(["delete", "create"], address="aws_s3_bucket.backups", type_="aws_s3_bucket", before=mine)
         self.assertNotEqual(self.check("apply", [bucket]).returncode, 0)
 
+    def test_a_production_setting_the_old_server_reads_keeps_its_value(self):
+        def setting(before, after):
+            return {"address": 'module.environment.aws_ssm_parameter.app["domain"]', "type": "aws_ssm_parameter", "mode": "managed",
+                    "change": {"actions": ["update"], "before": {"name": "/bmh/prod/domain", "value": before}, "after": {"value": after}}}
+
+        self.assertEqual(self.check("apply", [setting("a.example.test", "a.example.test")], environment="prod").returncode, 0)
+        self.assertNotEqual(self.check("apply", [setting("a.example.test", "b.example.test")], environment="prod").returncode, 0)
+        # Staging values are ours to change.
+        staging = setting("a.example.test", "b.example.test")
+        staging["change"]["before"]["name"] = "/bmh/staging/domain"
+        self.assertEqual(self.check("apply", [staging]).returncode, 0)
+
     def test_destroy_allows_only_the_listed_expected_resources(self):
         self.assertEqual(self.check("destroy", [plan_change(["delete"])]).returncode, 0)
         other = {"name": "other-server", "tags_all": {"Project": "BMH", "Environment": "staging"}}
         self.assertNotEqual(self.check("destroy", [plan_change(["delete"], before=other)]).returncode, 0)
-        unlisted = plan_change(["delete"], address="module.environment[0].aws_iam_policy.host[0]", type_="aws_iam_policy")
+        unlisted = plan_change(["delete"], address="module.environment.aws_iam_policy.host[0]", type_="aws_iam_policy")
         self.assertNotEqual(self.check("destroy", [unlisted]).returncode, 0)
 
     def test_destroy_rejects_creates_and_updates(self):
@@ -431,7 +442,6 @@ class TestInfrastructureScripts(unittest.TestCase):
             TF_DIR=str(self.tf_dir), RUNNER_TEMP=str(self.temp), PLAN_DIR=str(self.temp / "plan"),
             GITHUB_ENV=str(self.temp / "env.out"), GITHUB_OUTPUT=str(self.temp / "output.out"),
             GITHUB_STEP_SUMMARY=str(self.temp / "summary.out"), AWS_ACCOUNT_ID="123456789012", AWS_REGION="us-east-1",
-            ALLOWED_CIDRS="203.0.113.10/32, 198.51.100.0/24",
             GITHUB_SHA="0123456789abcdef", GITHUB_RUN_ID="1",
             PATH=f"{self.temp / 'bin'}:{os.environ['PATH']}")
         for name in ("env.out", "output.out", "summary.out"):

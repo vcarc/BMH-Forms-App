@@ -4,7 +4,7 @@
 #   → read the server and settings from the Terraform state → Ansible configure and deploy (temporary SSH and HTTPS access, secrets check, deploy by image digest, live-site check, access closed).
 # Actions: Build & Deploy publishes the checked-out main commit and deploys it; Deploy Existing Image deploys the images already published for a full commit on main (also the manual rollback; it skips Terraform).
 #   CD never creates or deletes the server: when staging is off a push run stays green and says so in its summary, a manual run fails. A failed live-site check, or a deploy that failed after the new release took traffic, puts the previous release back and ends red.
-# Prerequisites: the STAGING_ALLOWED_CIDRS variable, the staging GitHub Environment, the bmh-staging-plan/apply/deploy roles from infra/bootstrap, and a server created by Infra - Terraform.
+# Prerequisites: the /bmh/staging/allowed-cidrs parameter, the staging GitHub Environment, the bmh-staging-plan/apply/deploy roles from infra/bootstrap, and a server created by Infra - Terraform.
 #   The deploy job shares the <env>-host concurrency group with that workflow: a newer waiting run replaces an older waiting one.
 name: CD
 run-name: '${{ github.event_name == ''pull_request'' && format(''PR #{0}'', github.event.pull_request.number) || inputs.environment || ''staging'' }}: ${{ github.event_name == ''pull_request'' && ''Terraform Plan'' || inputs.action || ''Build & Deploy'' }}'
@@ -176,7 +176,6 @@ jobs:
     env:
       ENVIRONMENT: ${{ inputs.environment || 'staging' }}
       TF_DIR: infra/environments/${{ inputs.environment || 'staging' }}
-      ALLOWED_CIDRS: ${{ vars.STAGING_ALLOWED_CIDRS }}
       TF_IN_AUTOMATION: 'true'
       TF_INPUT: 'false'
     steps:

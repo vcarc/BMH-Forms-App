@@ -8,7 +8,6 @@ ssm_region        = "sa-east-1"
 
 # Plan roles trust repository branches (read-only); apply roles trust only the matching GitHub Environment, restricted to main.
 github_repository           = "vcarc/BMH-Forms-App"
-github_environments         = ["staging"]
 create_github_oidc_provider = false
 
 # Policy, bucket, topic and alarm names are derived as bmh-<env>-<purpose>; only the static IP and the DNS record are named here.

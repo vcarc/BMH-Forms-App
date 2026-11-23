@@ -9,6 +9,7 @@ locals {
     bucket         = "bmh-${environment}-backups-${var.aws_account_id}-${var.aws_region}"
     sns_topic      = "bmh-${environment}-backup-alerts"
     alarm_prefix   = "bmh-${environment}-backup"
+    nginx_alarm    = "bmh-${environment}-nginx-5xx"
   } }
   # Key: <environment>-<kind>; the user is named bmh-<kind>-<environment>.
   service_users = merge(
@@ -20,9 +21,18 @@ locals {
 }
 # Static-IP ARNs contain generated IDs and this provider cannot tag them.
 # Owning them in bootstrap avoids granting roles a regional StaticIp/* wildcard.
+locals {
+  static_ips = { for environment, config in var.provisioning : environment => config.static_ip_name if environment == "prod" }
+}
+# The production address already exists, on the old server: adopt it, never allocate a replacement.
+import {
+  for_each = local.static_ips
+  to       = aws_lightsail_static_ip.environment[each.key]
+  id       = each.value
+}
 resource "aws_lightsail_static_ip" "environment" {
-  for_each = { for environment, config in var.provisioning : environment => config if environment == "prod" }
-  name     = each.value.static_ip_name
+  for_each = local.static_ips
+  name     = each.value
   lifecycle { prevent_destroy = true }
 }
 resource "aws_iam_policy" "infrastructure" {
@@ -70,7 +80,7 @@ resource "aws_iam_policy" "infrastructure" {
     {
       Sid       = "ConfigureEnvironmentInstance"
       Effect    = "Allow"
-      Action    = concat(["lightsail:PutInstancePublicPorts", "lightsail:SetIpAddressType"], each.key == "staging" ? ["lightsail:DeleteInstance"] : ["lightsail:AttachStaticIp"])
+      Action    = concat(["lightsail:PutInstancePublicPorts", "lightsail:CloseInstancePublicPorts", "lightsail:SetIpAddressType"], each.key == "staging" ? ["lightsail:DeleteInstance"] : ["lightsail:AttachStaticIp"])
       Resource  = "arn:aws:lightsail:${var.aws_region}:${var.aws_account_id}:Instance/*"
       Condition = { StringEquals = { "aws:ResourceTag/Project" = "BMH", "aws:ResourceTag/Environment" = each.key } }
     },
@@ -94,14 +104,14 @@ resource "aws_iam_policy" "infrastructure" {
     {
       Sid      = "ManageEnvironmentLogGroups"
       Effect   = "Allow"
-      Action   = ["logs:CreateLogGroup", "logs:DeleteLogGroup", "logs:PutRetentionPolicy", "logs:DeleteRetentionPolicy", "logs:ListTagsForResource", "logs:TagResource", "logs:UntagResource"]
+      Action   = ["logs:CreateLogGroup", "logs:DeleteLogGroup", "logs:PutRetentionPolicy", "logs:DeleteRetentionPolicy", "logs:ListTagsForResource", "logs:TagResource", "logs:UntagResource", "logs:DescribeMetricFilters", "logs:PutMetricFilter", "logs:DeleteMetricFilter"]
       Resource = flatten([for service in ["app", "nginx", "backup"] : ["arn:aws:logs:${var.aws_region}:${var.aws_account_id}:log-group:/bmh/${each.key}/${service}", "arn:aws:logs:${var.aws_region}:${var.aws_account_id}:log-group:/bmh/${each.key}/${service}:*"]])
     },
     {
-      Sid      = "ManageBackupAlarms"
+      Sid      = "ManageEnvironmentAlarms"
       Effect   = "Allow"
       Action   = ["cloudwatch:DescribeAlarms", "cloudwatch:PutMetricAlarm", "cloudwatch:DeleteAlarms", "cloudwatch:ListTagsForResource", "cloudwatch:TagResource", "cloudwatch:UntagResource"]
-      Resource = ["arn:aws:cloudwatch:${var.aws_region}:${var.aws_account_id}:alarm:${local.names[each.key].alarm_prefix}-health"]
+      Resource = ["arn:aws:cloudwatch:${var.aws_region}:${var.aws_account_id}:alarm:${local.names[each.key].alarm_prefix}-health", "arn:aws:cloudwatch:${var.aws_region}:${var.aws_account_id}:alarm:${local.names[each.key].nginx_alarm}"]
     },
     {
       Sid      = "ManageAlertTopic"
@@ -138,10 +148,14 @@ resource "aws_iam_policy" "infrastructure" {
       Resource = aws_lightsail_static_ip.environment[each.key].arn
     }] : [], [
     {
-      Sid      = "ReadAlertRecipient"
-      Effect   = "Allow"
-      Action   = ["ssm:GetParameter"]
-      Resource = "arn:aws:ssm:${var.ssm_region}:${var.aws_account_id}:parameter/bmh/backup/${each.key}/alert-recipient"
+      # Settings a person owns: the pipeline reads them and can never write them.
+      Sid    = "ReadPersonOwnedParameters"
+      Effect = "Allow"
+      Action = ["ssm:GetParameter"]
+      Resource = [
+        "arn:aws:ssm:${var.ssm_region}:${var.aws_account_id}:parameter/bmh/backup/${each.key}/alert-recipient",
+        "arn:aws:ssm:${var.ssm_region}:${var.aws_account_id}:parameter/bmh/${each.key}/allowed-cidrs"
+      ]
     },
     {
       Sid      = "ManageBackupBucket"
