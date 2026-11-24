@@ -10,6 +10,8 @@ output "host_configuration" {
     bmh_region      = var.aws_region
     bmh_ssm_region  = var.ssm_region
     bmh_server      = var.metric_server
+    bmh_dns_managed = var.dns_record != null
+    bmh_address     = local.public_address
   }
 }
 

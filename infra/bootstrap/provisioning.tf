@@ -22,9 +22,9 @@ locals {
 # Static-IP ARNs contain generated IDs and this provider cannot tag them.
 # Owning them in bootstrap avoids granting roles a regional StaticIp/* wildcard.
 locals {
-  static_ips = { for environment, config in var.provisioning : environment => config.static_ip_name if environment == "prod" }
+  static_ips = { for environment, config in var.provisioning : environment => config.static_ip_name if config.static_ip_name != null }
 }
-# The production address already exists, on the old server: adopt it, never allocate a replacement.
+# A configured address already exists, on the old server: adopt it, never allocate a replacement.
 import {
   for_each = local.static_ips
   to       = aws_lightsail_static_ip.environment[each.key]
@@ -80,7 +80,7 @@ resource "aws_iam_policy" "infrastructure" {
     {
       Sid       = "ConfigureEnvironmentInstance"
       Effect    = "Allow"
-      Action    = concat(["lightsail:PutInstancePublicPorts", "lightsail:CloseInstancePublicPorts", "lightsail:SetIpAddressType"], each.key == "staging" ? ["lightsail:DeleteInstance"] : ["lightsail:AttachStaticIp"])
+      Action    = concat(["lightsail:PutInstancePublicPorts", "lightsail:CloseInstancePublicPorts", "lightsail:SetIpAddressType"], each.key == "staging" ? ["lightsail:DeleteInstance"] : [], contains(keys(local.static_ips), each.key) ? ["lightsail:AttachStaticIp"] : [])
       Resource  = "arn:aws:lightsail:${var.aws_region}:${var.aws_account_id}:Instance/*"
       Condition = { StringEquals = { "aws:ResourceTag/Project" = "BMH", "aws:ResourceTag/Environment" = each.key } }
     },
@@ -141,7 +141,7 @@ resource "aws_iam_policy" "infrastructure" {
       Resource  = "*"
       Condition = { StringEquals = { "aws:RequestedRegion" = var.ssm_region } }
     }
-    ], each.key == "prod" ? [{
+    ], contains(keys(local.static_ips), each.key) ? [{
       Sid      = "AttachEnvironmentAddress"
       Effect   = "Allow"
       Action   = ["lightsail:AttachStaticIp", "lightsail:DetachStaticIp"]

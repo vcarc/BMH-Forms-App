@@ -3,7 +3,8 @@ description: Check the server tags, fetch a short-lived SSH certificate and the 
 # The caller must already be signed in to AWS with a role that can use the server, and must add an `if: always()` step
 # using ./.github/actions/ssh-close after its last use of the server. Nothing here is stored beyond the job: the key,
 # certificate and known_hosts are files in $RUNNER_TEMP/ssh (mode 0600) and are removed by ssh-close.
-# Sets for later steps: BMH_SSH_CONFIG, ANSIBLE_CONFIG, ANSIBLE_SSH_ARGS.
+# Sets for later steps: BMH_SSH_CONFIG, ANSIBLE_CONFIG, ANSIBLE_INVENTORY (so playbooks need no -i), ANSIBLE_SSH_ARGS.
+# A port that is already open to everyone (production HTTPS) is neither opened nor closed.
 inputs:
   environment:
     description: staging or prod. The server must be tagged Project=BMH and Environment=<this>.
@@ -15,7 +16,7 @@ inputs:
     description: The Lightsail region.
     required: true
   ports:
-    description: Ports to open for this runner, separated by spaces. 22 for SSH; add 443 only for the live acceptance test.
+    description: Ports to open for this runner, separated by spaces. 22 for SSH; add 443 for the acceptance test (skipped when it is already open to everyone).
     default: '22'
 runs:
   using: composite
@@ -93,6 +94,7 @@ runs:
         {
           echo "BMH_SSH_CONFIG=$dir/ssh_config"
           echo "ANSIBLE_CONFIG=$GITHUB_WORKSPACE/infra/ansible/ansible.cfg"
+          echo "ANSIBLE_INVENTORY=$GITHUB_WORKSPACE/infra/ansible/inventory.yml"
           echo "ANSIBLE_SSH_ARGS=-F $dir/ssh_config"
         } >> "$GITHUB_ENV"
 
@@ -102,19 +104,7 @@ runs:
         INSTANCE: ${{ inputs.instance }}
         REGION: ${{ inputs.region }}
         PORTS: ${{ inputs.ports }}
-      run: |
-        ip=$(curl -fsS --max-time 10 https://checkip.amazonaws.com | tr -d '[:space:]')
-        [[ "$ip" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || { echo "::error::Could not find the runner IPv4 address."; exit 1; }
-        printf 'BMH_SSH_INSTANCE=%s\nBMH_SSH_REGION=%s\nBMH_SSH_RUNNER_CIDR=%s/32\n' "$INSTANCE" "$REGION" "$ip" >> "$GITHUB_ENV"
-        # A port is recorded only after its open call succeeded, so ssh-close closes exactly what was opened.
-        opened=''
-        for port in $PORTS; do
-          echo "Opening port $port for $ip/32."
-          aws lightsail open-instance-public-ports --region "$REGION" --instance-name "$INSTANCE" \
-            --port-info "fromPort=$port,toPort=$port,protocol=tcp,cidrs=$ip/32" > /dev/null
-          opened="${opened:+$opened }$port"
-          echo "BMH_SSH_PORTS=$opened" >> "$GITHUB_ENV"
-        done
+      run: bash "$GITHUB_WORKSPACE/scripts/ci/open_ssh_ports.sh"
 
     - name: Wait until the server accepts SSH
       shell: bash

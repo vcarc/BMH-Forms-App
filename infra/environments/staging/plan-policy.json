@@ -1,7 +1,7 @@
 {
   "disposable": [
     {
-      "address": "module.environment.aws_lightsail_instance.staging[0]",
+      "address": "module.environment.aws_lightsail_instance.app[0]",
       "type": "aws_lightsail_instance"
     },
     {

@@ -36,3 +36,9 @@ moved {
   from = module.environment[0]
   to   = module.environment
 }
+
+# The staging server used to be a separate resource. Remove this block once the first apply after this change has recorded the move.
+moved {
+  from = module.environment.aws_lightsail_instance.staging
+  to   = module.environment.aws_lightsail_instance.app
+}

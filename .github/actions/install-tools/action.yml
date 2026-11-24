@@ -1,5 +1,5 @@
 name: Install Ansible and the deploy tools
-description: Install the pinned Python packages (Ansible and the app's base requirements) and Chromium for the staging acceptance test, and put the virtual environment on PATH.
+description: Install the pinned Python packages (Ansible and Playwright) and Chromium for the acceptance test, and put the virtual environment on PATH.
 runs:
   using: composite
   steps:
@@ -7,12 +7,11 @@ runs:
       shell: bash
       run: |
         python3 -m venv "$RUNNER_TEMP/tools"
-        "$RUNNER_TEMP/tools/bin/pip" install --quiet --require-hashes -r requirements/base.txt
         "$RUNNER_TEMP/tools/bin/pip" install --quiet --require-hashes -r infra/ansible/requirements.txt
         printf '%s\n' "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
 
     # The ubuntu-24.04 runner image already has the libraries Chromium needs, so no apt step (--with-deps) is run. The launch check stops
-    # the job here if one is missing, instead of failing the staging acceptance step and rolling back a good release.
+    # the job here if one is missing, instead of failing the acceptance step and rolling back a good release.
     - name: Install Chromium and check that it starts
       shell: bash
       run: |

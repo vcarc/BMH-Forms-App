@@ -11,12 +11,14 @@ github_repository           = "vcarc/BMH-Forms-App"
 create_github_oidc_provider = false
 
 # Policy, bucket, topic and alarm names are derived as bmh-<env>-<purpose>; only the static IP and the DNS record are named here.
-# Existing production static IPs are imported here; never allocate a replacement.
+# A static IP named here is imported, never allocated. Prod gets its static IP and DNS record with the cut-over.
 provisioning = {
   staging = {
     dns_record = { zone_id = "Z040567839JI8VB7FWVGY", name = "staging-forms.casadosinsights.com.br" }
   }
+  prod = {}
 }
 
-# Existing IAM user allowed to assume the staging infrastructure role with MFA.
-operator_user_arn = "arn:aws:iam::128902946203:user/Vitoria"
+# Existing IAM user allowed to assume the operator roles with MFA, and the environments that get one (never prod).
+operator_user_arn     = "arn:aws:iam::128902946203:user/Vitoria"
+operator_environments = ["staging"]

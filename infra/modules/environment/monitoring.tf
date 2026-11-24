@@ -17,7 +17,6 @@ data "aws_ssm_parameter" "alert_recipient" {
 
 resource "aws_sns_topic" "backups" {
   name = "${local.name_prefix}-backup-alerts"
-  tags = { Project = "BMH", Environment = var.environment, ManagedBy = "Terraform" }
 }
 resource "aws_sns_topic_policy" "backups" {
   arn = aws_sns_topic.backups.arn

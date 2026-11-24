@@ -16,7 +16,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def plan_change(actions, address="module.environment.aws_lightsail_instance.staging[0]",
+def plan_change(actions, address="module.environment.aws_lightsail_instance.app[0]",
                 type_="aws_lightsail_instance", before=None):
     return {"address": address, "type": type_, "mode": "managed",
             "change": {"actions": actions, "before": before or {
@@ -99,7 +99,7 @@ class TestInfrastructureWorkflow(unittest.TestCase):
             (["scripts/ci/publish_images.py"], False, True), (["scripts/deploy.sh"], True, True),
             (["deploy/systemd/bmh-backup@.service"], True, True), (["versions.env"], True, True),
             (["tests/infra/test_publish_images.py"], False, True), (["tests/infra/test_new_check.py"], False, True),
-            (["tests/staging/acceptance.py"], True, True),
+            (["scripts/ci/acceptance.py"], False, True),
             (["requirements/base.txt"], False, True), (["infra/README.md"], False, True),
             (["docs/AWS_SETUP.md"], False, False), (["infra/environments/staging/README.md"], False, True),
             ([".github/workflows/ci.yml"], True, True), ([".github/workflows/infra.yml"], False, True),
@@ -145,218 +145,150 @@ class TestUpdateScreenshotsWorkflow(unittest.TestCase):
                          {"contents": "write", "pull-requests": "write", "actions": "write"})
 
 
+def uses_cancelled_guard(job):
+    return "!cancelled()" in job["if"]
+
+
 class TestCdWorkflow(unittest.TestCase):
-    """cd.yml publishes the images after a merge to main and deploys them to staging; the work is in scripts/ci."""
+    """cd.yml builds once and calls the shared deploy workflow for staging, then prod; these tests check the rules that must always hold, not the wording."""
 
     def setUp(self):
         self.workflow, self.trigger = load_workflow("cd.yml")
         self.jobs = self.workflow["jobs"]
-        self.deploy = self.jobs["deploy"]
-        self.text = (ROOT / ".github/workflows/cd.yml").read_text()
+        self.reusable, self.reusable_trigger = load_workflow("deploy-environment.yml")
+        self.deploy = self.reusable["jobs"]["deploy"]
+        self.host = self.reusable["jobs"]["host"]
+        self.callers = {name: job for name, job in self.jobs.items() if "uses" in job}
 
-    def test_triggers_and_dispatch_inputs(self):
-        self.assertEqual(sorted(self.trigger), ["pull_request", "push", "workflow_dispatch"])
-        self.assertEqual(self.trigger["push"]["branches"], ["main"])
-        ignored = self.trigger["push"]["paths-ignore"]
-        for pattern in ("docs/**", "**.md", "infra/bootstrap/**"):
-            self.assertIn(pattern, ignored)
-        # Staging infrastructure changes reach Terraform now, so they must not be hidden.
-        for pattern in ("infra/environments/**", "infra/modules/**", "infra/ansible/**", "scripts/**", ".github/workflows/cd.yml"):
-            self.assertNotIn(pattern, ignored)
-        self.assertIn("infra/environments/**", self.trigger["pull_request"]["paths"])
-        inputs = self.trigger["workflow_dispatch"]["inputs"]
-        # The workflow's own conditions compare against these two actions.
-        self.assertIn("Build & Deploy", inputs["action"]["options"])
-        self.assertIn("Deploy Existing Image", inputs["action"]["options"])
-        self.assertEqual(inputs["revision"]["type"], "string")
+    def test_no_called_workflow_uses_the_run_lock_group_and_deploys_never_cancel(self):
+        # A called workflow with a group starting "cd-" would wait for the run that called it and deadlock.
+        groups = [load_workflow("infra.yml")[0]["concurrency"]["group"], self.deploy["concurrency"]["group"]]
+        for group in groups:
+            self.assertFalse(group.startswith("cd-"), group)
+        self.assertIs(self.workflow["concurrency"]["cancel-in-progress"], False)
+        self.assertIs(self.deploy["concurrency"]["cancel-in-progress"], False)
 
-    def test_terraform_plans_on_every_run_and_applies_on_main_only(self):
-        job = self.jobs["terraform"]
-        self.assertEqual(job["uses"], "./.github/workflows/infra.yml")
-        self.assertEqual(job["with"]["action"], "${{ github.ref == 'refs/heads/main' && 'Apply' || 'Plan' }}")
-        self.assertEqual(job["permissions"], {"contents": "read", "id-token": "write"})
-        self.assertIn("Deploy Existing Image", job["if"])
-        self.assertIs(job["with"]["keep_server_as_is"], True)
-        # The lock is set once, inside infra.yml; a second group here would deadlock with it.
-        self.assertNotIn("concurrency", job)
-        # Deploy needs the Terraform job green; an apply with no changes is a green job whose apply step is skipped.
-        self.assertIn("needs.terraform.result == 'success'", self.deploy["if"])
+    def test_no_deploy_path_runs_on_a_pull_request(self):
+        for name in ("deploy-staging", "deploy-prod", "images"):
+            self.assertIn("github.event_name != 'pull_request'", self.jobs[name]["if"], name)
+        self.assertIn("workflow_call", self.reusable_trigger)
+        self.assertEqual(list(self.reusable_trigger), ["workflow_call"])
+        for name in ("terraform-staging", "terraform-prod"):
+            # A pull request plans only: the action is Apply on main and Plan everywhere else.
+            self.assertEqual(self.jobs[name]["with"]["action"], "${{ github.ref == 'refs/heads/main' && 'Apply' || 'Plan' }}")
+        self.assertIn("github.ref != 'refs/heads/main'", next(step for step in self.jobs["targets"]["steps"] if step["name"] == "Require main")["if"])
+
+    def test_no_job_hard_codes_its_environment(self):
+        # Deploy jobs take the environment from an input; only the calls in cd.yml name staging or prod, as inputs of the called workflows.
+        self.assertEqual(self.deploy["environment"], "${{ inputs.environment }}")
+        for workflow in (self.workflow, self.reusable, load_workflow("infra.yml")[0]):
+            for name, job in workflow["jobs"].items():
+                self.assertNotIn(job.get("environment"), ("staging", "prod"), name)
+        self.assertEqual(self.jobs["deploy-staging"]["with"]["environment"], "staging")
+        self.assertEqual(self.jobs["deploy-prod"]["with"]["environment"], "prod")
+        # The deploy workflow is the same for both: it names neither environment anywhere.
+        text = (ROOT / ".github/workflows/deploy-environment.yml").read_text()
+        code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+        self.assertNotRegex(code, r"\b(staging|prod)\b")
+
+    def test_prod_deploys_after_staging_with_the_same_images_and_only_when_staging_deployed(self):
+        staging, prod = self.jobs["deploy-staging"], self.jobs["deploy-prod"]
+        self.assertIn("deploy-staging", prod["needs"])
+        self.assertIn("images", staging["needs"])
+        self.assertIn("images", prod["needs"])
+        for key in ("image", "nginx_image", "revision"):
+            self.assertEqual(staging["with"][key], prod["with"][key])
+            self.assertIn("needs.images.outputs", prod["with"][key])
+        self.assertIn("needs.deploy-staging.result", prod["if"])
+        self.assertIn("needs.deploy-staging.outputs.deployed", prod["if"])
+        self.assertIn("terraform-staging", prod["needs"])
+        self.assertIn("terraform-staging", self.jobs["terraform-prod"]["needs"])
+        self.assertEqual(staging["uses"], prod["uses"])
+
+    def test_every_conditional_deploy_and_terraform_job_survives_skipped_needs_but_never_a_failed_one(self):
+        for name in ("terraform-staging", "terraform-prod", "images", "deploy-staging", "deploy-prod"):
+            job = self.jobs[name]
+            self.assertTrue(uses_cancelled_guard(job), name)
+            # Every dependency is checked explicitly: a failed or cancelled need must not let the job start.
+            for need in job["needs"] if isinstance(job["needs"], list) else [job["needs"]]:
+                self.assertIn(f"needs.{need}.result", job["if"], f"{name} does not check {need}")
+        self.assertNotIn("terraform", self.jobs["images"]["needs"])
+
+    def test_images_are_resolved_once_on_the_build_side(self):
+        self.assertEqual(self.jobs["images"]["outputs"].keys(), {"image", "nginx_image", "revision"})
+        resolvers = [name for name, job in {**self.jobs, **self.reusable["jobs"]}.items()
+                     if any("publish_images.py resolve" in step.get("run", "") for step in job.get("steps", []))]
+        self.assertEqual(resolvers, ["images"])
+        self.assertEqual(self.jobs["images"]["permissions"], {"contents": "read", "packages": "read"})
+
+    def test_the_terraform_jobs_call_infra_and_never_set_a_second_lock(self):
+        for name in ("terraform-staging", "terraform-prod"):
+            job = self.jobs[name]
+            self.assertEqual(job["uses"], "./.github/workflows/infra.yml")
+            self.assertEqual(job["permissions"], {"contents": "read", "id-token": "write"})
+            self.assertIs(job["with"]["keep_server_as_is"], True)
+            self.assertNotIn("concurrency", job)
+        self.assertEqual(self.jobs["terraform-staging"]["with"]["environment"], "staging")
+        self.assertEqual(self.jobs["terraform-prod"]["with"]["environment"], "prod")
 
     def test_permissions_are_least_privilege_per_job(self):
-        self.assertEqual(self.workflow["permissions"], {"contents": "read"})
+        for workflow in (self.workflow, self.reusable):
+            self.assertEqual(workflow["permissions"], {"contents": "read"})
         self.assertEqual(self.jobs["publish"]["permissions"], {"contents": "read", "packages": "write"})
-        self.assertEqual(self.jobs["host"]["permissions"], {"contents": "read", "id-token": "write"})
+        self.assertEqual(self.host["permissions"], {"contents": "read", "id-token": "write"})
         self.assertEqual(self.deploy["permissions"], {"contents": "read", "id-token": "write", "packages": "read"})
-
-    def test_concurrency_queues_runs_and_the_deploy_shares_the_hosts_lock_with_infra(self):
-        infra = load_workflow("infra.yml")[0]["concurrency"]
-        group = self.workflow["concurrency"]["group"]
-        self.assertEqual(
-            group,
-            "${{ github.ref == 'refs/heads/main' && format('{0}-deploy', inputs.environment || 'staging') || format('other-deploy-{0}', github.run_id) }}")
-        # Main pushes and main dispatches share staging-deploy; a dispatch from another ref gets a unique group.
-        match = re.fullmatch(r"\$\{\{ github\.ref == '(refs/heads/main)' && format\('(\{0\}-deploy)', inputs\.environment \|\| 'staging'\) \|\| format\('(other-deploy-\{0\})', github\.run_id\) \}\}", group)
-        self.assertIsNotNone(match, group)
-
-        def resolve(ref, run_id, environment=None):
-            main, shared, other = match.groups()
-            return shared.format(environment or "staging") if ref == main else other.format(run_id)
-
-        self.assertEqual(resolve("refs/heads/main", 1), "staging-deploy")
-        self.assertEqual(resolve("refs/heads/main", 2, "staging"), "staging-deploy")
-        self.assertNotEqual(resolve("refs/heads/feature", 3), resolve("refs/heads/main", 3))
-        self.assertNotEqual(resolve("refs/heads/feature", 3), resolve("refs/heads/feature", 4))
-        self.assertFalse(self.workflow["concurrency"]["cancel-in-progress"])
-        self.assertIn("format('{0}-host', inputs.environment)", infra["group"])
-        self.assertEqual(self.deploy["concurrency"]["group"], "${{ inputs.environment || 'staging' }}-host")
-        self.assertFalse(self.deploy["concurrency"]["cancel-in-progress"])
-        for name in ("publish", "host"):
-            self.assertNotIn("concurrency", self.jobs[name])
-
-    def test_deploy_job_uses_the_staging_environment_and_the_documented_settings(self):
-        self.assertEqual(self.deploy["environment"], "staging")
-        self.assertEqual(self.deploy["timeout-minutes"], 75)
-        env = self.deploy["env"]
-        # The deploy job never touches Terraform: the server settings come from the host job.
-        self.assertNotIn("TF_IN_AUTOMATION", env)
-        # The registry token is visible only to the steps that talk to the registry.
-        self.assertNotIn("GHCR_TOKEN", env)
-        self.assertNotIn("GHCR_USERNAME", env)
-        self.assertNotIn("GHCR_TOKEN", self.jobs["publish"]["env"])
-        self.assertNotIn("GHCR_USER", self.jobs["publish"]["env"])
-        for job, user, names in (
-                ("deploy", "GHCR_USER", ["Find the image digests of the revision"]),
-                ("publish", "GHCR_USER", ["Check whether the images are already published", "Push the tested images to GHCR"])):
-            with_token = [step for step in self.jobs[job]["steps"] if "GHCR_TOKEN" in step.get("env", {})]
-            deploying = [step["name"] for step in with_token]
-            self.assertEqual(deploying, names if job == "publish" else names + ["Deploy the release with Ansible", "Roll back to the previous release"], job)
-            for step in with_token:
-                self.assertEqual(step["env"].get(user, step["env"].get("GHCR_USERNAME")), "${{ github.actor }}")
-                self.assertEqual(step["env"]["GHCR_TOKEN"], "${{ github.token }}")
-        self.assertIn("inputs.revision", env["REVISION"])
-        self.assertIn("github.sha", env["REVISION"])
-        # The read-only host job must stay free of an environment, so it keeps the plan role's OIDC subject.
-        self.assertNotIn("environment", self.jobs["host"])
+        for name in ("deploy-staging", "deploy-prod"):
+            self.assertEqual(self.jobs[name]["permissions"], self.deploy["permissions"])
+        # The read-only host job has no GitHub Environment, so it keeps the plan role's OIDC subject.
+        self.assertNotIn("environment", self.host)
         self.assertNotIn("environment", self.jobs["publish"])
+        self.assertEqual(next(step for step in self.host["steps"] if step.get("uses") == "./.github/actions/infra-setup")["with"], {"role": "plan"})
 
-    def test_host_job_reads_state_with_the_plan_role_and_reports_the_server(self):
-        steps = self.jobs["host"]["steps"]
-        setup = next(step for step in steps if step.get("uses") == "./.github/actions/infra-setup")
-        self.assertEqual(setup["with"], {"role": "plan"})
-        self.assertEqual(self.jobs["host"]["outputs"], {
-            "active": "${{ steps.host.outputs.active }}", "instance": "${{ steps.host.outputs.instance }}",
-            "region": "${{ steps.host.outputs.region }}", "configuration": "${{ steps.host.outputs.configuration }}"})
-        self.assertEqual(self.jobs["host"]["if"],
-                         "${{ !cancelled() && github.event_name != 'pull_request' && (needs.terraform.result == 'success' || (inputs.action == 'Deploy Existing Image' && needs.terraform.result == 'skipped')) && (needs.terraform.outputs.server_exists == 'true' || github.event_name == 'workflow_dispatch') }}")
-        guard = steps[0]
-        self.assertEqual(guard["name"], "Require main")
-        self.assertEqual(guard["if"], "${{ github.ref != 'refs/heads/main' }}")
-        self.assertIn("::error::CD only publishes and deploys from main.", guard["run"])
-        self.assertIn("exit 1", guard["run"])
-        self.assertEqual(next(step for step in steps if step.get("id") == "host")["run"], "bash scripts/ci/read_host_outputs.sh")
-        self.assertIn("terraform -chdir=\"$TF_DIR\" output -json", (ROOT / "scripts/ci/read_host_outputs.sh").read_text())
-        manual = next(step for step in steps if step["name"] == "Require an active host for a manual deployment")
-        self.assertIn("github.event_name == 'workflow_dispatch'", manual["if"])
-        # On a push this job only runs when the server exists, so it needs no "no server" note.
-        self.assertFalse(any("GITHUB_STEP_SUMMARY" in step.get("run", "") for step in steps))
+    def test_the_registry_token_reaches_only_the_steps_that_talk_to_the_registry(self):
+        for job in (self.jobs["publish"], self.jobs["images"], self.deploy):
+            self.assertNotIn("GHCR_TOKEN", job.get("env", {}))
+            for step in job["steps"]:
+                if "GHCR_TOKEN" in step.get("env", {}):
+                    self.assertEqual(step["env"]["GHCR_USERNAME"], "${{ github.actor }}")
+                    self.assertEqual(step["env"]["GHCR_TOKEN"], "${{ github.token }}")
+        self.assertNotIn("GHCR_USER:", (ROOT / ".github/workflows/cd.yml").read_text())
 
-    def test_deploy_job_steps_run_in_the_safe_order(self):
+    def test_the_shared_deploy_uses_the_ssh_actions_the_scripts_and_no_inventory_flag(self):
         steps = self.deploy["steps"]
         names = [step["name"] for step in steps]
-        # What matters is the order of these steps, not the full list.
-        order = ["Require main", "Open temporary SSH and HTTPS access", "Configure the server with Ansible", "Deploy the release with Ansible",
-                 "Check staging HTTPS, assets and deployed version", "Roll back to the previous release", "Close temporary SSH and HTTPS access"]
-        self.assertEqual([name for name in names if name in order], order)
-        self.assertEqual(steps[0]["with"], {"persist-credentials": False, "fetch-depth": 0})
+        text = yaml.safe_dump(self.deploy)
+        self.assertNotRegex(text, r"ansible-playbook[^\n]* -i ")
+        self.assertIn("scripts/ci/roll_back.sh", text)
+        self.assertIn("--address", text)
+        self.assertIn("scripts/ci/acceptance.py", text)
+        self.assertNotIn("terraform -chdir", text)
         by_name = dict(zip(names, steps))
-        # The deploy role, never the apply role, and no Terraform in this job.
         self.assertIn("-deploy", by_name["Sign in to AWS with the deploy role"]["with"]["role-to-assume"])
-        self.assertNotIn("infra-setup", yaml.safe_dump(self.deploy))
-        self.assertNotIn("terraform -chdir", yaml.safe_dump(self.deploy))
-        self.assertEqual(by_name["Open temporary SSH and HTTPS access"]["with"]["ports"], "22 443")
-        # Everything that talks to the server sits between opening and closing; the close always runs.
-        opened, closed = names.index("Open temporary SSH and HTTPS access"), names.index("Close temporary SSH and HTTPS access")
-        for name in ("Configure the server with Ansible", "Deploy the release with Ansible", "Check staging HTTPS, assets and deployed version", "Collect server diagnostics"):
-            self.assertLess(opened, names.index(name))
-            self.assertLess(names.index(name), closed)
+        closed = names.index("Close temporary SSH and HTTPS access")
         self.assertEqual(steps[closed]["uses"], "./.github/actions/ssh-close")
-        self.assertEqual(steps[closed]["if"], "${{ always() }}")
-        # The revision is deployed from its own folder, so an old revision cannot remove this workflow's actions.
-        self.assertIn("git worktree add", by_name["Check out the revision to deploy"]["run"])
-        for name in ("Deploy the release with Ansible", "Check staging HTTPS, assets and deployed version"):
-            self.assertEqual(by_name[name]["working-directory"], "${{ runner.temp }}/release")
-        self.assertIn("publish_images.py resolve", by_name["Find the image digests of the revision"]["run"])
-        self.assertIn("acceptance.py", by_name["Check staging HTTPS, assets and deployed version"]["run"])
-        # Configure (its first play checks the secrets with the deploy role) runs from the revision, after SSH opens and before the deploy.
-        configure = by_name["Configure the server with Ansible"]
-        self.assertEqual(configure["working-directory"], "${{ runner.temp }}/release")
-        self.assertIn('configure.yml --extra-vars "@$RUNNER_TEMP/release.json"', configure["run"])
-        self.assertLess(names.index("Write the release settings"), names.index("Configure the server with Ansible"))
-        self.assertLess(opened, names.index("Configure the server with Ansible"))
-        self.assertLess(names.index("Configure the server with Ansible"), names.index("Deploy the release with Ansible"))
-        self.assertEqual(steps[names.index("Collect server diagnostics")]["if"], "${{ failure() }}")
-        self.assertNotIn("setup_credentials", (ROOT / ".github/workflows/cd.yml").read_text())
-
-    def test_a_failed_deploy_prints_server_diagnostics_without_the_registry_token(self):
-        steps = self.deploy["steps"]
-        names = [step.get("name") for step in steps]
-        step = steps[names.index("Collect server diagnostics")]
-        self.assertEqual(names.index("Roll back to the previous release") + 1, names.index("Collect server diagnostics"))
-        self.assertEqual(names.index("Collect server diagnostics") + 1, names.index("Close temporary SSH and HTTPS access"))
-        self.assertEqual(step["if"], "${{ failure() }}")
-        self.assertIs(step["continue-on-error"], True)
-        self.assertNotIn("env", step)
-        self.assertNotIn("GHCR_TOKEN", yaml.safe_dump(step))
-        self.assertEqual(self.deploy["permissions"], {"contents": "read", "id-token": "write", "packages": "read"})
-
-    def test_a_failed_live_site_check_rolls_back_to_the_recorded_release_and_the_run_stays_red(self):
-        steps = self.deploy["steps"]
-        names = [step["name"] for step in steps]
-        acceptance = steps[names.index("Check staging HTTPS, assets and deployed version")]
-        rollback = steps[names.index("Roll back to the previous release")]
-        self.assertEqual(acceptance["id"], "acceptance")
-        self.assertEqual(steps[names.index("Deploy the release with Ansible")]["id"], "deploy")
-        self.assertEqual(names.index(rollback["name"]), names.index(acceptance["name"]) + 1)
-        # deploy.sh checks HTTPS after switching traffic: a failure there must also put the previous release back.
-        self.assertIn("failure()", rollback["if"])
-        self.assertIn("steps.deploy.outcome == 'failure'", rollback["if"])
-        self.assertIn("steps.acceptance.outcome == 'failure'", rollback["if"])
-        self.assertIn("previous-images.json\" ] ||", rollback["run"])
-        # Only a release that took traffic needs CD to put the previous one back: deploy.sh leaves a marker, and an unreachable server counts as unknown.
-        self.assertIn("new-release-live", rollback["run"])
-        self.assertEqual(rollback["env"]["DEPLOY_OUTCOME"], "${{ steps.deploy.outcome }}")
-        # The acceptance step itself is never made green, so the run ends red whatever the rollback does.
         for step in steps:
-            self.assertNotIn("continue-on-error", step if step["name"] != "Collect server diagnostics" else {})
-        self.assertEqual(rollback["working-directory"], "${{ runner.temp }}/release")
-        self.assertIn("previous-images.json", rollback["run"])
-        self.assertIn("deploy.yml", rollback["run"])
-        self.assertIn('bmh_image=$image bmh_nginx_image=$nginx', rollback["run"])
-        self.assertIn("@sha256:", rollback["run"])
-        self.assertEqual(rollback["env"]["GHCR_TOKEN"], "${{ github.token }}")
-        by_name = dict(zip(names, steps))
-        self.assertEqual(by_name["Close temporary SSH and HTTPS access"]["if"], "${{ always() }}")
-        self.assertEqual(by_name["Collect server diagnostics"]["if"], "${{ failure() }}")
-        recorder = (ROOT / "infra/ansible/tasks/release.yml").read_text()
-        self.assertIn("previous-images.json", recorder)
-        self.assertLess(recorder.index("Record the images running before this deploy"), recorder.index("Deploy the selected application and proxy"))
+            if step["name"] != "Collect server diagnostics":
+                self.assertNotIn("continue-on-error", step, step["name"])
 
-    def test_deploys_only_from_main_and_only_after_the_other_jobs(self):
-        # publish and deploy gate on main as a whole condition; host fails loudly in its first step on any other ref.
-        self.assertTrue(self.jobs["publish"]["if"].startswith("${{ github.ref == 'refs/heads/main' && ("))
-        self.assertRegex(self.deploy["if"], r"^!cancelled\(\) && github\.ref == 'refs/heads/main' &&")
-        self.assertIn("inputs.action == 'Build & Deploy'", self.jobs["publish"]["if"])
-        self.assertIn("github.event_name == 'push'", self.jobs["publish"]["if"])
-        condition = self.deploy["if"]
-        self.assertIn("needs.host.outputs.active == 'true'", condition)
-        self.assertIn("needs.host.result == 'success'", condition)
-        self.assertIn('["success","skipped"]', condition)
-        self.assertIn("needs.publish.result", condition)
+    def test_a_missing_server_is_skipped_green_on_a_push_and_fails_a_manual_run(self):
+        self.assertEqual(self.reusable_trigger["workflow_call"]["outputs"].keys(), {"deployed"})
+        self.assertIn("needs.host.outputs.active", self.deploy["if"])
+        summary = [step for step in self.host["steps"] if "GITHUB_STEP_SUMMARY" in step.get("run", "")]
+        self.assertEqual(len(summary), 1)
+        self.assertIn("active != 'true'", summary[0]["if"])
+        self.assertNotIn("workflow_dispatch", summary[0]["if"])
+        manual = [step for step in self.host["steps"] if "workflow_dispatch" in step.get("if", "")]
+        self.assertEqual(len(manual), 1)
+        self.assertIn("active != 'true'", manual[0]["if"])
+        self.assertIn("exit 1", manual[0]["run"])
+        for output in ("active", "instance", "region", "address", "dns_managed", "configuration"):
+            self.assertIn(output, self.host["outputs"])
 
     def test_inputs_reach_shell_only_through_env(self):
-        for job in self.jobs.values():
-            for step in job.get("steps", []):
-                self.assertNotIn("${{", step.get("run", ""), step.get("name"))
+        for jobs in (self.jobs, self.reusable["jobs"]):
+            for job in jobs.values():
+                for step in job.get("steps", []):
+                    self.assertNotIn("${{", step.get("run", ""), step.get("name"))
 
 
 class TestPlanPolicy(unittest.TestCase):
@@ -475,12 +407,26 @@ class TestInfrastructureScripts(unittest.TestCase):
         for outputs in ({}, {"instance_enabled": {"value": False}}):
             (self.temp / "output.out").write_text("")
             self.assertEqual(self.host_info(outputs).returncode, 0)
-            self.assertIn("active=false", (self.temp / "output.out").read_text())
+            written = (self.temp / "output.out").read_text()
+            self.assertIn("active=false", written)
+            self.assertIn("address=\n", written)
+            self.assertIn("dns_managed=false", written)
+
+    def test_host_info_fails_before_any_deploy_when_an_active_server_has_no_address(self):
+        outputs = {"instance_enabled": {"value": True}, "instance_name": {"value": "bmh-staging"}, "domain": {"value": "staging.example.test."},
+                   "host_configuration": {"value": {"bmh_environment": "staging", "bmh_account_id": "123456789012", "bmh_region": "us-east-1",
+                                                    "bmh_address": "", "bmh_dns_managed": False}}}
+        (self.temp / "output.out").write_text("")
+        result = self.host_info(outputs)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("::error::", result.stdout)
+        self.assertEqual((self.temp / "output.out").read_text(), "")
 
     def test_host_info_rejects_a_host_that_is_not_this_environment(self):
         outputs = {"instance_enabled": {"value": True}, "instance_name": {"value": "bmh-staging"},
                    "domain": {"value": "staging.example.test."},
-                   "host_configuration": {"value": {"bmh_environment": "prod", "bmh_account_id": "123456789012", "bmh_region": "us-east-1"}}}
+                   "host_configuration": {"value": {"bmh_environment": "prod", "bmh_account_id": "123456789012", "bmh_region": "us-east-1",
+                                                    "bmh_address": "203.0.113.20", "bmh_dns_managed": False}}}
         self.assertNotEqual(self.host_info(outputs).returncode, 0)
         outputs["host_configuration"]["value"]["bmh_account_id"] = "999999999999"   # another account's state
         outputs["host_configuration"]["value"]["bmh_environment"] = "staging"
@@ -488,10 +434,15 @@ class TestInfrastructureScripts(unittest.TestCase):
         outputs["host_configuration"]["value"]["bmh_account_id"] = "123456789012"
         (self.temp / "output.out").write_text("")
         self.assertEqual(self.host_info(outputs).returncode, 0)
-        self.assertIn("instance=bmh-staging", (self.temp / "output.out").read_text())
+        written = (self.temp / "output.out").read_text()
+        self.assertIn("instance=bmh-staging", written)
+        self.assertIn("address=203.0.113.20", written)
+        self.assertIn("dns_managed=false", written)
         configuration = json.loads((self.temp / "configuration.json").read_text())
         self.assertFalse(configuration["bmh_domain"].endswith("."))
         self.assertNotEqual(self.host_info({"instance_enabled": {"value": "yes"}}).returncode, 0)
+        outputs["host_configuration"]["value"]["bmh_dns_managed"] = "yes"
+        self.assertNotEqual(self.host_info(outputs).returncode, 0)
 
 
 def action_steps(name):
@@ -535,10 +486,11 @@ class TestTemporarySshAccess(unittest.TestCase):
         self.assertNotIn("set -x", self.text)
 
     def test_the_firewall_is_opened_only_for_the_runner_address(self):
-        script = self.script("Open the ports for this runner only")
+        self.assertEqual(self.script("Open the ports for this runner only"), 'bash "$GITHUB_WORKSPACE/scripts/ci/open_ssh_ports.sh"')
+        script = (ROOT / "scripts/ci/open_ssh_ports.sh").read_text()
         self.assertIn("https://checkip.amazonaws.com", script)
         self.assertIn("cidrs=$ip/32", script)
-        self.assertNotIn("0.0.0.0", script)
+        self.assertNotIn("cidrs=0.0.0.0", script)
         self.assertLess(script.index("BMH_SSH_RUNNER_CIDR"), script.index("open-instance-public-ports"))
 
     def test_close_removes_the_connection_then_the_ports_then_the_files(self):

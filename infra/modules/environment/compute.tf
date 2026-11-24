@@ -1,31 +1,16 @@
 resource "aws_lightsail_instance" "app" {
-  count             = var.environment == "prod" && var.instance_enabled ? 1 : 0
+  count             = var.instance_enabled ? 1 : 0
   name              = var.instance_name
   availability_zone = var.availability_zone
   blueprint_id      = var.blueprint_id
   bundle_id         = var.bundle_id
   key_pair_name     = var.ssh_key_pair_name
   ip_address_type   = "ipv4"
-
-  # Require a reviewed migration before replacing a server.
-  lifecycle { prevent_destroy = true }
-}
-# Staging contains synthetic data and can be recreated without a static IP.
-resource "aws_lightsail_instance" "staging" {
-  count             = var.environment == "staging" && var.instance_enabled ? 1 : 0
-  name              = var.instance_name
-  availability_zone = var.availability_zone
-  blueprint_id      = var.blueprint_id
-  bundle_id         = var.bundle_id
-  key_pair_name     = var.ssh_key_pair_name
-  ip_address_type   = "ipv4"
-  tags = {
-    Project     = "BMH"
-    Environment = var.environment
-  }
 }
 locals {
-  instance = try(aws_lightsail_instance.app[0], aws_lightsail_instance.staging[0], null)
+  instance = try(aws_lightsail_instance.app[0], null)
+  # The address the server answers on: the reserved static IP when one is named, else the instance's own.
+  public_address = var.static_ip_name != null ? try(aws_lightsail_static_ip_attachment.app[0].ip_address, null) : try(local.instance.public_ip_address, null)
 }
 
 # The static IP is reserved in the operator-owned bootstrap. Leave static_ip_name null until the address should move to this server.
@@ -68,7 +53,7 @@ resource "aws_route53_record" "app" {
   name            = var.dns_record.name
   type            = "A"
   ttl             = 300
-  records         = [var.static_ip_name != null ? aws_lightsail_static_ip_attachment.app[0].ip_address : local.instance.public_ip_address]
+  records         = [local.public_address]
   allow_overwrite = false
   lifecycle {
     precondition {

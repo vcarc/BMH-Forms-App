@@ -13,6 +13,7 @@ override_resource {
 variables {
   # Test defaults override ignored operator inputs in local checkouts.
   operator_user_arn           = null
+  operator_environments       = []
   create_github_oidc_provider = false
   github_owner_id             = null
   github_repository_id        = null
@@ -98,10 +99,12 @@ run "production_is_separate" {
     provisioning = {
       staging = {
       }
-      prod = {
-        static_ip_name = "synthetic-prod"
-      }
+      prod = {}
     }
+  }
+  assert {
+    condition     = jsondecode(aws_iam_role.infra_apply["prod"].assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"] == "repo:synthetic-owner/synthetic-repo:environment:prod" && jsondecode(aws_iam_role.deploy["prod"].assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"] == "repo:synthetic-owner/synthetic-repo:environment:prod" && !can(jsondecode(aws_iam_role.deploy["prod"].assume_role_policy).Statement[0].Condition.StringLike)
+    error_message = "Prod apply and deploy must trust only the exact prod GitHub Environment, as strictly as staging."
   }
   assert {
     condition     = length(aws_iam_role.infra_apply) == 2 && aws_iam_role.infra_apply["prod"].name == "bmh-prod-apply" && one([for s in jsondecode(aws_iam_policy.infrastructure["prod"].policy).Statement : s if s.Sid == "WriteEnvironmentState"]).Resource == "arn:aws:s3:::synthetic-state/bmh/prod/terraform.tfstate" && one([for s in jsondecode(aws_iam_policy.infrastructure["prod"].policy).Statement : s if s.Sid == "ConfigureEnvironmentInstance"]).Condition.StringEquals["aws:ResourceTag/Environment"] == "prod"

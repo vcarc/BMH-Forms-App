@@ -7,7 +7,7 @@ Usage: publish_images.py status    do both sha-<revision> images already exist? 
 
 Reads:  REVISION            the full 40-character commit (the images are tagged sha-<revision>)
         GITHUB_REPOSITORY   owner/name; the images are ghcr.io/<owner>/<name> and ghcr.io/<owner>/<name>-nginx
-        GHCR_USER, GHCR_TOKEN   optional registry sign-in, done and undone by this script
+        GHCR_USERNAME, GHCR_TOKEN   optional registry sign-in, done and undone by this script
         BMH_TEST_APP_IMAGE, BMH_TEST_NGINX_IMAGE   publish only: the exact local image IDs that passed the release tests
 Prints: image=<name>@sha256:..., nginx_image=<name>@sha256:... and revision=<revision> as name=value lines on stdout, for
         $GITHUB_OUTPUT. Deploys use these digests, never the mutable tags. Progress goes to stderr.
@@ -122,9 +122,9 @@ def main(argv=None, environ=None, runner=run):
     try:
         names(revision, repository)
         if environ.get('GHCR_TOKEN'):
-            if not environ.get('GHCR_USER'):
-                raise PublishError('GHCR_TOKEN is set but GHCR_USER is empty. Set GHCR_USER to the registry user name.')
-            checked(runner, ['docker', 'login', 'ghcr.io', '--username', environ['GHCR_USER'], '--password-stdin'], environ['GHCR_TOKEN'])
+            if not environ.get('GHCR_USERNAME'):
+                raise PublishError('GHCR_TOKEN is set but GHCR_USERNAME is empty. Set GHCR_USERNAME to the registry user name.')
+            checked(runner, ['docker', 'login', 'ghcr.io', '--username', environ['GHCR_USERNAME'], '--password-stdin'], environ['GHCR_TOKEN'])
             signed_in = True
         if argv[0] == 'status':
             lines = status(revision, repository, runner)
