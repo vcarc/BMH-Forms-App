@@ -423,6 +423,21 @@ class TestPlanPolicy(unittest.TestCase):
         self.assertEqual(self.check("apply", [plan_change(["delete", "create"], before=mine, **ports)], environment="prod", synthetic=True).returncode, 0)
 
 
+class TestReleaseEnvironmentDeployJob(unittest.TestCase):
+    def setUp(self):
+        workflow, _ = load_workflow("release-environment.yml")
+        self.job = workflow["jobs"]["deploy"]
+        self.names = [step["name"] for step in self.job["steps"]]
+
+    def test_the_job_timeout_covers_every_step_timeout(self):
+        total = sum(step.get("timeout-minutes", 0) for step in self.job["steps"])
+        self.assertGreaterEqual(self.job["timeout-minutes"], total)
+
+    def test_diagnostics_are_collected_before_the_rollback_and_access_closes_last(self):
+        self.assertLess(self.names.index("Collect server diagnostics"), self.names.index("Roll back to the previous release"))
+        self.assertLess(self.names.index("Roll back to the previous release"), self.names.index("Close temporary SSH and HTTPS access"))
+
+
 class TestInfrastructureScripts(unittest.TestCase):
     """The CD host job's script without AWS; Terraform is a stub."""
 

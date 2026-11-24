@@ -5,7 +5,7 @@
 #   deploy_rolling                 a new web container starts beside the old one; no downtime.
 #   deploy_with_maintenance_page   the application stops while MySQL/Redis change or a migration runs.
 # On failure, recover_from_failure cleans up what the reached phase left half done and says what to do next.
-# Usage: scripts/deploy.sh IMAGE [--maintenance]   (see usage below)
+# Usage: bash scripts/deploy.sh IMAGE [--maintenance]   (see usage below)
 set -euo pipefail
 
 # Shared state. Each variable is set by the function named on its line and read by later steps and by recovery.
@@ -29,7 +29,7 @@ heading() { printf '\n== %s ==\n' "$1"; }
 
 usage() {
     cat <<'EOF'
-Usage: scripts/deploy.sh IMAGE [--maintenance]
+Usage: bash scripts/deploy.sh IMAGE [--maintenance]
 
   IMAGE          Registry image to deploy (@sha256 digest or tag). The proxy image comes from BMH_NGINX_IMAGE.
   --maintenance  Manual: stop the application, back up, migrate, start. Allows a risky migration.

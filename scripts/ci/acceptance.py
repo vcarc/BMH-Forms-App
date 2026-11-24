@@ -93,23 +93,31 @@ def accept(url, revision, address, trusted_https, output):
         succeeded = False
         try:
             response = page.goto('/login', wait_until='load', timeout=30000)
-            assert response.status == 200, 'Login did not return 200'
-            assert response.headers.get('x-bmh-release') == revision, 'Wrong deployed release'
+            if response.status != 200:
+                raise AssertionError('Login did not return 200')
+            if response.headers.get('x-bmh-release') != revision:
+                raise AssertionError('Wrong deployed release')
             expect(page.locator('input[type="password"]')).to_be_visible()
-            assert page.locator('[name="csrf_token"]').input_value(), 'Missing CSRF protection'
+            if not page.locator('[name="csrf_token"]').input_value():
+                raise AssertionError('Missing CSRF protection')
             # Check every same-origin stylesheet/script, including versioned URLs.
             assets = page.locator('link[rel="stylesheet"],script[src]').evaluate_all(
                 '(nodes) => nodes.map(n => n.href || n.src)')
             own = [asset for asset in assets if urlsplit(asset).netloc == target.netloc]
-            assert own, 'No application assets loaded'
+            if not own:
+                raise AssertionError('No application assets loaded')
             for asset in own:
                 result = fetch(page, asset)
-                assert result['status'] == 200 and result['size'], 'An application asset is unavailable'
+                if not (result['status'] == 200 and result['size']):
+                    raise AssertionError('An application asset is unavailable')
             # Deployment checks dependencies through the container's private health route.
-            assert fetch(page, '/health')['status'] == 404, 'Internal health endpoint is publicly exposed'
+            if fetch(page, '/health')['status'] != 404:
+                raise AssertionError('Internal health endpoint is publicly exposed')
             page.goto('/dashboard/', wait_until='load', timeout=30000)
-            assert urlsplit(page.url).path == '/login', 'Authentication gate failed'
-            assert not errors, 'Uncaught browser errors'
+            if urlsplit(page.url).path != '/login':
+                raise AssertionError('Authentication gate failed')
+            if errors:
+                raise AssertionError('Uncaught browser errors')
             succeeded = True
         finally:
             # Cleanup must never replace the original error, and the trace is saved even when the screenshot fails.

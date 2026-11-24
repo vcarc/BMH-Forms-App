@@ -118,7 +118,8 @@ jobs:
     needs: host
     if: ${{ needs.host.outputs.active == 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    # Must be at least the sum of the step timeouts below, or a rollback that times out can skip closing the firewall.
+    timeout-minutes: 130
     environment: ${{ inputs.environment }}
     permissions:
       contents: read
@@ -213,6 +214,13 @@ jobs:
         python scripts/ci/acceptance.py --url "https://$(jq -r .bmh_domain "$RUNNER_TEMP/release.json")" --revision "$REVISION" \
           --address "$ADDRESS" --trusted-https "$DNS_MANAGED"
 
+    # Read-only server facts in the job log when the deploy or the acceptance check failed; needs no registry token.
+    - name: Collect server diagnostics
+      if: ${{ failure() }}
+      continue-on-error: true
+      timeout-minutes: 3
+      run: bash scripts/ci/server_diagnostics.sh
+
     # The run stays red (the deploy or the acceptance step failed); this puts the previous release back once the new one took traffic.
     - name: Roll back to the previous release
       if: ${{ failure() && (steps.deploy.outcome == 'failure' || steps.acceptance.outcome == 'failure') }}
@@ -222,13 +230,6 @@ jobs:
         GHCR_TOKEN: ${{ github.token }}
         DEPLOY_OUTCOME: ${{ steps.deploy.outcome }}
       run: bash "$GITHUB_WORKSPACE/scripts/ci/roll_back.sh"
-
-    # Read-only server facts in the job log when the deploy or the acceptance check failed; needs no registry token.
-    - name: Collect server diagnostics
-      if: ${{ failure() }}
-      continue-on-error: true
-      timeout-minutes: 3
-      run: bash scripts/ci/server_diagnostics.sh
 
     # The ssh connection closes first, then the ports; the key files are deleted last.
     - name: Close temporary SSH and HTTPS access

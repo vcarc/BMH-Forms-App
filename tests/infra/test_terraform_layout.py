@@ -65,8 +65,9 @@ class TestEnvironmentConfiguration(unittest.TestCase):
     """terraform.tfvars.json is the reviewed configuration: every key must be a declared variable, and nothing required may be missing."""
 
     def test_tfvars_match_the_declared_variables(self):
-        for env in ("staging",):
-            root = ROOT / "infra/environments" / env
+        for tfvars in sorted((ROOT / "infra/environments").glob("*/terraform.tfvars.json")):
+            root = tfvars.parent
+            env = root.name
             declared = re.findall(r'^variable "(\w+)"', (root / "variables.tf").read_text(), re.M)
             required = {name for name in declared
                         if not re.search(rf'variable "{name}" \{{[^}}]*?\n\s*default\s*=', (root / "variables.tf").read_text(), re.S)}
