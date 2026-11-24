@@ -8,7 +8,6 @@ from unittest.mock import patch
 from app.extensions import db
 
 
-@pytest.mark.integration
 class TestHealthRoute:
     """Test /health endpoint."""
 
@@ -23,7 +22,6 @@ class TestHealthRoute:
 
 
 
-@pytest.mark.integration
 class TestTimezoneApiRoute:
     """Test /api/timezone POST."""
 
@@ -52,7 +50,6 @@ class TestTimezoneApiRoute:
             assert session['user_timezone_offset'] == -180
 
 
-@pytest.mark.integration
 class TestAdminCacheStatsRoute:
     """Test /admin/cache/stats."""
 

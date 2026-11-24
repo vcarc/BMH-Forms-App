@@ -19,7 +19,7 @@ from tests.browser.helpers import (
     navigate_without_button_color_flash,
 )
 
-pytestmark = [pytest.mark.e2e, pytest.mark.needs_browser]
+pytestmark = pytest.mark.needs_browser
 
 
 def message_for(context, address):

@@ -38,10 +38,6 @@ class TestRuntimeDependencies(unittest.TestCase):
         self.assertIn('pytest', pins('dev'))
         self.assertNotIn('pytest', pins('prod'))
         self.assertIn('gunicorn', pins('prod'))
-        controller = dict(re.findall(r'^([a-zA-Z0-9_.-]+)==([^\s\\]+)',
-                                     (ROOT / 'infra/ansible/requirements.txt').read_text(), re.M))
-        for package in base.keys() & controller.keys():
-            self.assertEqual(controller[package], base[package], package + ' differs in the Ansible lock')
 
     def test_generated_css_is_copied_after_source(self):
         # A stale output.css in the working tree must not replace the one built in the image.

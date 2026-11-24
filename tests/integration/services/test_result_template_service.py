@@ -2,14 +2,12 @@
 Integration tests for ResultTemplateService.
 """
 
-import pytest
 from unittest.mock import patch
 from app.services.result_template_service import ResultTemplateService
 from app.models import FormResult
 from app.extensions import db, cache
 
 
-@pytest.mark.services
 class TestResultTemplateService:
     """Test ResultTemplateService."""
 

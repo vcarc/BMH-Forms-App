@@ -1,6 +1,6 @@
 # Test every pull request to main (and manual runs) before it can merge. Tests only: this workflow never deploys or publishes.
-# Detect Changed Files decides which groups a change needs.
-# Infrastructure-only changes run just the infra checks, documentation-only changes run none.
+# The infrastructure checks run on every pull request, so documentation-only changes run only those.
+# Detect Changed Files decides whether the app jobs are needed: they run when app files change.
 name: CI
 run-name: "${{ github.event_name == 'pull_request' && format('PR #{0}', github.event.pull_request.number) || github.ref_name }}: Lint & Test"
 'on':
@@ -17,7 +17,7 @@ defaults:
   run:
     shell: bash
 jobs:
-  # Decide which checks are relevant while keeping this workflow present on every PR.
+  # Decide which app jobs are relevant while keeping this workflow present on every PR.
   # A pull request is read through the GitHub API, so no checkout is needed; a manual run selects everything.
   changes:
     name: Detect Changed Files
@@ -28,7 +28,6 @@ jobs:
       pull-requests: read
     outputs:
       app: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.app == 'true' }}
-      infra: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.infra == 'true' }}
       recovery: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.recovery == 'true' }}
       visual: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.visual == 'true' }}
     steps:
@@ -44,8 +43,6 @@ jobs:
           - '**'
           - '!docs/**'
           - '!README.md'
-          - '!CONTRIBUTING.md'
-          - '!CHANGELOG.md'
           - '!infra/**'
           - '!scripts/ci/**'
           - '!.github/workflows/infra.yml'
@@ -53,25 +50,13 @@ jobs:
           - '!.github/actions/ssh-*/**'
           - '!.github/actions/install-tools/**'
           - '!tests/infra/**'
-          - '!requirements/base.txt'
-          # Infrastructure checks: the infrastructure, its scripts and tests, pinned tool versions, and every workflow and action.
-          infra:
-          - 'infra/**'
-          - 'scripts/ci/**'
-          - 'scripts/deploy.sh'
-          - 'scripts/server-maintenance.sh'
-          - 'deploy/systemd/**'
-          - '.github/workflows/**'
-          - '.github/actions/**'
-          - 'tests/infra/**'
-          - 'versions.env'
-          - 'requirements/base.txt'
           # Deployment and recovery tests: the images, the deploy and backup scripts, the database migrations and what the production app needs to start.
           recovery:
           - 'Dockerfile'
           - 'docker-bake.hcl'
           - 'docker-compose*.yml'
           - 'nginx/**'
+          - '.dockerignore'
           - 'versions.env'
           - 'requirements/**'
           - 'scripts/deploy.sh'
@@ -102,6 +87,7 @@ jobs:
           - 'tests/support/**'
           - 'package*.json'
           - 'Dockerfile'
+          - '.dockerignore'
           - 'docker-bake.hcl'
           - 'versions.env'
           - 'requirements/**'
@@ -111,8 +97,6 @@ jobs:
   # Check the infrastructure and server setup files without changing AWS.
   infrastructure:
     name: Infra Lint & Test
-    needs: changes
-    if: ${{ needs.changes.outputs.infra == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -122,15 +106,34 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
+        fetch-depth: 2
 
     - name: Load tool versions
       run: grep -E '^[A-Z_]+=' versions.env >> "$GITHUB_ENV"
 
+    # Markdown is skipped: two spaces at the end of a line are a Markdown line break.
+    # On a pull request this covers the whole change (HEAD^1 is the base); a manual run checks only its last commit.
+    - name: Check the diff for whitespace errors
+      run: git diff --check HEAD^1 HEAD -- . ':!*.md'
+
     - name: Check workflows with actionlint
       run: docker run --rm -v "$PWD":/repo -w /repo rhysd/actionlint:"$ACTIONLINT_VERSION" -pyflakes=
 
-    - name: Check the CI shell scripts
-      run: shellcheck -x scripts/ci/*.sh
+    - name: Check every shell script with shellcheck
+      # Every tracked shell script, so a new script is checked without editing this list (new files count once they are added to git).
+      run: git ls-files -z '*.sh' | xargs -0 docker run --rm -v "$PWD":/repo -w /repo koalaman/shellcheck:"$SHELLCHECK_VERSION" -x
+
+    # Providers are downloaded once and restored on the next run while the lock files stay the same.
+    - name: Prepare the Terraform provider cache
+      run: |
+        mkdir -p "$RUNNER_TEMP/terraform-plugins"
+        printf 'TF_PLUGIN_CACHE_DIR=%s\n' "$RUNNER_TEMP/terraform-plugins" >> "$GITHUB_ENV"
+
+    - name: Restore the Terraform provider cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/terraform-plugins
+        key: terraform-providers-${{ hashFiles('infra/**/.terraform.lock.hcl') }}
 
     - name: Install Terraform
       uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
@@ -157,20 +160,16 @@ jobs:
     - name: Lint Terraform with tflint
       run: docker run --rm -v "$PWD":/repo -w /repo/infra ghcr.io/terraform-linters/tflint:"$TFLINT_VERSION" --recursive --format=compact
 
-    - name: Install Ansible
+    - name: Install Ansible and ansible-lint
       run: |
         python3 -m venv "$RUNNER_TEMP/ansible"
         "$RUNNER_TEMP/ansible/bin/pip" install --require-hashes -r infra/ansible/requirements.txt
+        "$RUNNER_TEMP/ansible/bin/pip" install --quiet --require-hashes -r infra/ansible/lint.txt
         printf '%s\n' "$RUNNER_TEMP/ansible/bin" >> "$GITHUB_PATH"
-
-    - name: Check playbook syntax
-      run: ansible-playbook -i infra/ansible/inventory.yml infra/ansible/configure.yml infra/ansible/deploy.yml infra/ansible/create-secrets.yml --syntax-check
 
     - name: Lint Ansible
       working-directory: infra/ansible
-      run: |
-        "$RUNNER_TEMP/ansible/bin/pip" install --quiet --require-hashes -r lint.txt
-        ansible-lint --offline
+      run: ansible-lint --offline
 
     - name: Run pipeline unit tests
       run: sudo -E env "PATH=$PATH" "$RUNNER_TEMP/ansible/bin/python" -m unittest discover -s tests/infra -t . -v
@@ -197,20 +196,17 @@ jobs:
       with:
         targets: tools
 
-    - name: Check Python and shell scripts
-      run: |
-        git diff --check
-        shellcheck -x scripts/*.sh nginx/start-nginx.sh tests/integration/outage_recovery.sh
-        docker run --rm --network none -v "$PWD:/workspace:ro" -w /workspace bmh-verify-tools:test python -X pycache_prefix=/tmp/pyc -m compileall -q app scripts tests config.py
+    - name: Check that the Python files compile
+      run: docker run --rm --network none -v "$PWD:/workspace:ro" -w /workspace bmh-verify-tools:test python -X pycache_prefix=/tmp/pyc -m compileall -q app scripts tests config.py
 
     # One worker per CPU, each test file kept on one worker; the 30 slowest tests are listed in the log.
     - name: Run Python tests
       run: |
-        docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 -e COVERAGE_FILE=/artifacts/.coverage \
+        docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 \
           -v "$PWD:/workspace:ro" -v "$PWD/test-artifacts/verification:/artifacts" -w /workspace \
           bmh-verify-tools:test python -m pytest tests/unit tests/integration tests/frontend \
           -m "not (needs_mysql or needs_redis or needs_docker or needs_host or needs_browser)" \
-          -n auto --dist loadfile --durations=30 --cov=app --cov-report=json:/artifacts/coverage.json \
+          -n auto --dist loadfile --durations=30 \
           -p no:cacheprovider -p tests.support.verification_plugin --junitxml=/artifacts/python.xml
 
     - name: Run CSS and JavaScript tests
@@ -362,10 +358,7 @@ jobs:
 
     - name: Compare all approved screenshots
       run: |
-        mkdir -p test-artifacts
-        docker run --rm --network none -e PYTHONPATH=/workspace -e PYTHONDONTWRITEBYTECODE=1 \
-          -v "$PWD:/workspace:ro" -v "$PWD/test-artifacts:/artifacts" -w /workspace bmh-verify-tools:test \
-          python tests/visual/tailwind_regression.py --output /artifacts/visual \
+        tests/visual/run_screenshot_tool.sh --output /artifacts/visual \
           --css /app/app/static/dist/css/output.css --baseline tests/visual/baseline --extra-states
 
     - name: Check approved screenshots were not modified

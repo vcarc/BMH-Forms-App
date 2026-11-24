@@ -10,7 +10,6 @@ from app.models import User, Patient, FormResult, UserResponse, OTPCode, ResultE
 from app.extensions import db
 
 
-@pytest.mark.services
 class TestPatientDeletionService:
     """Test PatientDeletionService."""
 

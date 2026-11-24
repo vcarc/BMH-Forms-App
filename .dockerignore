@@ -43,11 +43,7 @@ __pycache__/
 *.pyc
 *.pyo
 *.pyd
-.coverage
-.coverage.*
 .cache
-coverage.xml
-*.cover
 .mypy_cache
 .pytest_cache
 .hypothesis

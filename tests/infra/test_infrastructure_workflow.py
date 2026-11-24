@@ -69,17 +69,18 @@ class TestInfrastructureWorkflow(unittest.TestCase):
         self.assertIn('terraform -chdir="$TF_DIR" apply "$RUNNER_TEMP/plan/plan.tfplan"', runs)
 
     def test_ci_grants_no_write_permission_and_no_cloud_token(self):
-        ci, trigger = load_workflow("ci.yml")
+        ci, _ = load_workflow("ci.yml")
         granted = [ci.get("permissions", {})] + [job.get("permissions", {}) for job in ci["jobs"].values()]
         for permissions in granted:
             self.assertNotIn("write", permissions.values())
             self.assertNotIn("id-token", permissions)
 
-    def test_changed_files_select_the_same_check_groups_as_before(self):
-        ci, trigger = load_workflow("ci.yml")
+    def test_changed_files_select_the_app_recovery_and_visual_jobs(self):
+        ci, _ = load_workflow("ci.yml")
         step = ci["jobs"]["changes"]["steps"][0]
         self.assertEqual(step["with"]["predicate-quantifier"], "some-with-excludes")
         filters = yaml.safe_load(step["with"]["filters"])
+        self.assertEqual(set(filters), {"app", "recovery", "visual"})
 
         def matches(rules, path):
             def regex(rule):
@@ -88,29 +89,27 @@ class TestInfrastructureWorkflow(unittest.TestCase):
             included = any(regex(rule) for rule in rules if not rule.startswith("!"))
             return included and not any(regex(rule) for rule in rules if rule.startswith("!"))
 
-        def classify(*paths):
-            app = any(matches(filters["app"], p) for p in paths)
-            return app, any(matches(filters["infra"], p) for p in paths)
+        def selected(group, *paths):
+            return any(matches(filters[group], p) for p in paths)
 
-        table = [
-            (["docs/TESTING.md", "README.md"], False, False), ([], False, False),
-            (["app/models.py"], True, False), (["tests/unit/test_backup_scripts.py"], True, False),
-            (["Dockerfile"], True, False), (["infra/modules/environment/main.tf"], False, True),
-            (["scripts/ci/publish_images.py"], False, True), (["scripts/deploy.sh"], True, True),
-            (["deploy/systemd/bmh-backup@.service"], True, True), (["versions.env"], True, True),
-            (["tests/infra/test_publish_images.py"], False, True), (["tests/infra/test_new_check.py"], False, True),
-            (["scripts/ci/acceptance.py"], False, True),
-            (["requirements/base.txt"], False, True), (["infra/README.md"], False, True),
-            (["docs/AWS_SETUP.md"], False, False), (["infra/environments/staging/README.md"], False, True),
-            ([".github/workflows/ci.yml"], True, True), ([".github/workflows/infra.yml"], False, True),
-            ([".github/actions/ssh-access/action.yml"], False, True),
-            ([".github/actions/bake/action.yml"], True, True),
-            ([".github/actions/infra-setup/action.yml"], False, True),
-            (["app/models.py", "infra/README.md"], True, True),
+        # Infrastructure, its scripts and its tests, and documentation do not need the app jobs; unknown files do.
+        app_table = [
+            (["docs/TESTING.md", "README.md"], False), ([], False), (["docs/AWS_SETUP.md"], False),
+            (["infra/README.md"], False), (["infra/modules/environment/main.tf"], False),
+            (["infra/ansible/tasks/https.yml"], False), (["infra/ansible/templates/environment.j2"], False),
+            (["scripts/ci/publish_images.py"], False), (["scripts/ci/acceptance.py"], False),
+            (["tests/infra/test_publish_images.py"], False), (["tests/infra/test_new_check.py"], False),
+            ([".github/workflows/infra.yml"], False), ([".github/actions/ssh-access/action.yml"], False),
+            ([".github/actions/infra-setup/action.yml"], False),
+            (["app/models.py"], True), (["tests/unit/test_backup_scripts.py"], True), (["Dockerfile"], True),
+            (["scripts/deploy.sh"], True), (["deploy/systemd/bmh-backup@.service"], True), (["versions.env"], True),
+            (["requirements/base.txt"], True), ([".dockerignore"], True), (["somewhere/unknown.txt"], True),
+            ([".github/workflows/ci.yml"], True), ([".github/actions/bake/action.yml"], True),
+            (["app/models.py", "infra/README.md"], True),
         ]
-        for paths, app, infra in table:
-            with self.subTest(paths=paths):
-                self.assertEqual(classify(*paths), (app, infra))
+        for paths, app in app_table:
+            with self.subTest(group="app", paths=paths):
+                self.assertEqual(selected("app", *paths), app)
 
         # The two long jobs run only for what they exercise: a feature or test change skips Recovery, a script or compose change skips Visual.
         long_jobs = [
@@ -118,18 +117,27 @@ class TestInfrastructureWorkflow(unittest.TestCase):
             (["tests/unit/test_something.py"], False, False), (["scripts/deploy.sh"], True, False),
             (["docker-compose.prod.yml"], True, False), (["app/models.py"], True, True),
             (["migrations/versions/x.py"], True, False), (["Dockerfile"], True, True),
+            ([".dockerignore"], True, True), (["requirements/base.txt"], True, True),
             (["requirements/prod.txt"], True, True), ([".github/workflows/ci.yml"], True, True),
+            (["infra/ansible/tasks/https.yml"], False, False), (["infra/ansible/templates/environment.j2"], False, False),
+            (["docs/TESTING.md"], False, False),
         ]
         for paths, recovery, visual in long_jobs:
-            with self.subTest(paths=paths):
-                self.assertEqual(
-                    (any(matches(filters["recovery"], p) for p in paths), any(matches(filters["visual"], p) for p in paths)),
-                    (recovery, visual))
+            with self.subTest(group="recovery and visual", paths=paths):
+                self.assertEqual((selected("recovery", *paths), selected("visual", *paths)), (recovery, visual))
         for name in ("recovery", "visual"):
             self.assertIn(f"needs.changes.outputs.{name} == 'true'", ci["jobs"][name]["if"])
+            self.assertIn("needs.changes.outputs.app == 'true'", ci["jobs"][name]["if"])
         outputs = ci["jobs"]["changes"]["outputs"]
+        self.assertEqual(set(outputs), {"app", "recovery", "visual"})
         for value in outputs.values():
             self.assertIn("github.event_name == 'workflow_dispatch'", value)
+
+    def test_infra_checks_run_on_every_pull_request(self):
+        ci, _ = load_workflow("ci.yml")
+        infrastructure = ci["jobs"]["infrastructure"]
+        self.assertNotIn("needs", infrastructure)
+        self.assertNotIn("if", infrastructure)
 
 
 class TestUpdateScreenshotsWorkflow(unittest.TestCase):

@@ -1,4 +1,7 @@
-"""The shell of infra/ansible/tasks/https.yml against a recording docker stub, never real Docker or Certbot."""
+"""The shell of infra/ansible/tasks/https.yml against a recording docker stub, never real Docker or Certbot.
+
+Run from the repo root with `python -m unittest discover -s tests/infra -t .` in a venv with infra/ansible/requirements.txt, as root for the host tests.
+"""
 
 import json
 import os

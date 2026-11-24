@@ -9,7 +9,6 @@ from app.extensions import db
 from app.models import SecurityAttempt, SecuritySettings
 
 
-@pytest.mark.models
 class TestSecurityAttempt:
     def test_attempt_metadata_and_defaults_are_persisted(self, app_context):
         before = datetime.now(timezone.utc).replace(tzinfo=None)
@@ -45,7 +44,6 @@ class TestSecurityAttempt:
         assert {record.id for record in SecurityAttempt.query.all()} == {boundary_id, recent_id}
 
 
-@pytest.mark.models
 class TestSecuritySettings:
     def test_missing_or_unavailable_settings_return_the_default(self, app_context):
         default = object()
