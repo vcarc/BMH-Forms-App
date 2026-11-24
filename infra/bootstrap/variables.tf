@@ -76,45 +76,26 @@ variable "operator_environments" {
   type        = set(string)
   default     = []
   validation {
-    condition     = alltrue([for environment in var.operator_environments : contains(keys(var.provisioning), environment)])
-    error_message = "Configure each environment in provisioning before enabling its operator role."
+    condition     = alltrue([for environment in var.operator_environments : contains(var.environments, environment)])
+    error_message = "Add each environment to environments before enabling its operator role."
   }
 }
 # Bootstrap is operator-owned. Environment roles cannot edit these permissions.
-variable "provisioning" {
-  description = "Environments allowed to provision infrastructure. Resource names come from the bmh-<env>-<purpose> convention."
-  type = map(object({
-    dns_record     = optional(object({ zone_id = string, name = string }))
-    static_ip_name = optional(string)
-    # True when the environment holds only synthetic data: its apply role may delete the instance (lightsail:DeleteInstance), its plan and apply roles may read /bmh/<env>/allowed-cidrs and the failure diagnostics may print its logs.
-    synthetic_data = optional(bool, false)
-  }))
-  default = {}
+variable "environments" {
+  description = "Environments allowed to provision infrastructure. Resource names come from the bmh-<env>-<purpose> convention; the static IP name, DNS record and synthetic_data come from infra/environments/<env>/terraform.tfvars.json."
+  type        = set(string)
+  default     = []
   validation {
-    condition     = length(var.provisioning) == 0 || var.github_repository != null
+    condition     = alltrue([for environment in var.environments : can(regex("^[a-z0-9-]+$", environment))])
+    error_message = "Environment names use lowercase letters, digits and hyphens: they become part of bmh-<env> AWS names."
+  }
+  validation {
+    condition     = length(var.environments) == 0 || var.github_repository != null
     error_message = "Provisioning requires a configured repository: each environment gets its GitHub roles."
   }
-  validation {
-    condition = alltrue([for config in values(var.provisioning) :
-      config.static_ip_name == null || can(regex("^[A-Za-z0-9_-]+$", config.static_ip_name))
-    ])
-    error_message = "Use a literal AWS static IP name without wildcards."
-  }
-  validation {
-    condition     = length(distinct(compact([for config in values(var.provisioning) : config.static_ip_name]))) == length(compact([for config in values(var.provisioning) : config.static_ip_name]))
-    error_message = "Environments must not share a static IP."
-  }
-  validation {
-    condition = alltrue([for config in values(var.provisioning) : config.dns_record == null ? true : (
-      can(regex("^Z[A-Z0-9]+$", config.dns_record.zone_id)) &&
-      can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", config.dns_record.name))
-    )])
-    error_message = "DNS grants require an exact zone ID and a normalized DNS name."
-  }
-  validation {
-    condition = length(distinct([for config in values(var.provisioning) :
-      "${config.dns_record.zone_id}/${config.dns_record.name}" if config.dns_record != null
-    ])) == length([for config in values(var.provisioning) : config.dns_record if config.dns_record != null])
-    error_message = "Each environment must own a different DNS record."
-  }
+}
+variable "environments_directory" {
+  description = "Folder that holds one <env>/terraform.tfvars.json per environment. Null means infra/environments; tests point it at fixtures."
+  type        = string
+  default     = null
 }

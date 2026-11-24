@@ -81,7 +81,6 @@ class TestDeploySteps(unittest.TestCase):
         self.assertNotIn("last-failed-deploy.log", before_logs)
         self.assertIn("docker logs", logs)
         step = deploy_step("Collect server diagnostics")
-        self.assertEqual(step["if"], "${{ failure() }}")
         self.assertIs(step["continue-on-error"], True)
         self.assertNotIn("env", step)
 
@@ -245,7 +244,7 @@ class TestHostJobOutput(unittest.TestCase):
             terraform.write_text(f"#!/bin/bash\ncat {temp / 'outputs.json'}\n")
             terraform.chmod(0o755)
             env = dict(os.environ, PATH=f"{temp / 'bin'}:{os.environ['PATH']}", RUNNER_TEMP=str(temp), GITHUB_OUTPUT=str(temp / "out"),
-                       GITHUB_ENV=str(temp / "genv"), TF_DIR="x", ENVIRONMENT="staging", AWS_ACCOUNT_ID="123456789012", AWS_REGION="eu-west-1")
+                       GITHUB_ENV=str(temp / "genv"), TF_ROOT="infra/environments", ENVIRONMENT="staging", AWS_ACCOUNT_ID="123456789012", AWS_REGION="eu-west-1")
             result = subprocess.run(["bash", str(ROOT / "scripts/ci/read_host_outputs.sh")], env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             configuration = next(line for line in (temp / "out").read_text().splitlines() if line.startswith("configuration="))

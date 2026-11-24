@@ -10,15 +10,10 @@ ssm_region        = "sa-east-1"
 github_repository           = "vcarc/BMH-Forms-App"
 create_github_oidc_provider = false
 
-# Policy, bucket, topic and alarm names are derived as bmh-<env>-<purpose>; only the static IP and the DNS record are named here.
-# A static IP named here is imported, never allocated. An environment without one is listed with no static_ip_name.
-provisioning = {
-  staging = {
-    dns_record     = { zone_id = "Z040567839JI8VB7FWVGY", name = "staging-forms.casadosinsights.com.br" }
-    synthetic_data = true
-  }
-  prod = {}
-}
+# Environments allowed to provision infrastructure. Policy, bucket, topic and alarm names are derived as bmh-<env>-<purpose>;
+# the static IP name, DNS record and synthetic_data are read from infra/environments/<env>/terraform.tfvars.json (prod has no file yet, so none).
+# Editing them there changes that environment's IAM once this bootstrap is applied.
+environments = ["staging", "prod"]
 
 # Existing IAM user allowed to assume the operator roles with MFA, and the environments that get one (never prod).
 operator_user_arn     = "arn:aws:iam::128902946203:user/Vitoria"

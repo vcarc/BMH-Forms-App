@@ -5,7 +5,11 @@ mock_provider "aws" {
   mock_resource "aws_s3_bucket" { defaults = { arn = "arn:aws:s3:::synthetic-state" } }
   mock_resource "aws_lightsail_static_ip" { defaults = { arn = "arn:aws:lightsail:us-east-1:000000000000:StaticIp/synthetic-staging-id" } }
 }
-# Mock providers cannot import, so the adopted production address stands in as an existing resource.
+# Mock providers cannot import, so the adopted addresses stand in as an existing resource.
+override_resource {
+  target = aws_lightsail_static_ip.environment["staging"]
+  values = { arn = "arn:aws:lightsail:us-east-1:000000000000:StaticIp/synthetic-staging", ip_address = "203.0.113.20" }
+}
 override_resource {
   target = aws_lightsail_static_ip.environment["prod"]
   values = { arn = "arn:aws:lightsail:us-east-1:000000000000:StaticIp/synthetic-prod", ip_address = "203.0.113.30" }
@@ -21,12 +25,8 @@ variables {
   ssm_region                  = "sa-east-1"
   aws_account_id              = "000000000000"
   github_repository           = "synthetic-owner/synthetic-repo"
-  provisioning = {
-    staging = {
-      dns_record     = { zone_id = "ZSYNTHETIC", name = "staging.example.test" }
-      synthetic_data = true
-    }
-  }
+  environments                = ["staging"]
+  environments_directory      = "tests/fixtures/dns_synthetic_staging"
 }
 
 run "staging_provisioning_is_scoped" {
@@ -128,11 +128,8 @@ run "service_policies_are_static_least_privilege" {
 run "production_provisioning_has_separate_state" {
   command = plan
   variables {
-    provisioning = {
-      prod = {
-        static_ip_name = "synthetic-prod"
-      }
-    }
+    environments           = ["prod"]
+    environments_directory = "tests/fixtures/static_ip_prod"
   }
   assert {
     condition     = strcontains(aws_iam_policy.infrastructure["prod"].policy, "bmh/prod/terraform.tfstate") && !strcontains(aws_iam_policy.infrastructure["prod"].policy, "/staging/") && !strcontains(aws_iam_policy.server["prod"].policy, "/staging/")
@@ -142,11 +139,8 @@ run "production_provisioning_has_separate_state" {
 run "production_has_no_instance_deletion_grant" {
   command = plan
   variables {
-    provisioning = {
-      prod = {
-        static_ip_name = "synthetic-production"
-      }
-    }
+    environments           = ["prod"]
+    environments_directory = "tests/fixtures/static_ip_production"
   }
   assert {
     condition     = length(aws_lightsail_static_ip.environment) == 1 && !strcontains(aws_iam_policy.infrastructure["prod"].policy, "lightsail:DeleteInstance")
@@ -160,9 +154,8 @@ run "production_has_no_instance_deletion_grant" {
 run "synthetic_data_not_the_environment_name_grants_deletion_and_the_allow_list" {
   command = plan
   variables {
-    provisioning = {
-      prod = { synthetic_data = true }
-    }
+    environments           = ["prod"]
+    environments_directory = "tests/fixtures/synthetic_prod"
   }
   assert {
     condition     = contains(one([for s in jsondecode(aws_iam_policy.infrastructure["prod"].policy).Statement : s.Action if s.Sid == "ConfigureEnvironmentInstance"]), "lightsail:DeleteInstance")
@@ -176,7 +169,7 @@ run "synthetic_data_not_the_environment_name_grants_deletion_and_the_allow_list"
 run "production_without_static_ip_has_no_address_permission_or_dns" {
   command = plan
   variables {
-    provisioning = { prod = {} }
+    environments = ["prod"]
   }
   assert {
     condition     = length(aws_lightsail_static_ip.environment) == 0 && !strcontains(aws_iam_policy.infrastructure["prod"].policy, "StaticIp/") && !strcontains(aws_iam_policy.infrastructure["prod"].policy, "AttachStaticIp") && !strcontains(aws_iam_policy.infrastructure["prod"].policy, "DetachStaticIp") && !strcontains(aws_iam_policy.infrastructure["prod"].policy, "lightsail:DeleteInstance")
@@ -190,7 +183,8 @@ run "production_without_static_ip_has_no_address_permission_or_dns" {
 run "production_with_static_ip_gets_address_permissions" {
   command = plan
   variables {
-    provisioning = { prod = { static_ip_name = "synthetic-prod" } }
+    environments           = ["prod"]
+    environments_directory = "tests/fixtures/static_ip_prod"
   }
   assert {
     condition     = contains(one([for s in jsondecode(aws_iam_policy.infrastructure["prod"].policy).Statement : s.Action if s.Sid == "AttachEnvironmentAddress"]), "lightsail:DetachStaticIp") && contains(one([for s in jsondecode(aws_iam_policy.infrastructure["prod"].policy).Statement : s.Action if s.Sid == "ConfigureEnvironmentInstance"]), "lightsail:AttachStaticIp")
@@ -201,14 +195,15 @@ run "reject_provisioning_without_a_repository" {
   command = plan
   variables {
     github_repository = null
-    provisioning      = { staging = {} }
+    environments      = ["staging"]
   }
-  expect_failures = [var.provisioning]
+  expect_failures = [var.environments]
 }
 run "the_existing_static_ip_is_adopted_not_allocated" {
   command = plan
   variables {
-    provisioning = { prod = { static_ip_name = "synthetic-prod" } }
+    environments           = ["prod"]
+    environments_directory = "tests/fixtures/static_ip_prod"
   }
   assert {
     condition     = aws_lightsail_static_ip.environment["prod"].name == "synthetic-prod"
@@ -235,9 +230,55 @@ run "names_follow_the_convention" {
 run "reject_wildcard_static_ip_name" {
   command = plan
   variables {
-    provisioning = {
-      staging = { static_ip_name = "bad*name" }
-    }
+    environments_directory = "tests/fixtures/wildcard_static_ip"
   }
-  expect_failures = [var.provisioning]
+  expect_failures = [output.environments]
+}
+
+run "reject_environment_names_that_cannot_be_aws_names" {
+  command = plan
+  variables { environments = ["Staging_1"] }
+  expect_failures = [var.environments]
+}
+
+run "reject_a_static_ip_shared_by_two_environments" {
+  command = plan
+  variables {
+    environments           = ["staging", "prod"]
+    environments_directory = "tests/fixtures/shared_static_ip"
+  }
+  expect_failures = [output.environments]
+}
+
+run "reject_a_dns_record_shared_by_two_environments" {
+  command = plan
+  variables {
+    environments           = ["staging", "prod"]
+    environments_directory = "tests/fixtures/shared_dns"
+  }
+  expect_failures = [output.environments]
+}
+
+run "reject_an_invalid_dns_record" {
+  command = plan
+  variables { environments_directory = "tests/fixtures/invalid_dns" }
+  expect_failures = [output.environments]
+}
+
+run "an_environment_without_a_values_file_resolves_to_the_defaults" {
+  command = plan
+  variables { environments = ["prod"] }
+  assert {
+    condition     = output.environments == { prod = { static_ip_name = null, dns_record = null, synthetic_data = false } }
+    error_message = "With no terraform.tfvars.json an environment has no static IP, no DNS record and no synthetic data."
+  }
+}
+
+run "the_values_file_alone_decides_the_dns_policy" {
+  command = plan
+  variables { environments_directory = "tests/fixtures/dns_staging" }
+  assert {
+    condition     = toset(keys(aws_iam_role_policy.dns)) == toset(["staging"]) && jsondecode(aws_iam_role_policy.dns["staging"].policy).Statement[1].Resource == "arn:aws:route53:::hostedzone/ZSYNTHETIC"
+    error_message = "A dns_record in the environment's values file produces its DNS policy."
+  }
 }

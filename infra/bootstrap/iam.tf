@@ -9,7 +9,7 @@ resource "aws_iam_user" "service" {
 }
 
 resource "aws_iam_policy" "restore" {
-  for_each    = var.provisioning
+  for_each    = local.provisioning
   name        = local.names[each.key].restore_policy
   description = "List and download MySQL backups for operator recovery."
   policy = jsonencode({ Version = "2012-10-17", Statement = [
@@ -30,7 +30,7 @@ resource "aws_iam_policy" "restore" {
   lifecycle { create_before_destroy = true }
 }
 resource "aws_iam_user_policy_attachment" "restore" {
-  for_each   = var.provisioning
+  for_each   = local.provisioning
   user       = aws_iam_user.service["${each.key}-restore"].name
   policy_arn = aws_iam_policy.restore[each.key].arn
   lifecycle { create_before_destroy = true }
@@ -39,7 +39,7 @@ resource "aws_iam_user_policy_attachment" "restore" {
 # The one identity of the server: backup upload, backup metric, logs and the alert email. It can read and list nothing.
 # The description below is the original one: AWS cannot edit a policy description, so changing it would replace the policy.
 resource "aws_iam_policy" "server" {
-  for_each    = var.provisioning
+  for_each    = local.provisioning
   name        = local.names[each.key].server_policy
   description = "Upload MySQL backups and publish configured logs and backup metrics from the server."
   policy = jsonencode({ Version = "2012-10-17", Statement = [
@@ -72,7 +72,7 @@ resource "aws_iam_policy" "server" {
   lifecycle { create_before_destroy = true }
 }
 resource "aws_iam_user_policy_attachment" "server" {
-  for_each   = var.provisioning
+  for_each   = local.provisioning
   user       = aws_iam_user.service["${each.key}-server"].name
   policy_arn = aws_iam_policy.server[each.key].arn
   lifecycle { create_before_destroy = true }
@@ -80,7 +80,7 @@ resource "aws_iam_user_policy_attachment" "server" {
 
 # The application's SES SMTP login. Bootstrap does not know the sending domain, so the resource is "*", limited to the SES region.
 resource "aws_iam_policy" "email" {
-  for_each    = var.provisioning
+  for_each    = local.provisioning
   name        = local.names[each.key].email_policy
   description = "Send the application's email through SES SMTP."
   policy = jsonencode({ Version = "2012-10-17", Statement = [{
@@ -93,7 +93,7 @@ resource "aws_iam_policy" "email" {
   lifecycle { create_before_destroy = true }
 }
 resource "aws_iam_user_policy_attachment" "email" {
-  for_each   = var.provisioning
+  for_each   = local.provisioning
   user       = aws_iam_user.service["${each.key}-email"].name
   policy_arn = aws_iam_policy.email[each.key].arn
   lifecycle { create_before_destroy = true }

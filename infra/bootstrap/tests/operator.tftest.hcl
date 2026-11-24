@@ -15,13 +15,8 @@ variables {
   ssm_region                  = "sa-east-1"
   aws_account_id              = "000000000000"
   github_repository           = "example/app"
-  provisioning = {
-    staging = {
-      dns_record     = { zone_id = "ZSYNTHETIC", name = "staging.example.test" }
-      synthetic_data = true
-    }
-    prod = {}
-  }
+  environments                = ["staging", "prod"]
+  environments_directory      = "tests/fixtures/dns_synthetic_staging"
 }
 run "operator_disabled_by_default" {
   command = plan

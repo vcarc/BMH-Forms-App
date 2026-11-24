@@ -1,6 +1,6 @@
 name: Set up infrastructure job
 description: Read the environment configuration, sign in to AWS with the plan or apply role, install Terraform, and initialize state.
-# Needs, from the calling job or workflow: ENVIRONMENT, TF_DIR. The account and regions come from the environment's terraform.tfvars.json.
+# Needs, from the calling job or workflow: ENVIRONMENT, TF_ROOT (infra/environments, where Terraform runs), TF_VALUES (infra/environments/<environment>, its terraform.tfvars.json). The account and regions come from the environment's terraform.tfvars.json.
 # The repository must already be checked out.
 inputs:
   role:
@@ -32,4 +32,4 @@ runs:
 
     - name: Initialize Terraform state
       shell: bash
-      run: terraform -chdir="$TF_DIR" init -input=false -lockfile=readonly
+      run: bash scripts/ci/init_terraform.sh

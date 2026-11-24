@@ -56,7 +56,8 @@ env:
   ACTION: ${{ inputs.action == 'Apply' && 'apply' || inputs.action == 'Destroy' && 'destroy' || 'plan' }}
   KEEP_SERVER: ${{ inputs.keep_server_as_is }}
   MODE: ${{ inputs.action == 'Destroy' && 'destroy' || 'apply' }}
-  TF_DIR: infra/environments/${{ inputs.environment }}
+  TF_ROOT: infra/environments
+  TF_VALUES: infra/environments/${{ inputs.environment }}
   TF_IN_AUTOMATION: 'true'
   TF_INPUT: 'false'
 
@@ -82,8 +83,8 @@ jobs:
       - name: Refuse to destroy an environment that is not synthetic
         if: ${{ inputs.action == 'Destroy' }}
         run: |
-          if [ "$(jq -r '.synthetic_data // false' "$TF_DIR/terraform.tfvars.json")" != true ]; then
-            echo "::error::$ENVIRONMENT does not hold synthetic data only (synthetic_data in $TF_DIR/terraform.tfvars.json), so this workflow never destroys it."
+          if [ "$(jq -r '.synthetic_data // false' "$TF_VALUES/terraform.tfvars.json")" != true ]; then
+            echo "::error::$ENVIRONMENT does not hold synthetic data only (synthetic_data in $TF_VALUES/terraform.tfvars.json), so this workflow never destroys it."
             exit 1
           fi
 
@@ -97,7 +98,7 @@ jobs:
         id: exists
         if: ${{ inputs.keep_server_as_is }}
         run: |
-          exists=$(terraform -chdir="$TF_DIR" output -json | jq -r '(.instance_enabled.value // false) | tostring')
+          exists=$(terraform -chdir="$TF_ROOT" output -json | jq -r '(.instance_enabled.value // false) | tostring')
           echo "server_exists=$exists" >> "$GITHUB_OUTPUT"
           if [ "$exists" != true ]; then
             echo "The server is off. Run Infra - Terraform with action Apply to create it." >> "$GITHUB_STEP_SUMMARY"
@@ -117,24 +118,24 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then args+=(-refresh=false -lock=false); fi
           mkdir -p "$RUNNER_TEMP/plan"
           exit_code=0
-          terraform -chdir="$TF_DIR" plan -detailed-exitcode "${args[@]}" -out="$RUNNER_TEMP/plan/plan.tfplan" || exit_code=$?
+          terraform -chdir="$TF_ROOT" plan -detailed-exitcode -var "environment=$ENVIRONMENT" -var-file="$GITHUB_WORKSPACE/$TF_VALUES/terraform.tfvars.json" "${args[@]}" -out="$RUNNER_TEMP/plan/plan.tfplan" || exit_code=$?
           case "$exit_code" in
             0) echo "changes=false" >> "$GITHUB_OUTPUT" ;;
             2) echo "changes=true" >> "$GITHUB_OUTPUT" ;;
             *) exit "$exit_code" ;;
           esac
           echo "plan_sha256=$(sha256sum "$RUNNER_TEMP/plan/plan.tfplan" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-          terraform -chdir="$TF_DIR" show -json "$RUNNER_TEMP/plan/plan.tfplan" > "$RUNNER_TEMP/plan.json"
-          terraform -chdir="$TF_DIR" show -no-color "$RUNNER_TEMP/plan/plan.tfplan" > "$RUNNER_TEMP/plan.txt"
+          terraform -chdir="$TF_ROOT" show -json "$RUNNER_TEMP/plan/plan.tfplan" > "$RUNNER_TEMP/plan.json"
+          terraform -chdir="$TF_ROOT" show -no-color "$RUNNER_TEMP/plan/plan.tfplan" > "$RUNNER_TEMP/plan.txt"
 
       - name: Check the plan against the plan policy
         id: policy
         run: |
           policy='{"disposable":[]}'
-          if [ "$MODE" = destroy ]; then policy=$(cat "$TF_DIR/plan-policy.json"); fi
-          synthetic_data=$(jq -r '.synthetic_data // false' "$TF_DIR/terraform.tfvars.json")
+          if [ "$MODE" = destroy ]; then policy=$(cat "$TF_VALUES/plan-policy.json"); fi
+          synthetic_data=$(jq -r '.synthetic_data // false' "$TF_VALUES/terraform.tfvars.json")
           jq -e --arg mode "$MODE" --arg environment "$ENVIRONMENT" --argjson synthetic_data "$synthetic_data" --argjson policy "$policy" -f infra/plan-policy.jq "$RUNNER_TEMP/plan.json" > /dev/null \
-            || { echo "::error::The plan breaks the $ENVIRONMENT $ACTION policy (infra/plan-policy.jq). Review the plan and $TF_DIR/plan-policy.json."; exit 1; }
+            || { echo "::error::The plan breaks the $ENVIRONMENT $ACTION policy (infra/plan-policy.jq). Review the plan and $TF_VALUES/plan-policy.json."; exit 1; }
 
       - name: Show the plan on the run page
         if: ${{ always() && steps.plan.outcome == 'success' }}
@@ -201,4 +202,4 @@ jobs:
         run: echo "$PLAN_SHA256  $RUNNER_TEMP/plan/plan.tfplan" | sha256sum --check
 
       - name: Apply the plan file
-        run: terraform -chdir="$TF_DIR" apply "$RUNNER_TEMP/plan/plan.tfplan"
+        run: terraform -chdir="$TF_ROOT" apply "$RUNNER_TEMP/plan/plan.tfplan"

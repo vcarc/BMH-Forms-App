@@ -18,7 +18,8 @@ variables {
   github_owner_id             = null
   github_repository_id        = null
   github_repository           = null
-  provisioning                = {}
+  environments                = []
+  environments_directory      = "tests/fixtures/none"
   aws_region                  = "us-east-1"
   ssm_region                  = "sa-east-1"
   aws_account_id              = "000000000000"
@@ -33,12 +34,9 @@ run "github_access_disabled_by_default" {
 run "staging_trust_and_permissions" {
   command = plan
   variables {
-    github_repository = "synthetic-owner/synthetic-repo"
-    provisioning = {
-      staging = {
-        synthetic_data = true
-      }
-    }
+    github_repository      = "synthetic-owner/synthetic-repo"
+    environments           = ["staging"]
+    environments_directory = "tests/fixtures/synthetic_staging"
   }
   assert {
     condition     = length(aws_iam_role.infra_plan) == 1 && length(aws_iam_role.infra_apply) == 1 && length(aws_iam_openid_connect_provider.github) == 0 && aws_iam_role.infra_apply["staging"].max_session_duration == 3600
@@ -71,10 +69,7 @@ run "immutable_github_subject" {
     github_owner_id             = "123"
     github_repository_id        = "456"
     create_github_oidc_provider = true
-    provisioning = {
-      staging = {
-      }
-    }
+    environments                = ["staging"]
   }
   assert {
     condition     = length(aws_iam_openid_connect_provider.github) == 1 && jsondecode(aws_iam_role.infra_apply["staging"].assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"] == "repo:synthetic-owner@123/synthetic-repo@456:environment:staging"
@@ -86,23 +81,16 @@ run "reject_partial_subject_ids" {
   variables {
     github_repository = "synthetic-owner/synthetic-repo"
     github_owner_id   = "123"
-    provisioning = {
-      staging = {
-      }
-    }
+    environments      = ["staging"]
   }
   expect_failures = [aws_iam_role.infra_apply["staging"]]
 }
 run "production_is_separate" {
   command = plan
   variables {
-    github_repository = "synthetic-owner/synthetic-repo"
-    provisioning = {
-      staging = {
-        synthetic_data = true
-      }
-      prod = {}
-    }
+    github_repository      = "synthetic-owner/synthetic-repo"
+    environments           = ["staging", "prod"]
+    environments_directory = "tests/fixtures/synthetic_staging"
   }
   assert {
     condition     = jsondecode(aws_iam_role.infra_apply["prod"].assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"] == "repo:synthetic-owner/synthetic-repo:environment:prod" && jsondecode(aws_iam_role.deploy["prod"].assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"] == "repo:synthetic-owner/synthetic-repo:environment:prod" && !can(jsondecode(aws_iam_role.deploy["prod"].assume_role_policy).Statement[0].Condition.StringLike)
@@ -124,10 +112,9 @@ run "production_is_separate" {
 run "synthetic_data_not_the_environment_name_grants_the_allow_list_read" {
   command = plan
   variables {
-    github_repository = "synthetic-owner/synthetic-repo"
-    provisioning = {
-      prod = { synthetic_data = true }
-    }
+    github_repository      = "synthetic-owner/synthetic-repo"
+    environments           = ["prod"]
+    environments_directory = "tests/fixtures/synthetic_prod"
   }
   assert {
     condition     = contains(one([for s in jsondecode(aws_iam_role_policy.infra_plan["prod"].policy).Statement : s.Resource if s.Sid == "ReadEnvironmentParameters"]), "arn:aws:ssm:sa-east-1:000000000000:parameter/bmh/prod/allowed-cidrs")
@@ -143,12 +130,9 @@ run "reject_repository_wildcards" {
 run "deploy_role_is_exact_environment_and_narrow" {
   command = plan
   variables {
-    github_repository = "synthetic-owner/synthetic-repo"
-    provisioning = {
-      staging = {
-        dns_record = { zone_id = "ZSYNTHETIC", name = "staging.example.test" }
-      }
-    }
+    github_repository      = "synthetic-owner/synthetic-repo"
+    environments           = ["staging"]
+    environments_directory = "tests/fixtures/dns_staging"
   }
   assert {
     condition = tomap(jsondecode(aws_iam_role.deploy["staging"].assume_role_policy).Statement[0].Condition.StringEquals) == tomap({
