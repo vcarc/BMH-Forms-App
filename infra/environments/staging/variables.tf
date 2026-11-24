@@ -55,6 +55,16 @@ variable "log_retention_days" {
   default     = 7
 }
 
+variable "synthetic_data" {
+  description = "True when the environment holds only synthetic data: the pipeline may destroy it, its bootstrap roles may read /bmh/<env>/allowed-cidrs and the failure diagnostics may print its application logs."
+  type        = bool
+  default     = false
+  validation {
+    condition     = var.synthetic_data
+    error_message = "This root reads /bmh/staging/allowed-cidrs, which the bootstrap grants only to environments with synthetic_data, so synthetic_data must be true here."
+  }
+}
+
 variable "dns_record" {
   description = "Optional A record in an existing public Route 53 zone. Import an existing record before enabling it."
   type = object({

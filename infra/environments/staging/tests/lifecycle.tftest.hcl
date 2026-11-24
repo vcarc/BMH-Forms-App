@@ -14,6 +14,7 @@ mock_provider "aws" {
 
 variables {
   dns_record            = null
+  synthetic_data        = true
   instance_enabled      = false
   aws_account_id        = "000000000000"
   aws_region            = "us-east-1"
@@ -41,6 +42,12 @@ run "staging_is_open_only_to_the_addresses_in_parameter_store" {
 }
 
 # These apply operations use provider mocks only; no AWS API is available.
+run "a_root_without_synthetic_data_is_rejected_because_it_reads_the_allow_list" {
+  command = plan
+  variables { synthetic_data = false }
+  expect_failures = [var.synthetic_data]
+}
+
 run "create_disposable_staging" {
   command = apply
   variables {
@@ -54,6 +61,10 @@ run "create_disposable_staging" {
   assert {
     condition     = !output.host_configuration.bmh_dns_managed && output.host_configuration.bmh_address == "203.0.113.20"
     error_message = "Without a dns_record the host keeps the placeholder certificate, and the address is the instance's."
+  }
+  assert {
+    condition     = output.host_configuration.bmh_synthetic_data
+    error_message = "Staging holds only synthetic data and must tell the host so."
   }
 }
 run "remove_compute_keep_foundation" {

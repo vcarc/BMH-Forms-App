@@ -5,13 +5,14 @@ output "instance_name" {
 output "host_configuration" {
   description = "Nonsecret host settings that Ansible reads to configure the server."
   value = {
-    bmh_environment = var.environment
-    bmh_account_id  = data.aws_caller_identity.current.account_id
-    bmh_region      = var.aws_region
-    bmh_ssm_region  = var.ssm_region
-    bmh_server      = var.metric_server
-    bmh_dns_managed = var.dns_record != null
-    bmh_address     = local.public_address
+    bmh_environment    = var.environment
+    bmh_account_id     = data.aws_caller_identity.current.account_id
+    bmh_region         = var.aws_region
+    bmh_ssm_region     = var.ssm_region
+    bmh_server         = var.metric_server
+    bmh_dns_managed    = var.dns_record != null
+    bmh_synthetic_data = var.synthetic_data
+    bmh_address        = local.public_address
   }
 }
 

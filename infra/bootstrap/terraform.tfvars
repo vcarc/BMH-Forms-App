@@ -11,10 +11,11 @@ github_repository           = "vcarc/BMH-Forms-App"
 create_github_oidc_provider = false
 
 # Policy, bucket, topic and alarm names are derived as bmh-<env>-<purpose>; only the static IP and the DNS record are named here.
-# A static IP named here is imported, never allocated. Prod gets its static IP and DNS record with the cut-over.
+# A static IP named here is imported, never allocated. An environment without one is listed with no static_ip_name.
 provisioning = {
   staging = {
-    dns_record = { zone_id = "Z040567839JI8VB7FWVGY", name = "staging-forms.casadosinsights.com.br" }
+    dns_record     = { zone_id = "Z040567839JI8VB7FWVGY", name = "staging-forms.casadosinsights.com.br" }
+    synthetic_data = true
   }
   prod = {}
 }

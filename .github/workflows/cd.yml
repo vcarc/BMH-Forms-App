@@ -1,12 +1,12 @@
 # Purpose: Publish the application images after a merge, bring each environment's infrastructure up to date with Terraform and deploy the same image digests to staging, then to prod, with Ansible.
 # Trigger: a push to main (not documentation or bootstrap changes); a manual run (only main can publish, apply or deploy); a pull request that changes the infrastructure (Terraform plan only, never a deploy).
-# Flow: select the environments (scripts/ci/select_targets.sh) → Docker build and push (skipped when both sha-<commit> images exist) and Terraform plan/apply run in parallel
-#   → resolve the image digests once → deploy-environment.yml for staging, then for prod (read the server from the Terraform state → Ansible configure and deploy → live-site check).
+# Flow: select the environments and the Terraform action (scripts/ci/select_targets.sh: Apply on main, Plan on a pull request, none for Deploy Existing Image) → Docker build and push (skipped when both sha-<commit> images exist)
+#   → resolve the image digests once → release-environment.yml for staging, then for prod (Terraform plan/apply → read the server from the Terraform state → Ansible configure and deploy → live-site check).
 # Actions: Build & Deploy publishes the checked-out main commit and deploys it; Deploy Existing Image deploys the images already published for a full commit on main (also the manual rollback; it skips Terraform).
 # Release: a push works on every environment that owns a domain (its terraform.tfvars.json sets dns_record); a manual run works only on the chosen environment. An environment without a server is skipped: the run stays green and says so in its summary.
-#   Prod is deployed on a push only after the same release was deployed to staging (when staging is in scope, its deploy must have succeeded on a real server). A failed live-site check, or a deploy that failed after the new release took traffic, puts the previous release back and ends red.
-# Prerequisites: the /bmh/<environment>/allowed-cidrs parameter, the GitHub Environment, the bmh-<environment>-plan/apply/deploy roles from infra/bootstrap (apply the bootstrap for an environment BEFORE the pull request that adds its terraform.tfvars.json, otherwise the plan on that pull request fails), and a server created by Infra - Terraform.
-#   The deploy job shares the <environment>-host concurrency group with that workflow. The whole run takes the cd-<ref> lock: runs for one ref go one after the other (manual runs have their own group per environment).
+#   Prod is released on a push only after the same release was deployed to staging (when staging is in scope, its release must have succeeded on a real server). A pull request plans every environment independently. A failed live-site check, or a deploy that failed after the new release took traffic, puts the previous release back and ends red.
+# Prerequisites: the /bmh/<environment>/allowed-cidrs parameter (only for environments that hold synthetic data, staging today), the GitHub Environment, the bmh-<environment>-plan/apply/deploy roles from infra/bootstrap (apply the bootstrap for an environment BEFORE the pull request that adds its terraform.tfvars.json, otherwise the plan on that pull request fails), and a server created by Infra - Terraform.
+#   Infra - Terraform and the deploy job share the <environment>-host concurrency group; they never overlap because Terraform finishes before the deploy job starts. The whole run takes the cd-<ref> lock: runs for one ref go one after the other (manual runs have their own group per environment).
 name: CD
 run-name: '${{ github.event_name == ''pull_request'' && format(''PR #{0}'', github.event.pull_request.number) || inputs.environment || ''main'' }}: ${{ github.event_name == ''pull_request'' && ''Terraform Plan'' || inputs.action || ''Build & Deploy'' }}'
 'on':
@@ -24,6 +24,7 @@ run-name: '${{ github.event_name == ''pull_request'' && format(''PR #{0}'', gith
       - 'infra/plan-policy.jq'
       - '.github/workflows/cd.yml'
       - '.github/workflows/infra.yml'
+      - '.github/workflows/release-environment.yml'
       - '.github/actions/infra-setup/**'
       - 'scripts/ci/read_environment_settings.sh'
       - 'scripts/ci/select_targets.sh'
@@ -53,8 +54,8 @@ concurrency:
   # Whole-run lock: runs for one ref go one after the other. GitHub keeps one waiting run per group, so a newer waiting run replaces an older one
   # (the newest main commit is the one that matters). `queue: max` would keep them all but actionlint 1.7.12 rejects it.
   # A manual run (a rollback, say) has its own group per environment, so a newer push never replaces it while it waits;
-  # the <environment>-host group of the deploy job still serialises every deploy of one environment.
-  # infra.yml and deploy-environment.yml use other group names (plan-<environment>-<run>, <environment>-host); the same name here would deadlock them.
+  # the <environment>-host group of the deploy job makes deploys of one environment wait for each other (a third waiting run replaces the older waiting one, which cancels that run's nested job).
+  # infra.yml and release-environment.yml use other group names (plan-<environment>-<run>, <environment>-host); the same name here would deadlock them.
   group: cd-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && format('manual-{0}', inputs.environment) || 'release' }}
   cancel-in-progress: false
 defaults:
@@ -71,6 +72,7 @@ jobs:
     outputs:
       staging: ${{ steps.select.outputs.staging }}
       prod: ${{ steps.select.outputs.prod }}
+      terraform_action: ${{ steps.select.outputs.terraform_action }}
     steps:
     - name: Require main
       if: ${{ github.event_name != 'pull_request' && github.ref != 'refs/heads/main' }}
@@ -88,6 +90,8 @@ jobs:
       env:
         EVENT_NAME: ${{ github.event_name }}
         REQUESTED_ENVIRONMENT: ${{ inputs.environment }}
+        ACTION: ${{ inputs.action }}
+        REF: ${{ github.ref }}
       run: bash scripts/ci/select_targets.sh
 
     - name: Say why each environment is or is not in scope
@@ -229,46 +233,18 @@ jobs:
         GHCR_TOKEN: ${{ github.token }}
       run: python3 scripts/ci/publish_images.py resolve >> "$GITHUB_OUTPUT"
 
-  # Plan on every run. On main, apply the saved plan when it has changes (no approval needed). A pull request only plans.
-  terraform-staging:
-    name: Terraform Sync Staging Infrastructure
-    needs: targets
-    # Deploy Existing Image (also the manual rollback) skips Terraform, so a broken infrastructure change cannot block it.
-    if: ${{ !cancelled() && needs.targets.result == 'success' && needs.targets.outputs.staging == 'true' && inputs.action != 'Deploy Existing Image' }}
-    uses: ./.github/workflows/infra.yml
+  # Staging is released first; its Terraform sync, deploy and live-site check must succeed before prod starts.
+  release-staging:
+    name: Release Staging
+    needs: [targets, images]
+    if: >-
+      !cancelled() && needs.targets.result == 'success' && needs.targets.outputs.staging == 'true' &&
+      (github.event_name == 'pull_request' || needs.images.result == 'success')
+    uses: ./.github/workflows/release-environment.yml
     with:
       environment: staging
-      action: ${{ github.ref == 'refs/heads/main' && 'Apply' || 'Plan' }}
-      keep_server_as_is: true
-    permissions:
-      contents: read
-      id-token: write
-
-  # Waits for the staging Terraform when staging is in scope, so a broken infrastructure change stops before prod.
-  terraform-prod:
-    name: Terraform Sync Prod Infrastructure
-    needs: [targets, terraform-staging]
-    if: >-
-      !cancelled() && needs.targets.result == 'success' && needs.targets.outputs.prod == 'true' && inputs.action != 'Deploy Existing Image' &&
-      contains(fromJSON('["success","skipped"]'), needs.terraform-staging.result)
-    uses: ./.github/workflows/infra.yml
-    with:
-      environment: prod
-      action: ${{ github.ref == 'refs/heads/main' && 'Apply' || 'Plan' }}
-      keep_server_as_is: true
-    permissions:
-      contents: read
-      id-token: write
-
-  deploy-staging:
-    name: Deploy To Staging
-    needs: [targets, images, terraform-staging]
-    if: >-
-      !cancelled() && github.event_name != 'pull_request' && needs.targets.result == 'success' && needs.targets.outputs.staging == 'true' &&
-      needs.images.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.terraform-staging.result)
-    uses: ./.github/workflows/deploy-environment.yml
-    with:
-      environment: staging
+      terraform_action: ${{ needs.targets.outputs.terraform_action }}
+      deploy: ${{ github.event_name != 'pull_request' }}
       image: ${{ needs.images.outputs.image }}
       nginx_image: ${{ needs.images.outputs.nginx_image }}
       revision: ${{ needs.images.outputs.revision }}
@@ -277,20 +253,21 @@ jobs:
       id-token: write
       packages: read
 
-  # Prod follows only a release that really ran on staging: a failed, cancelled or rolled-back staging deploy, or a staging without a server, stops it.
-  # A manual run for prod does not depend on staging.
-  deploy-prod:
-    name: Deploy To Prod
-    needs: [targets, images, terraform-staging, terraform-prod, deploy-staging]
+  # Prod follows only a staging release that really deployed: a failed, cancelled or rolled-back staging release, or a staging without a server, stops it.
+  # A pull request only plans prod, whatever staging does. A manual run for prod does not depend on staging.
+  release-prod:
+    name: Release Prod
+    needs: [targets, images, release-staging]
     if: >-
-      !cancelled() && github.event_name != 'pull_request' && needs.targets.result == 'success' && needs.targets.outputs.prod == 'true' &&
-      needs.images.result == 'success' &&
-      contains(fromJSON('["success","skipped"]'), needs.terraform-staging.result) &&
-      contains(fromJSON('["success","skipped"]'), needs.terraform-prod.result) &&
-      (needs.targets.outputs.staging != 'true' || (needs.deploy-staging.result == 'success' && needs.deploy-staging.outputs.deployed == 'true'))
-    uses: ./.github/workflows/deploy-environment.yml
+      !cancelled() && needs.targets.result == 'success' && needs.targets.outputs.prod == 'true' &&
+      (github.event_name == 'pull_request' ||
+       (needs.images.result == 'success' &&
+        (needs.targets.outputs.staging != 'true' || (needs.release-staging.result == 'success' && needs.release-staging.outputs.deployed == 'true'))))
+    uses: ./.github/workflows/release-environment.yml
     with:
       environment: prod
+      terraform_action: ${{ needs.targets.outputs.terraform_action }}
+      deploy: ${{ github.event_name != 'pull_request' }}
       image: ${{ needs.images.outputs.image }}
       nginx_image: ${{ needs.images.outputs.nginx_image }}
       revision: ${{ needs.images.outputs.revision }}
@@ -298,3 +275,17 @@ jobs:
       contents: read
       id-token: write
       packages: read
+
+  # A push that has prod in scope but did not release it says why in the summary (a skipped job shows no reason on its own).
+  prod-not-released:
+    name: Say Why Prod Was Not Released
+    needs: [targets, release-prod]
+    if: >-
+      always() && github.event_name != 'pull_request' && needs.targets.outputs.prod == 'true' && needs.release-prod.result == 'skipped'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+    - name: Write the reason to the summary
+      run: |
+        echo "- **prod** was not released because staging was not deployed (it failed, was cancelled or has no server) or the image digests were not found. Run CD by hand for prod if you still want it released." >> "$GITHUB_STEP_SUMMARY"

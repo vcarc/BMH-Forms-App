@@ -27,10 +27,21 @@ class TestSelectTargets(unittest.TestCase):
         path.mkdir(parents=True, exist_ok=True)
         (path / "terraform.tfvars.json").write_text(json.dumps(values))
 
-    def select(self, event, requested=""):
+    def run_script(self, event, requested="", action="", ref="refs/heads/main"):
         result = subprocess.run(["bash", str(ROOT / "scripts/ci/select_targets.sh")], cwd=self.temp, capture_output=True, text=True,
-                                env=dict(os.environ, EVENT_NAME=event, REQUESTED_ENVIRONMENT=requested, GITHUB_OUTPUT=str(self.output)))
-        return result, dict(line.split("=", 1) for line in self.output.read_text().split())
+                                env=dict(os.environ, EVENT_NAME=event, REQUESTED_ENVIRONMENT=requested, ACTION=action, REF=ref,
+                                         GITHUB_OUTPUT=str(self.output)))
+        return result, dict(line.split("=", 1) for line in self.output.read_text().splitlines())
+
+    def select(self, event, requested=""):
+        result, outputs = self.run_script(event, requested)
+        return result, {key: value for key, value in outputs.items() if key != "terraform_action"}
+
+    def terraform_action(self, event, requested="", action="", ref="refs/heads/main"):
+        result, outputs = self.run_script(event, requested, action, ref)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("terraform_action", outputs)
+        return outputs["terraform_action"]
 
     def test_without_a_prod_tfvars_only_staging_is_selected_and_a_prod_dispatch_fails(self):
         self.environment("staging", WITH_DNS)
@@ -67,6 +78,30 @@ class TestSelectTargets(unittest.TestCase):
         self.environment("staging", WITH_DNS)
         result, _ = self.select("workflow_dispatch", "qa")
         self.assertNotEqual(result.returncode, 0)
+
+    def test_terraform_action_is_decided_from_event_action_and_ref(self):
+        self.environment("staging", WITH_DNS)
+        cases = [
+            ("push on main applies", ("push",), "Apply"),
+            ("pull request plans", ("pull_request",), "Plan"),
+            ("pull request plans even when the ref is main", ("pull_request", "", "", "refs/heads/main"), "Plan"),
+            ("manual Build & Deploy on main applies", ("workflow_dispatch", "staging", "Build & Deploy"), "Apply"),
+            ("manual Deploy Existing Image skips Terraform", ("workflow_dispatch", "staging", "Deploy Existing Image"), ""),
+            ("a ref that is not main plans", ("workflow_dispatch", "staging", "Build & Deploy", "refs/heads/feature"), "Plan"),
+            ("a push on another ref plans", ("push", "", "", "refs/heads/feature"), "Plan"),
+        ]
+        for name, arguments, expected in cases:
+            with self.subTest(name):
+                self.output.write_text("")
+                self.assertEqual(self.terraform_action(*arguments), expected)
+
+    def test_missing_action_and_ref_count_as_empty(self):
+        self.environment("staging", WITH_DNS)
+        env = {key: value for key, value in os.environ.items() if key not in ("ACTION", "REF")}
+        result = subprocess.run(["bash", str(ROOT / "scripts/ci/select_targets.sh")], cwd=self.temp, capture_output=True, text=True,
+                                env=dict(env, EVENT_NAME="push", REQUESTED_ENVIRONMENT="", GITHUB_OUTPUT=str(self.output)))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("terraform_action=Plan\n", self.output.read_text())
 
 
 if __name__ == "__main__":

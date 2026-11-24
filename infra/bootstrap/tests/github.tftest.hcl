@@ -36,6 +36,7 @@ run "staging_trust_and_permissions" {
     github_repository = "synthetic-owner/synthetic-repo"
     provisioning = {
       staging = {
+        synthetic_data = true
       }
     }
   }
@@ -98,6 +99,7 @@ run "production_is_separate" {
     github_repository = "synthetic-owner/synthetic-repo"
     provisioning = {
       staging = {
+        synthetic_data = true
       }
       prod = {}
     }
@@ -109,6 +111,27 @@ run "production_is_separate" {
   assert {
     condition     = length(aws_iam_role.infra_apply) == 2 && aws_iam_role.infra_apply["prod"].name == "bmh-prod-apply" && one([for s in jsondecode(aws_iam_policy.infrastructure["prod"].policy).Statement : s if s.Sid == "WriteEnvironmentState"]).Resource == "arn:aws:s3:::synthetic-state/bmh/prod/terraform.tfstate" && one([for s in jsondecode(aws_iam_policy.infrastructure["prod"].policy).Statement : s if s.Sid == "ConfigureEnvironmentInstance"]).Condition.StringEquals["aws:ResourceTag/Environment"] == "prod"
     error_message = "Production access must use a separate role, state path and server tag."
+  }
+  assert {
+    condition     = contains(one([for s in jsondecode(aws_iam_role_policy.infra_plan["staging"].policy).Statement : s.Resource if s.Sid == "ReadEnvironmentParameters"]), "arn:aws:ssm:sa-east-1:000000000000:parameter/bmh/staging/allowed-cidrs") && !strcontains(aws_iam_role_policy.infra_plan["prod"].policy, "allowed-cidrs")
+    error_message = "Only the plan role of the environment with synthetic data may read an allow-list; prod's plan role has none."
+  }
+  assert {
+    condition     = contains(one([for s in jsondecode(aws_iam_policy.infrastructure["staging"].policy).Statement : s.Action if s.Sid == "ConfigureEnvironmentInstance"]), "lightsail:DeleteInstance") && !strcontains(aws_iam_policy.infrastructure["prod"].policy, "lightsail:DeleteInstance")
+    error_message = "Only the environment with synthetic data may delete its instance."
+  }
+}
+run "synthetic_data_not_the_environment_name_grants_the_allow_list_read" {
+  command = plan
+  variables {
+    github_repository = "synthetic-owner/synthetic-repo"
+    provisioning = {
+      prod = { synthetic_data = true }
+    }
+  }
+  assert {
+    condition     = contains(one([for s in jsondecode(aws_iam_role_policy.infra_plan["prod"].policy).Statement : s.Resource if s.Sid == "ReadEnvironmentParameters"]), "arn:aws:ssm:sa-east-1:000000000000:parameter/bmh/prod/allowed-cidrs")
+    error_message = "synthetic_data = true must let the plan role read the allow-list whatever the environment is called."
   }
 }
 run "reject_repository_wildcards" {

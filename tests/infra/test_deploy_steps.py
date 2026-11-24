@@ -1,4 +1,4 @@
-"""Run the shell of the deploy-environment.yml deploy job's steps (Require main, Write the release settings) on fixtures; no AWS or network.
+"""Run the shell of the release-environment.yml deploy job's steps (Require main, Write the release settings) on fixtures; no AWS or network.
 
 Run from the repo root with `python -m unittest discover -s tests/infra -t .` in a venv with infra/ansible/requirements.txt, as root for the host tests.
 """
@@ -16,7 +16,7 @@ APP_DIGEST, NGINX_DIGEST = "sha256:" + "1" * 64, "sha256:" + "2" * 64
 
 
 def deploy_step(name):
-    workflow = yaml.safe_load((ROOT / ".github/workflows/deploy-environment.yml").read_text())
+    workflow = yaml.safe_load((ROOT / ".github/workflows/release-environment.yml").read_text())
     return next(step for step in workflow["jobs"]["deploy"]["steps"] if step.get("name") == name)
 
 
@@ -68,7 +68,7 @@ class TestDeploySteps(unittest.TestCase):
             **host, "bmh_account_id": "123456789012", "bmh_commit": self.main,
             "bmh_image": f"ghcr.io/owner/repo@{APP_DIGEST}", "bmh_nginx_image": f"ghcr.io/owner/repo-nginx@{NGINX_DIGEST}"})
 
-    def test_diagnostics_are_read_only_and_copy_application_logs_for_staging_only(self):
+    def test_diagnostics_are_read_only_and_copy_application_logs_for_synthetic_data_only(self):
         # Comments explain what the script avoids, so only its commands are checked.
         script = "\n".join(line for line in (ROOT / "scripts/ci/server_diagnostics.sh").read_text().splitlines() if not line.lstrip().startswith("#"))
         for forbidden in ("inspect", ".deploy/environment", "printenv", "compose", ".env", "credentials", "GHCR"):
@@ -76,14 +76,37 @@ class TestDeploySteps(unittest.TestCase):
         self.assertIn(".deploy/deploy.lock", script)
         self.assertIn("fuser", script)
         remote = script.split("<<'REMOTE'")[1]
-        before_staging, staging_only = remote.split('if [ "$1" = staging ]; then')
-        self.assertNotIn("docker logs", before_staging)
-        self.assertNotIn("last-failed-deploy.log", before_staging)
-        self.assertIn("docker logs", staging_only)
+        before_logs, logs = remote.split('if [ "$1" = true ]; then')
+        self.assertNotIn("docker logs", before_logs)
+        self.assertNotIn("last-failed-deploy.log", before_logs)
+        self.assertIn("docker logs", logs)
         step = deploy_step("Collect server diagnostics")
         self.assertEqual(step["if"], "${{ failure() }}")
         self.assertIs(step["continue-on-error"], True)
         self.assertNotIn("env", step)
+
+    def diagnostics_flag(self, release):
+        # Runs the script with a fake ssh that records the argument the remote part receives.
+        with tempfile.TemporaryDirectory(prefix="diagnostics-") as directory:
+            temp = Path(directory)
+            (temp / "bin").mkdir()
+            ssh = temp / "bin/ssh"
+            ssh.write_text('#!/usr/bin/env bash\nshift 6; echo "$1" > "$TEMP_LOG"; cat > /dev/null\n')
+            ssh.chmod(0o755)
+            (temp / "config").write_text("")
+            if release is not None:
+                (temp / "release.json").write_text(json.dumps(release))
+            env = dict(os.environ, PATH=f"{temp / 'bin'}:{os.environ['PATH']}", ENVIRONMENT="any", RUNNER_TEMP=str(temp),
+                       BMH_SSH_CONFIG=str(temp / "config"), TEMP_LOG=str(temp / "log"))
+            result = subprocess.run(["bash", str(ROOT / "scripts/ci/server_diagnostics.sh")], capture_output=True, text=True, env=env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return (temp / "log").read_text().strip()
+
+    def test_application_logs_follow_the_synthetic_data_value_not_the_environment_name(self):
+        self.assertEqual(self.diagnostics_flag({"bmh_environment": "prod", "bmh_synthetic_data": True}), "true")
+        self.assertEqual(self.diagnostics_flag({"bmh_environment": "staging", "bmh_synthetic_data": False}), "false")
+        self.assertEqual(self.diagnostics_flag({"bmh_environment": "staging"}), "false")
+        self.assertEqual(self.diagnostics_flag(None), "false")
 
 
 def action_script(action, name):

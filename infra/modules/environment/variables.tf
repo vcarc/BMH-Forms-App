@@ -99,6 +99,12 @@ variable "enable_lightsail_connect" {
   default     = false
 }
 
+variable "synthetic_data" {
+  description = "True when the environment holds only synthetic data: the pipeline may destroy it, its bootstrap roles may read /bmh/<env>/allowed-cidrs and the failure diagnostics may print its application logs."
+  type        = bool
+  default     = false
+}
+
 variable "dns_record" {
   description = "Optional A record in an existing public Route 53 zone. Import an existing record before enabling it."
   type = object({

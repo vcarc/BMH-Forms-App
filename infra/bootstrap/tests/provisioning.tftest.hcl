@@ -23,7 +23,8 @@ variables {
   github_repository           = "synthetic-owner/synthetic-repo"
   provisioning = {
     staging = {
-      dns_record = { zone_id = "ZSYNTHETIC", name = "staging.example.test" }
+      dns_record     = { zone_id = "ZSYNTHETIC", name = "staging.example.test" }
+      synthetic_data = true
     }
   }
 }
@@ -71,7 +72,7 @@ run "person_owned_parameters_are_read_only_and_environment_scoped" {
   command = plan
   assert {
     condition     = one([for s in jsondecode(aws_iam_policy.infrastructure["staging"].policy).Statement : s if s.Sid == "ReadPersonOwnedParameters"]) == { Sid = "ReadPersonOwnedParameters", Effect = "Allow", Action = ["ssm:GetParameter"], Resource = ["arn:aws:ssm:sa-east-1:000000000000:parameter/bmh/backup/staging/alert-recipient", "arn:aws:ssm:sa-east-1:000000000000:parameter/bmh/staging/allowed-cidrs"] }
-    error_message = "The apply role may only read its own environment's alert recipient and allow-list."
+    error_message = "The apply role may only read its own environment's alert recipient and, with synthetic data, its allow-list."
   }
   assert {
     condition     = !strcontains(one([for s in jsondecode(aws_iam_policy.infrastructure["staging"].policy).Statement : jsonencode(s) if s.Sid == "ManageEnvironmentMetadata"]), "allowed-cidrs")
@@ -149,7 +150,27 @@ run "production_has_no_instance_deletion_grant" {
   }
   assert {
     condition     = length(aws_lightsail_static_ip.environment) == 1 && !strcontains(aws_iam_policy.infrastructure["prod"].policy, "lightsail:DeleteInstance")
-    error_message = "Only staging may delete its tagged instance; production keeps its protected static IP."
+    error_message = "An environment without synthetic data may not delete its tagged instance; production keeps its protected static IP."
+  }
+  assert {
+    condition     = !strcontains(aws_iam_policy.infrastructure["prod"].policy, "allowed-cidrs") && strcontains(aws_iam_policy.infrastructure["prod"].policy, "backup/prod/alert-recipient")
+    error_message = "An environment without synthetic data has no allow-list to read, but still reads its alert recipient."
+  }
+}
+run "synthetic_data_not_the_environment_name_grants_deletion_and_the_allow_list" {
+  command = plan
+  variables {
+    provisioning = {
+      prod = { synthetic_data = true }
+    }
+  }
+  assert {
+    condition     = contains(one([for s in jsondecode(aws_iam_policy.infrastructure["prod"].policy).Statement : s.Action if s.Sid == "ConfigureEnvironmentInstance"]), "lightsail:DeleteInstance")
+    error_message = "synthetic_data = true must grant instance deletion whatever the environment is called."
+  }
+  assert {
+    condition     = strcontains(aws_iam_policy.infrastructure["prod"].policy, "parameter/bmh/prod/allowed-cidrs")
+    error_message = "synthetic_data = true must let the apply role read the allow-list whatever the environment is called."
   }
 }
 run "production_without_static_ip_has_no_address_permission_or_dns" {
@@ -159,7 +180,7 @@ run "production_without_static_ip_has_no_address_permission_or_dns" {
   }
   assert {
     condition     = length(aws_lightsail_static_ip.environment) == 0 && !strcontains(aws_iam_policy.infrastructure["prod"].policy, "StaticIp/") && !strcontains(aws_iam_policy.infrastructure["prod"].policy, "AttachStaticIp") && !strcontains(aws_iam_policy.infrastructure["prod"].policy, "DetachStaticIp") && !strcontains(aws_iam_policy.infrastructure["prod"].policy, "lightsail:DeleteInstance")
-    error_message = "Before the cut-over the prod roles hold no permission on any static IP and cannot delete the instance."
+    error_message = "Without a static IP the prod roles hold no permission on any static IP and cannot delete the instance."
   }
   assert {
     condition     = length(aws_iam_role_policy.dns) == 0

@@ -64,6 +64,13 @@ def check_target(url, revision):
     return target
 
 
+def best_effort(action, **kwargs):
+    try:
+        action(**kwargs)
+    except Exception as error:
+        print(f'::warning::Cleanup step failed: {error}', file=sys.stderr)
+
+
 def accept(url, revision, address, trusted_https, output):
     from playwright.sync_api import expect, sync_playwright
     target = check_target(url, revision)
@@ -105,13 +112,14 @@ def accept(url, revision, address, trusted_https, output):
             assert not errors, 'Uncaught browser errors'
             succeeded = True
         finally:
+            # Cleanup must never replace the original error, and the trace is saved even when the screenshot fails.
             if not succeeded:
-                page.screenshot(path=str(output / 'failure.png'), full_page=True)
-                context.tracing.stop(path=str(output / 'trace.zip'))
+                best_effort(page.screenshot, path=str(output / 'failure.png'), full_page=True)
+                best_effort(context.tracing.stop, path=str(output / 'trace.zip'))
             else:
-                context.tracing.stop()
-            context.close()
-            browser.close()
+                best_effort(context.tracing.stop)
+            best_effort(context.close)
+            best_effort(browser.close)
     (output / 'acceptance.json').write_text(json.dumps(dict(revision=revision,
         trusted_https=trusted_https, release=True, login=True, csrf=True, assets=True,
         health_private=True, authentication_gate=True), indent=2) + '\n')

@@ -53,5 +53,26 @@ class TestAcceptanceArguments(unittest.TestCase):
         self.assertTrue(fallback.is_dir())
 
 
+class TestAcceptanceCleanup(unittest.TestCase):
+    def test_a_failing_screenshot_does_not_hide_the_original_error_and_the_trace_is_still_saved(self):
+        page = mock.MagicMock()
+        page.goto.return_value.status = 500
+        page.screenshot.side_effect = RuntimeError("screenshot failed")
+        context = mock.MagicMock()
+        context.new_page.return_value = page
+        playwright = mock.MagicMock()
+        playwright.chromium.launch.return_value.new_context.return_value = context
+        sync_api = mock.MagicMock()
+        sync_api.sync_playwright.return_value.__enter__.return_value = playwright
+        with tempfile.TemporaryDirectory() as output, mock.patch.dict(
+                "sys.modules", {"playwright": mock.MagicMock(sync_api=sync_api), "playwright.sync_api": sync_api}), \
+                mock.patch("sys.stderr"):
+            with self.assertRaisesRegex(AssertionError, "Login did not return 200"):
+                acceptance.accept("https://forms.example.test", REVISION, "203.0.113.20", True, Path(output))
+        context.tracing.stop.assert_called_once()
+        self.assertIn("trace.zip", str(context.tracing.stop.call_args))
+        context.close.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()

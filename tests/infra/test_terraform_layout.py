@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 INFRA = ROOT / "infra"
 MODULE = INFRA / "modules/environment"
 
-# What production has that staging does not: the static IP, which stays null until the address moves to the new server.
+# What production has that staging does not: a static IP, which stays null until one is named.
 PRODUCTION_ONLY_VARIABLES = {"static_ip_name"}
 PRODUCTION_ONLY_MODULE_ARGUMENTS = {"static_ip_name"}
 
@@ -87,6 +87,17 @@ class TestEnvironmentConfiguration(unittest.TestCase):
         self.assertIn(f'bucket              = "{bucket}"', backend)
         self.assertIn('key                 = "bmh/bootstrap/terraform.tfstate"', backend)
         self.assertIn(f'allowed_account_ids = ["{account}"]', backend)
+
+    def test_synthetic_data_is_the_same_in_each_environment_and_in_the_bootstrap(self):
+        provisioning = re.search(r"(?ms)^provisioning\s*=\s*\{\n(.*?)^\}", (INFRA / "bootstrap/terraform.tfvars").read_text()).group(1)
+        for path in sorted((INFRA / "environments").glob("*/terraform.tfvars.json")):
+            env = path.parent.name
+            entry = re.search(rf"(?ms)^  {env}\s*=\s*\{{(.*?)^  \}}", provisioning)
+            self.assertIsNotNone(entry, f"{env} is not provisioned in the bootstrap")
+            in_bootstrap = re.search(r"(?m)^\s*synthetic_data\s*=\s*(true|false)\s*$", entry.group(1))
+            with self.subTest(environment=env):
+                self.assertEqual(json.loads(path.read_text()).get("synthetic_data", False),
+                                 in_bootstrap is not None and in_bootstrap.group(1) == "true")
 
     def test_backend_bucket_is_the_account_state_bucket_named_in_the_configuration(self):
         tfvars = json.loads((ROOT / "infra/environments/staging/terraform.tfvars.json").read_text())

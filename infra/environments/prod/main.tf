@@ -18,12 +18,13 @@ module "environment" {
   backup_retention_days = var.backup_retention_days
   log_retention_days    = var.log_retention_days
   metric_server         = var.metric_server
+  synthetic_data        = var.synthetic_data
   dns_record            = var.dns_record
   app_parameters        = var.app_parameters
 }
 
-# Adopt what already exists for the live domain, so the first apply changes none of it: the application settings the old server reads
-# (their values must stay as they are) and, once dns_record is set at cut-over, the A record.
+# Adopt what already exists, so the first apply changes none of it: the application settings in Parameter Store
+# (their values must stay as they are) and, once dns_record is set, the A record.
 import {
   for_each = var.app_parameters
   to       = module.environment.aws_ssm_parameter.app[each.key]
