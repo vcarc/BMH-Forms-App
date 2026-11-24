@@ -1,3 +1,16 @@
+variable "environment" {
+  description = "Name of the environment, such as staging or prod. It names the Parameter Store path /bmh/<environment>/, the resources and the Environment tag."
+  type        = string
+  validation {
+    condition     = can(regex("^[a-z0-9-]+$", var.environment))
+    error_message = "Use lowercase letters, digits and hyphens only."
+  }
+}
+variable "import_existing" {
+  description = "True only for the first apply of an environment whose application settings and DNS record already exist: they are imported so nothing is changed. Set it back to false once that apply is done; the import blocks in main.tf stay and do nothing while it is false."
+  type        = bool
+  default     = false
+}
 variable "aws_account_id" {
   description = "12-digit AWS account ID. The providers refuse to run in any other account."
   type        = string
@@ -56,13 +69,9 @@ variable "log_retention_days" {
 }
 
 variable "synthetic_data" {
-  description = "True when the environment holds only synthetic data: the pipeline may destroy it, its bootstrap roles may read /bmh/<env>/allowed-cidrs and the failure diagnostics may print its application logs."
+  description = "True when the environment holds only synthetic data. The firewall follows it: the addresses in /bmh/<env>/allowed-cidrs when true, public HTTPS with no SSH addresses when false. The pipeline may destroy it, its apply role gets lightsail:DeleteInstance, its plan and apply roles may read /bmh/<env>/allowed-cidrs and the failure diagnostics may print its application logs."
   type        = bool
   default     = false
-  validation {
-    condition     = var.synthetic_data
-    error_message = "This root reads /bmh/staging/allowed-cidrs, which the bootstrap grants only to environments with synthetic_data, so synthetic_data must be true here."
-  }
 }
 
 variable "dns_record" {
@@ -78,4 +87,9 @@ variable "instance_enabled" {
   description = "Whether the server and its DNS record, ports and alarms exist. True is the real state; only the Destroy action passes false to keep durable configuration while removing the server."
   type        = bool
   default     = true
+}
+variable "static_ip_name" {
+  description = "Name of the Lightsail static IP to attach, or null when this environment has no static IP."
+  type        = string
+  default     = null
 }

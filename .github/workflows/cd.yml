@@ -1,11 +1,9 @@
 # Purpose: Publish the application images after a merge, bring each environment's infrastructure up to date with Terraform and deploy the same image digests to staging, then to prod, with Ansible.
 # Trigger: a push to main (not documentation or bootstrap changes); a manual run (only main can publish, apply or deploy); a pull request that changes the infrastructure (Terraform plan only, never a deploy).
-# Flow: select the environments and the Terraform action (scripts/ci/select_targets.sh: Apply on main, Plan on a pull request, none for Deploy Existing Image) → Docker build and push (skipped when both sha-<commit> images exist)
-#   → resolve the image digests once → release-environment.yml for staging, then for prod (Terraform plan/apply → read the server from the Terraform state → Ansible configure and deploy → live-site check).
-# Actions: Build & Deploy publishes the checked-out main commit and deploys it; Deploy Existing Image deploys the images already published for a full commit on main (also the manual rollback; it skips Terraform).
-# Release: a push works on every environment that owns a domain (its terraform.tfvars.json sets dns_record); a manual run works only on the chosen environment. An environment without a server is skipped: the run stays green and says so in its summary.
-#   Prod is released on a push only after the same release was deployed to staging (when staging is in scope, its release must have succeeded on a real server). A pull request plans every environment independently. A failed live-site check, or a deploy that failed after the new release took traffic, puts the previous release back and ends red.
-# Prerequisites: the /bmh/<environment>/allowed-cidrs parameter (only for environments that hold synthetic data, staging today), the GitHub Environment, the bmh-<environment>-plan/apply/deploy roles from infra/bootstrap (apply the bootstrap for an environment BEFORE the pull request that adds its terraform.tfvars.json, otherwise the plan on that pull request fails), and a server created by Infra - Terraform.
+# Flow: select environments and Terraform action → build and push images (skipped when both exist) → resolve digests once → release staging, then prod (release-environment.yml).
+# Selection rules: which environments, which Terraform action and who may run what by hand are documented at the top of scripts/ci/select_targets.sh.
+# Prerequisites: the /bmh/<environment>/allowed-cidrs parameter (only for environments that hold synthetic data, staging today), the GitHub Environment, the bmh-<environment>-plan/apply/deploy roles from infra/bootstrap and a server created by Infra - Terraform.
+#   The bootstrap reads each environment's terraform.tfvars.json: apply it from the pull-request branch that adds the file, before merging (otherwise the plan has no roles), and again whenever dns_record, synthetic_data or static_ip_name change.
 #   Infra - Terraform and the deploy job share the <environment>-host concurrency group; they never overlap because Terraform finishes before the deploy job starts. The whole run takes the cd-<ref> lock: runs for one ref go one after the other (manual runs have their own group per environment).
 name: CD
 run-name: '${{ github.event_name == ''pull_request'' && format(''PR #{0}'', github.event.pull_request.number) || inputs.environment || ''main'' }}: ${{ github.event_name == ''pull_request'' && ''Terraform Plan'' || inputs.action || ''Build & Deploy'' }}'
@@ -27,6 +25,9 @@ run-name: '${{ github.event_name == ''pull_request'' && format(''PR #{0}'', gith
       - '.github/workflows/release-environment.yml'
       - '.github/actions/infra-setup/**'
       - 'scripts/ci/read_environment_settings.sh'
+      - 'scripts/ci/init_terraform.sh'
+      - 'scripts/ci/read_host_outputs.sh'
+      - 'versions.env'
       - 'scripts/ci/select_targets.sh'
   workflow_dispatch:
     inputs:
@@ -43,7 +44,7 @@ run-name: '${{ github.event_name == ''pull_request'' && format(''PR #{0}'', gith
           - 'Deploy Existing Image'
         default: 'Build & Deploy'
         required: true
-        description: Build & Deploy builds and publishes the current main commit, then deploys it. Deploy Existing Image only deploys an already published revision, without Terraform (use it to roll back or when an infrastructure change is broken).
+        description: Build & Deploy builds and publishes the current main commit, then deploys it. An environment without synthetic data (synthetic_data is not true in its values file) allows only Deploy Existing Image on a manual run; a push to main releases it after staging. Deploy Existing Image only deploys an already published revision, without Terraform (use it to roll back or when an infrastructure change is broken).
       revision:
         type: string
         required: false
@@ -62,7 +63,7 @@ defaults:
   run:
     shell: bash
 jobs:
-  # Decide which environments this run works on and say why in the summary. Also the only guard that stops a run from another branch.
+  # Decide which environments this run works on and say why in the summary (scripts/ci/select_targets.sh). Also the only guard that stops a run from another branch: the script fails there.
   targets:
     name: Select Environments To Work On
     runs-on: ubuntu-24.04
@@ -74,12 +75,6 @@ jobs:
       prod: ${{ steps.select.outputs.prod }}
       terraform_action: ${{ steps.select.outputs.terraform_action }}
     steps:
-    - name: Require main
-      if: ${{ github.event_name != 'pull_request' && github.ref != 'refs/heads/main' }}
-      run: |
-        echo "::error::CD only publishes and deploys from main."
-        exit 1
-
     - name: Check out source
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
@@ -93,26 +88,6 @@ jobs:
         ACTION: ${{ inputs.action }}
         REF: ${{ github.ref }}
       run: bash scripts/ci/select_targets.sh
-
-    - name: Say why each environment is or is not in scope
-      env:
-        EVENT_NAME: ${{ github.event_name }}
-        STAGING: ${{ steps.select.outputs.staging }}
-        PROD: ${{ steps.select.outputs.prod }}
-      run: |
-        case "$EVENT_NAME" in
-          workflow_dispatch) yes="it was chosen for this manual run"; no="it was not chosen for this manual run" ;;
-          pull_request) yes="its terraform.tfvars.json exists, so its plan is shown"; no="it has no terraform.tfvars.json" ;;
-          *) yes="its terraform.tfvars.json sets dns_record, so it owns its domain"; no="it has no terraform.tfvars.json or it does not set dns_record" ;;
-        esac
-        declare -A selected=([staging]="$STAGING" [prod]="$PROD")
-        for environment in staging prod; do
-          if [ "${selected[$environment]}" = true ]; then
-            echo "- **$environment** is in scope: $yes." >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "- **$environment** is not in scope: $no." >> "$GITHUB_STEP_SUMMARY"
-          fi
-        done
 
   # Build the application and Nginx images once, run a small set of release tests on them, and push exactly those images.
   publish:
@@ -288,4 +263,4 @@ jobs:
     steps:
     - name: Write the reason to the summary
       run: |
-        echo "- **prod** was not released because staging was not deployed (it failed, was cancelled or has no server) or the image digests were not found. Run CD by hand for prod if you still want it released." >> "$GITHUB_STEP_SUMMARY"
+        echo "- **prod** was not released because staging was not deployed (it failed, was cancelled or has no server) or the image digests were not found. Run CD by hand for prod with Deploy Existing Image if you still want it released." >> "$GITHUB_STEP_SUMMARY"

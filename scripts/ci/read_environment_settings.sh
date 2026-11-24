@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Reads the AWS account and the regions from the environment's reviewed terraform.tfvars.json and puts them in GITHUB_ENV.
-# Needs TF_DIR (infra/environments/<name>) and GITHUB_ENV; run it from the repository root.
+# Needs TF_VALUES (infra/environments/<name>) and GITHUB_ENV; run it from the repository root.
 # Used by the infra-setup action and by the deploy job, so the checks exist once.
 set -euo pipefail
 
-tfvars="$TF_DIR/terraform.tfvars.json"
+tfvars="$TF_VALUES/terraform.tfvars.json"
 region_pattern='^[a-z]{2}(-[a-z]+)+-[0-9]+$'
 
 jq -e 'type == "object"' "$tfvars" > /dev/null || { echo "::error::$tfvars is not a JSON object."; exit 1; }

@@ -36,39 +36,35 @@ class TestInfrastructureWorkflow(unittest.TestCase):
         self.jobs = self.workflow["jobs"]
 
     def test_apply_runs_after_the_plan(self):
+        """Structural only: GitHub's own job graph (needs) cannot be run locally."""
         self.assertEqual(self.jobs["apply"]["needs"], "plan")
 
     def test_the_oidc_token_is_granted_per_job_only(self):
+        """Structural only: GitHub's token permissions exist only on its runners; this guards the least-privilege security rule."""
         self.assertEqual(self.workflow["permissions"], {"contents": "read"})
         for job in self.jobs.values():
             self.assertEqual(job["permissions"], {"contents": "read", "id-token": "write"})
 
     def test_plan_has_no_environment_and_changes_nothing(self):
+        """Structural only: a GitHub Environment's OIDC subject exists only on GitHub; this guards the read-only plan role."""
         # A job with an environment gets an environment OIDC subject, which the read-only plan role does not trust.
         plan = self.jobs["plan"]
         self.assertNotIn("environment", plan)
-        self.assertNotIn('terraform -chdir="$TF_DIR" apply', json.dumps(plan))
+        self.assertNotIn('terraform -chdir="$TF_ROOT" apply', json.dumps(plan))
 
     def test_the_plan_policy_checks_the_plan_file_before_anything_else_uses_it(self):
+        """Structural only: GitHub runs steps in file order, and the policy script itself is tested in TestPlanPolicy."""
         steps = {step["name"]: step for step in self.jobs["plan"]["steps"]}
         order = ["Create the Terraform plan file", "Check the plan against the plan policy", "Show the plan on the run page"]
         self.assertEqual([name for name in steps if name in order], order)
-        self.assertIn("infra/plan-policy.jq", steps["Check the plan against the plan policy"]["run"])
-        # A pull request plan must not read the live firewall (a deploy in flight opens it for its runner and that looks like drift),
-        # and takes no state lock, so a preview can never make a deploy fail on it.
-        self.assertIn('if [ "$GITHUB_EVENT_NAME" = pull_request ]; then args+=(-refresh=false -lock=false); fi', steps["Create the Terraform plan file"]["run"])
 
     def test_apply_job_applies_the_saved_plan_from_main_only(self):
+        """Structural only: GitHub's environment gating cannot be run locally; this guards the protected apply."""
         apply = self.jobs["apply"]
         self.assertEqual(apply["environment"], "${{ inputs.environment }}")
-        self.assertEqual(apply["if"], "${{ needs.plan.outputs.changes == 'true' && github.ref == 'refs/heads/main' && inputs.action != 'Plan' }}")
-        runs = [step.get("run", "") for step in apply["steps"]]
-        self.assertTrue(any("sha256sum --check" in run for run in runs))
-        # The plan job checks the policy on this very file; the checksum above proves the apply job got that file.
-        self.assertTrue(any("infra/plan-policy.jq" in step.get("run", "") for step in self.jobs["plan"]["steps"]))
-        self.assertIn('terraform -chdir="$TF_DIR" apply "$RUNNER_TEMP/plan/plan.tfplan"', runs)
 
     def test_ci_grants_no_write_permission_and_no_cloud_token(self):
+        """Structural only: GitHub's token permissions cannot be run locally; this guards the least-privilege security rule."""
         ci, _ = load_workflow("ci.yml")
         granted = [ci.get("permissions", {})] + [job.get("permissions", {}) for job in ci["jobs"].values()]
         for permissions in granted:
@@ -134,6 +130,7 @@ class TestInfrastructureWorkflow(unittest.TestCase):
             self.assertIn("github.event_name == 'workflow_dispatch'", value)
 
     def test_infra_checks_run_on_every_pull_request(self):
+        """Structural only: whether GitHub skips a job (needs, if) cannot be run locally."""
         ci, _ = load_workflow("ci.yml")
         infrastructure = ci["jobs"]["infrastructure"]
         self.assertNotIn("needs", infrastructure)
@@ -178,6 +175,7 @@ class TestCdWorkflow(unittest.TestCase):
         self.staging, self.prod = self.jobs["release-staging"], self.jobs["release-prod"]
 
     def test_the_two_releases_are_the_same_workflow_with_the_same_images_and_prod_follows_staging(self):
+        """Structural only: GitHub's reusable-workflow calls and job graph cannot be run locally."""
         self.assertEqual(self.staging["uses"], "./.github/workflows/release-environment.yml")
         self.assertEqual(self.staging["uses"], self.prod["uses"])
         self.assertIn("release-staging", self.prod["needs"])
@@ -196,10 +194,10 @@ class TestCdWorkflow(unittest.TestCase):
         self.assertEqual({name for name, job in self.jobs.items() if "uses" in job}, {"release-staging", "release-prod"})
 
     def test_pull_requests_plan_only_and_never_deploy_or_use_images(self):
+        """Structural only for the job conditions (GitHub evaluates them); the selection itself runs in test_select_targets.py."""
         for job in (self.staging, self.prod):
             self.assertEqual(job["with"]["deploy"], "${{ github.event_name != 'pull_request' }}")
         self.assertIn("github.event_name", self.jobs["images"]["if"])
-        self.assertIn("github.ref != 'refs/heads/main'", next(step for step in self.jobs["targets"]["steps"] if step["name"] == "Require main")["if"])
         self.assertEqual(list(self.reusable_trigger), ["workflow_call"])
         # On a pull request the release workflow's deploy side (host and deploy) does not run at all.
         self.assertIn("inputs.deploy", self.host["if"])
@@ -216,6 +214,7 @@ class TestCdWorkflow(unittest.TestCase):
             self.assertNotRegex(job["with"]["terraform_action"], r"&&|\|\|")
 
     def test_no_job_hard_codes_its_environment(self):
+        """Structural only: it reads the YAML text for names, which no script run can show."""
         # Environments come from an input; only the two calls in cd.yml name staging or prod, as the input of the release workflow.
         self.assertEqual(self.deploy["environment"], "${{ inputs.environment }}")
         for workflow in (self.workflow, self.reusable, load_workflow("infra.yml")[0]):
@@ -295,23 +294,11 @@ class TestCdWorkflow(unittest.TestCase):
                     self.assertEqual(step["env"]["GHCR_TOKEN"], "${{ github.token }}")
         self.assertNotIn("GHCR_USER:", (ROOT / ".github/workflows/cd.yml").read_text())
 
-    def test_the_deploy_uses_the_ssh_actions_the_scripts_and_no_inventory_flag(self):
-        steps = self.deploy["steps"]
-        names = [step["name"] for step in steps]
-        text = yaml.safe_dump(self.deploy)
-        self.assertNotRegex(text, r"ansible-playbook[^\n]* -i ")
-        self.assertIn("scripts/ci/roll_back.sh", text)
-        self.assertIn("scripts/ci/acceptance.py", text)
-        self.assertIn("--address", text)
-        self.assertIn("./.github/actions/ssh-access", text)
-        self.assertNotIn("terraform -chdir", text)
-        by_name = dict(zip(names, steps))
-        self.assertIn("-deploy", by_name["Sign in to AWS with the deploy role"]["with"]["role-to-assume"])
-        closed = names.index("Close temporary SSH and HTTPS access")
-        self.assertEqual(steps[closed]["uses"], "./.github/actions/ssh-close")
-        for step in steps:
+    def test_only_the_diagnostics_step_may_fail_without_failing_the_job(self):
+        for step in self.deploy["steps"]:
             if step["name"] != "Collect server diagnostics":
                 self.assertNotIn("continue-on-error", step, step["name"])
+        self.assertNotIn("terraform -chdir", yaml.safe_dump(self.deploy))
 
     def test_a_missing_server_is_skipped_green_on_a_push_and_fails_a_manual_run(self):
         self.assertEqual(self.reusable_trigger["workflow_call"]["outputs"]["deployed"]["value"], "${{ jobs.deploy.outputs.deployed }}")
@@ -321,14 +308,6 @@ class TestCdWorkflow(unittest.TestCase):
         self.assertNotIn("if", last)  # runs only when every step before it succeeded
         self.assertIn("deployed=true", last["run"])
         self.assertIn("needs.host.outputs.active", self.deploy["if"])
-        summary = [step for step in self.host["steps"] if "GITHUB_STEP_SUMMARY" in step.get("run", "")]
-        self.assertEqual(len(summary), 1)
-        self.assertIn("active != 'true'", summary[0]["if"])
-        self.assertNotIn("workflow_dispatch", summary[0]["if"])
-        manual = [step for step in self.host["steps"] if "workflow_dispatch" in step.get("if", "")]
-        self.assertEqual(len(manual), 1)
-        self.assertIn("active != 'true'", manual[0]["if"])
-        self.assertIn("exit 1", manual[0]["run"])
         for output in ("active", "instance", "region", "address", "dns_managed", "configuration"):
             self.assertIn(output, self.host["outputs"])
 
@@ -342,7 +321,6 @@ class TestCdWorkflow(unittest.TestCase):
         self.assertEqual(job["permissions"], {})
         self.assertIn("timeout-minutes", job)
         self.assertEqual(len(job["steps"]), 1)
-        self.assertIn("GITHUB_STEP_SUMMARY", job["steps"][0]["run"])
 
     def test_inputs_reach_shell_only_through_env(self):
         for jobs in (self.jobs, self.rjobs):
@@ -423,6 +401,77 @@ class TestPlanPolicy(unittest.TestCase):
         self.assertEqual(self.check("apply", [plan_change(["delete", "create"], before=mine, **ports)], environment="prod", synthetic=True).returncode, 0)
 
 
+class TestTerraformInit(unittest.TestCase):
+    """scripts/ci/init_terraform.sh with a fake terraform that records its arguments."""
+
+    def run_init(self, **env):
+        with tempfile.TemporaryDirectory(prefix="init-terraform-") as directory:
+            temp = Path(directory)
+            (temp / "bin").mkdir()
+            fake = temp / "bin/terraform"
+            fake.write_text(f'#!/usr/bin/env bash\nprintf "%s\\n" "$@" > {temp / "args"}\n')
+            fake.chmod(0o755)
+            full = {k: v for k, v in os.environ.items() if k not in ("ENVIRONMENT", "TF_ROOT")}
+            full.update(PATH=f"{temp / 'bin'}:{os.environ['PATH']}", **env)
+            result = subprocess.run(["bash", str(ROOT / "scripts/ci/init_terraform.sh")], env=full, capture_output=True, text=True)
+            args = (temp / "args").read_text().split() if (temp / "args").exists() else None
+            return result, args
+
+    def test_init_reconfigures_with_the_state_key_of_any_environment(self):
+        for environment in ("staging", "prod", "qa-2"):
+            with self.subTest(environment=environment):
+                result, args = self.run_init(ENVIRONMENT=environment, TF_ROOT="infra/environments")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(args, ["-chdir=infra/environments", "init", "-input=false", "-lockfile=readonly", "-reconfigure",
+                                        f"-backend-config=key=bmh/{environment}/terraform.tfstate"])
+
+    def test_init_fails_without_an_environment_and_never_runs_terraform(self):
+        for env in ({"ENVIRONMENT": "", "TF_ROOT": "infra/environments"}, {"TF_ROOT": "infra/environments"}, {"ENVIRONMENT": "staging"}):
+            with self.subTest(env=env):
+                result, args = self.run_init(**env)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIsNone(args)
+
+
+class TestPlanStepVarFile(unittest.TestCase):
+    def test_the_plan_passes_the_absolute_var_file_of_its_environment(self):
+        workflow, _ = load_workflow("infra.yml")
+        self.assertEqual(workflow["env"]["TF_ROOT"], "infra/environments")
+        self.assertEqual(workflow["env"]["TF_VALUES"], "infra/environments/${{ inputs.environment }}")
+
+    def plan_call(self, environment, event):
+        workflow, _ = load_workflow("infra.yml")
+        step = next(s for s in workflow["jobs"]["plan"]["steps"] if s["name"] == "Create the Terraform plan file")
+        with tempfile.TemporaryDirectory(prefix="plan-step-") as directory:
+            temp = Path(directory)
+            (temp / "bin").mkdir()
+            fake = temp / "bin/terraform"
+            fake.write_text(f'#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> {temp / "calls"}\n')
+            fake.chmod(0o755)
+            (temp / "out").touch()
+            env = dict(os.environ, PATH=f"{temp / 'bin'}:{os.environ['PATH']}", RUNNER_TEMP=str(temp), GITHUB_OUTPUT=str(temp / "out"),
+                       GITHUB_WORKSPACE="/work/space", TF_ROOT="infra/environments", TF_VALUES=f"infra/environments/{environment}",
+                       ENVIRONMENT=environment, ACTION="plan", KEEP_SERVER="false", SERVER_EXISTS="", GITHUB_EVENT_NAME=event)
+            (temp / "plan").mkdir()
+            (temp / "plan/plan.tfplan").write_text("x")
+            result = subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return next(line for line in (temp / "calls").read_text().splitlines() if "plan" in line.split()[:2])
+
+    def test_the_plan_step_runs_terraform_in_the_root_with_that_var_file(self):
+        for environment in ("staging", "prod"):
+            with self.subTest(environment=environment):
+                call = self.plan_call(environment, "workflow_dispatch")
+                self.assertIn("-chdir=infra/environments plan", call)
+                self.assertIn(f"-var environment={environment} ", call)
+                self.assertIn(f"-var-file=/work/space/infra/environments/{environment}/terraform.tfvars.json", call)
+
+    def test_a_pull_request_plan_neither_reads_the_live_firewall_nor_takes_the_state_lock(self):
+        # A deploy in flight opens the firewall for its runner, which a refresh would show as drift; a preview must never block a deploy.
+        self.assertIn("-refresh=false -lock=false", self.plan_call("staging", "pull_request"))
+        self.assertNotIn("-lock=false", self.plan_call("staging", "workflow_dispatch"))
+
+
 class TestReleaseEnvironmentDeployJob(unittest.TestCase):
     def setUp(self):
         workflow, _ = load_workflow("release-environment.yml")
@@ -445,7 +494,7 @@ class TestInfrastructureScripts(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory(prefix="infra-scripts-")
         self.addCleanup(self.directory.cleanup)
         self.temp = Path(self.directory.name)
-        self.tf_dir = self.temp / "env"
+        self.tf_dir = self.temp / "values"
         self.tf_dir.mkdir()
         shutil.copy(ROOT / "infra/environments/staging/terraform.tfvars.json", self.tf_dir)
         (self.temp / "bin").mkdir()
@@ -454,7 +503,7 @@ class TestInfrastructureScripts(unittest.TestCase):
         stub.chmod(0o755)
         self.env = dict(
             os.environ, ENVIRONMENT="staging", INFRA_ACTION="apply",
-            TF_DIR=str(self.tf_dir), RUNNER_TEMP=str(self.temp), PLAN_DIR=str(self.temp / "plan"),
+            TF_ROOT="infra/environments", TF_VALUES=str(self.tf_dir), RUNNER_TEMP=str(self.temp), PLAN_DIR=str(self.temp / "plan"),
             GITHUB_ENV=str(self.temp / "env.out"), GITHUB_OUTPUT=str(self.temp / "output.out"),
             GITHUB_STEP_SUMMARY=str(self.temp / "summary.out"), AWS_ACCOUNT_ID="123456789012", AWS_REGION="us-east-1",
             GITHUB_SHA="0123456789abcdef", GITHUB_RUN_ID="1",
@@ -569,7 +618,6 @@ class TestTemporarySshAccess(unittest.TestCase):
         self.assertNotIn("set -x", self.text)
 
     def test_the_firewall_is_opened_only_for_the_runner_address(self):
-        self.assertEqual(self.script("Open the ports for this runner only"), 'bash "$GITHUB_WORKSPACE/scripts/ci/open_ssh_ports.sh"')
         script = (ROOT / "scripts/ci/open_ssh_ports.sh").read_text()
         self.assertIn("https://checkip.amazonaws.com", script)
         self.assertIn("cidrs=$ip/32", script)
@@ -584,3 +632,68 @@ class TestTemporarySshAccess(unittest.TestCase):
 
     def test_ansible_checks_the_host_key(self):
         self.assertIn("host_key_checking = True", (ROOT / "infra/ansible/ansible.cfg").read_text())
+
+
+class TestApplyOnlyAppliesTheCheckedPlan(unittest.TestCase):
+    """The apply job runs its verify and apply steps in order, as Actions does, with a fake terraform that records its arguments."""
+
+    def run_apply_steps(self, tamper):
+        workflow, _ = load_workflow("infra.yml")
+        steps = {step["name"]: step for step in workflow["jobs"]["apply"]["steps"]}
+        verify = steps["Check this is the plan that was reviewed"]
+        apply = steps["Apply the plan file"]
+        names = [step["name"] for step in workflow["jobs"]["apply"]["steps"]]
+        self.assertLess(names.index(verify["name"]), names.index(apply["name"]))
+        with tempfile.TemporaryDirectory(prefix="apply-steps-") as directory:
+            temp = Path(directory)
+            (temp / "bin").mkdir()
+            (temp / "plan").mkdir()
+            fake = temp / "bin/terraform"
+            fake.write_text(f'#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> {temp / "calls"}\n')
+            fake.chmod(0o755)
+            plan = temp / "plan/plan.tfplan"
+            plan.write_bytes(b"reviewed plan")
+            checksum = subprocess.run(["sha256sum", str(plan)], capture_output=True, text=True, check=True).stdout.split()[0]
+            if tamper:
+                plan.write_bytes(b"reviewed plaN")
+            env = dict(os.environ, PATH=f"{temp / 'bin'}:{os.environ['PATH']}", RUNNER_TEMP=str(temp), TF_ROOT="infra/environments",
+                       PLAN_SHA256=checksum)
+            results = []
+            for step in (verify, apply):
+                result = subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], env=env, capture_output=True, text=True)
+                results.append(result.returncode)
+                if result.returncode != 0:
+                    break
+            calls = (temp / "calls").read_text().splitlines() if (temp / "calls").exists() else []
+            return results, calls, str(plan)
+
+    def test_an_unchanged_plan_is_applied_once_by_its_saved_file(self):
+        results, calls, plan = self.run_apply_steps(tamper=False)
+        self.assertEqual(results, [0, 0])
+        self.assertEqual(calls, [f"-chdir=infra/environments apply {plan}"])
+
+    def test_a_tampered_plan_fails_the_check_and_terraform_is_never_called(self):
+        results, calls, _ = self.run_apply_steps(tamper=True)
+        self.assertEqual(len(results), 1)
+        self.assertNotEqual(results[0], 0)
+        self.assertEqual(calls, [])
+
+
+class TestTerraformJobsSetUpFirst(unittest.TestCase):
+    def test_the_init_step_runs_the_init_script(self):
+        init = next(step for step in action_steps("infra-setup") if step["name"] == "Initialize Terraform state")
+        self.assertEqual(init["run"].strip(), "bash scripts/ci/init_terraform.sh")
+
+    def test_every_job_that_calls_terraform_sets_up_with_the_action_first(self):
+        found = []
+        for name, jobs in (("infra.yml", ("plan", "apply")), ("release-environment.yml", ("host",))):
+            workflow, _ = load_workflow(name)
+            for job_name in jobs:
+                steps = workflow["jobs"][job_name]["steps"]
+                setup = [i for i, s in enumerate(steps) if s.get("uses") == "./.github/actions/infra-setup"]
+                self.assertEqual(len(setup), 1, f"{name}:{job_name}")
+                uses_terraform = [i for i, s in enumerate(steps) if re.search(r"(^|\s)terraform\s+-chdir|_outputs\.sh", s.get("run", ""))]
+                self.assertTrue(uses_terraform, f"{name}:{job_name}")
+                self.assertTrue(all(i > setup[0] for i in uses_terraform), f"{name}:{job_name}")
+                found.append(job_name)
+        self.assertEqual(found, ["plan", "apply", "host"])

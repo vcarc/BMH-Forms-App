@@ -13,6 +13,7 @@ mock_provider "aws" {
 }
 
 variables {
+  environment           = "staging"
   dns_record            = null
   synthetic_data        = true
   instance_enabled      = false
@@ -32,22 +33,24 @@ variables {
   }
 
 }
-run "staging_is_open_only_to_the_addresses_in_parameter_store" {
+run "synthetic_data_opens_the_environment_only_to_the_addresses_in_parameter_store" {
   command = plan
   variables { instance_enabled = true }
   assert {
-    condition     = local.allowed_cidrs == ["203.0.113.10/32", "198.51.100.0/24"]
+    condition     = length(data.aws_ssm_parameter.allowed_cidrs) == 1
+    error_message = "With synthetic_data the allow-list must be read from Parameter Store."
+  }
+  assert {
+    condition     = jsonencode(local.allowed_cidrs) == jsonencode(["203.0.113.10/32", "198.51.100.0/24"])
     error_message = "The allowed addresses must be read from Parameter Store, split on commas and trimmed."
+  }
+  assert {
+    condition     = jsonencode(local.ssh_cidrs) == jsonencode(local.allowed_cidrs) && jsonencode(local.https_cidrs) == jsonencode(local.allowed_cidrs)
+    error_message = "SSH and HTTPS must both be limited to the allow-list."
   }
 }
 
 # These apply operations use provider mocks only; no AWS API is available.
-run "a_root_without_synthetic_data_is_rejected_because_it_reads_the_allow_list" {
-  command = plan
-  variables { synthetic_data = false }
-  expect_failures = [var.synthetic_data]
-}
-
 run "create_disposable_staging" {
   command = apply
   variables {

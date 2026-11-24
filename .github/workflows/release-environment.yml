@@ -84,7 +84,8 @@ jobs:
       configuration: ${{ steps.host.outputs.configuration }}
     env:
       ENVIRONMENT: ${{ inputs.environment }}
-      TF_DIR: infra/environments/${{ inputs.environment }}
+      TF_ROOT: infra/environments
+      TF_VALUES: infra/environments/${{ inputs.environment }}
       TF_IN_AUTOMATION: 'true'
       TF_INPUT: 'false'
     steps:
@@ -132,7 +133,7 @@ jobs:
       cancel-in-progress: false
     env:
       ENVIRONMENT: ${{ inputs.environment }}
-      TF_DIR: infra/environments/${{ inputs.environment }}
+      TF_VALUES: infra/environments/${{ inputs.environment }}
       REVISION: ${{ inputs.revision }}
     steps:
     # Full history, so the revision can be checked against main. The workflow's own scripts and actions come from this checkout;

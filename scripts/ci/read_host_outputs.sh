@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Reads the environment's server and its settings from the Terraform remote state (read-only) and reports them to the deploy job.
 # Writes active, instance, region, address (the server's public address), dns_managed (true when Terraform owns the domain's DNS record) and configuration.
-# Needs ENVIRONMENT, TF_DIR, AWS_ACCOUNT_ID, RUNNER_TEMP and GITHUB_OUTPUT; run it from the repository root.
+# Needs ENVIRONMENT, TF_ROOT (infra/environments), AWS_ACCOUNT_ID, RUNNER_TEMP and GITHUB_OUTPUT; run it from the repository root.
 # An active server without an address fails here, before any deploy (a late failure would roll back a good release).
 # An environment that was never applied has no outputs at all: it counts as having no server.
 set -euo pipefail
 
-terraform -chdir="$TF_DIR" output -json > "$RUNNER_TEMP/infra-outputs.json"
+terraform -chdir="$TF_ROOT" output -json > "$RUNNER_TEMP/infra-outputs.json"
 outputs="$RUNNER_TEMP/infra-outputs.json"
 active=$(jq -er '.instance_enabled.value as $enabled | if . == {} then "false" elif $enabled == true or $enabled == false then ($enabled | tostring) else error("Invalid instance_enabled output") end' "$outputs")
 instance='' region='' address='' dns_managed=false configuration=''
