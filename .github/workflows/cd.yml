@@ -2,11 +2,19 @@
 # Trigger: a push to main (not documentation or bootstrap changes); a manual run (only main can publish, apply or deploy); a pull request that changes the infrastructure (Terraform plan only, never a deploy).
 # Flow: select environments and Terraform action → build and push images (skipped when both exist) → resolve digests once → release staging, then prod (release-environment.yml).
 # Selection rules: which environments, which Terraform action and who may run what by hand are documented at the top of scripts/ci/select_targets.sh.
+# Release rules: staging is off most of the time; an off environment (no server) plans, applies and deploys nothing and its release ends green. Prod is released on every push
+#   where it is in scope and has its own server, even when staging is off. A pull request only plans prod; a manual run for prod does not depend on staging.
+# The hold: on a push, prod waits (its job is skipped and 'Say Why Prod Was Not Released' writes the reason) when the staging release failed or was cancelled, or when risky
+#   files changed since prod last released (the tag deployed/prod, moved by record-release after each successful deploy; see risky_paths and rehearsal_required in scripts/ci/select_targets.sh)
+#   and staging did not really deploy in this run. A risky change that prod never received therefore keeps holding prod on later pushes, even ones that change only application code.
+#   To release a held prod: turn staging on with Infra - Terraform Apply, then re-run the jobs of the LATEST run (an older run is refused by the downgrade guard).
+# Manual Deploy Existing Image: it also runs the server setup (the Ansible playbooks) of that revision, so a risky infra, nginx or Ansible change can reach prod by hand; that is the person's decision.
+#   The release summary and the deployments list show what was released.
 # Prerequisites: the /bmh/<environment>/allowed-cidrs parameter (only for environments that hold synthetic data, staging today), the GitHub Environment, the bmh-<environment>-plan/apply/deploy roles from infra/bootstrap and a server created by Infra - Terraform.
 #   The bootstrap reads each environment's terraform.tfvars.json: apply it from the pull-request branch that adds the file, before merging (otherwise the plan has no roles), and again whenever dns_record, synthetic_data or static_ip_name change.
 #   Infra - Terraform and the deploy job share the <environment>-host concurrency group; they never overlap because Terraform finishes before the deploy job starts. The whole run takes the cd-<ref> lock: runs for one ref go one after the other (manual runs have their own group per environment).
 name: CD
-run-name: '${{ github.event_name == ''pull_request'' && format(''PR #{0}'', github.event.pull_request.number) || inputs.environment || ''main'' }}: ${{ github.event_name == ''pull_request'' && ''Terraform Plan'' || inputs.action || ''Build & Deploy'' }}'
+run-name: "${{ github.event_name == 'pull_request' && format('PR #{0} → staging, prod: Terraform Plan', github.event.pull_request.number) || github.event_name == 'workflow_dispatch' && format('{0}: {1}', inputs.environment, inputs.action) || 'main → staging → prod: Build & Deploy' }}"
 'on':
   push:
     branches:
@@ -74,11 +82,14 @@ jobs:
       staging: ${{ steps.select.outputs.staging }}
       prod: ${{ steps.select.outputs.prod }}
       terraform_action: ${{ steps.select.outputs.terraform_action }}
+      rehearsal_required: ${{ steps.select.outputs.rehearsal_required }}
     steps:
+    # The whole history and the tags: the script lists the files changed since the tag deployed/<environment> (the revision that environment last released).
     - name: Check out source
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
+        fetch-depth: 0
 
     - name: Select the environments from the event and their Terraform settings
       id: select
@@ -87,6 +98,7 @@ jobs:
         REQUESTED_ENVIRONMENT: ${{ inputs.environment }}
         ACTION: ${{ inputs.action }}
         REF: ${{ github.ref }}
+        SHA: ${{ github.sha }}
       run: bash scripts/ci/select_targets.sh
 
   # Build the application and Nginx images once, run a small set of release tests on them, and push exactly those images.
@@ -223,21 +235,22 @@ jobs:
       image: ${{ needs.images.outputs.image }}
       nginx_image: ${{ needs.images.outputs.nginx_image }}
       revision: ${{ needs.images.outputs.revision }}
+    # contents: write is for the nested record-release job only (a nested job cannot exceed its caller's grant).
     permissions:
-      contents: read
+      contents: write
       id-token: write
       packages: read
 
-  # Prod follows only a staging release that really deployed: a failed, cancelled or rolled-back staging release, or a staging without a server, stops it.
-  # A pull request only plans prod, whatever staging does. A manual run for prod does not depend on staging.
+  # Prod follows staging on a push but does not need it: staging off (no server) ends green and prod still releases. Prod is held when the staging release failed or was
+  # cancelled, or when risky files changed and staging did not really deploy (the header explains why). A pull request only plans prod, whatever staging does.
   release-prod:
     name: Release Prod
     needs: [targets, images, release-staging]
     if: >-
       !cancelled() && needs.targets.result == 'success' && needs.targets.outputs.prod == 'true' &&
       (github.event_name == 'pull_request' ||
-       (needs.images.result == 'success' &&
-        (needs.targets.outputs.staging != 'true' || (needs.release-staging.result == 'success' && needs.release-staging.outputs.deployed == 'true'))))
+       (needs.images.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.release-staging.result) &&
+        (needs.targets.outputs.rehearsal_required != 'true' || needs.release-staging.outputs.deployed == 'true')))
     uses: ./.github/workflows/release-environment.yml
     with:
       environment: prod
@@ -246,21 +259,33 @@ jobs:
       image: ${{ needs.images.outputs.image }}
       nginx_image: ${{ needs.images.outputs.nginx_image }}
       revision: ${{ needs.images.outputs.revision }}
+    # contents: write is for the nested record-release job only (a nested job cannot exceed its caller's grant).
     permissions:
-      contents: read
+      contents: write
       id-token: write
       packages: read
 
-  # A push that has prod in scope but did not release it says why in the summary (a skipped job shows no reason on its own).
+  # A push or manual run that has prod in scope but did not release it says why in the summary (a skipped job shows no reason on its own); a cancelled run says nothing.
   prod-not-released:
     name: Say Why Prod Was Not Released
-    needs: [targets, release-prod]
+    needs: [targets, images, release-staging, release-prod]
     if: >-
-      always() && github.event_name != 'pull_request' && needs.targets.outputs.prod == 'true' && needs.release-prod.result == 'skipped'
+      !cancelled() && github.event_name != 'pull_request' && needs.targets.outputs.prod == 'true' && needs.release-prod.result == 'skipped'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    permissions: {}
+    permissions:
+      contents: read
     steps:
+    - name: Check out the explaining script
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+        sparse-checkout: scripts/ci
+
     - name: Write the reason to the summary
-      run: |
-        echo "- **prod** was not released because staging was not deployed (it failed, was cancelled or has no server) or the image digests were not found. Run CD by hand for prod with Deploy Existing Image if you still want it released." >> "$GITHUB_STEP_SUMMARY"
+      env:
+        STAGING_RESULT: ${{ needs.release-staging.result }}
+        IMAGES_RESULT: ${{ needs.images.result }}
+        REHEARSAL_REQUIRED: ${{ needs.targets.outputs.rehearsal_required }}
+        STAGING_DEPLOYED: ${{ needs.release-staging.outputs.deployed }}
+      run: bash scripts/ci/explain_prod_hold.sh

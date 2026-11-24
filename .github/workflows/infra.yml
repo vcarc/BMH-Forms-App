@@ -1,6 +1,8 @@
 # Purpose: Preview, apply and destroy an environment's Terraform infrastructure.
 # Trigger: Manual dispatch from any branch, or called by cd.yml. Only main can apply or destroy.
 # Flow: Plan (read-only role, policy check) → Apply (main only, only when the plan has changes) applies the saved plan file.
+# Creating or removing an environment is a manual run (Apply or Destroy). When cd.yml calls this file with only_if_server_exists, an environment whose server does not exist is off:
+#   the plan job says so in the summary, plans nothing, and the apply job does not run. On a pull request the server check is skipped and the full plan runs.
 # Lock: one run per environment at a time, shared with the deploy job. When cd.yml calls this file, github.event_name and github.ref are CD's.
 
 name: Infra - Terraform
@@ -34,11 +36,11 @@ run-name: '${{ inputs.environment }}: ${{ inputs.action }}'
         type: string
         required: true
         description: Plan, Apply or Destroy.
-      keep_server_as_is:
+      only_if_server_exists:
         type: boolean
         required: false
         default: false
-        description: true = never create the server; a missing server stays missing (used by cd.yml).
+        description: true = apply only to an environment whose server exists; an environment without a server is left alone (used by cd.yml; ignored on pull requests).
 
 concurrency:
   group: ${{ github.event_name == 'pull_request' && format('plan-{0}-{1}', inputs.environment, github.run_id) || format('{0}-host', inputs.environment) }}
@@ -54,7 +56,6 @@ defaults:
 env:
   ENVIRONMENT: ${{ inputs.environment }}
   ACTION: ${{ inputs.action == 'Apply' && 'apply' || inputs.action == 'Destroy' && 'destroy' || 'plan' }}
-  KEEP_SERVER: ${{ inputs.keep_server_as_is }}
   MODE: ${{ inputs.action == 'Destroy' && 'destroy' || 'apply' }}
   TF_ROOT: infra/environments
   TF_VALUES: infra/environments/${{ inputs.environment }}
@@ -96,23 +97,22 @@ jobs:
       # Read-only: instance_enabled in the state is true only while the server exists; no outputs at all or false mean it does not.
       - name: Check whether the server exists
         id: exists
-        if: ${{ inputs.keep_server_as_is }}
+        if: ${{ inputs.only_if_server_exists && github.event_name != 'pull_request' }}
         run: |
           exists=$(terraform -chdir="$TF_ROOT" output -json | jq -r '(.instance_enabled.value // false) | tostring')
           echo "server_exists=$exists" >> "$GITHUB_OUTPUT"
           if [ "$exists" != true ]; then
-            echo "The server is off. Run Infra - Terraform with action Apply to create it." >> "$GITHUB_STEP_SUMMARY"
+            echo "$ENVIRONMENT is off: nothing planned, applied or deployed. Run Infra - Terraform with the action Apply to create it." >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      # Only a destroy, or a run that must keep a missing server missing, switches the server off; plan and apply use the variable's default (true).
+      # Only a destroy switches the server off; plan and apply use the variable's default (true).
+      # Without a server (server_exists is false) the steps from here on are skipped.
       - name: Create the Terraform plan file
         id: plan
-        env:
-          SERVER_EXISTS: ${{ steps.exists.outputs.server_exists }}
+        if: ${{ steps.exists.outputs.server_exists != 'false' }}
         run: |
           args=()
           if [ "$ACTION" = destroy ]; then args+=(-var instance_enabled=false); fi
-          if [ "$KEEP_SERVER" = true ] && [ "$SERVER_EXISTS" != true ]; then args+=(-var instance_enabled=false); fi
           # A pull request only previews the code change against the saved state. It must not read the live firewall, which a running deploy opens for its runner.
           # It also takes no state lock: its plan file is never applied, and a preview must not make a deploy fail on the lock.
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then args+=(-refresh=false -lock=false); fi
@@ -130,6 +130,7 @@ jobs:
 
       - name: Check the plan against the plan policy
         id: policy
+        if: ${{ steps.exists.outputs.server_exists != 'false' }}
         run: |
           policy='{"disposable":[]}'
           if [ "$MODE" = destroy ]; then policy=$(cat "$TF_VALUES/plan-policy.json"); fi
@@ -138,7 +139,7 @@ jobs:
             || { echo "::error::The plan breaks the $ENVIRONMENT $ACTION policy (infra/plan-policy.jq). Review the plan and $TF_VALUES/plan-policy.json."; exit 1; }
 
       - name: Show the plan on the run page
-        if: ${{ always() && steps.plan.outcome == 'success' }}
+        if: ${{ always() && steps.exists.outputs.server_exists != 'false' && steps.plan.outcome == 'success' }}
         env:
           POLICY_RESULT: ${{ steps.policy.outcome }}
         run: |
@@ -160,7 +161,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Save the plan file for the apply job
-        if: ${{ steps.plan.outputs.changes == 'true' && steps.policy.outcome == 'success' }}
+        if: ${{ steps.exists.outputs.server_exists != 'false' && steps.plan.outputs.changes == 'true' && steps.policy.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: plan-${{ inputs.environment }}-${{ github.run_attempt }}

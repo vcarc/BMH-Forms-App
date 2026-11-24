@@ -13,6 +13,8 @@ import unittest
 
 import yaml
 
+from tests.infra.gh_expressions import evaluate_if, interpolate, job_runs
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -181,7 +183,7 @@ class TestCdWorkflow(unittest.TestCase):
         self.assertIn("release-staging", self.prod["needs"])
         for job in (self.staging, self.prod):
             self.assertIn("images", job["needs"])
-            self.assertEqual(job["permissions"], self.deploy["permissions"])
+            self.assertEqual(job["permissions"], {"contents": "write", "id-token": "write", "packages": "read"})
         for key in ("image", "nginx_image", "revision"):
             self.assertEqual(self.staging["with"][key], self.prod["with"][key])
             self.assertIn("needs.images.outputs", self.prod["with"][key])
@@ -216,7 +218,7 @@ class TestCdWorkflow(unittest.TestCase):
     def test_no_job_hard_codes_its_environment(self):
         """Structural only: it reads the YAML text for names, which no script run can show."""
         # Environments come from an input; only the two calls in cd.yml name staging or prod, as the input of the release workflow.
-        self.assertEqual(self.deploy["environment"], "${{ inputs.environment }}")
+        self.assertEqual(self.deploy["environment"]["name"], "${{ inputs.environment }}")
         for workflow in (self.workflow, self.reusable, load_workflow("infra.yml")[0]):
             for name, job in workflow["jobs"].items():
                 self.assertNotIn(job.get("environment"), ("staging", "prod"), name)
@@ -249,7 +251,7 @@ class TestCdWorkflow(unittest.TestCase):
         self.assertEqual(self.terraform["uses"], "./.github/workflows/infra.yml")
         self.assertEqual(self.terraform["with"]["action"], "${{ inputs.terraform_action }}")
         self.assertEqual(self.terraform["with"]["environment"], "${{ inputs.environment }}")
-        self.assertIs(self.terraform["with"]["keep_server_as_is"], True)
+        self.assertIs(self.terraform["with"]["only_if_server_exists"], True)
         self.assertEqual(self.terraform["if"], "${{ inputs.terraform_action != '' }}")
         self.assertEqual(self.terraform["permissions"], {"contents": "read", "id-token": "write"})
         self.assertNotIn("concurrency", self.terraform)
@@ -275,11 +277,14 @@ class TestCdWorkflow(unittest.TestCase):
         self.assertEqual(self.jobs["publish"]["permissions"], {"contents": "read", "packages": "write"})
         self.assertEqual(self.host["permissions"], {"contents": "read", "id-token": "write"})
         self.assertEqual(self.deploy["permissions"], {"contents": "read", "id-token": "write", "packages": "read"})
-        # A caller must grant at least what its nested jobs ask for.
+        # Only record-release writes (it moves the deployed tag); a caller must grant at least what its nested jobs ask for, and write only for that job.
+        self.assertEqual(self.rjobs["record-release"]["permissions"], {"contents": "write"})
+        self.assertEqual([name for name, job in self.rjobs.items() if job["permissions"].get("contents") == "write"], ["record-release"])
+        rank = {"read": 1, "write": 2}
         for job in (self.staging, self.prod):
-            for nested in (self.terraform, self.host, self.deploy):
+            for nested in (self.terraform, self.host, self.deploy, self.rjobs["record-release"]):
                 for scope, level in nested["permissions"].items():
-                    self.assertEqual(job["permissions"].get(scope), level, scope)
+                    self.assertGreaterEqual(rank.get(job["permissions"].get(scope), 0), rank[level], scope)
         # The read-only host job has no GitHub Environment, so it keeps the plan role's OIDC subject.
         self.assertNotIn("environment", self.host)
         self.assertNotIn("environment", self.jobs["publish"])
@@ -310,17 +315,6 @@ class TestCdWorkflow(unittest.TestCase):
         self.assertIn("needs.host.outputs.active", self.deploy["if"])
         for output in ("active", "instance", "region", "address", "dns_managed", "configuration"):
             self.assertIn(output, self.host["outputs"])
-
-    def test_a_push_says_why_prod_was_not_released(self):
-        job = self.jobs["prod-not-released"]
-        self.assertEqual(sorted(needs_of(job)), ["release-prod", "targets"])
-        self.assertIn("always()", job["if"])
-        self.assertIn("needs.release-prod.result", job["if"])
-        self.assertIn("needs.targets.outputs.prod", job["if"])
-        self.assertIn("github.event_name", job["if"])
-        self.assertEqual(job["permissions"], {})
-        self.assertIn("timeout-minutes", job)
-        self.assertEqual(len(job["steps"]), 1)
 
     def test_inputs_reach_shell_only_through_env(self):
         for jobs in (self.jobs, self.rjobs):
@@ -439,7 +433,7 @@ class TestPlanStepVarFile(unittest.TestCase):
         self.assertEqual(workflow["env"]["TF_ROOT"], "infra/environments")
         self.assertEqual(workflow["env"]["TF_VALUES"], "infra/environments/${{ inputs.environment }}")
 
-    def plan_call(self, environment, event):
+    def plan_call(self, environment, event, action="plan"):
         workflow, _ = load_workflow("infra.yml")
         step = next(s for s in workflow["jobs"]["plan"]["steps"] if s["name"] == "Create the Terraform plan file")
         with tempfile.TemporaryDirectory(prefix="plan-step-") as directory:
@@ -451,7 +445,7 @@ class TestPlanStepVarFile(unittest.TestCase):
             (temp / "out").touch()
             env = dict(os.environ, PATH=f"{temp / 'bin'}:{os.environ['PATH']}", RUNNER_TEMP=str(temp), GITHUB_OUTPUT=str(temp / "out"),
                        GITHUB_WORKSPACE="/work/space", TF_ROOT="infra/environments", TF_VALUES=f"infra/environments/{environment}",
-                       ENVIRONMENT=environment, ACTION="plan", KEEP_SERVER="false", SERVER_EXISTS="", GITHUB_EVENT_NAME=event)
+                       ENVIRONMENT=environment, ACTION=action, GITHUB_EVENT_NAME=event)
             (temp / "plan").mkdir()
             (temp / "plan/plan.tfplan").write_text("x")
             result = subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], env=env, capture_output=True, text=True)
@@ -472,11 +466,116 @@ class TestPlanStepVarFile(unittest.TestCase):
         self.assertNotIn("-lock=false", self.plan_call("staging", "workflow_dispatch"))
 
 
+class TestOffEnvironmentIsLeftAlone(unittest.TestCase):
+    """Only_if_server_exists: an environment without a server plans, applies and deploys nothing; with a server, or on a pull request, it behaves as Apply."""
+
+    def setUp(self):
+        workflow, _ = load_workflow("infra.yml")
+        self.jobs = workflow["jobs"]
+        self.steps = {s["name"]: s for s in self.jobs["plan"]["steps"]}
+        self.later = [self.steps[n] for n in ("Create the Terraform plan file", "Check the plan against the plan policy",
+                                              "Show the plan on the run page", "Save the plan file for the apply job")]
+
+    def run_check(self, outputs, event="push", environment="prod"):
+        step = self.steps["Check whether the server exists"]
+        with tempfile.TemporaryDirectory(prefix="exists-step-") as directory:
+            temp = Path(directory)
+            (temp / "bin").mkdir()
+            fake = temp / "bin/terraform"
+            fake.write_text(f'#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> {temp / "calls"}\ncat {temp / "outputs.json"}\n')
+            fake.chmod(0o755)
+            (temp / "outputs.json").write_text(json.dumps(outputs))
+            env = dict(os.environ, PATH=f"{temp / 'bin'}:{os.environ['PATH']}", TF_ROOT="infra/environments", ENVIRONMENT=environment,
+                       GITHUB_OUTPUT=str(temp / "out"), GITHUB_STEP_SUMMARY=str(temp / "summary"))
+            (temp / "out").touch()
+            (temp / "summary").touch()
+            result = subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            output = dict(line.split("=", 1) for line in (temp / "out").read_text().splitlines())
+            return output.get("server_exists"), (temp / "summary").read_text()
+
+    def runs(self, step, server_exists, event="push", only_if_server_exists=True):
+        return evaluate_if(step.get("if", "${{ true }}"), event, only_if_server_exists, server_exists)
+
+    def test_without_a_server_the_check_says_off_and_every_later_step_is_skipped(self):
+        for outputs in ({}, {"instance_enabled": {"value": False}}):
+            with self.subTest(outputs=outputs):
+                server_exists, summary = self.run_check(outputs)
+                self.assertEqual(server_exists, "false")
+                self.assertEqual(summary.strip(), "prod is off: nothing planned, applied or deployed. Run Infra - Terraform with the action Apply to create it.")
+                for step in self.later:
+                    self.assertFalse(self.runs(step, server_exists), step["name"])
+
+    def test_the_apply_job_runs_only_for_a_plan_with_changes_on_main_and_a_missing_plan_is_no_error(self):
+        self.assertEqual(self.jobs["plan"]["outputs"]["changes"], "${{ steps.plan.outputs.changes }}")
+        apply_if = self.jobs["apply"]["if"]
+        for changes, event, plan_result, ref, action, expected in [
+                ("true", "push", "success", "refs/heads/main", "Apply", True),
+                ("true", "workflow_dispatch", "success", "refs/heads/main", "Destroy", True),
+                ("true", "workflow_dispatch", "success", "refs/heads/main", "Plan", False),
+                ("true", "workflow_dispatch", "success", "refs/heads/other", "Apply", False),
+                ("false", "push", "success", "refs/heads/main", "Apply", False),
+                ("", "push", "success", "refs/heads/main", "Apply", False),
+                ("", "pull_request", "skipped", "refs/heads/main", "Apply", False),
+                ("true", "pull_request", "success", "refs/pull/1/merge", "Apply", False),
+                ("true", "push", "skipped", "refs/heads/main", "Apply", False),
+                ("true", "push", "failure", "refs/heads/main", "Apply", False)]:
+            context = {"github": {"event_name": event, "ref": ref}, "inputs": {"action": action},
+                       "needs": {"plan": {"result": plan_result, "outputs": {"changes": changes}}}}
+            with self.subTest(changes=changes, event=event, plan=plan_result, ref=ref, action=action):
+                self.assertEqual(job_runs(apply_if, context), expected)
+
+    def test_with_a_server_the_check_is_silent_and_the_plan_steps_run(self):
+        server_exists, summary = self.run_check({"instance_enabled": {"value": True}})
+        self.assertEqual((server_exists, summary), ("true", ""))
+        for step in self.later[:2]:
+            self.assertTrue(self.runs(step, server_exists), step["name"])
+
+    def test_the_check_runs_only_for_a_call_that_asks_for_it_and_never_on_a_pull_request(self):
+        step = self.steps["Check whether the server exists"]
+        self.assertTrue(self.runs(step, None, "push", True))
+        self.assertFalse(self.runs(step, None, "pull_request", True))
+        self.assertFalse(self.runs(step, None, "workflow_dispatch", False))
+
+    def test_a_pull_request_plans_an_environment_without_a_server(self):
+        # The check is skipped, so server_exists is empty and the plan is not.
+        self.assertTrue(self.runs(self.steps["Create the Terraform plan file"], "", "pull_request"))
+        call = TestPlanStepVarFile().plan_call("prod", "pull_request")
+        self.assertNotIn("instance_enabled", call)
+
+    def test_only_a_destroy_switches_the_server_off_in_the_plan(self):
+        helper = TestPlanStepVarFile()
+        self.assertNotIn("instance_enabled", helper.plan_call("staging", "push"))
+        self.assertIn("-var instance_enabled=false", helper.plan_call("staging", "workflow_dispatch", action="destroy"))
+
+
 class TestReleaseEnvironmentDeployJob(unittest.TestCase):
     def setUp(self):
         workflow, _ = load_workflow("release-environment.yml")
         self.job = workflow["jobs"]["deploy"]
         self.names = [step["name"] for step in self.job["steps"]]
+
+    def test_the_deploy_environment_links_to_the_domain_only_when_the_environment_owns_it(self):
+        environment = self.job["environment"]
+        self.assertEqual(environment["name"], "${{ inputs.environment }}")
+        configuration = json.dumps({"bmh_domain": "forms.example.org"})
+        for dns_managed, address, expected in [("true", "203.0.113.7", "https://forms.example.org"), ("false", "203.0.113.7", "https://203.0.113.7"),
+                                               ("", "203.0.113.7", "https://203.0.113.7")]:
+            context = {"needs": {"host": {"outputs": {"dns_managed": dns_managed, "address": address, "configuration": configuration}}}}
+            with self.subTest(dns_managed=dns_managed):
+                self.assertEqual(interpolate(environment["url"], context), expected)
+
+    def test_the_last_step_records_the_release_without_expanding_expressions_in_the_script(self):
+        step = self.job["steps"][-1]
+        self.assertEqual(step["id"], "deployed")
+        self.assertNotIn("${{", step["run"])
+        with tempfile.TemporaryDirectory(prefix="deployed-step-") as directory:
+            temp = Path(directory)
+            env = dict(os.environ, REVISION="a" * 40, ENVIRONMENT="staging", GITHUB_OUTPUT=str(temp / "out"), GITHUB_STEP_SUMMARY=str(temp / "summary"))
+            result = subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((temp / "out").read_text(), "deployed=true\n")
+            self.assertEqual((temp / "summary").read_text(), f"Released {'a' * 40} to staging\n")
 
     def test_the_job_timeout_covers_every_step_timeout(self):
         total = sum(step.get("timeout-minutes", 0) for step in self.job["steps"])

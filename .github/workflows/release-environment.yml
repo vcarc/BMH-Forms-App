@@ -1,9 +1,12 @@
 # Purpose: Release one environment: bring its infrastructure up to date with Terraform, then deploy published image digests to its existing server with Ansible and check the live site. The same steps run for staging and prod.
 # Trigger: called by cd.yml only (workflow_call), once per environment; never run on its own.
 # Flow: terraform_action is Plan or Apply (empty skips Terraform) → Infra - Terraform for the environment; when deploy is true, read the server and its settings from the Terraform state
-#   (no server: say so in the summary and stop green) → Ansible configure and deploy (temporary SSH and HTTPS access, secrets check, deploy by image digest, live-site check, previous release put back on failure, access closed).
+#   (no server: the environment is off, say so in the summary and stop green) → Ansible configure and deploy (temporary SSH and HTTPS access, secrets check, deploy by image digest, live-site check, previous release put back on failure, access closed).
 #   A pull request passes deploy=false and no images: only the Terraform plan runs.
-# No server: a push skips the deploy (green, with a summary line); a manual run for it fails, because the person asked for that environment.
+# No server: the environment is off. A push plans, applies and deploys nothing (green, with one summary line from Infra - Terraform); a manual run for it fails, because the person asked for that environment.
+# Creating an environment is a manual run of Infra - Terraform (Apply).
+# Record: after a successful deploy of an environment that may hold real data (its synthetic_data is not true), record-release moves the tag deployed/<environment> to the revision (the baseline of the
+#   staging rehearsal check and of the downgrade guard in scripts/ci/select_targets.sh). A synthetic environment records nothing: its tag is never read.
 # Lock: Infra - Terraform and the deploy job both take the <environment>-host group. They never overlap: the deploy job starts only after the terraform job (through host) has finished, so neither waits for the other.
 name: CD - Release Environment
 
@@ -52,7 +55,7 @@ defaults:
     shell: bash
 
 jobs:
-  # Skipped when terraform_action is empty (Deploy Existing Image). Otherwise plan; on main, apply the saved plan when it has changes (no approval needed). A pull request only plans.
+  # Skipped when terraform_action is empty (Deploy Existing Image). Otherwise plan; on main, apply the saved plan when it has changes, only to an environment whose server exists. A pull request only plans.
   terraform:
     name: Terraform Sync Infrastructure
     if: ${{ inputs.terraform_action != '' }}
@@ -60,7 +63,7 @@ jobs:
     with:
       environment: ${{ inputs.environment }}
       action: ${{ inputs.terraform_action }}
-      keep_server_as_is: true
+      only_if_server_exists: true
     permissions:
       contents: read
       id-token: write
@@ -103,9 +106,11 @@ jobs:
       id: host
       run: bash scripts/ci/read_host_outputs.sh
 
-    - name: Say that there is no server to deploy to
-      if: ${{ steps.host.outputs.active != 'true' }}
-      run: echo "- **$ENVIRONMENT** has no server, so nothing was deployed. Run Infra - Terraform with the action Apply to create it." >> "$GITHUB_STEP_SUMMARY"
+    # Infra - Terraform already wrote the line when it ran; this covers a run that skipped Terraform (Deploy Existing Image).
+    - name: Say that the environment is off
+      if: ${{ steps.host.outputs.active != 'true' && needs.terraform.result == 'skipped' }}
+      run: |
+        echo "$ENVIRONMENT is off: nothing planned, applied or deployed. Run Infra - Terraform with the action Apply to create it." >> "$GITHUB_STEP_SUMMARY"
 
     - name: Fail a manual run when there is no server
       if: ${{ steps.host.outputs.active != 'true' && github.event_name == 'workflow_dispatch' }}
@@ -121,7 +126,11 @@ jobs:
     runs-on: ubuntu-24.04
     # Must be at least the sum of the step timeouts below, or a rollback that times out can skip closing the firewall.
     timeout-minutes: 130
-    environment: ${{ inputs.environment }}
+    # The link is the live site. An environment that does not own its domain yet (dns_managed is not true) is linked by its server address,
+    # because the real domain still points elsewhere; the browser shows a certificate warning for that address.
+    environment:
+      name: ${{ inputs.environment }}
+      url: ${{ needs.host.outputs.dns_managed == 'true' && format('https://{0}', fromJSON(needs.host.outputs.configuration).bmh_domain) || format('https://{0}', needs.host.outputs.address) }}
     permissions:
       contents: read
       id-token: write
@@ -250,4 +259,33 @@ jobs:
     # Last step, so it runs only when every step before it succeeded.
     - name: Record that the release is deployed
       id: deployed
-      run: echo "deployed=true" >> "$GITHUB_OUTPUT"
+      run: |
+        echo "deployed=true" >> "$GITHUB_OUTPUT"
+        echo "Released $REVISION to $ENVIRONMENT" >> "$GITHUB_STEP_SUMMARY"
+
+  # Moves the tag deployed/<environment> to the revision, the baseline select_targets.sh diffs against. Only this job can write to the repository, and it runs only after a deploy succeeded
+  # on an environment that may hold real data: only those tags are read, and a failed write for a synthetic environment must not hold prod. An environment whose host configuration
+  # has no bmh_synthetic_data counts as possibly holding real data, so it is recorded.
+  record-release:
+    name: Record Which Revision Is Deployed
+    needs: [host, deploy]
+    if: ${{ needs.deploy.result == 'success' && fromJSON(needs.host.outputs.configuration).bmh_synthetic_data != true }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+    # Only scripts/ci is fetched (the token is not kept), the same way prod-not-released fetches its script.
+    - name: Check out the recording script
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+        sparse-checkout: scripts/ci
+
+    - name: Move the deployed tag to this revision
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+        ENVIRONMENT: ${{ inputs.environment }}
+        REVISION: ${{ inputs.revision }}
+      run: bash scripts/ci/record_release.sh
