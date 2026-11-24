@@ -10,7 +10,6 @@ from app.models import SecurityAttempt, SecuritySettings
 from app.extensions import db
 
 
-@pytest.mark.services
 class TestSecurityManagementService:
     """Test SecurityManagementService."""
 

@@ -7,7 +7,6 @@ from app.extensions import db
 from app.models import UserResponse
 
 
-@pytest.mark.models
 class TestUserResponse:
     def test_answers_keep_instance_tokens_separate_and_allow_legacy_records(self, app_context):
         for token, answer in [('first-instance', '3'), ('second-instance', '5'), (None, '2')]:

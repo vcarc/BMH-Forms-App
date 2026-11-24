@@ -10,7 +10,6 @@ from app.models import User
 from app.extensions import db
 
 
-@pytest.mark.services
 class TestAuthService:
     """Test AuthService."""
 

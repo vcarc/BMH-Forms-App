@@ -54,12 +54,8 @@ cookies.txt
 /tmp/
 /temp/
 
-# Test artifacts, coverage and local tool caches
+# Test artifacts and local tool caches
 /test-artifacts/
-.coverage
-.coverage.*
-/htmlcov/
-/coverage.xml
 /junit*.xml
 /nosetests.xml
 .pytest_cache/

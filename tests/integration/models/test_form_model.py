@@ -8,7 +8,6 @@ from app.models import Form
 from app.extensions import db
 
 
-@pytest.mark.models
 class TestFormModel:
     """Test Form model."""
 

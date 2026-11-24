@@ -9,7 +9,6 @@ from app.extensions import db
 from app.models import FormResult, ResultEmailLog
 
 
-@pytest.mark.models
 class TestResultEmailLog:
     def test_delivery_metadata_and_relationship_are_persisted(self, app_context, confirmed_user, sample_form_result):
         other_result = FormResult(

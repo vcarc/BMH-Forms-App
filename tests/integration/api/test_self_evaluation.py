@@ -11,7 +11,6 @@ from app.extensions import db
 from app.models import FormResult, UserResponse
 
 
-@pytest.mark.integration
 class TestSelfEvaluationAccess:
     """Test access to Paciente Zero routes."""
 
