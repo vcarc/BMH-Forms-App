@@ -28,7 +28,7 @@ def test_rejects_unowned(output_root, relative):
 
 
 @pytest.mark.parametrize('relative', [
-    'browser', 'visual', 'pdf', 'verification', 'staging',
+    'browser', 'visual', 'pdf', 'verification',
     'verification/browser', 'verification/visual', 'verification/pdf',
 ])
 def test_owned_output_is_replaced_without_removing_mount_directory(output_root, relative):
@@ -44,7 +44,7 @@ def test_owned_output_is_replaced_without_removing_mount_directory(output_root, 
 
 @pytest.mark.parametrize('first,second', [
     ('browser', 'verification/browser'), ('verification/browser', 'browser'),
-    ('visual', 'pdf'), ('verification', 'visual'), ('staging', 'verification'),
+    ('visual', 'pdf'), ('verification', 'visual'), ('pdf', 'verification'),
 ])
 def test_reset_leaves_other_suite_intact(output_root, first, second):
     for relative in (first, second):

@@ -1,4 +1,4 @@
-"""Run the shell of the CD deploy job's steps (Require main, Write the release settings) on fixtures; no AWS or network.
+"""Run the shell of the deploy-environment.yml deploy job's steps (Require main, Write the release settings) on fixtures; no AWS or network.
 
 Run from the repo root with `python -m unittest discover -s tests/infra -t .` in a venv with infra/ansible/requirements.txt, as root for the host tests.
 """
@@ -16,7 +16,7 @@ APP_DIGEST, NGINX_DIGEST = "sha256:" + "1" * 64, "sha256:" + "2" * 64
 
 
 def deploy_step(name):
-    workflow = yaml.safe_load((ROOT / ".github/workflows/cd.yml").read_text())
+    workflow = yaml.safe_load((ROOT / ".github/workflows/deploy-environment.yml").read_text())
     return next(step for step in workflow["jobs"]["deploy"]["steps"] if step.get("name") == name)
 
 
@@ -93,7 +93,7 @@ def action_script(action, name):
 
 STUBS = {
     "aws": 'echo "aws $*" >> "$STUB_LOG"; case "$*" in *"open-instance-public-ports"*"fromPort=$STUB_FAIL_PORT,"*) exit 1;; '
-           '*get-instance-access-details*) cat "$STUB_DETAILS";; esac',
+           '*get-instance-access-details*) cat "$STUB_DETAILS";; *get-instance-port-states*) cat "$STUB_PORTS";; esac',
     "curl": 'printf "%s" "$STUB_IP"',
     "ssh": 'echo "ssh $*" >> "$STUB_LOG"',
     "date": 'if [ "$1" = "-d" ]; then echo "$STUB_EXPIRES"; else echo 1000; fi',
@@ -114,6 +114,7 @@ class TestSshSteps(unittest.TestCase):
         (self.temp / "ssh").mkdir()
         (self.temp / "ssh/identity").write_text(SECRET)
         self.log, self.env_file = self.temp / "log", self.temp / "env"
+        (self.temp / "ports").write_text(json.dumps({"portStates": [{"fromPort": 22, "toPort": 22, "protocol": "tcp", "state": "open", "cidrs": ["10.0.0.0/8"]}]}))
         self.log.touch()
         self.env_file.touch()
 
@@ -124,12 +125,14 @@ class TestSshSteps(unittest.TestCase):
             del details["expiresAt"]
         (self.temp / "details").write_text(json.dumps(details))
         base = dict(os.environ, PATH=f"{self.temp / 'bin'}:{os.environ['PATH']}", RUNNER_TEMP=str(self.temp), GITHUB_ENV=str(self.env_file),
-                    GITHUB_OUTPUT=str(self.temp / "out"), STUB_LOG=str(self.log), STUB_DETAILS=str(self.temp / "details"),
+                    GITHUB_OUTPUT=str(self.temp / "out"), STUB_LOG=str(self.log), STUB_DETAILS=str(self.temp / "details"), STUB_PORTS=str(self.temp / "ports"),
                     STUB_IP="9.9.9.9", INSTANCE="i", REGION="r", PORTS="22 443", ENVIRONMENT="staging", GITHUB_WORKSPACE=str(self.temp))
         return subprocess.run(["bash", "-eo", "pipefail", "-c", script], env=dict(base, **env), capture_output=True, text=True)
 
     def open_ports(self, **env):
-        return self.run_script(action_script("ssh-access", "Open the ports for this runner only"), **env)
+        base = dict(os.environ, PATH=f"{self.temp / 'bin'}:{os.environ['PATH']}", GITHUB_ENV=str(self.env_file), STUB_LOG=str(self.log),
+                    STUB_PORTS=str(self.temp / "ports"), STUB_IP="9.9.9.9", INSTANCE="i", REGION="r", PORTS="22 443")
+        return subprocess.run(["bash", str(ROOT / "scripts/ci/open_ssh_ports.sh")], capture_output=True, text=True, env=dict(base, **env))
 
     def test_a_missing_or_garbage_runner_address_opens_nothing(self):
         for ip in ("", "<html>oops</html>"):
@@ -149,6 +152,25 @@ class TestSshSteps(unittest.TestCase):
         self.assertEqual(calls.count("close-instance-public-ports"), 1)
         self.assertIn("fromPort=22,", calls)
         self.assertFalse((self.temp / "ssh").exists())
+
+    def test_a_port_already_open_to_everyone_is_neither_opened_nor_recorded_so_it_is_never_closed(self):
+        everyone = {"fromPort": 443, "toPort": 443, "protocol": "tcp", "state": "open", "cidrs": ["0.0.0.0/0"], "ipv6Cidrs": ["::/0"]}
+        (self.temp / "ports").write_text(json.dumps({"portStates": [everyone]}))
+        result = self.open_ports()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.log.read_text()
+        self.assertEqual(calls.count("open-instance-public-ports"), 1)
+        self.assertIn("fromPort=22,", calls)
+        self.assertNotIn("fromPort=443,", calls)
+        recorded = dict(line.split("=", 1) for line in self.env_file.read_text().split())
+        self.assertEqual(recorded["BMH_SSH_PORTS"], "22")
+
+    def test_ports_open_to_everyone_on_a_different_port_or_protocol_do_not_count(self):
+        (self.temp / "ports").write_text(json.dumps({"portStates": [
+            {"fromPort": 80, "toPort": 80, "protocol": "tcp", "cidrs": ["0.0.0.0/0"]},
+            {"fromPort": 443, "toPort": 443, "protocol": "udp", "cidrs": ["0.0.0.0/0"]}]}))
+        self.assertEqual(self.open_ports().returncode, 0)
+        self.assertEqual(self.log.read_text().count("open-instance-public-ports"), 2)
 
     def test_close_with_nothing_opened_is_a_no_op_that_removes_the_key_directory(self):
         result = self.run_script(action_script("ssh-close", "Close the ports for this runner"))
@@ -193,7 +215,8 @@ class TestHostJobOutput(unittest.TestCase):
             temp = Path(directory)
             (temp / "bin").mkdir()
             outputs = {"instance_enabled": {"value": True}, "instance_name": {"value": "i"}, "domain": {"value": "s.example.test."},
-                       "host_configuration": {"value": {"bmh_environment": "staging", "bmh_account_id": "123456789012", "bmh_region": "eu-west-1"}}}
+                       "host_configuration": {"value": {"bmh_environment": "staging", "bmh_account_id": "123456789012", "bmh_region": "eu-west-1",
+                                                    "bmh_address": "203.0.113.20", "bmh_dns_managed": True}}}
             (temp / "outputs.json").write_text(json.dumps(outputs))
             terraform = temp / "bin/terraform"
             terraform.write_text(f"#!/bin/bash\ncat {temp / 'outputs.json'}\n")

@@ -1,9 +1,6 @@
 resource "aws_s3_bucket" "backups" {
-  bucket = local.backup_bucket_name
-  tags = {
-    Name        = local.backup_bucket_name
-    Environment = var.environment
-  }
+  bucket        = local.backup_bucket_name
+  tags          = { Name = local.backup_bucket_name }
   force_destroy = false
   lifecycle {
     prevent_destroy = true

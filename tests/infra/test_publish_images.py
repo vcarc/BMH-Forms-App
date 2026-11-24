@@ -135,7 +135,7 @@ class TestMain(unittest.TestCase):
 
     def test_signs_in_with_the_token_on_stdin_and_always_signs_out(self):
         docker = FakeDocker({APP: APP_DIGEST})
-        self.run_main("status", docker, GHCR_TOKEN="secret-token", GHCR_USER="octocat")
+        self.run_main("status", docker, GHCR_TOKEN="secret-token", GHCR_USERNAME="octocat")
         login = next(index for index, call in enumerate(docker.calls) if call[1] == "login")
         self.assertEqual(docker.stdins[login], "secret-token")
         self.assertNotIn("secret-token", " ".join(docker.calls[login]))
@@ -143,18 +143,18 @@ class TestMain(unittest.TestCase):
 
     def test_login_passes_the_user_and_the_token_only_on_stdin(self):
         docker = FakeDocker({APP: APP_DIGEST})
-        self.run_main("status", docker, GHCR_TOKEN="secret-token", GHCR_USER="octocat")
+        self.run_main("status", docker, GHCR_TOKEN="secret-token", GHCR_USERNAME="octocat")
         login = next(call for call in docker.calls if call[1] == "login")
         self.assertEqual(login, ["docker", "login", "ghcr.io", "--username", "octocat", "--password-stdin"])
         self.assertNotIn("secret-token", " ".join(" ".join(call) for call in docker.calls))
 
     def test_a_token_without_a_user_fails_clearly_and_prints_no_secret(self):
         docker = FakeDocker({APP: APP_DIGEST})
-        code, out, err = self.run_main("status", docker, GHCR_TOKEN="secret-token", GHCR_USER="")
+        code, out, err = self.run_main("status", docker, GHCR_TOKEN="secret-token", GHCR_USERNAME="")
         self.assertEqual((code, out), (1, ""))
         self.assertIn("GHCR_TOKEN", err)
-        self.assertIn("GHCR_USER", err)
-        self.assertIn("Set GHCR_USER", err)
+        self.assertIn("GHCR_USERNAME", err)
+        self.assertIn("Set GHCR_USERNAME", err)
         self.assertNotIn("secret-token", err)
         self.assertEqual(docker.calls, [])
 

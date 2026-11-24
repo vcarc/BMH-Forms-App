@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Puts the previous release back after a failed deploy or a failed acceptance check, once the new release may have taken traffic.
+# Interface (environment variables; run it from any folder, it changes into the release folder itself):
+#   DEPLOY_OUTCOME     outcome of the deploy step: failure, success or skipped (the acceptance step failed when it is not failure).
+#   RUNNER_TEMP        folder with release.json (the release settings) and previous-images.json (the image digests that were running before the deploy).
+#   BMH_SSH_CONFIG     the ssh configuration written by the ssh-access action (host bmh-target).
+#   GHCR_USERNAME, GHCR_TOKEN   registry sign-in for the playbook (the server pulls the older digests).
+#   ANSIBLE_CONFIG, ANSIBLE_INVENTORY  set by ssh-access (from the checkout of main, not the release folder).
+# The playbooks come from the worktree of the revision that was deployed: $RUNNER_TEMP/release.
+# deploy.sh puts back what it changed itself unless the new release already took traffic, and then it leaves the marker
+# /opt/bmh-forms-app/.deploy/new-release-live on the server. Only a connection error (exit 255) leaves the question open: then roll back anyway.
+# Exit 0 when there is nothing to put back (no marker after a failed deploy, no recorded previous release, or none recorded by digest);
+# exit 1 when the playbook that puts the previous release back fails. deploy.sh refuses it when the older image no longer fits the database schema.
+set -euo pipefail
+
+marker=0
+ssh -F "$BMH_SSH_CONFIG" bmh-target test -e /opt/bmh-forms-app/.deploy/new-release-live || marker=$?
+if [ "$DEPLOY_OUTCOME" = failure ] && [ "$marker" = 1 ]; then
+  echo "::notice::The new release is not marked as taking traffic (deploy.sh stopped before the switch, or finished); nothing to put back."
+  exit 0
+fi
+[ -f "$RUNNER_TEMP/previous-images.json" ] || { echo "::warning::The deploy failed before the running release was recorded; nothing to put back."; exit 0; }
+image=$(jq -r .image "$RUNNER_TEMP/previous-images.json")
+nginx=$(jq -r .nginx_image "$RUNNER_TEMP/previous-images.json")
+digest='^ghcr\.io/[a-z0-9_./-]+@sha256:[0-9a-f]{64}$'
+[[ "$image" =~ $digest && "$nginx" =~ $digest ]] || { echo "::warning::No previous release by digest was recorded (first deploy?); the site stays on the new release."; exit 0; }
+
+cd "$RUNNER_TEMP/release"
+ansible-playbook infra/ansible/deploy.yml --extra-vars "@$RUNNER_TEMP/release.json" --extra-vars "bmh_image=$image bmh_nginx_image=$nginx" \
+  || { echo "::error::Putting the previous release back failed; the site may still run the new release. Check the server."; exit 1; }

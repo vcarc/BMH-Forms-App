@@ -64,7 +64,6 @@ jobs:
           - '.github/workflows/**'
           - '.github/actions/**'
           - 'tests/infra/**'
-          - 'tests/staging/acceptance.py'
           - 'versions.env'
           - 'requirements/base.txt'
           # Deployment and recovery tests: the images, the deploy and backup scripts, the database migrations and what the production app needs to start.
@@ -165,7 +164,7 @@ jobs:
         printf '%s\n' "$RUNNER_TEMP/ansible/bin" >> "$GITHUB_PATH"
 
     - name: Check playbook syntax
-      run: ansible-playbook -i infra/ansible/inventory.example.yml infra/ansible/configure.yml infra/ansible/deploy.yml infra/ansible/create-secrets.yml --syntax-check
+      run: ansible-playbook -i infra/ansible/inventory.yml infra/ansible/configure.yml infra/ansible/deploy.yml infra/ansible/create-secrets.yml --syntax-check
 
     - name: Lint Ansible
       working-directory: infra/ansible

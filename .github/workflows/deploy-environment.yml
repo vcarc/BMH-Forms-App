@@ -1,0 +1,215 @@
+# Purpose: Deploy published image digests to one environment's existing server with Ansible and check the live site. The same steps run for staging and prod.
+# Trigger: called by cd.yml only (workflow_call); never run on its own and never for a pull request.
+# Flow: read the server and its settings from the Terraform state (no server: say so in the summary and stop green) → Ansible configure and deploy
+#   (temporary SSH and HTTPS access, secrets check, deploy by image digest, live-site check, previous release put back on failure, access closed).
+# No server: a push skips the environment (green, with a summary line); a manual run for it fails, because the person asked for that environment.
+# Lock: the deploy job takes the <environment>-host group, shared with infra.yml.
+name: CD - Deploy Environment
+
+'on':
+  workflow_call:
+    inputs:
+      environment:
+        type: string
+        required: true
+        description: Which environment?
+      image:
+        type: string
+        required: true
+        description: The application image by digest (ghcr.io/<owner>/<name>@sha256:...).
+      nginx_image:
+        type: string
+        required: true
+        description: The Nginx image by digest.
+      revision:
+        type: string
+        required: true
+        description: The full 40-character commit on main that the images were built from.
+    outputs:
+      deployed:
+        description: true when the environment has a server and the release was deployed to it; false when it has no server (a failed deploy fails this workflow).
+        value: ${{ jobs.host.outputs.active }}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # Terraform reads the remote state in S3 (read-only plan role): is there a server, its address, domain, settings and certificate bucket. Nothing is deployed here.
+  host:
+    name: Terraform Reads S3 Remote State
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      active: ${{ steps.host.outputs.active }}
+      instance: ${{ steps.host.outputs.instance }}
+      region: ${{ steps.host.outputs.region }}
+      address: ${{ steps.host.outputs.address }}
+      dns_managed: ${{ steps.host.outputs.dns_managed }}
+      configuration: ${{ steps.host.outputs.configuration }}
+    env:
+      ENVIRONMENT: ${{ inputs.environment }}
+      TF_DIR: infra/environments/${{ inputs.environment }}
+      TF_IN_AUTOMATION: 'true'
+      TF_INPUT: 'false'
+    steps:
+    - name: Check out source
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Set up Terraform with the plan role
+      uses: ./.github/actions/infra-setup
+      with:
+        role: plan
+
+    - name: Read the server and settings from remote state
+      id: host
+      run: bash scripts/ci/read_host_outputs.sh
+
+    - name: Say that there is no server to deploy to
+      if: ${{ steps.host.outputs.active != 'true' }}
+      run: echo "- **$ENVIRONMENT** has no server, so nothing was deployed. Run Infra - Terraform with the action Apply to create it." >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Fail a manual run when there is no server
+      if: ${{ steps.host.outputs.active != 'true' && github.event_name == 'workflow_dispatch' }}
+      run: |
+        echo "::error::$ENVIRONMENT has no server. Run Infra - Terraform with the action Apply to create it, then run CD again."
+        exit 1
+
+  # Deploy the published image digests of the revision to the existing server with the deploy role, then check HTTPS, page assets and the running version.
+  deploy:
+    name: Ansible Configure Server & Deploy App
+    needs: host
+    if: ${{ needs.host.outputs.active == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+      id-token: write
+      packages: read
+    concurrency:
+      group: ${{ inputs.environment }}-host
+      cancel-in-progress: false
+    env:
+      ENVIRONMENT: ${{ inputs.environment }}
+      TF_DIR: infra/environments/${{ inputs.environment }}
+      REVISION: ${{ inputs.revision }}
+    steps:
+    # Full history, so the revision can be checked against main. The workflow's own scripts and actions come from this checkout;
+    # the revision itself is checked out next to it, so an older revision cannot remove a step of this workflow.
+    - name: Check out source and history
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+        fetch-depth: 0
+
+    - name: Require main
+      run: |
+        [[ "$REVISION" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::The revision must be a full 40-character commit hash."; exit 1; }
+        git cat-file -e "$REVISION^{commit}" 2> /dev/null || { echo "::error::Revision $REVISION is not in this checkout."; exit 1; }
+        git merge-base --is-ancestor "$REVISION" origin/main || { echo "::error::Revision $REVISION is not on main. Deploys are only made from main."; exit 1; }
+
+    - name: Read the account and regions from the environment configuration
+      run: bash scripts/ci/read_environment_settings.sh
+
+    - name: Sign in to AWS with the deploy role
+      uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      with:
+        role-to-assume: arn:aws:iam::${{ env.AWS_ACCOUNT_ID }}:role/bmh-${{ env.ENVIRONMENT }}-deploy
+        aws-region: ${{ env.AWS_REGION }}
+        role-session-name: bmh-${{ env.ENVIRONMENT }}-deploy-${{ github.run_id }}
+
+    - name: Install Ansible, the checks and the browser
+      uses: ./.github/actions/install-tools
+
+    # The revision goes into its own folder: the playbooks come from the revision being deployed,
+    # while the workflow code, the actions and the acceptance test come from the current main checkout.
+    - name: Check out the revision to deploy
+      run: git worktree add --detach "$RUNNER_TEMP/release" "$REVISION"
+
+    - name: Write the release settings
+      env:
+        HOST_CONFIGURATION: ${{ needs.host.outputs.configuration }}
+        IMAGE: ${{ inputs.image }}
+        NGINX_IMAGE: ${{ inputs.nginx_image }}
+      run: |
+        # The host job output has no account ID (GitHub drops outputs that contain it), so it is added here.
+        jq -n --argjson host "$HOST_CONFIGURATION" --arg account "$AWS_ACCOUNT_ID" --arg revision "$REVISION" \
+          --arg image "$IMAGE" --arg nginx "$NGINX_IMAGE" \
+          '$host + {bmh_account_id: $account, bmh_commit: $revision, bmh_image: $image, bmh_nginx_image: $nginx}' \
+          > "$RUNNER_TEMP/release.json"
+
+    # HTTPS is opened as well: the deploy and the acceptance test both check the site from this runner.
+    - name: Open temporary SSH and HTTPS access
+      uses: ./.github/actions/ssh-access
+      with:
+        environment: ${{ env.ENVIRONMENT }}
+        instance: ${{ needs.host.outputs.instance }}
+        region: ${{ needs.host.outputs.region }}
+        ports: '22 443'
+
+    # The first play checks every SSM parameter with the deploy role; the second writes the server's settings and installs its software.
+    - name: Configure the server with Ansible
+      working-directory: ${{ runner.temp }}/release
+      timeout-minutes: 20
+      run: ansible-playbook infra/ansible/configure.yml --extra-vars "@$RUNNER_TEMP/release.json"
+
+    - name: Deploy the release with Ansible
+      id: deploy
+      working-directory: ${{ runner.temp }}/release
+      timeout-minutes: 45
+      env:
+        GHCR_USERNAME: ${{ github.actor }}
+        GHCR_TOKEN: ${{ github.token }}
+      run: ansible-playbook infra/ansible/deploy.yml --extra-vars "@$RUNNER_TEMP/release.json"
+
+    # Run from main's checkout; the browser connects to the server's address, so the check never depends on public DNS.
+    - name: Check HTTPS, assets and deployed version
+      id: acceptance
+      timeout-minutes: 5
+      env:
+        ADDRESS: ${{ needs.host.outputs.address }}
+        DNS_MANAGED: ${{ needs.host.outputs.dns_managed }}
+      run: |
+        python scripts/ci/acceptance.py --url "https://$(jq -r .bmh_domain "$RUNNER_TEMP/release.json")" --revision "$REVISION" \
+          --address "$ADDRESS" --trusted-https "$DNS_MANAGED"
+
+    # The run stays red (the deploy or the acceptance step failed); this puts the previous release back once the new one took traffic.
+    - name: Roll back to the previous release
+      if: ${{ failure() && (steps.deploy.outcome == 'failure' || steps.acceptance.outcome == 'failure') }}
+      timeout-minutes: 45
+      env:
+        GHCR_USERNAME: ${{ github.actor }}
+        GHCR_TOKEN: ${{ github.token }}
+        DEPLOY_OUTCOME: ${{ steps.deploy.outcome }}
+      run: bash "$GITHUB_WORKSPACE/scripts/ci/roll_back.sh"
+
+    # Read-only server facts in the job log when the deploy or the acceptance check failed; needs no registry token.
+    - name: Collect server diagnostics
+      if: ${{ failure() }}
+      continue-on-error: true
+      timeout-minutes: 3
+      run: bash scripts/ci/server_diagnostics.sh
+
+    # The ssh connection closes first, then the ports; the key files are deleted last.
+    - name: Close temporary SSH and HTTPS access
+      if: ${{ always() }}
+      uses: ./.github/actions/ssh-close
+      timeout-minutes: 5
+
+    - name: Upload acceptance results
+      if: ${{ always() }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: acceptance-${{ inputs.environment }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/acceptance
+        retention-days: 7
+        if-no-files-found: warn

@@ -13,6 +13,7 @@ override_resource {
 variables {
   # Test defaults override ignored operator inputs in local checkouts.
   operator_user_arn           = null
+  operator_environments       = []
   create_github_oidc_provider = false
   github_owner_id             = null
   github_repository_id        = null
@@ -22,8 +23,7 @@ variables {
   github_repository           = "synthetic-owner/synthetic-repo"
   provisioning = {
     staging = {
-      dns_record     = { zone_id = "ZSYNTHETIC", name = "staging.example.test" }
-      static_ip_name = "synthetic-staging"
+      dns_record = { zone_id = "ZSYNTHETIC", name = "staging.example.test" }
     }
   }
 }
@@ -150,6 +150,30 @@ run "production_has_no_instance_deletion_grant" {
   assert {
     condition     = length(aws_lightsail_static_ip.environment) == 1 && !strcontains(aws_iam_policy.infrastructure["prod"].policy, "lightsail:DeleteInstance")
     error_message = "Only staging may delete its tagged instance; production keeps its protected static IP."
+  }
+}
+run "production_without_static_ip_has_no_address_permission_or_dns" {
+  command = plan
+  variables {
+    provisioning = { prod = {} }
+  }
+  assert {
+    condition     = length(aws_lightsail_static_ip.environment) == 0 && !strcontains(aws_iam_policy.infrastructure["prod"].policy, "StaticIp/") && !strcontains(aws_iam_policy.infrastructure["prod"].policy, "AttachStaticIp") && !strcontains(aws_iam_policy.infrastructure["prod"].policy, "DetachStaticIp") && !strcontains(aws_iam_policy.infrastructure["prod"].policy, "lightsail:DeleteInstance")
+    error_message = "Before the cut-over the prod roles hold no permission on any static IP and cannot delete the instance."
+  }
+  assert {
+    condition     = length(aws_iam_role_policy.dns) == 0
+    error_message = "Without a DNS record there is no DNS policy."
+  }
+}
+run "production_with_static_ip_gets_address_permissions" {
+  command = plan
+  variables {
+    provisioning = { prod = { static_ip_name = "synthetic-prod" } }
+  }
+  assert {
+    condition     = contains(one([for s in jsondecode(aws_iam_policy.infrastructure["prod"].policy).Statement : s.Action if s.Sid == "AttachEnvironmentAddress"]), "lightsail:DetachStaticIp") && contains(one([for s in jsondecode(aws_iam_policy.infrastructure["prod"].policy).Statement : s.Action if s.Sid == "ConfigureEnvironmentInstance"]), "lightsail:AttachStaticIp")
+    error_message = "A configured static IP gives its apply role attach and detach on that address."
   }
 }
 run "reject_provisioning_without_a_repository" {

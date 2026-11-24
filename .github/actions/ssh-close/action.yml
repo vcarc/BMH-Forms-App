@@ -22,6 +22,6 @@ runs:
         done
         rm -rf "$RUNNER_TEMP/ssh"
         if [ "$failed" = 1 ]; then
-          echo "::error::Could not close a port for $BMH_SSH_RUNNER_CIDR on $BMH_SSH_INSTANCE. Check the server firewall."
+          echo "::error::Could not close a port for $BMH_SSH_RUNNER_CIDR on $BMH_SSH_INSTANCE. Check the server firewall. A leftover rule on prod must be closed by hand in Lightsail before the next prod Terraform apply, because the plan policy refuses to replace the prod firewall."
           exit 1
         fi

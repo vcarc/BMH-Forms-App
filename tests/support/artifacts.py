@@ -9,7 +9,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 MOUNT_ROOT = Path('/artifacts')
 ALLOWED = frozenset({
-    'browser', 'visual', 'pdf', 'verification', 'staging',
+    'browser', 'visual', 'pdf', 'verification',
     'verification/browser', 'verification/visual', 'verification/pdf',
 })
 

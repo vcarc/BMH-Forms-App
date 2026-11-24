@@ -11,7 +11,7 @@ run-name: '${{ inputs.environment }}: ${{ inputs.action }}'
     inputs:
       environment:
         type: choice
-        options: [staging]
+        options: [staging, prod]
         default: staging
         required: true
         description: Which environment?
@@ -39,13 +39,9 @@ run-name: '${{ inputs.environment }}: ${{ inputs.action }}'
         required: false
         default: false
         description: true = never create the server; a missing server stays missing (used by cd.yml).
-    outputs:
-      server_exists:
-        description: true when the state says the server exists, false otherwise; only set when keep_server_as_is is true.
-        value: ${{ jobs.plan.outputs.server_exists }}
 
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('plan-{0}', github.run_id) || format('{0}-host', inputs.environment) }}
+  group: ${{ github.event_name == 'pull_request' && format('plan-{0}-{1}', inputs.environment, github.run_id) || format('{0}-host', inputs.environment) }}
   cancel-in-progress: false
 
 permissions:
@@ -76,8 +72,14 @@ jobs:
     outputs:
       changes: ${{ steps.plan.outputs.changes }}
       plan_sha256: ${{ steps.plan.outputs.plan_sha256 }}
-      server_exists: ${{ steps.exists.outputs.server_exists }}
     steps:
+      # The plan policy refuses it too (infra/plan-policy.jq allows destroy deletes only outside prod); this stops the run before any plan.
+      - name: Refuse to destroy prod
+        if: ${{ inputs.action == 'Destroy' && inputs.environment == 'prod' }}
+        run: |
+          echo "::error::Prod is never destroyed by this workflow."
+          exit 1
+
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -89,24 +91,24 @@ jobs:
           role: plan
 
       # Read-only: instance_enabled in the state is true only while the server exists; no outputs at all or false mean it does not.
-      - name: Check whether staging server exists
+      - name: Check whether the server exists
         id: exists
         if: ${{ inputs.keep_server_as_is }}
         run: |
           exists=$(terraform -chdir="$TF_DIR" output -json | jq -r '(.instance_enabled.value // false) | tostring')
           echo "server_exists=$exists" >> "$GITHUB_OUTPUT"
           if [ "$exists" != true ]; then
-            echo "Staging is off. Run Infra - Terraform with action Apply to create it." >> "$GITHUB_STEP_SUMMARY"
+            echo "The server is off. Run Infra - Terraform with action Apply to create it." >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      # Only a destroy, or a run that must keep a missing server missing, switches the staging server off; plan and apply use the variable's default (true).
+      # Only a destroy, or a run that must keep a missing server missing, switches the server off; plan and apply use the variable's default (true).
       - name: Create the Terraform plan file
         id: plan
         env:
           SERVER_EXISTS: ${{ steps.exists.outputs.server_exists }}
         run: |
           args=()
-          if [ "$ACTION" = destroy ] && [ "$ENVIRONMENT" = staging ]; then args+=(-var instance_enabled=false); fi
+          if [ "$ACTION" = destroy ]; then args+=(-var instance_enabled=false); fi
           if [ "$KEEP_SERVER" = true ] && [ "$SERVER_EXISTS" != true ]; then args+=(-var instance_enabled=false); fi
           # A pull request only previews the code change against the saved state. It must not read the live firewall, which a running deploy opens for its runner.
           # It also takes no state lock: its plan file is never applied, and a preview must not make a deploy fail on the lock.

@@ -7,6 +7,12 @@ mock_provider "aws" {
   mock_data "aws_partition" {
     defaults = { partition = "aws" }
   }
+  mock_resource "aws_lightsail_instance" {
+    defaults = { public_ip_address = "203.0.113.20" }
+  }
+  mock_resource "aws_lightsail_static_ip_attachment" {
+    defaults = { ip_address = "203.0.113.30" }
+  }
   mock_resource "aws_s3_bucket" {
     defaults = { arn = "arn:aws:s3:::synthetic-backup-bucket" }
   }
@@ -37,7 +43,7 @@ variables {
 run "staging_exposes_only_the_intended_ports" {
   command = plan
   assert {
-    condition     = aws_lightsail_instance.staging[0].ip_address_type == "ipv4" && toset([for rule in aws_lightsail_instance_public_ports.app[0].port_info : rule.from_port]) == toset([22, 80, 443])
+    condition     = aws_lightsail_instance.app[0].ip_address_type == "ipv4" && toset([for rule in aws_lightsail_instance_public_ports.app[0].port_info : rule.from_port]) == toset([22, 80, 443])
     error_message = "Only SSH, HTTP and HTTPS may be published; no database/Redis/admin ports."
   }
   assert {
@@ -151,7 +157,7 @@ run "inactive_staging_retains_durable_resources" {
     dns_record       = { zone_id = "ZSYNTHETIC", name = "staging.example.test" }
   }
   assert {
-    condition     = length(aws_lightsail_instance.staging) == 0 && length(aws_lightsail_instance.app) == 0 && length(aws_route53_record.app) == 0 && length(aws_lightsail_instance_public_ports.app) == 0 && length(aws_lightsail_static_ip_attachment.app) == 0 && length(aws_ssm_parameter.app) == 1 && length(aws_cloudwatch_log_group.app) == 3 && length(aws_cloudwatch_metric_alarm.backup) == 0
+    condition     = length(aws_lightsail_instance.app) == 0 && length(aws_route53_record.app) == 0 && length(aws_lightsail_instance_public_ports.app) == 0 && length(aws_lightsail_static_ip_attachment.app) == 0 && length(aws_ssm_parameter.app) == 1 && length(aws_cloudwatch_log_group.app) == 3 && length(aws_cloudwatch_metric_alarm.backup) == 0
     error_message = "Inactive staging must remove compute/DNS while keeping SSM parameters and retained logs."
   }
 }
@@ -159,7 +165,7 @@ run "production_rehearsal_keeps_its_instance_protected_and_has_no_static_ip_yet"
   command = plan
   variables { environment = "prod" }
   assert {
-    condition     = length(aws_lightsail_instance.app) == 1 && length(aws_lightsail_instance.staging) == 0 && length(aws_lightsail_static_ip_attachment.app) == 0 && aws_s3_bucket.backups.bucket == "bmh-prod-backups-000000000000-us-east-1" && aws_sns_topic.backups.name == "bmh-prod-backup-alerts" && aws_cloudwatch_metric_alarm.backup[0].alarm_name == "bmh-prod-backup-health"
+    condition     = length(aws_lightsail_instance.app) == 1 && length(aws_lightsail_static_ip_attachment.app) == 0 && aws_s3_bucket.backups.bucket == "bmh-prod-backups-000000000000-us-east-1" && aws_sns_topic.backups.name == "bmh-prod-backup-alerts" && aws_cloudwatch_metric_alarm.backup[0].alarm_name == "bmh-prod-backup-health"
     error_message = "Production must keep its separate protected instance and backup alerting, and attach no static IP until one is named."
   }
 }
@@ -170,6 +176,10 @@ run "naming_a_static_ip_attaches_it_and_points_dns_at_it" {
     static_ip_name = "synthetic-prod"
     dns_record     = { zone_id = "ZSYNTHETIC", name = "prod.example.test" }
     app_parameters = { domain = "prod.example.test" }
+  }
+  assert {
+    condition     = output.host_configuration.bmh_dns_managed && output.host_configuration.bmh_address == "203.0.113.30" && aws_route53_record.app[0].records == toset(["203.0.113.30"])
+    error_message = "A managed DNS record must be reported to the host, and the static IP must be the address."
   }
   assert {
     condition     = length(aws_lightsail_static_ip_attachment.app) == 1 && aws_lightsail_static_ip_attachment.app[0].static_ip_name == "synthetic-prod" && length(aws_route53_record.app) == 1
@@ -185,6 +195,10 @@ run "staging_without_a_static_ip_publishes_the_instance_address" {
   assert {
     condition     = length(aws_lightsail_static_ip_attachment.app) == 0 && length(aws_route53_record.app) == 1
     error_message = "Without a static IP name nothing is attached and DNS uses the instance address."
+  }
+  assert {
+    condition     = output.host_configuration.bmh_dns_managed && output.host_configuration.bmh_address == "203.0.113.20"
+    error_message = "A managed DNS record must be reported to the host, and the instance IP must be the address."
   }
 }
 run "production_follows_the_server_switch" {
@@ -220,5 +234,20 @@ run "server_errors_alert_exists_without_a_server_and_is_per_environment" {
   assert {
     condition     = aws_cloudwatch_log_metric_filter.server_errors.log_group_name == "/bmh/staging/nginx" && aws_cloudwatch_log_metric_filter.server_errors.metric_transformation[0].name == "ServerErrors-staging" && aws_cloudwatch_metric_alarm.server_errors.alarm_name == "bmh-staging-nginx-5xx" && aws_cloudwatch_metric_alarm.server_errors.metric_name == "ServerErrors-staging" && contains(aws_cloudwatch_metric_alarm.server_errors.alarm_actions, aws_sns_topic.backups.arn)
     error_message = "Each environment counts its own 5xx answers and alerts the backup topic, even while its server is off."
+  }
+}
+run "without_a_dns_record_the_host_is_told_dns_is_not_managed" {
+  command = plan
+  assert {
+    condition     = !output.host_configuration.bmh_dns_managed
+    error_message = "With no dns_record the host must keep the placeholder certificate."
+  }
+}
+run "a_switched_off_server_has_no_address" {
+  command = plan
+  variables { instance_enabled = false }
+  assert {
+    condition     = output.host_configuration.bmh_address == null
+    error_message = "With no server there is no address to report."
   }
 }

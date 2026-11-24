@@ -30,4 +30,8 @@ run "the_rehearsal_takes_no_static_ip_and_starts_with_no_dns_record" {
     condition     = output.instance_enabled
     error_message = "The production server must be planned with the rehearsal settings."
   }
+  assert {
+    condition     = !output.host_configuration.bmh_dns_managed
+    error_message = "The rehearsal manages no DNS record, so the host keeps the placeholder certificate."
+  }
 }

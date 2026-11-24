@@ -1,13 +1,14 @@
-# Purpose: Publish the application images after a merge, bring the staging infrastructure up to date with Terraform and deploy to staging with Ansible. Production is not deployed here (Phase 2).
-# Trigger: a push to main (not documentation or bootstrap changes); a manual run (only main can publish, apply or deploy); a pull request that changes the staging infrastructure (Terraform plan only).
-# Flow: Docker build and push (skipped when both sha-<commit> images exist) and Terraform plan/apply run in parallel
-#   → read the server and settings from the Terraform state → Ansible configure and deploy (temporary SSH and HTTPS access, secrets check, deploy by image digest, live-site check, access closed).
+# Purpose: Publish the application images after a merge, bring each environment's infrastructure up to date with Terraform and deploy the same image digests to staging, then to prod, with Ansible.
+# Trigger: a push to main (not documentation or bootstrap changes); a manual run (only main can publish, apply or deploy); a pull request that changes the infrastructure (Terraform plan only, never a deploy).
+# Flow: select the environments (scripts/ci/select_targets.sh) → Docker build and push (skipped when both sha-<commit> images exist) and Terraform plan/apply run in parallel
+#   → resolve the image digests once → deploy-environment.yml for staging, then for prod (read the server from the Terraform state → Ansible configure and deploy → live-site check).
 # Actions: Build & Deploy publishes the checked-out main commit and deploys it; Deploy Existing Image deploys the images already published for a full commit on main (also the manual rollback; it skips Terraform).
-#   CD never creates or deletes the server: when staging is off a push run stays green and says so in its summary, a manual run fails. A failed live-site check, or a deploy that failed after the new release took traffic, puts the previous release back and ends red.
-# Prerequisites: the /bmh/staging/allowed-cidrs parameter, the staging GitHub Environment, the bmh-staging-plan/apply/deploy roles from infra/bootstrap, and a server created by Infra - Terraform.
-#   The deploy job shares the <env>-host concurrency group with that workflow: a newer waiting run replaces an older waiting one.
+# Release: a push works on every environment that owns a domain (its terraform.tfvars.json sets dns_record); a manual run works only on the chosen environment. An environment without a server is skipped: the run stays green and says so in its summary.
+#   Prod is deployed on a push only after the same release was deployed to staging (when staging is in scope, its deploy must have succeeded on a real server). A failed live-site check, or a deploy that failed after the new release took traffic, puts the previous release back and ends red.
+# Prerequisites: the /bmh/<environment>/allowed-cidrs parameter, the GitHub Environment, the bmh-<environment>-plan/apply/deploy roles from infra/bootstrap (apply the bootstrap for an environment BEFORE the pull request that adds its terraform.tfvars.json, otherwise the plan on that pull request fails), and a server created by Infra - Terraform.
+#   The deploy job shares the <environment>-host concurrency group with that workflow. The whole run takes the cd-<ref> lock: runs for one ref go one after the other (manual runs have their own group per environment).
 name: CD
-run-name: '${{ github.event_name == ''pull_request'' && format(''PR #{0}'', github.event.pull_request.number) || inputs.environment || ''staging'' }}: ${{ github.event_name == ''pull_request'' && ''Terraform Plan'' || inputs.action || ''Build & Deploy'' }}'
+run-name: '${{ github.event_name == ''pull_request'' && format(''PR #{0}'', github.event.pull_request.number) || inputs.environment || ''main'' }}: ${{ github.event_name == ''pull_request'' && ''Terraform Plan'' || inputs.action || ''Build & Deploy'' }}'
 'on':
   push:
     branches:
@@ -25,14 +26,15 @@ run-name: '${{ github.event_name == ''pull_request'' && format(''PR #{0}'', gith
       - '.github/workflows/infra.yml'
       - '.github/actions/infra-setup/**'
       - 'scripts/ci/read_environment_settings.sh'
+      - 'scripts/ci/select_targets.sh'
   workflow_dispatch:
     inputs:
       environment:
         type: choice
-        options: [staging]
+        options: [staging, prod]
         default: staging
         required: true
-        description: Which environment?
+        description: Which environment? A manual run works only on this one.
       action:
         type: choice
         options:
@@ -48,15 +50,66 @@ run-name: '${{ github.event_name == ''pull_request'' && format(''PR #{0}'', gith
 permissions:
   contents: read
 concurrency:
-  # Whole-run lock: CD runs for one environment go one after the other. GitHub keeps one waiting run per group, so a newer waiting run
-  # replaces an older one (the newest main commit is the one that matters). `queue: max` would keep them all but actionlint 1.7.12 rejects it.
-  # Only main runs share the lock; a dispatch from another ref gets its own group.
-  group: ${{ github.ref == 'refs/heads/main' && format('{0}-deploy', inputs.environment || 'staging') || format('other-deploy-{0}', github.run_id) }}
+  # Whole-run lock: runs for one ref go one after the other. GitHub keeps one waiting run per group, so a newer waiting run replaces an older one
+  # (the newest main commit is the one that matters). `queue: max` would keep them all but actionlint 1.7.12 rejects it.
+  # A manual run (a rollback, say) has its own group per environment, so a newer push never replaces it while it waits;
+  # the <environment>-host group of the deploy job still serialises every deploy of one environment.
+  # infra.yml and deploy-environment.yml use other group names (plan-<environment>-<run>, <environment>-host); the same name here would deadlock them.
+  group: cd-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && format('manual-{0}', inputs.environment) || 'release' }}
   cancel-in-progress: false
 defaults:
   run:
     shell: bash
 jobs:
+  # Decide which environments this run works on and say why in the summary. Also the only guard that stops a run from another branch.
+  targets:
+    name: Select Environments To Work On
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      staging: ${{ steps.select.outputs.staging }}
+      prod: ${{ steps.select.outputs.prod }}
+    steps:
+    - name: Require main
+      if: ${{ github.event_name != 'pull_request' && github.ref != 'refs/heads/main' }}
+      run: |
+        echo "::error::CD only publishes and deploys from main."
+        exit 1
+
+    - name: Check out source
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Select the environments from the event and their Terraform settings
+      id: select
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        REQUESTED_ENVIRONMENT: ${{ inputs.environment }}
+      run: bash scripts/ci/select_targets.sh
+
+    - name: Say why each environment is or is not in scope
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        STAGING: ${{ steps.select.outputs.staging }}
+        PROD: ${{ steps.select.outputs.prod }}
+      run: |
+        case "$EVENT_NAME" in
+          workflow_dispatch) yes="it was chosen for this manual run"; no="it was not chosen for this manual run" ;;
+          pull_request) yes="its terraform.tfvars.json exists, so its plan is shown"; no="it has no terraform.tfvars.json" ;;
+          *) yes="its terraform.tfvars.json sets dns_record, so it owns its domain"; no="it has no terraform.tfvars.json or it does not set dns_record" ;;
+        esac
+        declare -A selected=([staging]="$STAGING" [prod]="$PROD")
+        for environment in staging prod; do
+          if [ "${selected[$environment]}" = true ]; then
+            echo "- **$environment** is in scope: $yes." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "- **$environment** is not in scope: $no." >> "$GITHUB_STEP_SUMMARY"
+          fi
+        done
+
   # Build the application and Nginx images once, run a small set of release tests on them, and push exactly those images.
   publish:
     name: Docker Build, Test & Push Images To GHCR
@@ -82,7 +135,7 @@ jobs:
     - name: Check whether the images are already published
       id: status
       env:
-        GHCR_USER: ${{ github.actor }}
+        GHCR_USERNAME: ${{ github.actor }}
         GHCR_TOKEN: ${{ github.token }}
       run: python3 scripts/ci/publish_images.py status >> "$GITHUB_OUTPUT"
 
@@ -131,7 +184,7 @@ jobs:
     - name: Push the tested images to GHCR
       if: ${{ steps.status.outputs.exists != 'true' }}
       env:
-        GHCR_USER: ${{ github.actor }}
+        GHCR_USERNAME: ${{ github.actor }}
         GHCR_TOKEN: ${{ github.token }}
       run: python3 scripts/ci/publish_images.py publish >> "$GITHUB_OUTPUT"
 
@@ -144,218 +197,104 @@ jobs:
         retention-days: 7
         if-no-files-found: warn
 
-  # Plan on every run. On main, apply the saved plan when it has changes (staging needs no approval). A pull request only plans.
-  terraform:
-    name: Terraform Sync Infrastructure
+  # Resolve the digests of the published images once: every environment gets exactly the same images.
+  images:
+    name: Find Published Image Digests
+    needs: [targets, publish]
+    if: >-
+      !cancelled() && github.event_name != 'pull_request' && needs.targets.result == 'success' &&
+      contains(fromJSON('["success","skipped"]'), needs.publish.result) &&
+      (needs.targets.outputs.staging == 'true' || needs.targets.outputs.prod == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      image: ${{ steps.images.outputs.image }}
+      nginx_image: ${{ steps.images.outputs.nginx_image }}
+      revision: ${{ steps.images.outputs.revision }}
+    env:
+      REVISION: ${{ inputs.action == 'Deploy Existing Image' && (inputs.revision || 'missing') || github.sha }}
+    steps:
+    - name: Check out source
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Find the image digests of the revision
+      id: images
+      env:
+        GHCR_USERNAME: ${{ github.actor }}
+        GHCR_TOKEN: ${{ github.token }}
+      run: python3 scripts/ci/publish_images.py resolve >> "$GITHUB_OUTPUT"
+
+  # Plan on every run. On main, apply the saved plan when it has changes (no approval needed). A pull request only plans.
+  terraform-staging:
+    name: Terraform Sync Staging Infrastructure
+    needs: targets
     # Deploy Existing Image (also the manual rollback) skips Terraform, so a broken infrastructure change cannot block it.
-    if: ${{ inputs.action != 'Deploy Existing Image' }}
+    if: ${{ !cancelled() && needs.targets.result == 'success' && needs.targets.outputs.staging == 'true' && inputs.action != 'Deploy Existing Image' }}
     uses: ./.github/workflows/infra.yml
     with:
-      environment: ${{ inputs.environment || 'staging' }}
+      environment: staging
       action: ${{ github.ref == 'refs/heads/main' && 'Apply' || 'Plan' }}
       keep_server_as_is: true
     permissions:
       contents: read
       id-token: write
 
-  # Terraform reads the remote state in S3 (read-only plan role): is there a server, its domain, settings and certificate bucket. Nothing is deployed here.
-  host:
-    name: Terraform Reads S3 Remote State
-    needs: terraform
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && (needs.terraform.result == 'success' || (inputs.action == 'Deploy Existing Image' && needs.terraform.result == 'skipped')) && (needs.terraform.outputs.server_exists == 'true' || github.event_name == 'workflow_dispatch') }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
+  # Waits for the staging Terraform when staging is in scope, so a broken infrastructure change stops before prod.
+  terraform-prod:
+    name: Terraform Sync Prod Infrastructure
+    needs: [targets, terraform-staging]
+    if: >-
+      !cancelled() && needs.targets.result == 'success' && needs.targets.outputs.prod == 'true' && inputs.action != 'Deploy Existing Image' &&
+      contains(fromJSON('["success","skipped"]'), needs.terraform-staging.result)
+    uses: ./.github/workflows/infra.yml
+    with:
+      environment: prod
+      action: ${{ github.ref == 'refs/heads/main' && 'Apply' || 'Plan' }}
+      keep_server_as_is: true
     permissions:
       contents: read
       id-token: write
-    outputs:
-      active: ${{ steps.host.outputs.active }}
-      instance: ${{ steps.host.outputs.instance }}
-      region: ${{ steps.host.outputs.region }}
-      configuration: ${{ steps.host.outputs.configuration }}
-    env:
-      ENVIRONMENT: ${{ inputs.environment || 'staging' }}
-      TF_DIR: infra/environments/${{ inputs.environment || 'staging' }}
-      TF_IN_AUTOMATION: 'true'
-      TF_INPUT: 'false'
-    steps:
-    # The only job without a main gate, so a run from another branch fails here instead of ending with every job skipped.
-    - name: Require main
-      if: ${{ github.ref != 'refs/heads/main' }}
-      run: |
-        echo "::error::CD only publishes and deploys from main."
-        exit 1
 
-    - name: Check out source
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        persist-credentials: false
-
-    - name: Set up Terraform with the plan role
-      uses: ./.github/actions/infra-setup
-      with:
-        role: plan
-
-    - name: Read the staging server and settings from remote state
-      id: host
-      run: bash scripts/ci/read_host_outputs.sh
-
-    - name: Require an active host for a manual deployment
-      if: ${{ github.event_name == 'workflow_dispatch' && steps.host.outputs.active != 'true' }}
-      run: |
-        echo "::error::There is no active $ENVIRONMENT host. Run Infra - Terraform with the action Apply first."
-        exit 1
-
-  # Deploy the published image digests of REVISION to the existing server with the deploy role, then check HTTPS, page assets and the running version.
-  deploy:
-    name: Ansible Configure Server & Deploy App
-    needs: [publish, terraform, host]
+  deploy-staging:
+    name: Deploy To Staging
+    needs: [targets, images, terraform-staging]
     if: >-
-      !cancelled() && github.ref == 'refs/heads/main' &&
-      ((needs.terraform.result == 'success' && needs.terraform.outputs.server_exists == 'true') ||
-      (inputs.action == 'Deploy Existing Image' && needs.terraform.result == 'skipped')) &&
-      contains(fromJSON('["success","skipped"]'), needs.publish.result) &&
-      needs.host.result == 'success' && needs.host.outputs.active == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 75
-    environment: staging
+      !cancelled() && github.event_name != 'pull_request' && needs.targets.result == 'success' && needs.targets.outputs.staging == 'true' &&
+      needs.images.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.terraform-staging.result)
+    uses: ./.github/workflows/deploy-environment.yml
+    with:
+      environment: staging
+      image: ${{ needs.images.outputs.image }}
+      nginx_image: ${{ needs.images.outputs.nginx_image }}
+      revision: ${{ needs.images.outputs.revision }}
     permissions:
       contents: read
       id-token: write
       packages: read
-    concurrency:
-      group: ${{ inputs.environment || 'staging' }}-host
-      cancel-in-progress: false
-    env:
-      ENVIRONMENT: ${{ inputs.environment || 'staging' }}
-      TF_DIR: infra/environments/${{ inputs.environment || 'staging' }}
-      REVISION: ${{ inputs.action == 'Deploy Existing Image' && (inputs.revision || 'missing') || github.sha }}
-    steps:
-    # Full history, so the revision can be checked against main. The workflow's own scripts and actions come from this checkout;
-    # the revision itself is checked out next to it, so an older revision cannot remove a step of this workflow.
-    - name: Check out source and history
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        persist-credentials: false
-        fetch-depth: 0
 
-    - name: Require main
-      run: |
-        [[ "$REVISION" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::The revision must be a full 40-character commit hash."; exit 1; }
-        git cat-file -e "$REVISION^{commit}" 2> /dev/null || { echo "::error::Revision $REVISION is not in this checkout."; exit 1; }
-        git merge-base --is-ancestor "$REVISION" origin/main || { echo "::error::Revision $REVISION is not on main. Deploys are only made from main."; exit 1; }
-
-    - name: Read the account and regions from the environment configuration
-      run: bash scripts/ci/read_environment_settings.sh
-
-    - name: Sign in to AWS with the deploy role
-      uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
-      with:
-        role-to-assume: arn:aws:iam::${{ env.AWS_ACCOUNT_ID }}:role/bmh-${{ env.ENVIRONMENT }}-deploy
-        aws-region: ${{ env.AWS_REGION }}
-        role-session-name: bmh-${{ env.ENVIRONMENT }}-deploy-${{ github.run_id }}
-
-    - name: Install Ansible, the checks and the browser
-      uses: ./.github/actions/install-tools
-
-    # The revision goes into its own folder: the playbooks and the acceptance tests come from the revision being deployed,
-    # while the workflow code and the actions come from the current main checkout.
-    - name: Check out the revision to deploy
-      run: git worktree add --detach "$RUNNER_TEMP/release" "$REVISION"
-
-    - name: Find the image digests of the revision
-      id: images
-      env:
-        GHCR_USER: ${{ github.actor }}
-        GHCR_TOKEN: ${{ github.token }}
-      run: python3 scripts/ci/publish_images.py resolve >> "$GITHUB_OUTPUT"
-
-    - name: Write the release settings
-      env:
-        HOST_CONFIGURATION: ${{ needs.host.outputs.configuration }}
-        IMAGE: ${{ steps.images.outputs.image }}
-        NGINX_IMAGE: ${{ steps.images.outputs.nginx_image }}
-      run: |
-        # The host job output has no account ID (GitHub drops outputs that contain it), so it is added here.
-        jq -n --argjson host "$HOST_CONFIGURATION" --arg account "$AWS_ACCOUNT_ID" --arg revision "$REVISION" \
-          --arg image "$IMAGE" --arg nginx "$NGINX_IMAGE" \
-          '$host + {bmh_account_id: $account, bmh_commit: $revision, bmh_image: $image, bmh_nginx_image: $nginx}' \
-          > "$RUNNER_TEMP/release.json"
-
-    # HTTPS is opened as well: the deploy and the acceptance test both check the site from this runner.
-    - name: Open temporary SSH and HTTPS access
-      uses: ./.github/actions/ssh-access
-      with:
-        environment: ${{ env.ENVIRONMENT }}
-        instance: ${{ needs.host.outputs.instance }}
-        region: ${{ needs.host.outputs.region }}
-        ports: '22 443'
-
-    # The first play checks every SSM parameter with the deploy role; the second writes the server's settings and installs its software.
-    - name: Configure the server with Ansible
-      working-directory: ${{ runner.temp }}/release
-      timeout-minutes: 20
-      run: ansible-playbook -i infra/ansible/inventory.example.yml infra/ansible/configure.yml --extra-vars "@$RUNNER_TEMP/release.json"
-
-    - name: Deploy the release with Ansible
-      id: deploy
-      working-directory: ${{ runner.temp }}/release
-      timeout-minutes: 45
-      env:
-        GHCR_USERNAME: ${{ github.actor }}
-        GHCR_TOKEN: ${{ github.token }}
-      run: ansible-playbook -i infra/ansible/inventory.example.yml infra/ansible/deploy.yml --extra-vars "@$RUNNER_TEMP/release.json"
-
-    - name: Check staging HTTPS, assets and deployed version
-      id: acceptance
-      working-directory: ${{ runner.temp }}/release
-      timeout-minutes: 5
-      run: python tests/staging/acceptance.py --url "https://$(jq -r .bmh_domain "$RUNNER_TEMP/release.json")" --revision "$REVISION"
-
-    # The run stays red (the deploy or the acceptance step failed); this puts the previous release back once the new one took traffic.
-    # deploy.sh's own HTTPS check runs after the switch, so a failure there needs this too. deploy.sh refuses it when the older image no longer fits the database schema.
-    - name: Roll back to the previous release
-      if: ${{ failure() && (steps.deploy.outcome == 'failure' || steps.acceptance.outcome == 'failure') }}
-      working-directory: ${{ runner.temp }}/release
-      timeout-minutes: 45
-      env:
-        GHCR_USERNAME: ${{ github.actor }}
-        GHCR_TOKEN: ${{ github.token }}
-        DEPLOY_OUTCOME: ${{ steps.deploy.outcome }}
-      run: |
-        # deploy.sh puts back what it changed itself unless the new release already took traffic, and then it leaves this marker.
-        # Only a connection error (exit 255) leaves the question open: then roll back anyway.
-        marker=0
-        ssh -F "$BMH_SSH_CONFIG" bmh-target test -e /opt/bmh-forms-app/.deploy/new-release-live || marker=$?
-        if [ "$DEPLOY_OUTCOME" = failure ] && [ "$marker" = 1 ]; then
-          echo "::notice::The new release is not marked as taking traffic (deploy.sh stopped before the switch, or finished); nothing to put back."
-          exit 0
-        fi
-        [ -f "$RUNNER_TEMP/previous-images.json" ] || { echo "::warning::The deploy failed before the running release was recorded; nothing to put back."; exit 0; }
-        image=$(jq -r .image "$RUNNER_TEMP/previous-images.json")
-        nginx=$(jq -r .nginx_image "$RUNNER_TEMP/previous-images.json")
-        digest='^ghcr\.io/[a-z0-9_./-]+@sha256:[0-9a-f]{64}$'
-        [[ "$image" =~ $digest && "$nginx" =~ $digest ]] || { echo "::warning::No previous release by digest was recorded (first deploy?); the site stays on the new release."; exit 0; }
-        ansible-playbook -i infra/ansible/inventory.example.yml infra/ansible/deploy.yml --extra-vars "@$RUNNER_TEMP/release.json" --extra-vars "bmh_image=$image bmh_nginx_image=$nginx"
-
-    # Read-only server facts in the job log when the deploy or the acceptance check failed; needs no registry token.
-    - name: Collect server diagnostics
-      if: ${{ failure() }}
-      continue-on-error: true
-      timeout-minutes: 3
-      run: bash scripts/ci/server_diagnostics.sh
-
-    # The ssh connection closes first, then the ports; the key files are deleted last.
-    - name: Close temporary SSH and HTTPS access
-      if: ${{ always() }}
-      uses: ./.github/actions/ssh-close
-      timeout-minutes: 5
-
-    - name: Upload staging acceptance results
-      if: ${{ always() }}
-      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-      with:
-        name: staging-${{ github.run_attempt }}
-        path: ${{ runner.temp }}/release/test-artifacts/staging/
-        retention-days: 7
-        if-no-files-found: warn
+  # Prod follows only a release that really ran on staging: a failed, cancelled or rolled-back staging deploy, or a staging without a server, stops it.
+  # A manual run for prod does not depend on staging.
+  deploy-prod:
+    name: Deploy To Prod
+    needs: [targets, images, terraform-staging, terraform-prod, deploy-staging]
+    if: >-
+      !cancelled() && github.event_name != 'pull_request' && needs.targets.result == 'success' && needs.targets.outputs.prod == 'true' &&
+      needs.images.result == 'success' &&
+      contains(fromJSON('["success","skipped"]'), needs.terraform-staging.result) &&
+      contains(fromJSON('["success","skipped"]'), needs.terraform-prod.result) &&
+      (needs.targets.outputs.staging != 'true' || (needs.deploy-staging.result == 'success' && needs.deploy-staging.outputs.deployed == 'true'))
+    uses: ./.github/workflows/deploy-environment.yml
+    with:
+      environment: prod
+      image: ${{ needs.images.outputs.image }}
+      nginx_image: ${{ needs.images.outputs.nginx_image }}
+      revision: ${{ needs.images.outputs.revision }}
+    permissions:
+      contents: read
+      id-token: write
+      packages: read

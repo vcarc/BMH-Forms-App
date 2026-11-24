@@ -51,6 +51,10 @@ run "create_disposable_staging" {
     condition     = output.instance_enabled && output.instance_name == "bmh-staging"
     error_message = "Disposable staging must start without a reserved static IP."
   }
+  assert {
+    condition     = !output.host_configuration.bmh_dns_managed && output.host_configuration.bmh_address == "203.0.113.20"
+    error_message = "Without a dns_record the host keeps the placeholder certificate, and the address is the instance's."
+  }
 }
 run "remove_compute_keep_foundation" {
   command = apply

@@ -57,9 +57,9 @@ variable "ssm_region" {
   type        = string
   default     = "sa-east-1"
 }
-# Administrator-owned security setup. The operator cannot modify this role.
+# Administrator-owned security setup. The operator cannot modify these roles.
 variable "operator_user_arn" {
-  description = "Existing IAM user allowed to assume the BMH staging infrastructure role with MFA."
+  description = "Existing IAM user allowed to assume the BMH infrastructure roles listed in operator_environments, with MFA."
   type        = string
   default     = null
   validation {
@@ -68,9 +68,16 @@ variable "operator_user_arn" {
     ))
     error_message = "Use an exact IAM user ARN from this account, without wildcards."
   }
+}
+# Production is deliberately left out of the committed value: prod changes go through the
+# pipeline (plan policy and the GitHub Environment), never a person's workstation.
+variable "operator_environments" {
+  description = "Environments that get a human operator role (bmh-infra-<env>). Empty, or no operator_user_arn, means no operator resources."
+  type        = set(string)
+  default     = []
   validation {
-    condition     = var.operator_user_arn == null || contains(keys(var.provisioning), "staging")
-    error_message = "Configure the staging foundation before enabling its operator role."
+    condition     = alltrue([for environment in var.operator_environments : contains(keys(var.provisioning), environment)])
+    error_message = "Configure each environment in provisioning before enabling its operator role."
   }
 }
 # Bootstrap is operator-owned. Environment roles cannot edit these permissions.
@@ -93,11 +100,7 @@ variable "provisioning" {
   }
   validation {
     condition     = length(distinct(compact([for config in values(var.provisioning) : config.static_ip_name]))) == length(compact([for config in values(var.provisioning) : config.static_ip_name]))
-    error_message = "Staging and production must not share a static IP."
-  }
-  validation {
-    condition     = alltrue([for environment, config in var.provisioning : environment != "prod" || config.static_ip_name != null])
-    error_message = "Production requires its existing static IP name; staging does not reserve an address."
+    error_message = "Environments must not share a static IP."
   }
   validation {
     condition = alltrue([for config in values(var.provisioning) : config.dns_record == null ? true : (
