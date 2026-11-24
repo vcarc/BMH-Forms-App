@@ -371,3 +371,19 @@ jobs:
         name: visual-${{ github.run_attempt }}
         path: test-artifacts/visual/
         retention-days: 7
+
+  # The one check to require in a ruleset or branch protection: conditional jobs (skipped when their files did not change) and renamed jobs cannot break it.
+  # A skipped job passes; a failed or cancelled one fails this check (always() stays in the step too: a step of an always() job still gets the implicit success() of its own job status, which is cancelled in a cancelled run, so without it the step would be skipped and the run could stay green).
+  all-ci-jobs-passed:
+    name: All CI Jobs Passed
+    needs: [changes, infrastructure, unit, integration, recovery, visual]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+    - name: Fail when a CI job failed or was cancelled
+      if: ${{ always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+      run: |
+        echo "A CI job failed or was cancelled; open the jobs above."
+        exit 1
