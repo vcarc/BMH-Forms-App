@@ -161,7 +161,7 @@ resource "aws_iam_role_policy" "infra_plan" {
         Effect = "Allow"
         Action = ["ssm:GetParameter", "ssm:GetParameters", "ssm:ListTagsForResource"]
         Resource = concat(
-          [for name in ["db-user", "domain", "allowed-cidrs"] : "arn:aws:ssm:${var.ssm_region}:${var.aws_account_id}:parameter/bmh/${each.key}/${name}"],
+          [for name in concat(["db-user", "domain"], var.provisioning[each.key].synthetic_data ? ["allowed-cidrs"] : []) : "arn:aws:ssm:${var.ssm_region}:${var.aws_account_id}:parameter/bmh/${each.key}/${name}"],
           [for name in ["bucket", "region", "alert-recipient"] : "arn:aws:ssm:${var.ssm_region}:${var.aws_account_id}:parameter/bmh/backup/${each.key}/${name}"]
         )
       },

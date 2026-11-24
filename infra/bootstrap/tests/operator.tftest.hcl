@@ -17,7 +17,8 @@ variables {
   github_repository           = "example/app"
   provisioning = {
     staging = {
-      dns_record = { zone_id = "ZSYNTHETIC", name = "staging.example.test" }
+      dns_record     = { zone_id = "ZSYNTHETIC", name = "staging.example.test" }
+      synthetic_data = true
     }
     prod = {}
   }
@@ -72,6 +73,10 @@ run "operator_for_prod_only_when_listed_and_without_dns_statement" {
   assert {
     condition     = aws_iam_role.operator["prod"].name == "bmh-infra-prod" && length(aws_iam_role_policy.operator_dns) == 1 && contains(jsondecode(aws_iam_role_policy.operator_security["prod"].policy).Statement[0].Resource, "arn:aws:iam::000000000000:role/bmh-infra-staging")
     error_message = "A listed prod gets its own role; with no DNS record it gets no DNS policy."
+  }
+  assert {
+    condition     = aws_iam_role_policy_attachment.operator_infrastructure["prod"].policy_arn == aws_iam_policy.infrastructure["prod"].arn && !strcontains(aws_iam_policy.infrastructure["prod"].policy, "lightsail:DeleteInstance") && !strcontains(aws_iam_policy.infrastructure["prod"].policy, "allowed-cidrs") && strcontains(aws_iam_policy.infrastructure["staging"].policy, "lightsail:DeleteInstance") && strcontains(aws_iam_policy.infrastructure["staging"].policy, "allowed-cidrs")
+    error_message = "The operator reuses each environment's infrastructure policy: only the synthetic-data environment may delete its instance or read an allow-list."
   }
 }
 run "operator_without_arn_creates_nothing" {

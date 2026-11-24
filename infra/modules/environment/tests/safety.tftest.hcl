@@ -161,12 +161,12 @@ run "inactive_staging_retains_durable_resources" {
     error_message = "Inactive staging must remove compute/DNS while keeping SSM parameters and retained logs."
   }
 }
-run "production_rehearsal_keeps_its_instance_protected_and_has_no_static_ip_yet" {
+run "prod_has_one_instance_and_no_static_ip_until_one_is_named" {
   command = plan
   variables { environment = "prod" }
   assert {
     condition     = length(aws_lightsail_instance.app) == 1 && length(aws_lightsail_static_ip_attachment.app) == 0 && aws_s3_bucket.backups.bucket == "bmh-prod-backups-000000000000-us-east-1" && aws_sns_topic.backups.name == "bmh-prod-backup-alerts" && aws_cloudwatch_metric_alarm.backup[0].alarm_name == "bmh-prod-backup-health"
-    error_message = "Production must keep its separate protected instance and backup alerting, and attach no static IP until one is named."
+    error_message = "Production must have one instance and its own backup alerting, and attach no static IP until one is named."
   }
 }
 run "naming_a_static_ip_attaches_it_and_points_dns_at_it" {
@@ -234,6 +234,21 @@ run "server_errors_alert_exists_without_a_server_and_is_per_environment" {
   assert {
     condition     = aws_cloudwatch_log_metric_filter.server_errors.log_group_name == "/bmh/staging/nginx" && aws_cloudwatch_log_metric_filter.server_errors.metric_transformation[0].name == "ServerErrors-staging" && aws_cloudwatch_metric_alarm.server_errors.alarm_name == "bmh-staging-nginx-5xx" && aws_cloudwatch_metric_alarm.server_errors.metric_name == "ServerErrors-staging" && contains(aws_cloudwatch_metric_alarm.server_errors.alarm_actions, aws_sns_topic.backups.arn)
     error_message = "Each environment counts its own 5xx answers and alerts the backup topic, even while its server is off."
+  }
+}
+run "by_default_the_host_is_told_the_environment_holds_real_data" {
+  command = plan
+  assert {
+    condition     = !output.host_configuration.bmh_synthetic_data
+    error_message = "By default an environment must not be reported as holding only synthetic data."
+  }
+}
+run "the_host_is_told_when_the_environment_holds_only_synthetic_data" {
+  command = plan
+  variables { synthetic_data = true }
+  assert {
+    condition     = output.host_configuration.bmh_synthetic_data
+    error_message = "synthetic_data = true must be reported to the host."
   }
 }
 run "without_a_dns_record_the_host_is_told_dns_is_not_managed" {

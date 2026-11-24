@@ -27,6 +27,7 @@ module "environment" {
   backup_retention_days    = var.backup_retention_days
   log_retention_days       = var.log_retention_days
   metric_server            = var.metric_server
+  synthetic_data           = var.synthetic_data
   dns_record               = var.dns_record
   app_parameters           = var.app_parameters
 }

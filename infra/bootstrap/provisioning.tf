@@ -24,7 +24,7 @@ locals {
 locals {
   static_ips = { for environment, config in var.provisioning : environment => config.static_ip_name if config.static_ip_name != null }
 }
-# A configured address already exists, on the old server: adopt it, never allocate a replacement.
+# A configured static IP already exists: import it, never allocate a replacement.
 import {
   for_each = local.static_ips
   to       = aws_lightsail_static_ip.environment[each.key]
@@ -80,7 +80,7 @@ resource "aws_iam_policy" "infrastructure" {
     {
       Sid       = "ConfigureEnvironmentInstance"
       Effect    = "Allow"
-      Action    = concat(["lightsail:PutInstancePublicPorts", "lightsail:CloseInstancePublicPorts", "lightsail:SetIpAddressType"], each.key == "staging" ? ["lightsail:DeleteInstance"] : [], contains(keys(local.static_ips), each.key) ? ["lightsail:AttachStaticIp"] : [])
+      Action    = concat(["lightsail:PutInstancePublicPorts", "lightsail:CloseInstancePublicPorts", "lightsail:SetIpAddressType"], each.value.synthetic_data ? ["lightsail:DeleteInstance"] : [], contains(keys(local.static_ips), each.key) ? ["lightsail:AttachStaticIp"] : [])
       Resource  = "arn:aws:lightsail:${var.aws_region}:${var.aws_account_id}:Instance/*"
       Condition = { StringEquals = { "aws:ResourceTag/Project" = "BMH", "aws:ResourceTag/Environment" = each.key } }
     },
@@ -148,14 +148,14 @@ resource "aws_iam_policy" "infrastructure" {
       Resource = aws_lightsail_static_ip.environment[each.key].arn
     }] : [], [
     {
-      # Settings a person owns: the pipeline reads them and can never write them.
+      # Settings a person owns: the pipeline reads them and can never write them. Only an environment with synthetic data keeps an allow-list of addresses.
       Sid    = "ReadPersonOwnedParameters"
       Effect = "Allow"
       Action = ["ssm:GetParameter"]
-      Resource = [
-        "arn:aws:ssm:${var.ssm_region}:${var.aws_account_id}:parameter/bmh/backup/${each.key}/alert-recipient",
-        "arn:aws:ssm:${var.ssm_region}:${var.aws_account_id}:parameter/bmh/${each.key}/allowed-cidrs"
-      ]
+      Resource = concat(
+        ["arn:aws:ssm:${var.ssm_region}:${var.aws_account_id}:parameter/bmh/backup/${each.key}/alert-recipient"],
+        each.value.synthetic_data ? ["arn:aws:ssm:${var.ssm_region}:${var.aws_account_id}:parameter/bmh/${each.key}/allowed-cidrs"] : []
+      )
     },
     {
       Sid      = "ManageBackupBucket"

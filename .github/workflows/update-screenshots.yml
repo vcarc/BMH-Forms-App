@@ -69,8 +69,10 @@ jobs:
         git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
         git add tests/visual/baseline
         git commit -m 'Update reviewed screenshot references'
-        # The token is given to this one command only, never stored in .git/config where the screenshot containers could read it.
-        git -c "http.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" push origin "$branch"
+        # The token is given to this one command through git's environment (not its command line), never stored in .git/config where the screenshot containers could read it.
+        GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader \
+          GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" \
+          git push origin "$branch"
         gh pr create --base "$BASE_BRANCH" --head "$branch" --title 'Review updated screenshot references' \
           --body "Generated in the pinned ARM64 rendering environment. Review the visual artifacts from workflow run $GITHUB_RUN_ID before merging."
         gh workflow run ci.yml --ref "$branch"

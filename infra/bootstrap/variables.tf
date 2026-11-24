@@ -86,6 +86,8 @@ variable "provisioning" {
   type = map(object({
     dns_record     = optional(object({ zone_id = string, name = string }))
     static_ip_name = optional(string)
+    # True when the environment holds only synthetic data: its apply role may delete the instance (lightsail:DeleteInstance), its plan and apply roles may read /bmh/<env>/allowed-cidrs and the failure diagnostics may print its logs.
+    synthetic_data = optional(bool, false)
   }))
   default = {}
   validation {

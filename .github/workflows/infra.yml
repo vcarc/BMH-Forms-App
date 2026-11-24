@@ -73,17 +73,19 @@ jobs:
       changes: ${{ steps.plan.outputs.changes }}
       plan_sha256: ${{ steps.plan.outputs.plan_sha256 }}
     steps:
-      # The plan policy refuses it too (infra/plan-policy.jq allows destroy deletes only outside prod); this stops the run before any plan.
-      - name: Refuse to destroy prod
-        if: ${{ inputs.action == 'Destroy' && inputs.environment == 'prod' }}
-        run: |
-          echo "::error::Prod is never destroyed by this workflow."
-          exit 1
-
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # The plan policy refuses it too (infra/plan-policy.jq); this stops the run before any plan.
+      - name: Refuse to destroy an environment that is not synthetic
+        if: ${{ inputs.action == 'Destroy' }}
+        run: |
+          if [ "$(jq -r '.synthetic_data // false' "$TF_DIR/terraform.tfvars.json")" != true ]; then
+            echo "::error::$ENVIRONMENT does not hold synthetic data only (synthetic_data in $TF_DIR/terraform.tfvars.json), so this workflow never destroys it."
+            exit 1
+          fi
 
       - name: Set up Terraform with the plan role
         uses: ./.github/actions/infra-setup
@@ -130,7 +132,8 @@ jobs:
         run: |
           policy='{"disposable":[]}'
           if [ "$MODE" = destroy ]; then policy=$(cat "$TF_DIR/plan-policy.json"); fi
-          jq -e --arg mode "$MODE" --arg environment "$ENVIRONMENT" --argjson policy "$policy" -f infra/plan-policy.jq "$RUNNER_TEMP/plan.json" > /dev/null \
+          synthetic_data=$(jq -r '.synthetic_data // false' "$TF_DIR/terraform.tfvars.json")
+          jq -e --arg mode "$MODE" --arg environment "$ENVIRONMENT" --argjson synthetic_data "$synthetic_data" --argjson policy "$policy" -f infra/plan-policy.jq "$RUNNER_TEMP/plan.json" > /dev/null \
             || { echo "::error::The plan breaks the $ENVIRONMENT $ACTION policy (infra/plan-policy.jq). Review the plan and $TF_DIR/plan-policy.json."; exit 1; }
 
       - name: Show the plan on the run page

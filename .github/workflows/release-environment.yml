@@ -1,10 +1,11 @@
-# Purpose: Deploy published image digests to one environment's existing server with Ansible and check the live site. The same steps run for staging and prod.
-# Trigger: called by cd.yml only (workflow_call); never run on its own and never for a pull request.
-# Flow: read the server and its settings from the Terraform state (no server: say so in the summary and stop green) → Ansible configure and deploy
-#   (temporary SSH and HTTPS access, secrets check, deploy by image digest, live-site check, previous release put back on failure, access closed).
-# No server: a push skips the environment (green, with a summary line); a manual run for it fails, because the person asked for that environment.
-# Lock: the deploy job takes the <environment>-host group, shared with infra.yml.
-name: CD - Deploy Environment
+# Purpose: Release one environment: bring its infrastructure up to date with Terraform, then deploy published image digests to its existing server with Ansible and check the live site. The same steps run for staging and prod.
+# Trigger: called by cd.yml only (workflow_call), once per environment; never run on its own.
+# Flow: terraform_action is Plan or Apply (empty skips Terraform) → Infra - Terraform for the environment; when deploy is true, read the server and its settings from the Terraform state
+#   (no server: say so in the summary and stop green) → Ansible configure and deploy (temporary SSH and HTTPS access, secrets check, deploy by image digest, live-site check, previous release put back on failure, access closed).
+#   A pull request passes deploy=false and no images: only the Terraform plan runs.
+# No server: a push skips the deploy (green, with a summary line); a manual run for it fails, because the person asked for that environment.
+# Lock: Infra - Terraform and the deploy job both take the <environment>-host group. They never overlap: the deploy job starts only after the terraform job (through host) has finished, so neither waits for the other.
+name: CD - Release Environment
 
 'on':
   workflow_call:
@@ -13,22 +14,35 @@ name: CD - Deploy Environment
         type: string
         required: true
         description: Which environment?
+      terraform_action:
+        type: string
+        required: false
+        default: ''
+        description: Plan or Apply for Infra - Terraform; empty skips Terraform.
+      deploy:
+        type: boolean
+        required: false
+        default: false
+        description: true = deploy the images to the server; false = Terraform only (pull requests).
       image:
         type: string
-        required: true
-        description: The application image by digest (ghcr.io/<owner>/<name>@sha256:...).
+        required: false
+        default: ''
+        description: The application image by digest (ghcr.io/<owner>/<name>@sha256:...). Needed when deploy is true.
       nginx_image:
         type: string
-        required: true
-        description: The Nginx image by digest.
+        required: false
+        default: ''
+        description: The Nginx image by digest. Needed when deploy is true.
       revision:
         type: string
-        required: true
-        description: The full 40-character commit on main that the images were built from.
+        required: false
+        default: ''
+        description: The full 40-character commit on main that the images were built from. Needed when deploy is true.
     outputs:
       deployed:
-        description: true when the environment has a server and the release was deployed to it; false when it has no server (a failed deploy fails this workflow).
-        value: ${{ jobs.host.outputs.active }}
+        description: true only when the deploy job ran and all its steps succeeded (the release is live on the server); empty when the environment has no server or nothing was deployed (a failed deploy fails this workflow).
+        value: ${{ jobs.deploy.outputs.deployed }}
 
 permissions:
   contents: read
@@ -38,9 +52,24 @@ defaults:
     shell: bash
 
 jobs:
+  # Skipped when terraform_action is empty (Deploy Existing Image). Otherwise plan; on main, apply the saved plan when it has changes (no approval needed). A pull request only plans.
+  terraform:
+    name: Terraform Sync Infrastructure
+    if: ${{ inputs.terraform_action != '' }}
+    uses: ./.github/workflows/infra.yml
+    with:
+      environment: ${{ inputs.environment }}
+      action: ${{ inputs.terraform_action }}
+      keep_server_as_is: true
+    permissions:
+      contents: read
+      id-token: write
+
   # Terraform reads the remote state in S3 (read-only plan role): is there a server, its address, domain, settings and certificate bucket. Nothing is deployed here.
   host:
     name: Terraform Reads S3 Remote State
+    needs: terraform
+    if: ${{ !cancelled() && inputs.deploy && contains(fromJSON('["success","skipped"]'), needs.terraform.result) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -95,6 +124,8 @@ jobs:
       contents: read
       id-token: write
       packages: read
+    outputs:
+      deployed: ${{ steps.deployed.outputs.deployed }}
     concurrency:
       group: ${{ inputs.environment }}-host
       cancel-in-progress: false
@@ -213,3 +244,8 @@ jobs:
         path: ${{ runner.temp }}/acceptance
         retention-days: 7
         if-no-files-found: warn
+
+    # Last step, so it runs only when every step before it succeeded.
+    - name: Record that the release is deployed
+      id: deployed
+      run: echo "deployed=true" >> "$GITHUB_OUTPUT"
