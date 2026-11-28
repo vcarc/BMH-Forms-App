@@ -5,7 +5,7 @@ locals {
   github_name          = split("/", local.github_repository)[1]
   github_subject_base  = var.github_owner_id != null && var.github_repository_id != null ? "repo:${local.github_owner}@${var.github_owner_id}/${local.github_name}@${var.github_repository_id}" : "repo:${local.github_repository}"
   github_provider_arn  = "arn:aws:iam::${var.aws_account_id}:oidc-provider/token.actions.githubusercontent.com"
-  infrastructure_roles = local.github_enabled ? toset(keys(local.provisioning)) : toset([])
+  infrastructure_roles = local.github_enabled ? toset(keys(var.environments)) : toset([])
 }
 # One provider per AWS account; import or reuse it if another repo already uses it.
 resource "aws_iam_openid_connect_provider" "github" {
@@ -154,14 +154,14 @@ resource "aws_iam_role_policy" "infra_plan" {
         Sid      = "ReadEnvironmentDns"
         Effect   = "Allow"
         Action   = ["route53:GetHostedZone", "route53:ListResourceRecordSets", "route53:ListTagsForResource"]
-        Resource = ["arn:aws:route53:::hostedzone/${try(local.provisioning[each.key].dns_record.zone_id, "Z000000000000")}"]
+        Resource = ["arn:aws:route53:::hostedzone/${try(var.environments[each.key].dns_record.zone_id, "Z000000000000")}"]
       },
       {
         Sid    = "ReadEnvironmentParameters"
         Effect = "Allow"
         Action = ["ssm:GetParameter", "ssm:GetParameters", "ssm:ListTagsForResource"]
         Resource = concat(
-          [for name in concat(["db-user", "domain"], local.provisioning[each.key].synthetic_data ? ["allowed-cidrs"] : []) : "arn:aws:ssm:${var.ssm_region}:${var.aws_account_id}:parameter/bmh/${each.key}/${name}"],
+          [for name in concat(["db-user", "domain"], lookup(local.person_owned_parameters, each.key, [])) : "arn:aws:ssm:${var.ssm_region}:${var.aws_account_id}:parameter/bmh/${each.key}/${name}"],
           [for name in ["bucket", "region", "alert-recipient"] : "arn:aws:ssm:${var.ssm_region}:${var.aws_account_id}:parameter/bmh/backup/${each.key}/${name}"]
         )
       },

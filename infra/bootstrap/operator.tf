@@ -2,7 +2,7 @@
 locals {
   operator_environments = var.operator_user_arn == null ? toset([]) : toset(var.operator_environments)
   # DNS grants exist only for environments that own a DNS record.
-  operator_dns_environments = toset([for environment in local.operator_environments : environment if local.provisioning[environment].dns_record != null])
+  operator_dns_environments = toset([for environment in local.operator_environments : environment if var.environments[environment].dns_record != null])
 }
 moved {
   from = aws_iam_role.operator[0]
@@ -57,7 +57,7 @@ resource "aws_iam_role_policy" "operator_security" {
     Action = "iam:*"
     Resource = concat(
       [for environment in local.operator_environments : "arn:aws:iam::${var.aws_account_id}:role/bmh-infra-${environment}"],
-      flatten([for environment in keys(local.provisioning) : concat(
+      flatten([for environment in keys(var.environments) : concat(
         [for role in ["plan", "apply", "deploy"] : "arn:aws:iam::${var.aws_account_id}:role/bmh-${environment}-${role}"],
         [for policy in [aws_iam_policy.infrastructure[environment].name, local.names[environment].restore_policy, local.names[environment].server_policy, local.names[environment].email_policy] : "arn:aws:iam::${var.aws_account_id}:policy/${policy}"]
       )])

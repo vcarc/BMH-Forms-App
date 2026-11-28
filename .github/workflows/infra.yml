@@ -1,9 +1,11 @@
-# Purpose: Preview, apply and destroy an environment's Terraform infrastructure.
-# Trigger: Manual dispatch from any branch, or called by cd.yml. Only main can apply or destroy.
-# Flow: Plan (read-only role, policy check) → Apply (main only, only when the plan has changes) applies the saved plan file.
-# Creating or removing an environment is a manual run (Apply or Destroy). When cd.yml calls this file with only_if_server_exists, an environment whose server does not exist is off:
+# Purpose: Preview, apply and destroy an environment's Terraform infrastructure. Staging and prod each have their own root (infra/environments/<environment>) and their own state.
+# Trigger: Manual dispatch from any branch, or called by release-environment.yml. Only main can apply or destroy.
+# Flow: Plan (read-only role) → Apply (main only, only when the plan has changes) applies the saved plan file.
+# Staging: Plan, Apply and Destroy (a plain terraform destroy: the server, the backup bucket with its backups and the Terraform-managed parameters; the parameters a person created survive).
+# Prod: Plan and Apply only. A destroy of prod is refused before the workflow signs in to AWS, and a prod plan that deletes or replaces anything is refused before it can be applied.
+# Creating or removing staging is a manual run (Apply or Destroy). When release-environment.yml calls this file with only_if_server_exists, an environment whose server does not exist is off:
 #   the plan job says so in the summary, plans nothing, and the apply job does not run. On a pull request the server check is skipped and the full plan runs.
-# Lock: one run per environment at a time, shared with the deploy job. When cd.yml calls this file, github.event_name and github.ref are CD's.
+# Lock: one run per environment at a time, shared with the deploy job. When release-environment.yml calls this file, github.event_name and github.ref are CD's.
 
 name: Infra - Terraform
 run-name: '${{ inputs.environment }}: ${{ inputs.action }}'
@@ -25,7 +27,7 @@ run-name: '${{ inputs.environment }}: ${{ inputs.action }}'
           - 'Destroy'
         default: 'Plan'
         required: true
-        description: Terraform creates or removes the server on AWS. Plan previews only; Apply creates and updates; Destroy removes the server.
+        description: Plan previews only; Apply creates and updates; Destroy removes everything Terraform created in staging (never prod).
   workflow_call:
     inputs:
       environment:
@@ -40,7 +42,7 @@ run-name: '${{ inputs.environment }}: ${{ inputs.action }}'
         type: boolean
         required: false
         default: false
-        description: true = apply only to an environment whose server exists; an environment without a server is left alone (used by cd.yml; ignored on pull requests).
+        description: true = apply only to an environment whose server exists; an environment without a server is left alone (used by release-environment.yml; ignored on pull requests).
 
 concurrency:
   group: ${{ github.event_name == 'pull_request' && format('plan-{0}-{1}', inputs.environment, github.run_id) || format('{0}-host', inputs.environment) }}
@@ -54,16 +56,16 @@ defaults:
     shell: bash
 
 env:
+  AWS_ACCOUNT_ID: '128902946203'
+  AWS_REGION: us-east-1
   ENVIRONMENT: ${{ inputs.environment }}
-  ACTION: ${{ inputs.action == 'Apply' && 'apply' || inputs.action == 'Destroy' && 'destroy' || 'plan' }}
-  MODE: ${{ inputs.action == 'Destroy' && 'destroy' || 'apply' }}
-  TF_ROOT: infra/environments
-  TF_VALUES: infra/environments/${{ inputs.environment }}
+  ACTION: ${{ inputs.action }}
+  TF_ROOT: infra/environments/${{ inputs.environment }}
   TF_IN_AUTOMATION: 'true'
   TF_INPUT: 'false'
 
 jobs:
-  # Read-only: plan the change, check it against the plan policy, show it on the run page and save the plan file.
+  # Read-only: plan the change, show it on the run page and save the plan file.
   plan:
     name: Terraform Plan Infrastructure
     runs-on: ubuntu-24.04
@@ -80,45 +82,43 @@ jobs:
         with:
           persist-credentials: false
 
-      # The plan policy refuses it too (infra/plan-policy.jq); this stops the run before any plan.
-      - name: Refuse to destroy an environment that is not synthetic
-        if: ${{ inputs.action == 'Destroy' }}
+      # Before anything signs in to AWS. Prod is destroyed by hand with an administrator role, never by this workflow.
+      - name: Refuse to destroy production
+        if: ${{ inputs.environment == 'prod' && inputs.action == 'Destroy' }}
         run: |
-          if [ "$(jq -r '.synthetic_data // false' "$TF_VALUES/terraform.tfvars.json")" != true ]; then
-            echo "::error::$ENVIRONMENT does not hold synthetic data only (synthetic_data in $TF_VALUES/terraform.tfvars.json), so this workflow never destroys it."
-            exit 1
-          fi
+          echo "::error::Production is never destroyed by this workflow."
+          exit 1
 
       - name: Set up Terraform with the plan role
         uses: ./.github/actions/infra-setup
         with:
           role: plan
 
-      # Read-only: instance_enabled in the state is true only while the server exists; no outputs at all or false mean it does not.
+      # Read-only: the state has the instance_name output only while the server exists; no outputs at all (after a destroy) mean it does not.
       - name: Check whether the server exists
         id: exists
         if: ${{ inputs.only_if_server_exists && github.event_name != 'pull_request' }}
         run: |
-          exists=$(terraform -chdir="$TF_ROOT" output -json | jq -r '(.instance_enabled.value // false) | tostring')
+          terraform -chdir="$TF_ROOT" output -json > "$RUNNER_TEMP/outputs.json"
+          exists=$(jq -r 'if .instance_name.value then "true" else "false" end' "$RUNNER_TEMP/outputs.json")
           echo "server_exists=$exists" >> "$GITHUB_OUTPUT"
           if [ "$exists" != true ]; then
             echo "$ENVIRONMENT is off: nothing planned, applied or deployed. Run Infra - Terraform with the action Apply to create it." >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      # Only a destroy switches the server off; plan and apply use the variable's default (true).
       # Without a server (server_exists is false) the steps from here on are skipped.
       - name: Create the Terraform plan file
         id: plan
         if: ${{ steps.exists.outputs.server_exists != 'false' }}
         run: |
           args=()
-          if [ "$ACTION" = destroy ]; then args+=(-var instance_enabled=false); fi
+          if [ "$ACTION" = Destroy ]; then args+=(-destroy); fi
           # A pull request only previews the code change against the saved state. It must not read the live firewall, which a running deploy opens for its runner.
           # It also takes no state lock: its plan file is never applied, and a preview must not make a deploy fail on the lock.
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then args+=(-refresh=false -lock=false); fi
           mkdir -p "$RUNNER_TEMP/plan"
           exit_code=0
-          terraform -chdir="$TF_ROOT" plan -detailed-exitcode -var "environment=$ENVIRONMENT" -var-file="$GITHUB_WORKSPACE/$TF_VALUES/terraform.tfvars.json" "${args[@]}" -out="$RUNNER_TEMP/plan/plan.tfplan" || exit_code=$?
+          terraform -chdir="$TF_ROOT" plan -detailed-exitcode "${args[@]}" -out="$RUNNER_TEMP/plan/plan.tfplan" || exit_code=$?
           case "$exit_code" in
             0) echo "changes=false" >> "$GITHUB_OUTPUT" ;;
             2) echo "changes=true" >> "$GITHUB_OUTPUT" ;;
@@ -128,20 +128,18 @@ jobs:
           terraform -chdir="$TF_ROOT" show -json "$RUNNER_TEMP/plan/plan.tfplan" > "$RUNNER_TEMP/plan.json"
           terraform -chdir="$TF_ROOT" show -no-color "$RUNNER_TEMP/plan/plan.tfplan" > "$RUNNER_TEMP/plan.txt"
 
-      - name: Check the plan against the plan policy
-        id: policy
-        if: ${{ steps.exists.outputs.server_exists != 'false' }}
+      # Prod only. Anything deleted or replaced (a replace is a delete plus a create) is refused before the plan can be applied.
+      - name: Refuse a production plan that deletes or replaces a resource
+        id: prod_check
+        if: ${{ inputs.environment == 'prod' && steps.exists.outputs.server_exists != 'false' }}
         run: |
-          policy='{"disposable":[]}'
-          if [ "$MODE" = destroy ]; then policy=$(cat "$TF_VALUES/plan-policy.json"); fi
-          synthetic_data=$(jq -r '.synthetic_data // false' "$TF_VALUES/terraform.tfvars.json")
-          jq -e --arg mode "$MODE" --arg environment "$ENVIRONMENT" --argjson synthetic_data "$synthetic_data" --argjson policy "$policy" -f infra/plan-policy.jq "$RUNNER_TEMP/plan.json" > /dev/null \
-            || { echo "::error::The plan breaks the $ENVIRONMENT $ACTION policy (infra/plan-policy.jq). Review the plan and $TF_VALUES/plan-policy.json."; exit 1; }
+          jq -e '[.resource_changes[]? | select(.change.actions | index("delete"))] | length == 0' "$RUNNER_TEMP/plan.json" > /dev/null \
+            || { echo "::error::The prod plan deletes or replaces a resource. The pipeline never does that to production: review the plan."; exit 1; }
 
       - name: Show the plan on the run page
         if: ${{ always() && steps.exists.outputs.server_exists != 'false' && steps.plan.outcome == 'success' }}
         env:
-          POLICY_RESULT: ${{ steps.policy.outcome }}
+          PROD_CHECK: ${{ steps.prod_check.outcome }}
         run: |
           count() { jq --argjson match "$1" '[.resource_changes[]?.change.actions | select(. == $match)] | length' "$RUNNER_TEMP/plan.json"; }
           {
@@ -149,7 +147,7 @@ jobs:
             echo
             echo "Create $(count '["create"]'), update $(count '["update"]'), delete $(count '["delete"]'), replace $(count '["delete","create"]')"
             echo
-            if [ "$POLICY_RESULT" = success ]; then echo "Plan policy passed."; else echo "Plan policy rejected this plan; it will not be applied."; fi
+            if [ "$PROD_CHECK" = failure ]; then echo "The prod plan deletes or replaces a resource; it will not be applied."; fi
             echo
             echo '<details><summary>Show Terraform plan</summary>'
             echo
@@ -161,7 +159,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Save the plan file for the apply job
-        if: ${{ steps.exists.outputs.server_exists != 'false' && steps.plan.outputs.changes == 'true' && steps.policy.outcome == 'success' }}
+        if: ${{ steps.exists.outputs.server_exists != 'false' && steps.plan.outputs.changes == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: plan-${{ inputs.environment }}-${{ github.run_attempt }}

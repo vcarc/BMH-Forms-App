@@ -5,7 +5,6 @@ resource "aws_ssm_parameter" "app" {
   name     = "${local.app_prefix}/${each.key}"
   type     = "String"
   value    = each.value
-  lifecycle { prevent_destroy = true }
 }
 resource "aws_ssm_parameter" "backup" {
   provider = aws.ssm
@@ -16,5 +15,4 @@ resource "aws_ssm_parameter" "backup" {
   name  = "${local.backup_prefix}/${each.key}"
   type  = "String"
   value = each.value
-  lifecycle { prevent_destroy = true }
 }

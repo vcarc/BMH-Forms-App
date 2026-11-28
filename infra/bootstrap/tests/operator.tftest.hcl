@@ -15,8 +15,10 @@ variables {
   ssm_region                  = "sa-east-1"
   aws_account_id              = "000000000000"
   github_repository           = "example/app"
-  environments                = ["staging", "prod"]
-  environments_directory      = "tests/fixtures/dns_synthetic_staging"
+  environments = {
+    staging = { dns_record = { zone_id = "ZSYNTHETIC", name = "staging.example.test" } }
+    prod    = {}
+  }
 }
 run "operator_disabled_by_default" {
   command = plan
@@ -70,8 +72,8 @@ run "operator_for_prod_only_when_listed_and_without_dns_statement" {
     error_message = "A listed prod gets its own role; with no DNS record it gets no DNS policy."
   }
   assert {
-    condition     = aws_iam_role_policy_attachment.operator_infrastructure["prod"].policy_arn == aws_iam_policy.infrastructure["prod"].arn && !strcontains(aws_iam_policy.infrastructure["prod"].policy, "lightsail:DeleteInstance") && !strcontains(aws_iam_policy.infrastructure["prod"].policy, "allowed-cidrs") && strcontains(aws_iam_policy.infrastructure["staging"].policy, "lightsail:DeleteInstance") && strcontains(aws_iam_policy.infrastructure["staging"].policy, "allowed-cidrs")
-    error_message = "The operator reuses each environment's infrastructure policy: only the synthetic-data environment may delete its instance or read an allow-list."
+    condition     = aws_iam_role_policy_attachment.operator_infrastructure["prod"].policy_arn == aws_iam_policy.infrastructure["prod"].arn && !strcontains(aws_iam_policy.infrastructure["prod"].policy, "lightsail:DeleteInstance") && !strcontains(aws_iam_policy.infrastructure["prod"].policy, "allowed-cidrs") && !strcontains(aws_iam_policy.infrastructure["staging"].policy, "lightsail:DeleteInstance") && strcontains(aws_iam_policy.infrastructure["staging"].policy, "allowed-cidrs")
+    error_message = "The operator reuses each environment's infrastructure policy: only staging reads an allow-list and neither policy deletes an instance (staging's destroy grant is a separate policy on its apply role)."
   }
 }
 run "operator_without_arn_creates_nothing" {

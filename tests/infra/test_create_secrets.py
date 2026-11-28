@@ -130,17 +130,10 @@ class TestCreateSecretsRun(unittest.TestCase):
         self.assertNotIn('--user-name bmh-email-staging --output json', self.calls())
 
     def test_prod_creates_only_what_is_missing_and_keeps_a_foreign_mail_login(self):
-        # A copy of the playbooks next to a prod settings file, which the repository does not have yet.
-        copy = Path(self.home, 'repo')
-        shutil.copytree(ANSIBLE, copy / 'infra/ansible')
-        shutil.copy(ROOT / 'infra/parameters.yml', copy / 'infra/parameters.yml')
-        settings = copy / 'infra/environments/prod/terraform.tfvars.json'
-        settings.parent.mkdir(parents=True)
-        settings.write_text(json.dumps({'aws_account_id': '128902946203', 'ssm_region': 'sa-east-1'}))
         self.parameter('prod', 'mail-username').write_text('AKIAHANDMADE')
         self.parameter('prod', 'mail-password').write_text('hand-made-password')
         self.parameter('prod', 'db-password').write_text('kept-password')
-        result = self.run_playbook('prod', playbook=copy / 'infra/ansible/create-secrets.yml')
+        result = self.run_playbook('prod')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.parameter('prod', 'mail-username').read_text(), 'AKIAHANDMADE')
         self.assertEqual(self.parameter('prod', 'mail-password').read_text(), 'hand-made-password')

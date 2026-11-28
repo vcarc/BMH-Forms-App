@@ -2,13 +2,8 @@
 
 Run from the repo root with `python -m unittest discover -s tests/infra -t .`.
 """
-import itertools
-import json
-import os
 from pathlib import Path
 import re
-import subprocess
-import tempfile
 import unittest
 
 import yaml
@@ -111,62 +106,53 @@ class TestExpressionEvaluator(unittest.TestCase):
                 evaluate(expression, {})
 
 
-class TestReleaseProdCondition(unittest.TestCase):
-    """The real `if` of the release-prod job. The named scenarios are the specification; the full run only checks the expression against a second formulation."""
+class TestReleaseConditions(unittest.TestCase):
+    """The real `if` of the jobs that decide what a run does, evaluated on named scenarios. Prod is released only by hand; a push or a pull request never reaches it."""
 
-    # (name, event, staging result, staging deployed, rehearsal required, prod in scope, images result) -> released?; the last text is why.
+    # (event, environment input, action input, images result) -> (publish runs, staging released, prod released)
     SCENARIOS = [
-        ("staging off, harmless change", ("push", "skipped", "", "false", "true", "success"), True, "prod has its own server and nothing risky changed"),
-        ("staging has no server, harmless change", ("push", "success", "", "false", "true", "success"), True, "staging deployed nothing but nothing risky changed"),
-        ("staging deployed, harmless change", ("push", "success", "true", "false", "true", "success"), True, "the normal path"),
-        ("staging failed, harmless change", ("push", "failure", "", "false", "true", "success"), False, "a failing staging holds prod"),
-        ("staging cancelled, harmless change", ("push", "cancelled", "", "false", "true", "success"), False, "a cancelled staging holds prod"),
-        ("risky change, staging off", ("push", "skipped", "", "true", "true", "success"), False, "a risky change must be rehearsed on a real host first"),
-        ("risky change, staging deployed nothing", ("push", "success", "false", "true", "true", "success"), False, "staging ran but did not deploy it"),
-        ("risky change, staging deployed", ("push", "success", "true", "true", "true", "success"), True, "staging rehearsed it"),
-        ("images missing", ("push", "success", "true", "false", "true", "failure"), False, "nothing to deploy without digests"),
-        ("images skipped", ("push", "success", "true", "false", "true", "skipped"), False, "nothing to deploy without digests"),
-        ("prod out of scope", ("push", "success", "true", "false", "false", "success"), False, "this run does not work on prod"),
-        ("manual run, staging off", ("workflow_dispatch", "skipped", "", "false", "true", "success"), True, "a manual run does not depend on staging"),
-        ("manual run, images skipped", ("workflow_dispatch", "skipped", "", "false", "true", "skipped"), False, "a manual deploy needs the images"),
-        ("pull request, everything else failing", ("pull_request", "failure", "", "true", "true", "skipped"), True, "a pull request only plans prod"),
-        ("pull request, prod out of scope", ("pull_request", "success", "true", "false", "false", "skipped"), False, "nothing to plan"),
+        ("push", "", "", "success", True, True, False),
+        ("push", "", "", "failure", True, False, False),
+        ("push", "", "", "skipped", True, False, False),
+        ("pull_request", "", "", "skipped", False, True, False),
+        ("workflow_dispatch", "staging", "Build & Deploy", "success", True, True, False),
+        ("workflow_dispatch", "staging", "Deploy Existing Image", "success", False, True, False),
+        ("workflow_dispatch", "staging", "Deploy Existing Image", "skipped", False, False, False),
+        ("workflow_dispatch", "prod", "Deploy Existing Image", "success", False, False, True),
+        ("workflow_dispatch", "prod", "Deploy Existing Image", "failure", False, False, False),
+        ("workflow_dispatch", "prod", "Build & Deploy", "success", False, False, True),
     ]
 
     def setUp(self):
-        self.condition = load("cd.yml")["jobs"]["release-prod"]["if"]
+        self.jobs = load("cd.yml")["jobs"]
 
-    def releases(self, event, staging_result="success", deployed="true", rehearsal="false", prod="true", images="success", targets="success", job_status="success"):
-        context = {"github": {"event_name": event},
-                   "needs": {"targets": {"result": targets, "outputs": {"prod": prod, "rehearsal_required": rehearsal}},
-                             "images": {"result": images},
-                             "release-staging": {"result": staging_result, "outputs": {"deployed": deployed}}}}
-        return runs(self.condition, context, job_status)
+    def context(self, event, environment, action, images, ref="refs/heads/main"):
+        return {"github": {"event_name": event, "ref": ref}, "inputs": {"environment": environment, "action": action},
+                "needs": {"images": {"result": images}, "publish": {"result": "success"}}}
 
-    def test_named_scenarios(self):
-        for name, arguments, expected, reason in self.SCENARIOS:
-            with self.subTest(name, reason=reason):
-                self.assertEqual(self.releases(*arguments), expected, reason)
+    def test_each_scenario_decides_publish_staging_and_prod(self):
+        for event, environment, action, images, publishes, staging, prod in self.SCENARIOS:
+            with self.subTest(event=event, environment=environment, action=action, images=images):
+                context = self.context(event, environment, action, images)
+                self.assertEqual(runs(self.jobs["publish"]["if"], context), publishes)
+                self.assertEqual(runs(self.jobs["release-staging"]["if"], context), staging)
+                self.assertEqual(runs(self.jobs["release-prod"]["if"], context), prod)
 
-    def test_every_combination_agrees_with_the_rules_as_a_decision(self):
-        def decision(event, staging, deployed, rehearsal, prod, images):
-            if prod != "true":
-                return False
-            if event == "pull_request":
-                return True
-            if images != "success" or staging in ("failure", "cancelled"):
-                return False
-            return not (rehearsal == "true" and deployed != "true")
+    def test_a_cancelled_run_releases_nothing(self):
+        context = self.context("push", "", "", "success")
+        for name in ("release-staging", "release-prod"):
+            self.assertFalse(runs(self.jobs[name]["if"], context, "cancelled"), name)
 
-        for combination in itertools.product(("push", "pull_request", "workflow_dispatch"), ("success", "skipped", "failure", "cancelled"), ("true", "", "false"),
-                                             ("true", "false"), ("true", "false"), ("success", "skipped", "failure")):
-            with self.subTest(combination=combination):
-                self.assertEqual(self.releases(*combination), decision(*combination))
+    def test_nothing_is_published_from_another_branch(self):
+        context = self.context("push", "", "", "success", ref="refs/heads/other")
+        self.assertFalse(runs(self.jobs["publish"]["if"], context))
 
-    def test_a_failed_selection_or_a_cancelled_run_releases_nothing(self):
-        self.assertFalse(self.releases("push", targets="failure"))
-        self.assertFalse(self.releases("pull_request", targets="skipped"))
-        self.assertFalse(self.releases("push", job_status="cancelled"))
+    def test_the_images_job_waits_for_a_published_or_skipped_publish_and_never_runs_on_a_pull_request(self):
+        for event, publish, expected in [("push", "success", True), ("push", "skipped", True), ("push", "failure", False), ("pull_request", "skipped", False),
+                                         ("workflow_dispatch", "success", True)]:
+            context = {"github": {"event_name": event}, "needs": {"publish": {"result": publish}}}
+            with self.subTest(event=event, publish=publish):
+                self.assertEqual(runs(self.jobs["images"]["if"], context), expected)
 
 
 class TestRunName(unittest.TestCase):
@@ -175,8 +161,8 @@ class TestRunName(unittest.TestCase):
         return interpolate(load("cd.yml")["run-name"], context)
 
     def test_each_event_gets_its_title(self):
-        self.assertEqual(self.title("pull_request"), "PR #12 → staging, prod: Terraform Plan")
-        self.assertEqual(self.title("push"), "main → staging → prod: Build & Deploy")
+        self.assertEqual(self.title("pull_request"), "PR #12 → staging: Terraform Plan")
+        self.assertEqual(self.title("push"), "main → staging: Build & Deploy")
         self.assertEqual(self.title("workflow_dispatch", environment="prod", action="Deploy Existing Image"), "prod: Deploy Existing Image")
         self.assertEqual(self.title("workflow_dispatch", environment="staging", action="Build & Deploy"), "staging: Build & Deploy")
 
@@ -240,78 +226,6 @@ class TestAllCiJobsPassed(unittest.TestCase):
         self.assertTrue(runs(self.gate["steps"][0]["if"], needs, "cancelled"))
         self.assertTrue(runs(self.gate["steps"][0]["if"], needs, "failure"))
         self.assertFalse(runs(self.gate["steps"][0]["if"], {"needs": {"a": {"result": "success"}}}, "cancelled"))
-
-
-class TestRecordReleaseCondition(unittest.TestCase):
-    """record-release moves the deployed tag only after a successful deploy of an environment that may hold real data (its synthetic_data is not true)."""
-
-    def setUp(self):
-        self.job = load("release-environment.yml")["jobs"]["record-release"]
-
-    def runs(self, deploy_result, configuration):
-        context = {"needs": {"deploy": {"result": deploy_result}, "host": {"result": "success", "outputs": {"configuration": configuration}}}}
-        return job_runs(self.job["if"], context)
-
-    def test_it_needs_the_deploy_and_the_host_job(self):
-        self.assertEqual(sorted(self.job["needs"]), ["deploy", "host"])
-
-    def test_only_a_successful_deploy_of_an_environment_that_may_hold_real_data_is_recorded(self):
-        for synthetic, absent in ((True, False), (False, False), (None, True)):
-            configuration = "{}" if absent else json.dumps({"bmh_synthetic_data": synthetic})
-            for result in ("success", "failure", "cancelled", "skipped"):
-                with self.subTest(deploy=result, synthetic_data="absent" if absent else synthetic):
-                    self.assertEqual(self.runs(result, configuration), result == "success" and synthetic is not True)
-
-
-class TestExplainProdHold(unittest.TestCase):
-    def reason(self, **env):
-        with tempfile.TemporaryDirectory(prefix="prod-hold-") as directory:
-            summary = Path(directory) / "summary"
-            summary.touch()
-            clean = {key: value for key, value in os.environ.items() if not key.startswith(("STAGING_", "IMAGES_", "REHEARSAL_"))}
-            result = subprocess.run(["bash", str(ROOT / "scripts/ci/explain_prod_hold.sh")], capture_output=True, text=True,
-                                    env=dict(clean, GITHUB_STEP_SUMMARY=str(summary), **env))
-            self.assertEqual(result.returncode, 0, result.stderr)
-            lines = summary.read_text().splitlines()
-            self.assertEqual(len(lines), 1)
-            return lines[0]
-
-    def test_each_cause_gets_its_own_accurate_line(self):
-        for result, words in (("failure", "failed"), ("cancelled", "was cancelled")):
-            with self.subTest("staging " + result):
-                line = self.reason(STAGING_RESULT=result, IMAGES_RESULT="success", REHEARSAL_REQUIRED="false", STAGING_DEPLOYED="")
-                self.assertIn(f"the staging release {words}. Fix staging", line)
-        line = self.reason(STAGING_RESULT="skipped", IMAGES_RESULT="success", REHEARSAL_REQUIRED="true", STAGING_DEPLOYED="")
-        self.assertIn("did not deploy", line)
-        self.assertIn("Infra - Terraform Apply", line)
-        self.assertIn("changed since prod last released (tag deployed/prod)", line)
-        self.assertIn("re-run the jobs of the LATEST run", line)
-        for result, words in (("failure", "failed"), ("skipped", "was skipped"), ("cancelled", "was cancelled"), ("", "did not run")):
-            with self.subTest("images " + result):
-                line = self.reason(STAGING_RESULT="success", IMAGES_RESULT=result, REHEARSAL_REQUIRED="false", STAGING_DEPLOYED="true")
-                self.assertIn(f"image digests were not found (the images job {words})", line)
-        line = self.reason(STAGING_RESULT="success", IMAGES_RESULT="success", REHEARSAL_REQUIRED="false", STAGING_DEPLOYED="true")
-        self.assertIn("its conditions were not met", line)
-
-    def test_a_failed_staging_wins_over_the_other_causes(self):
-        line = self.reason(STAGING_RESULT="failure", IMAGES_RESULT="failure", REHEARSAL_REQUIRED="true", STAGING_DEPLOYED="")
-        self.assertIn("the staging release failed", line)
-        self.assertNotIn("image digests", line)
-
-    def test_the_job_passes_the_four_values_the_script_reads(self):
-        step = next(step for step in load("cd.yml")["jobs"]["prod-not-released"]["steps"] if "run" in step)
-        self.assertEqual(step["run"], "bash scripts/ci/explain_prod_hold.sh")
-        self.assertEqual(set(step["env"]), {"STAGING_RESULT", "IMAGES_RESULT", "REHEARSAL_REQUIRED", "STAGING_DEPLOYED"})
-
-    def test_the_job_fires_for_a_skipped_prod_release_on_a_push_or_manual_run_but_never_in_a_cancelled_run(self):
-        job_if = load("cd.yml")["jobs"]["prod-not-released"]["if"]
-        for event, prod, release, status, expected in [("push", "true", "skipped", "success", True), ("push", "true", "success", "success", False),
-                                                       ("push", "false", "skipped", "success", False), ("pull_request", "true", "skipped", "success", False),
-                                                       ("workflow_dispatch", "true", "skipped", "success", True), ("push", "true", "skipped", "cancelled", False),
-                                                       ("push", "true", "skipped", "failure", True)]:
-            context = {"github": {"event_name": event}, "needs": {"targets": {"outputs": {"prod": prod}}, "release-prod": {"result": release}}}
-            with self.subTest(event=event, prod=prod, release=release, status=status):
-                self.assertEqual(runs(job_if, context, status), expected)
 
 
 if __name__ == "__main__":

@@ -1,7 +1,7 @@
 name: Set up infrastructure job
-description: Read the environment configuration, sign in to AWS with the plan or apply role, install Terraform, and initialize state.
-# Needs, from the calling job or workflow: ENVIRONMENT, TF_ROOT (infra/environments, where Terraform runs), TF_VALUES (infra/environments/<environment>, its terraform.tfvars.json). The account and regions come from the environment's terraform.tfvars.json.
-# The repository must already be checked out.
+description: Sign in to AWS with the plan or apply role, install Terraform, and initialize the environment's state.
+# Needs, from the calling workflow: ENVIRONMENT, TF_ROOT (infra/environments/<environment>, where Terraform runs), AWS_ACCOUNT_ID and AWS_REGION.
+# The repository must already be checked out. The state key is written in the environment's own versions.tf.
 inputs:
   role:
     description: plan (read-only, any branch) or apply (protected GitHub Environment).
@@ -12,10 +12,6 @@ runs:
     - name: Load pinned versions
       shell: bash
       run: grep -E '^[A-Z_]+=' versions.env >> "$GITHUB_ENV"
-
-    - name: Read the account and regions from the environment configuration
-      shell: bash
-      run: bash scripts/ci/read_environment_settings.sh
 
     - name: Sign in to AWS
       uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
@@ -32,4 +28,4 @@ runs:
 
     - name: Initialize Terraform state
       shell: bash
-      run: bash scripts/ci/init_terraform.sh
+      run: terraform -chdir="$TF_ROOT" init -input=false -lockfile=readonly

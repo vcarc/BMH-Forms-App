@@ -5,11 +5,6 @@ mock_provider "aws" {
     defaults = { arn = "arn:aws:iam::000000000000:oidc-provider/token.actions.githubusercontent.com" }
   }
 }
-# Mock providers cannot import, so the adopted production address stands in as an existing resource.
-override_resource {
-  target = aws_lightsail_static_ip.environment["prod"]
-  values = { arn = "arn:aws:lightsail:us-east-1:000000000000:StaticIp/synthetic-prod", ip_address = "203.0.113.30" }
-}
 variables {
   # Test defaults override ignored operator inputs in local checkouts.
   operator_user_arn           = null
@@ -18,8 +13,7 @@ variables {
   github_owner_id             = null
   github_repository_id        = null
   github_repository           = null
-  environments                = []
-  environments_directory      = "tests/fixtures/none"
+  environments                = {}
   aws_region                  = "us-east-1"
   ssm_region                  = "sa-east-1"
   aws_account_id              = "000000000000"
@@ -27,16 +21,15 @@ variables {
 run "github_access_disabled_by_default" {
   command = plan
   assert {
-    condition     = length(aws_iam_role.infra_plan) == 0 && length(aws_iam_role.infra_apply) == 0 && length(aws_iam_openid_connect_provider.github) == 0 && length(aws_iam_policy.infrastructure) == 0 && length(aws_iam_policy.restore) == 0 && length(aws_lightsail_static_ip.environment) == 0
+    condition     = length(aws_iam_role.infra_plan) == 0 && length(aws_iam_role.infra_apply) == 0 && length(aws_iam_openid_connect_provider.github) == 0 && length(aws_iam_policy.infrastructure) == 0 && length(aws_iam_policy.restore) == 0 && length(aws_lightsail_static_ip.environment) == 0 && length(aws_iam_role_policy.staging_destroy) == 0
     error_message = "Bootstrap must not enable GitHub access without a repository."
   }
 }
 run "staging_trust_and_permissions" {
   command = plan
   variables {
-    github_repository      = "synthetic-owner/synthetic-repo"
-    environments           = ["staging"]
-    environments_directory = "tests/fixtures/synthetic_staging"
+    github_repository = "synthetic-owner/synthetic-repo"
+    environments      = { staging = {} }
   }
   assert {
     condition     = length(aws_iam_role.infra_plan) == 1 && length(aws_iam_role.infra_apply) == 1 && length(aws_iam_openid_connect_provider.github) == 0 && aws_iam_role.infra_apply["staging"].max_session_duration == 3600
@@ -69,7 +62,7 @@ run "immutable_github_subject" {
     github_owner_id             = "123"
     github_repository_id        = "456"
     create_github_oidc_provider = true
-    environments                = ["staging"]
+    environments                = { staging = {} }
   }
   assert {
     condition     = length(aws_iam_openid_connect_provider.github) == 1 && jsondecode(aws_iam_role.infra_apply["staging"].assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"] == "repo:synthetic-owner@123/synthetic-repo@456:environment:staging"
@@ -81,16 +74,15 @@ run "reject_partial_subject_ids" {
   variables {
     github_repository = "synthetic-owner/synthetic-repo"
     github_owner_id   = "123"
-    environments      = ["staging"]
+    environments      = { staging = {} }
   }
   expect_failures = [aws_iam_role.infra_apply["staging"]]
 }
 run "production_is_separate" {
   command = plan
   variables {
-    github_repository      = "synthetic-owner/synthetic-repo"
-    environments           = ["staging", "prod"]
-    environments_directory = "tests/fixtures/synthetic_staging"
+    github_repository = "synthetic-owner/synthetic-repo"
+    environments      = { staging = {}, prod = {} }
   }
   assert {
     condition     = jsondecode(aws_iam_role.infra_apply["prod"].assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"] == "repo:synthetic-owner/synthetic-repo:environment:prod" && jsondecode(aws_iam_role.deploy["prod"].assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"] == "repo:synthetic-owner/synthetic-repo:environment:prod" && !can(jsondecode(aws_iam_role.deploy["prod"].assume_role_policy).Statement[0].Condition.StringLike)
@@ -102,23 +94,11 @@ run "production_is_separate" {
   }
   assert {
     condition     = contains(one([for s in jsondecode(aws_iam_role_policy.infra_plan["staging"].policy).Statement : s.Resource if s.Sid == "ReadEnvironmentParameters"]), "arn:aws:ssm:sa-east-1:000000000000:parameter/bmh/staging/allowed-cidrs") && !strcontains(aws_iam_role_policy.infra_plan["prod"].policy, "allowed-cidrs")
-    error_message = "Only the plan role of the environment with synthetic data may read an allow-list; prod's plan role has none."
+    error_message = "Only staging has an allow-list for its plan role to read; prod's plan role has none."
   }
   assert {
-    condition     = contains(one([for s in jsondecode(aws_iam_policy.infrastructure["staging"].policy).Statement : s.Action if s.Sid == "ConfigureEnvironmentInstance"]), "lightsail:DeleteInstance") && !strcontains(aws_iam_policy.infrastructure["prod"].policy, "lightsail:DeleteInstance")
-    error_message = "Only the environment with synthetic data may delete its instance."
-  }
-}
-run "synthetic_data_not_the_environment_name_grants_the_allow_list_read" {
-  command = plan
-  variables {
-    github_repository      = "synthetic-owner/synthetic-repo"
-    environments           = ["prod"]
-    environments_directory = "tests/fixtures/synthetic_prod"
-  }
-  assert {
-    condition     = contains(one([for s in jsondecode(aws_iam_role_policy.infra_plan["prod"].policy).Statement : s.Resource if s.Sid == "ReadEnvironmentParameters"]), "arn:aws:ssm:sa-east-1:000000000000:parameter/bmh/prod/allowed-cidrs")
-    error_message = "synthetic_data = true must let the plan role read the allow-list whatever the environment is called."
+    condition     = strcontains(aws_iam_role_policy.staging_destroy["staging"].policy, "lightsail:DeleteInstance") && length(aws_iam_role_policy.staging_destroy) == 1 && !strcontains(aws_iam_policy.infrastructure["prod"].policy, "lightsail:DeleteInstance")
+    error_message = "Only staging may delete its instance; prod's roles never can."
   }
 }
 run "reject_repository_wildcards" {
@@ -130,9 +110,8 @@ run "reject_repository_wildcards" {
 run "deploy_role_is_exact_environment_and_narrow" {
   command = plan
   variables {
-    github_repository      = "synthetic-owner/synthetic-repo"
-    environments           = ["staging"]
-    environments_directory = "tests/fixtures/dns_staging"
+    github_repository = "synthetic-owner/synthetic-repo"
+    environments      = { staging = { dns_record = { zone_id = "ZSYNTHETIC", name = "staging.example.test" } } }
   }
   assert {
     condition = tomap(jsondecode(aws_iam_role.deploy["staging"].assume_role_policy).Statement[0].Condition.StringEquals) == tomap({

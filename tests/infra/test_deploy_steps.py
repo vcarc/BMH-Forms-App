@@ -68,7 +68,7 @@ class TestDeploySteps(unittest.TestCase):
             **host, "bmh_account_id": "123456789012", "bmh_commit": self.main,
             "bmh_image": f"ghcr.io/owner/repo@{APP_DIGEST}", "bmh_nginx_image": f"ghcr.io/owner/repo-nginx@{NGINX_DIGEST}"})
 
-    def test_diagnostics_are_read_only_and_copy_application_logs_for_synthetic_data_only(self):
+    def test_diagnostics_are_read_only_and_copy_application_logs_for_staging_only(self):
         # Comments explain what the script avoids, so only its commands are checked.
         script = "\n".join(line for line in (ROOT / "scripts/ci/server_diagnostics.sh").read_text().splitlines() if not line.lstrip().startswith("#"))
         for forbidden in ("inspect", ".deploy/environment", "printenv", "compose", ".env", "credentials", "GHCR"):
@@ -84,7 +84,7 @@ class TestDeploySteps(unittest.TestCase):
         self.assertIs(step["continue-on-error"], True)
         self.assertNotIn("env", step)
 
-    def diagnostics_flag(self, release):
+    def diagnostics_flag(self, environment):
         # Runs the script with a fake ssh that records the argument the remote part receives.
         with tempfile.TemporaryDirectory(prefix="diagnostics-") as directory:
             temp = Path(directory)
@@ -93,19 +93,17 @@ class TestDeploySteps(unittest.TestCase):
             ssh.write_text('#!/usr/bin/env bash\nshift 6; echo "$1" > "$TEMP_LOG"; cat > /dev/null\n')
             ssh.chmod(0o755)
             (temp / "config").write_text("")
-            if release is not None:
-                (temp / "release.json").write_text(json.dumps(release))
-            env = dict(os.environ, PATH=f"{temp / 'bin'}:{os.environ['PATH']}", ENVIRONMENT="any", RUNNER_TEMP=str(temp),
+            env = dict(os.environ, PATH=f"{temp / 'bin'}:{os.environ['PATH']}", ENVIRONMENT=environment, RUNNER_TEMP=str(temp),
                        BMH_SSH_CONFIG=str(temp / "config"), TEMP_LOG=str(temp / "log"))
             result = subprocess.run(["bash", str(ROOT / "scripts/ci/server_diagnostics.sh")], capture_output=True, text=True, env=env)
             self.assertEqual(result.returncode, 0, result.stderr)
             return (temp / "log").read_text().strip()
 
-    def test_application_logs_follow_the_synthetic_data_value_not_the_environment_name(self):
-        self.assertEqual(self.diagnostics_flag({"bmh_environment": "prod", "bmh_synthetic_data": True}), "true")
-        self.assertEqual(self.diagnostics_flag({"bmh_environment": "staging", "bmh_synthetic_data": False}), "false")
-        self.assertEqual(self.diagnostics_flag({"bmh_environment": "staging"}), "false")
-        self.assertEqual(self.diagnostics_flag(None), "false")
+    def test_application_logs_are_printed_for_staging_only_because_prod_holds_real_patient_data(self):
+        self.assertEqual(self.diagnostics_flag("staging"), "true")
+        self.assertEqual(self.diagnostics_flag("prod"), "false")
+        self.assertEqual(self.diagnostics_flag(""), "false")
+        self.assertEqual(self.diagnostics_flag("qa"), "false")
 
 
 def action_script(action, name):
@@ -233,19 +231,22 @@ class TestSshSteps(unittest.TestCase):
 
 class TestHostJobOutput(unittest.TestCase):
     def test_the_configuration_output_has_no_account_id_but_the_release_still_gets_the_bucket(self):
+        workflow = yaml.safe_load((ROOT / ".github/workflows/release-environment.yml").read_text())
+        host_step = next(step for step in workflow["jobs"]["host"]["steps"] if step.get("name") == "Read the server and settings from remote state")
         with tempfile.TemporaryDirectory(prefix="host-job-") as directory:
             temp = Path(directory)
             (temp / "bin").mkdir()
-            outputs = {"instance_enabled": {"value": True}, "instance_name": {"value": "i"}, "domain": {"value": "s.example.test."},
+            outputs = {"instance_name": {"value": "i"}, "domain": {"value": "s.example.test."},
                        "host_configuration": {"value": {"bmh_environment": "staging", "bmh_account_id": "123456789012", "bmh_region": "eu-west-1",
                                                     "bmh_address": "203.0.113.20", "bmh_dns_managed": True}}}
-            (temp / "outputs.json").write_text(json.dumps(outputs))
+            (temp / "fixture.json").write_text(json.dumps(outputs))
             terraform = temp / "bin/terraform"
-            terraform.write_text(f"#!/bin/bash\ncat {temp / 'outputs.json'}\n")
+            terraform.write_text(f"#!/bin/bash\ncat {temp / 'fixture.json'}\n")
             terraform.chmod(0o755)
+            (temp / "out").touch()
             env = dict(os.environ, PATH=f"{temp / 'bin'}:{os.environ['PATH']}", RUNNER_TEMP=str(temp), GITHUB_OUTPUT=str(temp / "out"),
-                       GITHUB_ENV=str(temp / "genv"), TF_ROOT="infra/environments", ENVIRONMENT="staging", AWS_ACCOUNT_ID="123456789012", AWS_REGION="eu-west-1")
-            result = subprocess.run(["bash", str(ROOT / "scripts/ci/read_host_outputs.sh")], env=env, capture_output=True, text=True)
+                       GITHUB_ENV=str(temp / "genv"), TF_ROOT="infra/environments/staging", ENVIRONMENT="staging", AWS_ACCOUNT_ID="123456789012", AWS_REGION="eu-west-1")
+            result = subprocess.run(["bash", "-eo", "pipefail", "-c", host_step["run"]], env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             configuration = next(line for line in (temp / "out").read_text().splitlines() if line.startswith("configuration="))
             self.assertNotRegex(configuration, r"\d{12}")

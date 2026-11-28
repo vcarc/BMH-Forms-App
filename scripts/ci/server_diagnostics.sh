@@ -1,15 +1,14 @@
 #!/usr/bin/env bash
 # Prints read-only facts about the server to the job log when the deploy or the acceptance check failed.
 # Needs ENVIRONMENT and, when there is SSH access, BMH_SSH_CONFIG (set by the ssh-access action); run it from the repository root.
-# No compose (it needs the secrets), no inspect, no environment, no credentials, no .env. Application logs can hold personal data, so they are printed only when the release settings say the environment holds
-# synthetic data only (bmh_synthetic_data in $RUNNER_TEMP/release.json; false when missing).
+# No compose (it needs the secrets), no inspect, no environment, no credentials, no .env. Application logs can hold personal data, so they are printed only for staging, which holds synthetic data only.
 set -euo pipefail
 
 [ -f "${BMH_SSH_CONFIG:-}" ] || { echo "There is no SSH access to collect diagnostics."; exit 0; }
-synthetic_data=$(jq -r '.bmh_synthetic_data // false' "${RUNNER_TEMP:-/nonexistent}/release.json" 2> /dev/null || echo false)
-[ "$synthetic_data" = true ] || synthetic_data=false
+show_logs=false
+if [ "${ENVIRONMENT:-}" = staging ]; then show_logs=true; fi
 echo "::group::Server diagnostics for $ENVIRONMENT"
-ssh -F "$BMH_SSH_CONFIG" bmh-target bash -s -- "$synthetic_data" 2>&1 <<'REMOTE' | sed -n '1,400p' || echo "Server diagnostics could not be collected."
+ssh -F "$BMH_SSH_CONFIG" bmh-target bash -s -- "$show_logs" 2>&1 <<'REMOTE' | sed -n '1,400p' || echo "Server diagnostics could not be collected."
 cd /opt/bmh-forms-app || exit 0
 step() { printf '\n--- %s\n' "$*"; }
 step date; date -u || true
