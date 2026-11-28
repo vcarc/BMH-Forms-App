@@ -41,7 +41,6 @@ resource "aws_sns_topic_subscription" "email" {
 # value is the signal. All 26 hourly periods must lack a success: 24 hours between backups plus 2 hours of slack.
 # (CloudWatch allows 7 days for hourly periods.) The same alarm covers a failed backup, a stopped timer and a dead host.
 resource "aws_cloudwatch_metric_alarm" "backup" {
-  count               = var.instance_enabled ? 1 : 0
   alarm_name          = "${local.alarm_prefix}-health"
   alarm_description   = "${var.environment} has had no successful daily backup for 26 hours. Expected to stay in ALARM on a new server until the first 06:00 UTC backup, or start bmh-backup@<user>.service by hand once."
   namespace           = "BMH/Backups"
@@ -71,7 +70,6 @@ resource "aws_cloudwatch_log_metric_filter" "server_errors" {
     value     = "1"
   }
 }
-# Not tied to instance_enabled: with no server there is no traffic, so the alarm just stays OK.
 resource "aws_cloudwatch_metric_alarm" "server_errors" {
   alarm_name          = "${local.name_prefix}-nginx-5xx"
   alarm_description   = "${var.environment} answered at least 10 requests with a 5xx status in 5 minutes."

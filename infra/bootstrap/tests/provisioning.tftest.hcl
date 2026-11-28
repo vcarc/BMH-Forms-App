@@ -25,8 +25,9 @@ variables {
   ssm_region                  = "sa-east-1"
   aws_account_id              = "000000000000"
   github_repository           = "synthetic-owner/synthetic-repo"
-  environments                = ["staging"]
-  environments_directory      = "tests/fixtures/dns_synthetic_staging"
+  environments = {
+    staging = { dns_record = { zone_id = "ZSYNTHETIC", name = "staging.example.test" } }
+  }
 }
 
 run "staging_provisioning_is_scoped" {
@@ -53,11 +54,11 @@ run "staging_provisioning_is_scoped" {
   }
   assert {
     condition     = alltrue([for s in jsondecode(aws_iam_policy.infrastructure["staging"].policy).Statement : !contains(try(tolist(s.Action), [s.Action]), "s3:DeleteObject") || s.Sid == "ManageEnvironmentStateLock"])
-    error_message = "Only the lock file may be deleted; never the state or backup objects."
+    error_message = "Only the lock file may be deleted by the shared infrastructure policy; never the state or backup objects."
   }
   assert {
-    condition     = length(aws_lightsail_static_ip.environment) == 0 && !strcontains(aws_iam_policy.infrastructure["staging"].policy, "StaticIp/") && contains(one([for s in jsondecode(aws_iam_policy.infrastructure["staging"].policy).Statement : s.Action if s.Sid == "ConfigureEnvironmentInstance"]), "lightsail:DeleteInstance")
-    error_message = "Staging must allocate no static IP and get only tag-scoped instance deletion."
+    condition     = length(aws_lightsail_static_ip.environment) == 0 && !strcontains(aws_iam_policy.infrastructure["staging"].policy, "StaticIp/")
+    error_message = "Staging must allocate no static IP."
   }
   assert {
     condition     = one([for s in jsondecode(aws_iam_policy.infrastructure["staging"].policy).Statement : s.Condition.StringEquals["aws:ResourceTag/Environment"] if s.Sid == "TagEnvironmentInstance"]) == "staging" && !strcontains(aws_iam_policy.infrastructure["staging"].policy, "lightsail:UntagResource")
@@ -72,7 +73,7 @@ run "person_owned_parameters_are_read_only_and_environment_scoped" {
   command = plan
   assert {
     condition     = one([for s in jsondecode(aws_iam_policy.infrastructure["staging"].policy).Statement : s if s.Sid == "ReadPersonOwnedParameters"]) == { Sid = "ReadPersonOwnedParameters", Effect = "Allow", Action = ["ssm:GetParameter"], Resource = ["arn:aws:ssm:sa-east-1:000000000000:parameter/bmh/backup/staging/alert-recipient", "arn:aws:ssm:sa-east-1:000000000000:parameter/bmh/staging/allowed-cidrs"] }
-    error_message = "The apply role may only read its own environment's alert recipient and, with synthetic data, its allow-list."
+    error_message = "The apply role may only read its own environment's alert recipient and, for staging, its allow-list."
   }
   assert {
     condition     = !strcontains(one([for s in jsondecode(aws_iam_policy.infrastructure["staging"].policy).Statement : jsonencode(s) if s.Sid == "ManageEnvironmentMetadata"]), "allowed-cidrs")
@@ -102,6 +103,33 @@ run "plan_role_reads_every_setting_terraform_refreshes" {
     error_message = "Changing an instance's ports, which includes closing the old rules when the firewall is replaced, stays limited to instances tagged for this project and environment."
   }
 }
+run "staging_may_delete_only_what_terraform_created_there" {
+  command = plan
+  assert {
+    condition     = one([for s in jsondecode(aws_iam_role_policy.staging_destroy["staging"].policy).Statement : s.Condition.StringEquals if s.Sid == "DeleteEnvironmentInstance"]) == { "aws:ResourceTag/Project" = "BMH", "aws:ResourceTag/Environment" = "staging" }
+    error_message = "Instance deletion must stay limited to instances tagged for this project and for staging."
+  }
+  assert {
+    condition     = one([for s in jsondecode(aws_iam_role_policy.staging_destroy["staging"].policy).Statement : s.Resource if s.Sid == "DeleteBackupBucket"]) == "arn:aws:s3:::bmh-staging-backups-000000000000-us-east-1-an" && one([for s in jsondecode(aws_iam_role_policy.staging_destroy["staging"].policy).Statement : s.Resource if s.Sid == "DeleteBackupObjects"]) == "arn:aws:s3:::bmh-staging-backups-000000000000-us-east-1-an/*"
+    error_message = "Deleting the backup bucket and its backups must name staging's bucket only."
+  }
+  assert {
+    condition     = one([for s in jsondecode(aws_iam_role_policy.staging_destroy["staging"].policy).Statement : s.Resource if s.Sid == "DeleteTerraformManagedParameters"]) == ["arn:aws:ssm:sa-east-1:000000000000:parameter/bmh/staging/db-user", "arn:aws:ssm:sa-east-1:000000000000:parameter/bmh/staging/domain", "arn:aws:ssm:sa-east-1:000000000000:parameter/bmh/backup/staging/bucket", "arn:aws:ssm:sa-east-1:000000000000:parameter/bmh/backup/staging/region"]
+    error_message = "Only the four parameters Terraform manages may be deleted, each by exact name."
+  }
+  assert {
+    condition     = one([for s in jsondecode(aws_iam_role_policy.staging_destroy["staging"].policy).Statement : s.Resource if s.Sid == "DeleteAlertSubscription"]) == ["arn:aws:sns:us-east-1:000000000000:bmh-staging-backup-alerts", "arn:aws:sns:us-east-1:000000000000:bmh-staging-backup-alerts:*"] && one([for s in jsondecode(aws_iam_role_policy.staging_destroy["staging"].policy).Statement : s.Action if s.Sid == "DeleteAlertSubscription"]) == ["sns:Unsubscribe"]
+    error_message = "Deleting the email subscription needs sns:Unsubscribe on the subscription's own ARN (the topic ARN plus an id), and only for staging's topic."
+  }
+  assert {
+    condition     = !strcontains(aws_iam_role_policy.staging_destroy["staging"].policy, "alert-recipient") && !strcontains(aws_iam_role_policy.staging_destroy["staging"].policy, "allowed-cidrs") && !strcontains(one([for s in jsondecode(aws_iam_role_policy.staging_destroy["staging"].policy).Statement : jsonencode(s) if s.Sid == "DeleteTerraformManagedParameters"]), "*")
+    error_message = "No wildcard may delete parameters, and a parameter a person created must never be deletable: it survives every destroy."
+  }
+  assert {
+    condition     = !strcontains(aws_iam_role_policy.infra_plan["staging"].policy, "ssm:Delete") && !strcontains(aws_iam_role_policy.infra_plan["staging"].policy, "\"s3:DeleteBucket\"") && !strcontains(aws_iam_role_policy.infra_plan["staging"].policy, "lightsail:Delete") && !strcontains(aws_iam_policy.infrastructure["staging"].policy, "ssm:Delete") && !strcontains(aws_iam_policy.infrastructure["staging"].policy, "\"s3:DeleteBucket\"") && !strcontains(aws_iam_policy.infrastructure["staging"].policy, "lightsail:DeleteInstance") && !strcontains(aws_iam_policy.infrastructure["staging"].policy, "sns:Unsubscribe") && !strcontains(aws_iam_role_policy.infra_plan["staging"].policy, "sns:Unsubscribe")
+    error_message = "Only the staging destroy policy deletes the server, the bucket, the parameters and the subscription; the plan role and the shared policy never do."
+  }
+}
 run "service_policies_are_static_least_privilege" {
   command = plan
   assert {
@@ -113,7 +141,7 @@ run "service_policies_are_static_least_privilege" {
     error_message = "The restore operator must stay read-only and prefix-restricted."
   }
   assert {
-    condition     = [for s in jsondecode(aws_iam_policy.server["staging"].policy).Statement : s.Sid] == ["S3BackupUpload", "PublishBackupHealth", "PublishApplicationLogs", "SendServerAlerts"] && toset(jsondecode(aws_iam_policy.server["staging"].policy).Statement[0].Action) == toset(["s3:PutObject", "s3:AbortMultipartUpload"]) && jsondecode(aws_iam_policy.server["staging"].policy).Statement[0].Resource == "arn:aws:s3:::bmh-staging-backups-000000000000-us-east-1/mysql/*"
+    condition     = [for s in jsondecode(aws_iam_policy.server["staging"].policy).Statement : s.Sid] == ["S3BackupUpload", "PublishBackupHealth", "PublishApplicationLogs", "SendServerAlerts"] && toset(jsondecode(aws_iam_policy.server["staging"].policy).Statement[0].Action) == toset(["s3:PutObject", "s3:AbortMultipartUpload"]) && jsondecode(aws_iam_policy.server["staging"].policy).Statement[0].Resource == "arn:aws:s3:::bmh-staging-backups-000000000000-us-east-1-an/mysql/*"
     error_message = "The server identity uploads backups only under mysql/, publishes the metric and writes logs."
   }
   assert {
@@ -128,63 +156,49 @@ run "service_policies_are_static_least_privilege" {
 run "production_provisioning_has_separate_state" {
   command = plan
   variables {
-    environments           = ["prod"]
-    environments_directory = "tests/fixtures/static_ip_prod"
+    environments = { prod = {} }
   }
   assert {
     condition     = strcontains(aws_iam_policy.infrastructure["prod"].policy, "bmh/prod/terraform.tfstate") && !strcontains(aws_iam_policy.infrastructure["prod"].policy, "/staging/") && !strcontains(aws_iam_policy.server["prod"].policy, "/staging/")
     error_message = "Production must have separate state, parameters, logs, bucket and identities."
   }
 }
-run "production_has_no_instance_deletion_grant" {
+run "production_has_no_deletion_grant_for_the_server_the_bucket_or_parameters" {
   command = plan
   variables {
-    environments           = ["prod"]
-    environments_directory = "tests/fixtures/static_ip_production"
+    environments = { staging = {}, prod = { static_ip_name = "synthetic-prod" } }
   }
   assert {
-    condition     = length(aws_lightsail_static_ip.environment) == 1 && !strcontains(aws_iam_policy.infrastructure["prod"].policy, "lightsail:DeleteInstance")
-    error_message = "An environment without synthetic data may not delete its tagged instance; production keeps its protected static IP."
+    condition     = length(aws_iam_role_policy.staging_destroy) == 1 && !contains(keys(aws_iam_role_policy.staging_destroy), "prod")
+    error_message = "Only staging has a destroy policy; production's roles hold none."
+  }
+  assert {
+    condition     = !strcontains(aws_iam_policy.infrastructure["prod"].policy, "lightsail:DeleteInstance") && !strcontains(aws_iam_policy.infrastructure["prod"].policy, "\"s3:DeleteBucket\"") && !strcontains(aws_iam_policy.infrastructure["prod"].policy, "ssm:Delete") && !strcontains(aws_iam_policy.infrastructure["prod"].policy, "sns:Unsubscribe") && !strcontains(aws_iam_role_policy.infra_plan["prod"].policy, "ssm:Delete")
+    error_message = "Production may not delete its instance, its backup bucket or its parameters."
   }
   assert {
     condition     = !strcontains(aws_iam_policy.infrastructure["prod"].policy, "allowed-cidrs") && strcontains(aws_iam_policy.infrastructure["prod"].policy, "backup/prod/alert-recipient")
-    error_message = "An environment without synthetic data has no allow-list to read, but still reads its alert recipient."
-  }
-}
-run "synthetic_data_not_the_environment_name_grants_deletion_and_the_allow_list" {
-  command = plan
-  variables {
-    environments           = ["prod"]
-    environments_directory = "tests/fixtures/synthetic_prod"
-  }
-  assert {
-    condition     = contains(one([for s in jsondecode(aws_iam_policy.infrastructure["prod"].policy).Statement : s.Action if s.Sid == "ConfigureEnvironmentInstance"]), "lightsail:DeleteInstance")
-    error_message = "synthetic_data = true must grant instance deletion whatever the environment is called."
-  }
-  assert {
-    condition     = strcontains(aws_iam_policy.infrastructure["prod"].policy, "parameter/bmh/prod/allowed-cidrs")
-    error_message = "synthetic_data = true must let the apply role read the allow-list whatever the environment is called."
+    error_message = "Production has no allow-list to read but still reads its alert recipient."
   }
 }
 run "production_without_static_ip_has_no_address_permission_or_dns" {
   command = plan
   variables {
-    environments = ["prod"]
+    environments = { prod = {} }
   }
   assert {
-    condition     = length(aws_lightsail_static_ip.environment) == 0 && !strcontains(aws_iam_policy.infrastructure["prod"].policy, "StaticIp/") && !strcontains(aws_iam_policy.infrastructure["prod"].policy, "AttachStaticIp") && !strcontains(aws_iam_policy.infrastructure["prod"].policy, "DetachStaticIp") && !strcontains(aws_iam_policy.infrastructure["prod"].policy, "lightsail:DeleteInstance")
-    error_message = "Without a static IP the prod roles hold no permission on any static IP and cannot delete the instance."
+    condition     = length(aws_lightsail_static_ip.environment) == 0 && !strcontains(aws_iam_policy.infrastructure["prod"].policy, "StaticIp/") && !strcontains(aws_iam_policy.infrastructure["prod"].policy, "AttachStaticIp") && !strcontains(aws_iam_policy.infrastructure["prod"].policy, "DetachStaticIp")
+    error_message = "Without a static IP the prod roles hold no permission on any static IP."
   }
   assert {
-    condition     = length(aws_iam_role_policy.dns) == 0
-    error_message = "Without a DNS record there is no DNS policy."
+    condition     = length(aws_iam_role_policy.dns) == 0 && length(aws_iam_role_policy.staging_destroy) == 0
+    error_message = "Without a DNS record there is no DNS policy, and without staging there is no destroy policy."
   }
 }
 run "production_with_static_ip_gets_address_permissions" {
   command = plan
   variables {
-    environments           = ["prod"]
-    environments_directory = "tests/fixtures/static_ip_prod"
+    environments = { prod = { static_ip_name = "synthetic-prod" } }
   }
   assert {
     condition     = contains(one([for s in jsondecode(aws_iam_policy.infrastructure["prod"].policy).Statement : s.Action if s.Sid == "AttachEnvironmentAddress"]), "lightsail:DetachStaticIp") && contains(one([for s in jsondecode(aws_iam_policy.infrastructure["prod"].policy).Statement : s.Action if s.Sid == "ConfigureEnvironmentInstance"]), "lightsail:AttachStaticIp")
@@ -195,15 +209,14 @@ run "reject_provisioning_without_a_repository" {
   command = plan
   variables {
     github_repository = null
-    environments      = ["staging"]
+    environments      = { staging = {} }
   }
   expect_failures = [var.environments]
 }
 run "the_existing_static_ip_is_adopted_not_allocated" {
   command = plan
   variables {
-    environments           = ["prod"]
-    environments_directory = "tests/fixtures/static_ip_prod"
+    environments = { prod = { static_ip_name = "synthetic-prod" } }
   }
   assert {
     condition     = aws_lightsail_static_ip.environment["prod"].name == "synthetic-prod"
@@ -218,7 +231,7 @@ run "names_follow_the_convention" {
     error_message = "Service policies must be named bmh-<env>-<purpose>-policy."
   }
   assert {
-    condition     = strcontains(aws_iam_policy.infrastructure["staging"].policy, "arn:aws:s3:::bmh-staging-backups-000000000000-us-east-1") && strcontains(aws_iam_policy.infrastructure["staging"].policy, ":bmh-staging-backup-alerts") && strcontains(aws_iam_policy.infrastructure["staging"].policy, "alarm:bmh-staging-backup-health")
+    condition     = strcontains(aws_iam_policy.infrastructure["staging"].policy, "arn:aws:s3:::bmh-staging-backups-000000000000-us-east-1-an") && strcontains(aws_iam_policy.infrastructure["staging"].policy, ":bmh-staging-backup-alerts") && strcontains(aws_iam_policy.infrastructure["staging"].policy, "alarm:bmh-staging-backup-health")
     error_message = "The bucket, alert topic and alarms must be named bmh-<env>-<purpose>."
   }
   assert {
@@ -230,55 +243,59 @@ run "names_follow_the_convention" {
 run "reject_wildcard_static_ip_name" {
   command = plan
   variables {
-    environments_directory = "tests/fixtures/wildcard_static_ip"
+    environments = { staging = { static_ip_name = "*" } }
   }
-  expect_failures = [output.environments]
+  expect_failures = [var.environments]
 }
 
 run "reject_environment_names_that_cannot_be_aws_names" {
   command = plan
-  variables { environments = ["Staging_1"] }
+  variables { environments = { Staging_1 = {} } }
   expect_failures = [var.environments]
 }
 
 run "reject_a_static_ip_shared_by_two_environments" {
   command = plan
   variables {
-    environments           = ["staging", "prod"]
-    environments_directory = "tests/fixtures/shared_static_ip"
+    environments = { staging = { static_ip_name = "shared" }, prod = { static_ip_name = "shared" } }
   }
-  expect_failures = [output.environments]
+  expect_failures = [var.environments]
 }
 
 run "reject_a_dns_record_shared_by_two_environments" {
   command = plan
   variables {
-    environments           = ["staging", "prod"]
-    environments_directory = "tests/fixtures/shared_dns"
+    environments = {
+      staging = { dns_record = { zone_id = "ZSYNTHETIC", name = "shared.example.test" } }
+      prod    = { dns_record = { zone_id = "ZSYNTHETIC", name = "shared.example.test" } }
+    }
   }
-  expect_failures = [output.environments]
+  expect_failures = [var.environments]
 }
 
 run "reject_an_invalid_dns_record" {
   command = plan
-  variables { environments_directory = "tests/fixtures/invalid_dns" }
-  expect_failures = [output.environments]
+  variables {
+    environments = { staging = { dns_record = { zone_id = "ZSYNTHETIC", name = "*.example.test" } } }
+  }
+  expect_failures = [var.environments]
 }
 
-run "an_environment_without_a_values_file_resolves_to_the_defaults" {
+run "an_environment_without_inputs_has_no_static_ip_dns_or_destroy_policy" {
   command = plan
-  variables { environments = ["prod"] }
+  variables {
+    environments = { prod = {} }
+  }
   assert {
-    condition     = output.environments == { prod = { static_ip_name = null, dns_record = null, synthetic_data = false } }
-    error_message = "With no terraform.tfvars.json an environment has no static IP, no DNS record and no synthetic data."
+    condition     = length(aws_lightsail_static_ip.environment) == 0 && length(aws_iam_role_policy.dns) == 0 && length(aws_iam_role_policy.staging_destroy) == 0
+    error_message = "An environment with no static IP and no DNS record gets neither grant, and only staging gets a destroy policy."
   }
 }
 
-run "the_values_file_alone_decides_the_dns_policy" {
+run "a_dns_record_produces_its_dns_policy" {
   command = plan
-  variables { environments_directory = "tests/fixtures/dns_staging" }
   assert {
     condition     = toset(keys(aws_iam_role_policy.dns)) == toset(["staging"]) && jsondecode(aws_iam_role_policy.dns["staging"].policy).Statement[1].Resource == "arn:aws:route53:::hostedzone/ZSYNTHETIC"
-    error_message = "A dns_record in the environment's values file produces its DNS policy."
+    error_message = "A dns_record in the environment's inputs produces its DNS policy."
   }
 }

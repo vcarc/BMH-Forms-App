@@ -1,41 +1,31 @@
 locals {
-  environments_directory = coalesce(var.environments_directory, "${path.module}/../environments")
-  # The one source of each environment's values is its own terraform.tfvars.json; an environment without the file or a key gets the default.
-  environment_values = { for environment in var.environments : environment => jsondecode(
-    fileexists("${local.environments_directory}/${environment}/terraform.tfvars.json") ? file("${local.environments_directory}/${environment}/terraform.tfvars.json") : "{}"
-  ) }
-  provisioning = { for environment, values in local.environment_values : environment => {
-    static_ip_name = try(values.static_ip_name, null)
-    dns_record     = try(values.dns_record, null)
-    # True when the environment holds only synthetic data: its apply role may delete the instance (lightsail:DeleteInstance), its plan and apply roles may read /bmh/<env>/allowed-cidrs and the failure diagnostics may print its logs.
-    synthetic_data = try(values.synthetic_data, false)
-  } }
-}
-locals {
+  # Parameters a person keeps by hand that the pipeline may only read, besides the alert recipient every environment has.
+  # Staging keeps its allow-list of addresses; prod is public and has none.
+  person_owned_parameters = { staging = ["allowed-cidrs"] }
   # Two naming patterns, both derived here and in the environment module, never passed in:
   #   bmh-<env>-<purpose>  everything the environment owns: policies, bucket, topic, alarms, pipeline roles, instance.
   #   bmh-<purpose>-<env>  IAM users (bmh-server-<env>, bmh-email-<env>, bmh-restore-<env>) and the operator role.
-  names = { for environment in keys(local.provisioning) : environment => {
+  names = { for environment in keys(var.environments) : environment => {
     restore_policy = "bmh-${environment}-restore-policy"
     server_policy  = "bmh-${environment}-server-policy"
     email_policy   = "bmh-${environment}-email-policy"
-    bucket         = "bmh-${environment}-backups-${var.aws_account_id}-${var.aws_region}"
+    bucket         = "bmh-${environment}-backups-${var.aws_account_id}-${var.aws_region}-an" # S3 account-regional namespace, as in the module
     sns_topic      = "bmh-${environment}-backup-alerts"
     alarm_prefix   = "bmh-${environment}-backup"
     nginx_alarm    = "bmh-${environment}-nginx-5xx"
   } }
   # Key: <environment>-<kind>; the user is named bmh-<kind>-<environment>.
   service_users = merge(
-    { for environment in keys(local.provisioning) : "${environment}-restore" => { environment = environment, kind = "restore" } },
-    { for environment in keys(local.provisioning) : "${environment}-server" => { environment = environment, kind = "server" } },
-    { for environment in keys(local.provisioning) : "${environment}-email" => { environment = environment, kind = "email" } },
+    { for environment in keys(var.environments) : "${environment}-restore" => { environment = environment, kind = "restore" } },
+    { for environment in keys(var.environments) : "${environment}-server" => { environment = environment, kind = "server" } },
+    { for environment in keys(var.environments) : "${environment}-email" => { environment = environment, kind = "email" } },
   )
-  state_keys = { for environment in keys(local.provisioning) : environment => "bmh/${environment}/terraform.tfstate" }
+  state_keys = { for environment in keys(var.environments) : environment => "bmh/${environment}/terraform.tfstate" }
 }
 # Static-IP ARNs contain generated IDs and this provider cannot tag them.
 # Owning them in bootstrap avoids granting roles a regional StaticIp/* wildcard.
 locals {
-  static_ips = { for environment, config in local.provisioning : environment => config.static_ip_name if config.static_ip_name != null }
+  static_ips = { for environment, config in var.environments : environment => config.static_ip_name if config.static_ip_name != null }
 }
 # A configured static IP already exists: import it, never allocate a replacement.
 import {
@@ -49,7 +39,7 @@ resource "aws_lightsail_static_ip" "environment" {
   lifecycle { prevent_destroy = true }
 }
 resource "aws_iam_policy" "infrastructure" {
-  for_each    = local.provisioning
+  for_each    = var.environments
   name        = "bmh-${each.key}-infrastructure"
   description = "Provision BMH ${each.key} resources and its Terraform state."
   policy = jsonencode({ Version = "2012-10-17", Statement = concat([
@@ -93,7 +83,7 @@ resource "aws_iam_policy" "infrastructure" {
     {
       Sid       = "ConfigureEnvironmentInstance"
       Effect    = "Allow"
-      Action    = concat(["lightsail:PutInstancePublicPorts", "lightsail:CloseInstancePublicPorts", "lightsail:SetIpAddressType"], each.value.synthetic_data ? ["lightsail:DeleteInstance"] : [], contains(keys(local.static_ips), each.key) ? ["lightsail:AttachStaticIp"] : [])
+      Action    = concat(["lightsail:PutInstancePublicPorts", "lightsail:CloseInstancePublicPorts", "lightsail:SetIpAddressType"], contains(keys(local.static_ips), each.key) ? ["lightsail:AttachStaticIp"] : [])
       Resource  = "arn:aws:lightsail:${var.aws_region}:${var.aws_account_id}:Instance/*"
       Condition = { StringEquals = { "aws:ResourceTag/Project" = "BMH", "aws:ResourceTag/Environment" = each.key } }
     },
@@ -129,7 +119,7 @@ resource "aws_iam_policy" "infrastructure" {
     {
       Sid      = "ManageAlertTopic"
       Effect   = "Allow"
-      Action   = ["sns:CreateTopic", "sns:DeleteTopic", "sns:GetTopicAttributes", "sns:SetTopicAttributes", "sns:ListTagsForResource", "sns:TagResource", "sns:UntagResource", "sns:GetSubscriptionAttributes", "sns:SetSubscriptionAttributes", "sns:Unsubscribe"]
+      Action   = ["sns:CreateTopic", "sns:DeleteTopic", "sns:GetTopicAttributes", "sns:SetTopicAttributes", "sns:ListTagsForResource", "sns:TagResource", "sns:UntagResource", "sns:GetSubscriptionAttributes", "sns:SetSubscriptionAttributes"]
       Resource = "arn:aws:sns:${var.aws_region}:${var.aws_account_id}:${local.names[each.key].sns_topic}"
     },
     {
@@ -161,13 +151,13 @@ resource "aws_iam_policy" "infrastructure" {
       Resource = aws_lightsail_static_ip.environment[each.key].arn
     }] : [], [
     {
-      # Settings a person owns: the pipeline reads them and can never write them. Only an environment with synthetic data keeps an allow-list of addresses.
+      # Settings a person owns: the pipeline reads them and can never write or delete them.
       Sid    = "ReadPersonOwnedParameters"
       Effect = "Allow"
       Action = ["ssm:GetParameter"]
       Resource = concat(
         ["arn:aws:ssm:${var.ssm_region}:${var.aws_account_id}:parameter/bmh/backup/${each.key}/alert-recipient"],
-        each.value.synthetic_data ? ["arn:aws:ssm:${var.ssm_region}:${var.aws_account_id}:parameter/bmh/${each.key}/allowed-cidrs"] : []
+        [for name in lookup(local.person_owned_parameters, each.key, []) : "arn:aws:ssm:${var.ssm_region}:${var.aws_account_id}:parameter/bmh/${each.key}/${name}"]
       )
     },
     {
@@ -179,12 +169,12 @@ resource "aws_iam_policy" "infrastructure" {
   ]) })
 }
 resource "aws_iam_role_policy_attachment" "infrastructure" {
-  for_each   = local.provisioning
+  for_each   = var.environments
   role       = aws_iam_role.infra_apply[each.key].name
   policy_arn = aws_iam_policy.infrastructure[each.key].arn
 }
 resource "aws_iam_role_policy" "dns" {
-  for_each = { for environment, config in local.provisioning : environment => config.dns_record if config.dns_record != null }
+  for_each = { for environment, config in var.environments : environment => config.dns_record if config.dns_record != null }
   name     = "bmh-dns-record"
   role     = aws_iam_role.infra_apply[each.key].id
   policy = jsonencode({ Version = "2012-10-17", Statement = [
@@ -210,6 +200,54 @@ resource "aws_iam_role_policy" "dns" {
       Effect   = "Allow"
       Action   = "route53:GetChange"
       Resource = "arn:aws:route53:::change/*"
+    }
+  ] })
+}
+# Staging is disposable: its Terraform destroy removes everything Terraform created there (the server, the backup bucket with its backups and
+# the Terraform-managed parameters). Every grant names its resource and production's roles hold none of them. The parameters a person created
+# (see ReadPersonOwnedParameters) are never listed here, so they survive every destroy and re-create.
+resource "aws_iam_role_policy" "staging_destroy" {
+  for_each = setintersection(local.infrastructure_roles, toset(["staging"]))
+  name     = "bmh-staging-destroy"
+  role     = aws_iam_role.infra_apply[each.key].id
+  policy = jsonencode({ Version = "2012-10-17", Statement = [
+    {
+      Sid       = "DeleteEnvironmentInstance"
+      Effect    = "Allow"
+      Action    = ["lightsail:DeleteInstance"]
+      Resource  = "arn:aws:lightsail:${var.aws_region}:${var.aws_account_id}:Instance/*"
+      Condition = { StringEquals = { "aws:ResourceTag/Project" = "BMH", "aws:ResourceTag/Environment" = each.key } }
+    },
+    {
+      Sid      = "DeleteBackupBucket"
+      Effect   = "Allow"
+      Action   = ["s3:DeleteBucket", "s3:ListBucketVersions"]
+      Resource = "arn:aws:s3:::${local.names[each.key].bucket}"
+    },
+    {
+      Sid      = "DeleteBackupObjects"
+      Effect   = "Allow"
+      Action   = ["s3:DeleteObject", "s3:DeleteObjectVersion"]
+      Resource = "arn:aws:s3:::${local.names[each.key].bucket}/*"
+    },
+    {
+      # IAM authorizes a subscription's actions against the subscription's own ARN (the topic ARN plus an id), so the topic ARN alone would not match.
+      Sid    = "DeleteAlertSubscription"
+      Effect = "Allow"
+      Action = ["sns:Unsubscribe"]
+      Resource = [
+        "arn:aws:sns:${var.aws_region}:${var.aws_account_id}:${local.names[each.key].sns_topic}",
+        "arn:aws:sns:${var.aws_region}:${var.aws_account_id}:${local.names[each.key].sns_topic}:*"
+      ]
+    },
+    {
+      Sid    = "DeleteTerraformManagedParameters"
+      Effect = "Allow"
+      Action = ["ssm:DeleteParameter"]
+      Resource = concat(
+        [for name in ["db-user", "domain"] : "arn:aws:ssm:${var.ssm_region}:${var.aws_account_id}:parameter/bmh/${each.key}/${name}"],
+        [for name in ["bucket", "region"] : "arn:aws:ssm:${var.ssm_region}:${var.aws_account_id}:parameter/bmh/backup/${each.key}/${name}"]
+      )
     }
   ] })
 }

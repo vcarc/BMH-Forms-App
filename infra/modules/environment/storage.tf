@@ -1,9 +1,9 @@
 resource "aws_s3_bucket" "backups" {
-  bucket        = local.backup_bucket_name
-  tags          = { Name = local.backup_bucket_name }
-  force_destroy = false
+  bucket           = local.backup_bucket_name
+  bucket_namespace = "account-regional"
+  tags             = { Name = local.backup_bucket_name }
+  force_destroy    = var.force_destroy
   lifecycle {
-    prevent_destroy = true
     precondition {
       condition     = can(regex("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", local.backup_bucket_name))
       error_message = "The backup bucket name must be a valid S3 bucket name."

@@ -146,7 +146,7 @@ jobs:
 
     - name: Validate and test each Terraform root
       run: |
-        for root in infra/bootstrap infra/environments; do
+        for root in infra/bootstrap infra/environments/staging infra/environments/prod; do
           terraform -chdir="$root" init -backend=false -input=false -lockfile=readonly
           terraform -chdir="$root" validate
           terraform -chdir="$root" test

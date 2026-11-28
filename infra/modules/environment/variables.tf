@@ -99,10 +99,9 @@ variable "enable_lightsail_connect" {
   default     = false
 }
 
-variable "synthetic_data" {
-  description = "True when the environment holds only synthetic data: the pipeline may destroy it, its bootstrap roles may read /bmh/<env>/allowed-cidrs and the failure diagnostics may print its application logs."
+variable "force_destroy" {
+  description = "Whether destroying the environment also deletes the backups inside its backup bucket. True only for a disposable environment such as staging."
   type        = bool
-  default     = false
 }
 
 variable "dns_record" {
@@ -119,10 +118,4 @@ variable "dns_record" {
     )
     error_message = "Use a hosted zone ID and a lowercase DNS name without wildcards or a trailing dot."
   }
-}
-
-variable "instance_enabled" {
-  description = "Whether the server, its ports, DNS record and backup alarm exist. True is the real state; only the Destroy action passes false, to keep durable configuration while removing the server."
-  type        = bool
-  default     = true
 }

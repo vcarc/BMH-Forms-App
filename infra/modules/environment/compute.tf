@@ -1,5 +1,4 @@
 resource "aws_lightsail_instance" "app" {
-  count             = var.instance_enabled ? 1 : 0
   name              = var.instance_name
   availability_zone = var.availability_zone
   blueprint_id      = var.blueprint_id
@@ -8,22 +7,20 @@ resource "aws_lightsail_instance" "app" {
   ip_address_type   = "ipv4"
 }
 locals {
-  instance = try(aws_lightsail_instance.app[0], null)
   # The address the server answers on: the reserved static IP when one is named, else the instance's own.
-  public_address = var.static_ip_name != null ? try(aws_lightsail_static_ip_attachment.app[0].ip_address, null) : try(local.instance.public_ip_address, null)
+  public_address = var.static_ip_name != null ? aws_lightsail_static_ip_attachment.app[0].ip_address : aws_lightsail_instance.app.public_ip_address
 }
 
 # The static IP is reserved in the operator-owned bootstrap. Leave static_ip_name null until the address should move to this server.
 
 resource "aws_lightsail_static_ip_attachment" "app" {
-  count          = var.static_ip_name != null && var.instance_enabled ? 1 : 0
+  count          = var.static_ip_name != null ? 1 : 0
   static_ip_name = var.static_ip_name
-  instance_name  = local.instance.name
+  instance_name  = aws_lightsail_instance.app.name
 }
 # This is the COMPLETE firewall, not an additive rule set.
 resource "aws_lightsail_instance_public_ports" "app" {
-  count         = var.instance_enabled ? 1 : 0
-  instance_name = local.instance.name
+  instance_name = aws_lightsail_instance.app.name
   port_info {
     protocol          = "tcp"
     from_port         = 22
@@ -48,7 +45,7 @@ resource "aws_lightsail_instance_public_ports" "app" {
 
 # The zone and its other records remain outside this environment's ownership.
 resource "aws_route53_record" "app" {
-  count           = var.dns_record == null || !var.instance_enabled ? 0 : 1
+  count           = var.dns_record == null ? 0 : 1
   zone_id         = var.dns_record.zone_id
   name            = var.dns_record.name
   type            = "A"

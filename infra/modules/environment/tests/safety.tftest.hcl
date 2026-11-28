@@ -38,16 +38,40 @@ variables {
   ssh_cidrs         = ["203.0.113.10/32"]
   https_cidrs       = ["203.0.113.10/32"]
   metric_server     = "synthetic-staging"
+  force_destroy     = false
+}
+
+run "force_destroy_follows_the_environment_and_nothing_else_protects_the_bucket_here" {
+  command = plan
+  variables { force_destroy = true }
+  assert {
+    condition     = aws_s3_bucket.backups.force_destroy
+    error_message = "A disposable environment must be able to delete its backup bucket together with the backups inside it."
+  }
+}
+run "the_backup_bucket_is_in_the_account_regional_namespace_so_only_this_account_can_ever_own_its_name" {
+  command = plan
+  assert {
+    condition     = aws_s3_bucket.backups.bucket_namespace == "account-regional" && endswith(aws_s3_bucket.backups.bucket, "-000000000000-us-east-1-an")
+    error_message = "The backup bucket must use the account-regional namespace, and its name must end with <account>-<region>-an as that namespace requires."
+  }
+}
+run "the_backup_bucket_keeps_its_backups_unless_the_environment_says_otherwise" {
+  command = plan
+  assert {
+    condition     = !aws_s3_bucket.backups.force_destroy
+    error_message = "force_destroy = false must keep the bucket from being deleted while it holds backups."
+  }
 }
 
 run "staging_exposes_only_the_intended_ports" {
   command = plan
   assert {
-    condition     = aws_lightsail_instance.app[0].ip_address_type == "ipv4" && toset([for rule in aws_lightsail_instance_public_ports.app[0].port_info : rule.from_port]) == toset([22, 80, 443])
+    condition     = aws_lightsail_instance.app.ip_address_type == "ipv4" && toset([for rule in aws_lightsail_instance_public_ports.app.port_info : rule.from_port]) == toset([22, 80, 443])
     error_message = "Only SSH, HTTP and HTTPS may be published; no database/Redis/admin ports."
   }
   assert {
-    condition     = alltrue([for rule in aws_lightsail_instance_public_ports.app[0].port_info : rule.from_port != 22 || rule.cidrs == toset(["203.0.113.10/32"])])
+    condition     = alltrue([for rule in aws_lightsail_instance_public_ports.app.port_info : rule.from_port != 22 || rule.cidrs == toset(["203.0.113.10/32"])])
     error_message = "SSH must retain the operator CIDR restriction."
   }
 }
@@ -62,7 +86,7 @@ run "backup_security_and_alert_contract" {
     app_parameters = { domain = "staging.example.test" }
   }
   assert {
-    condition     = aws_s3_bucket.backups.bucket == "bmh-staging-backups-000000000000-us-east-1" && aws_sns_topic.backups.name == "bmh-staging-backup-alerts" && aws_cloudwatch_metric_alarm.backup[0].alarm_name == "bmh-staging-backup-health"
+    condition     = aws_s3_bucket.backups.bucket == "bmh-staging-backups-000000000000-us-east-1-an" && aws_sns_topic.backups.name == "bmh-staging-backup-alerts" && aws_cloudwatch_metric_alarm.backup.alarm_name == "bmh-staging-backup-health"
     error_message = "Every derived resource name must follow bmh-<env>-<purpose>."
   }
   assert {
@@ -78,15 +102,15 @@ run "backup_security_and_alert_contract" {
     error_message = "A replaced or deleted backup version must stay recoverable for seven days."
   }
   assert {
-    condition     = aws_cloudwatch_metric_alarm.backup[0].metric_name == "BackupHealthy" && aws_cloudwatch_metric_alarm.backup[0].namespace == "BMH/Backups" && aws_cloudwatch_metric_alarm.backup[0].statistic == "Maximum" && aws_cloudwatch_metric_alarm.backup[0].period == 3600 && aws_cloudwatch_metric_alarm.backup[0].evaluation_periods == 26 && aws_cloudwatch_metric_alarm.backup[0].datapoints_to_alarm == 26 && aws_cloudwatch_metric_alarm.backup[0].threshold == 1 && aws_cloudwatch_metric_alarm.backup[0].comparison_operator == "LessThanThreshold" && aws_cloudwatch_metric_alarm.backup[0].treat_missing_data == "breaching"
+    condition     = aws_cloudwatch_metric_alarm.backup.metric_name == "BackupHealthy" && aws_cloudwatch_metric_alarm.backup.namespace == "BMH/Backups" && aws_cloudwatch_metric_alarm.backup.statistic == "Maximum" && aws_cloudwatch_metric_alarm.backup.period == 3600 && aws_cloudwatch_metric_alarm.backup.evaluation_periods == 26 && aws_cloudwatch_metric_alarm.backup.datapoints_to_alarm == 26 && aws_cloudwatch_metric_alarm.backup.threshold == 1 && aws_cloudwatch_metric_alarm.backup.comparison_operator == "LessThanThreshold" && aws_cloudwatch_metric_alarm.backup.treat_missing_data == "breaching"
     error_message = "The one alarm must fire when no successful daily backup was reported for 26 hours."
   }
   assert {
-    condition     = strcontains(aws_cloudwatch_metric_alarm.backup[0].alarm_description, "first 06:00 UTC backup")
+    condition     = strcontains(aws_cloudwatch_metric_alarm.backup.alarm_description, "first 06:00 UTC backup")
     error_message = "The alarm description must say that a new server stays in ALARM until its first backup."
   }
   assert {
-    condition     = aws_cloudwatch_metric_alarm.backup[0].dimensions == tomap({ Environment = "staging", Server = "synthetic-staging" })
+    condition     = aws_cloudwatch_metric_alarm.backup.dimensions == tomap({ Environment = "staging", Server = "synthetic-staging" })
     error_message = "Monitoring must target staging, never production."
   }
 }
@@ -149,23 +173,11 @@ run "reject_dns_domain_mismatch" {
   expect_failures = [aws_route53_record.app]
 }
 
-run "inactive_staging_retains_durable_resources" {
-  command = plan
-  variables {
-    instance_enabled = false
-    app_parameters   = { domain = "staging.example.test" }
-    dns_record       = { zone_id = "ZSYNTHETIC", name = "staging.example.test" }
-  }
-  assert {
-    condition     = length(aws_lightsail_instance.app) == 0 && length(aws_route53_record.app) == 0 && length(aws_lightsail_instance_public_ports.app) == 0 && length(aws_lightsail_static_ip_attachment.app) == 0 && length(aws_ssm_parameter.app) == 1 && length(aws_cloudwatch_log_group.app) == 3 && length(aws_cloudwatch_metric_alarm.backup) == 0
-    error_message = "Inactive staging must remove compute/DNS while keeping SSM parameters and retained logs."
-  }
-}
-run "prod_has_one_instance_and_no_static_ip_until_one_is_named" {
+run "prod_attaches_no_static_ip_until_one_is_named" {
   command = plan
   variables { environment = "prod" }
   assert {
-    condition     = length(aws_lightsail_instance.app) == 1 && length(aws_lightsail_static_ip_attachment.app) == 0 && aws_s3_bucket.backups.bucket == "bmh-prod-backups-000000000000-us-east-1" && aws_sns_topic.backups.name == "bmh-prod-backup-alerts" && aws_cloudwatch_metric_alarm.backup[0].alarm_name == "bmh-prod-backup-health"
+    condition     = length(aws_lightsail_static_ip_attachment.app) == 0 && aws_s3_bucket.backups.bucket == "bmh-prod-backups-000000000000-us-east-1-an" && aws_sns_topic.backups.name == "bmh-prod-backup-alerts" && aws_cloudwatch_metric_alarm.backup.alarm_name == "bmh-prod-backup-health"
     error_message = "Production must have one instance and its own backup alerting, and attach no static IP until one is named."
   }
 }
@@ -201,17 +213,6 @@ run "staging_without_a_static_ip_publishes_the_instance_address" {
     error_message = "A managed DNS record must be reported to the host, and the instance IP must be the address."
   }
 }
-run "production_follows_the_server_switch" {
-  command = plan
-  variables {
-    environment      = "prod"
-    instance_enabled = false
-  }
-  assert {
-    condition     = length(aws_lightsail_instance.app) == 0 && length(aws_lightsail_instance_public_ports.app) == 0
-    error_message = "A switched-off environment has no server or firewall, production included, so the first production run can start without one."
-  }
-}
 run "browser_ssh_client_can_replace_the_ssh_allow_list" {
   command = plan
   variables {
@@ -219,7 +220,7 @@ run "browser_ssh_client_can_replace_the_ssh_allow_list" {
     enable_lightsail_connect = true
   }
   assert {
-    condition     = alltrue([for rule in aws_lightsail_instance_public_ports.app[0].port_info : rule.from_port != 22 || (length(rule.cidrs) == 0 && rule.cidr_list_aliases == toset(["lightsail-connect"]))])
+    condition     = alltrue([for rule in aws_lightsail_instance_public_ports.app.port_info : rule.from_port != 22 || (length(rule.cidrs) == 0 && rule.cidr_list_aliases == toset(["lightsail-connect"]))])
     error_message = "With no allowed address, SSH must be reachable only through the Lightsail browser client."
   }
 }
@@ -228,27 +229,11 @@ run "reject_empty_ssh_allow_list_without_the_browser_client" {
   variables { ssh_cidrs = [] }
   expect_failures = [var.ssh_cidrs]
 }
-run "server_errors_alert_exists_without_a_server_and_is_per_environment" {
+run "server_errors_alert_is_per_environment" {
   command = plan
-  variables { instance_enabled = false }
   assert {
     condition     = aws_cloudwatch_log_metric_filter.server_errors.log_group_name == "/bmh/staging/nginx" && aws_cloudwatch_log_metric_filter.server_errors.metric_transformation[0].name == "ServerErrors-staging" && aws_cloudwatch_metric_alarm.server_errors.alarm_name == "bmh-staging-nginx-5xx" && aws_cloudwatch_metric_alarm.server_errors.metric_name == "ServerErrors-staging" && contains(aws_cloudwatch_metric_alarm.server_errors.alarm_actions, aws_sns_topic.backups.arn)
-    error_message = "Each environment counts its own 5xx answers and alerts the backup topic, even while its server is off."
-  }
-}
-run "by_default_the_host_is_told_the_environment_holds_real_data" {
-  command = plan
-  assert {
-    condition     = !output.host_configuration.bmh_synthetic_data
-    error_message = "By default an environment must not be reported as holding only synthetic data."
-  }
-}
-run "the_host_is_told_when_the_environment_holds_only_synthetic_data" {
-  command = plan
-  variables { synthetic_data = true }
-  assert {
-    condition     = output.host_configuration.bmh_synthetic_data
-    error_message = "synthetic_data = true must be reported to the host."
+    error_message = "Each environment counts its own 5xx answers and alerts the backup topic."
   }
 }
 run "without_a_dns_record_the_host_is_told_dns_is_not_managed" {
@@ -256,13 +241,5 @@ run "without_a_dns_record_the_host_is_told_dns_is_not_managed" {
   assert {
     condition     = !output.host_configuration.bmh_dns_managed
     error_message = "With no dns_record the host must keep the placeholder certificate."
-  }
-}
-run "a_switched_off_server_has_no_address" {
-  command = plan
-  variables { instance_enabled = false }
-  assert {
-    condition     = output.host_configuration.bmh_address == null
-    error_message = "With no server there is no address to report."
   }
 }

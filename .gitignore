@@ -82,11 +82,8 @@ Thumbs.db
 *.tfvars.json
 *.auto.tfvars
 *.auto.tfvars.json
-# Each environment's reviewed, nonsecret terraform.tfvars.json is versioned (the scripts read it with jq); private inputs stay ignored.
-!/infra/environments/*/terraform.tfvars.json
+# The bootstrap's reviewed, nonsecret terraform.tfvars is versioned; private inputs stay ignored.
 !/infra/bootstrap/terraform.tfvars
-# Test fixtures for the bootstrap: one values file per environment and case.
-!/infra/bootstrap/tests/fixtures/**/terraform.tfvars.json
 crash.log
 crash.*.log
 .terraform.tfstate.lock.info
