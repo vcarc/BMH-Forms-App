@@ -1,16 +1,18 @@
-# Purpose: Preview, apply and destroy an environment's Terraform infrastructure. Staging and prod each have their own root (infra/environments/<environment>) and their own state.
-# Trigger: Manual dispatch from any branch, or called by release-environment.yml. Only main can apply or destroy.
-# Flow: Plan (read-only role) → Apply (main only, only when the plan has changes) applies the saved plan file.
-# Staging: Plan, Apply and Destroy (a plain terraform destroy: the server, the backup bucket with its backups and the Terraform-managed parameters; the parameters a person created survive).
-# Prod: Plan and Apply only. A destroy of prod is refused before the workflow signs in to AWS, and a prod plan that deletes or replaces anything is refused before it can be applied.
-# Creating or removing staging is a manual run (Apply or Destroy). When release-environment.yml calls this file with only_if_server_exists, an environment whose server does not exist is off:
-#   the plan job says so in the summary, plans nothing, and the apply job does not run. On a pull request the server check is skipped and the full plan runs.
-# Lock: one run per environment at a time, shared with the deploy job. When release-environment.yml calls this file, github.event_name and github.ref are CD's.
+# Terraform for staging and prod, each with its own root and state. A pull request only plans; Apply and Destroy are manual runs from main.
+# Staging: Plan, Apply, Destroy. Prod: Plan, Apply. This workflow is independent of CD.
 
 name: Infra - Terraform
-run-name: '${{ inputs.environment }}: ${{ inputs.action }}'
+run-name: "${{ github.event_name == 'pull_request' && format('PR #{0}', github.event.pull_request.number) || inputs.environment }}: Terraform ${{ inputs.action || 'Plan' }}"
 
 'on':
+  pull_request:
+    branches: [main]
+    paths:
+      - infra/environments/**
+      - infra/modules/**
+      - .github/workflows/infra.yml
+      - .github/actions/infra-setup/**
+      - versions.env
   workflow_dispatch:
     inputs:
       environment:
@@ -21,32 +23,16 @@ run-name: '${{ inputs.environment }}: ${{ inputs.action }}'
         description: Which environment?
       action:
         type: choice
-        options:
-          - 'Plan'
-          - 'Apply'
-          - 'Destroy'
-        default: 'Plan'
+        options: [Plan, Apply, Destroy]
+        default: Plan
         required: true
-        description: Plan previews only; Apply creates and updates; Destroy removes everything Terraform created in staging (never prod).
-  workflow_call:
-    inputs:
-      environment:
-        type: string
-        required: true
-        description: Which environment?
-      action:
-        type: string
-        required: true
-        description: Plan, Apply or Destroy.
-      only_if_server_exists:
-        type: boolean
-        required: false
-        default: false
-        description: true = apply only to an environment whose server exists; an environment without a server is left alone (used by release-environment.yml; ignored on pull requests).
+        description: Plan previews; Apply creates and updates; Destroy removes everything Terraform created in staging (never prod).
 
+# A pull request plan never waits for a deploy and a newer push replaces it. Every manual run holds the same lock as the deploy job,
+# from plan to apply, so a plan, an apply and a deploy of one environment never overlap.
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('plan-{0}-{1}', inputs.environment, github.run_id) || format('{0}-host', inputs.environment) }}
-  cancel-in-progress: false
+  group: ${{ github.event_name == 'pull_request' && format('plan-pr-{0}', github.event.pull_request.number) || format('{0}-host', inputs.environment) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -58,147 +44,134 @@ defaults:
 env:
   AWS_ACCOUNT_ID: '128902946203'
   AWS_REGION: us-east-1
-  ENVIRONMENT: ${{ inputs.environment }}
-  ACTION: ${{ inputs.action }}
-  TF_ROOT: infra/environments/${{ inputs.environment }}
   TF_IN_AUTOMATION: 'true'
   TF_INPUT: 'false'
 
 jobs:
-  # Read-only: plan the change, show it on the run page and save the plan file.
   plan:
-    name: Terraform Plan Infrastructure
+    name: Terraform Plan
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: read
       id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        # A pull request plans both environments because both may use a changed module; a manual run plans the one chosen.
+        environment: ${{ fromJSON(github.event_name == 'pull_request' && '["staging","prod"]' || format('["{0}"]', inputs.environment)) }}
+    env:
+      ENVIRONMENT: ${{ matrix.environment }}
+      ACTION: ${{ inputs.action || 'Plan' }}
+      TF_ROOT: infra/environments/${{ matrix.environment }}
     outputs:
       changes: ${{ steps.plan.outputs.changes }}
-      plan_sha256: ${{ steps.plan.outputs.plan_sha256 }}
     steps:
-      - name: Check out source
+      # Before anything authenticates to AWS.
+      - name: Check Permissions
+        run: |
+          if [ "$ENVIRONMENT" = prod ] && [ "$ACTION" = Destroy ]; then
+            echo "::error::Production is never destroyed by this workflow."
+            exit 1
+          fi
+          if [ "$ACTION" != Plan ] && [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::Apply and Destroy run only from main."
+            exit 1
+          fi
+
+      - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      # Before anything signs in to AWS. Prod is destroyed by hand with an administrator role, never by this workflow.
-      - name: Refuse to destroy production
-        if: ${{ inputs.environment == 'prod' && inputs.action == 'Destroy' }}
-        run: |
-          echo "::error::Production is never destroyed by this workflow."
-          exit 1
-
-      - name: Set up Terraform with the plan role
+      - name: Setup Terraform
         uses: ./.github/actions/infra-setup
         with:
           role: plan
 
-      # Read-only: the state has the instance_name output only while the server exists; no outputs at all (after a destroy) mean it does not.
-      - name: Check whether the server exists
-        id: exists
-        if: ${{ inputs.only_if_server_exists && github.event_name != 'pull_request' }}
-        run: |
-          terraform -chdir="$TF_ROOT" output -json > "$RUNNER_TEMP/outputs.json"
-          exists=$(jq -r 'if .instance_name.value then "true" else "false" end' "$RUNNER_TEMP/outputs.json")
-          echo "server_exists=$exists" >> "$GITHUB_OUTPUT"
-          if [ "$exists" != true ]; then
-            echo "$ENVIRONMENT is off: nothing planned, applied or deployed. Run Infra - Terraform with the action Apply to create it." >> "$GITHUB_STEP_SUMMARY"
-          fi
-
-      # Without a server (server_exists is false) the steps from here on are skipped.
-      - name: Create the Terraform plan file
+      - name: Plan
         id: plan
-        if: ${{ steps.exists.outputs.server_exists != 'false' }}
         run: |
-          args=()
+          args=(-out="$RUNNER_TEMP/tfplan")
           if [ "$ACTION" = Destroy ]; then args+=(-destroy); fi
-          # A pull request only previews the code change against the saved state. It must not read the live firewall, which a running deploy opens for its runner.
-          # It also takes no state lock: its plan file is never applied, and a preview must not make a deploy fail on the lock.
+          # A pull request previews the code against the saved state: no refresh, so it ignores the firewall a running deploy opens,
+          # and no lock, so it never blocks a deploy. Its plan is never applied.
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then args+=(-refresh=false -lock=false); fi
-          mkdir -p "$RUNNER_TEMP/plan"
-          exit_code=0
-          terraform -chdir="$TF_ROOT" plan -detailed-exitcode "${args[@]}" -out="$RUNNER_TEMP/plan/plan.tfplan" || exit_code=$?
-          case "$exit_code" in
+          code=0
+          terraform -chdir="$TF_ROOT" plan -detailed-exitcode "${args[@]}" || code=$?
+          case "$code" in
             0) echo "changes=false" >> "$GITHUB_OUTPUT" ;;
             2) echo "changes=true" >> "$GITHUB_OUTPUT" ;;
-            *) exit "$exit_code" ;;
+            *) exit "$code" ;;
           esac
-          echo "plan_sha256=$(sha256sum "$RUNNER_TEMP/plan/plan.tfplan" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-          terraform -chdir="$TF_ROOT" show -json "$RUNNER_TEMP/plan/plan.tfplan" > "$RUNNER_TEMP/plan.json"
-          terraform -chdir="$TF_ROOT" show -no-color "$RUNNER_TEMP/plan/plan.tfplan" > "$RUNNER_TEMP/plan.txt"
 
-      # Prod only. Anything deleted or replaced (a replace is a delete plus a create) is refused before the plan can be applied.
-      - name: Refuse a production plan that deletes or replaces a resource
-        id: prod_check
-        if: ${{ inputs.environment == 'prod' && steps.exists.outputs.server_exists != 'false' }}
+      - name: Protect Production
+        if: ${{ matrix.environment == 'prod' }}
         run: |
-          jq -e '[.resource_changes[]? | select(.change.actions | index("delete"))] | length == 0' "$RUNNER_TEMP/plan.json" > /dev/null \
-            || { echo "::error::The prod plan deletes or replaces a resource. The pipeline never does that to production: review the plan."; exit 1; }
+          terraform -chdir="$TF_ROOT" show -json "$RUNNER_TEMP/tfplan" \
+            | jq -e '[.resource_changes[]? | select(.change.actions | index("delete"))] | length == 0' > /dev/null \
+            || { echo "::error::The prod plan deletes or replaces a resource. This workflow never does that to production."; exit 1; }
 
-      - name: Show the plan on the run page
-        if: ${{ always() && steps.exists.outputs.server_exists != 'false' && steps.plan.outcome == 'success' }}
-        env:
-          PROD_CHECK: ${{ steps.prod_check.outcome }}
+      # The full plan with before and after values, as in the log. Terraform itself shows sensitive values as (sensitive value).
+      - name: Plan Summary
+        if: ${{ !cancelled() && steps.plan.outcome == 'success' }}
         run: |
-          count() { jq --argjson match "$1" '[.resource_changes[]?.change.actions | select(. == $match)] | length' "$RUNNER_TEMP/plan.json"; }
+          terraform -chdir="$TF_ROOT" show -no-color "$RUNNER_TEMP/tfplan" > "$RUNNER_TEMP/plan.txt"
           {
             echo "### $ENVIRONMENT: Terraform $ACTION"
             echo
-            echo "Create $(count '["create"]'), update $(count '["update"]'), delete $(count '["delete"]'), replace $(count '["delete","create"]')"
-            echo
-            if [ "$PROD_CHECK" = failure ]; then echo "The prod plan deletes or replaces a resource; it will not be applied."; fi
+            grep -E '^(Plan:|No changes)' "$RUNNER_TEMP/plan.txt" || true
             echo
             echo '<details><summary>Show Terraform plan</summary>'
             echo
             echo '```text'
-            head -c 100000 "$RUNNER_TEMP/plan.txt"
-            echo
+            cat "$RUNNER_TEMP/plan.txt"
             echo '```'
             echo '</details>'
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Save the plan file for the apply job
-        if: ${{ steps.exists.outputs.server_exists != 'false' && steps.plan.outputs.changes == 'true' }}
+      # Only an Apply or Destroy needs the plan again. The plan can hold sensitive values, so it is kept for one day and never uploaded for a preview.
+      - name: Upload Plan
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.action != 'Plan' && steps.plan.outputs.changes == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: plan-${{ inputs.environment }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/plan/plan.tfplan
-          retention-days: 3
+          # No run attempt in the name: re-running only a failed apply finds the plan of the first attempt, and re-running everything replaces it.
+          name: terraform-plan-${{ matrix.environment }}
+          path: ${{ runner.temp }}/tfplan
+          overwrite: true
+          retention-days: 1
           if-no-files-found: error
 
-  # Applies the very plan file the plan job saved. Runs only from main and only when the plan has changes, inside the protected GitHub Environment.
   apply:
-    name: Terraform Apply Infrastructure
+    name: Terraform Apply
     needs: plan
-    if: ${{ needs.plan.outputs.changes == 'true' && github.ref == 'refs/heads/main' && inputs.action != 'Plan' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.action != 'Plan' && needs.plan.outputs.changes == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: ${{ inputs.environment }}
     permissions:
       contents: read
       id-token: write
+    env:
+      ENVIRONMENT: ${{ inputs.environment }}
+      TF_ROOT: infra/environments/${{ inputs.environment }}
     steps:
-      - name: Check out source
+      - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Set up Terraform with the apply role
+      - name: Setup Terraform
         uses: ./.github/actions/infra-setup
         with:
           role: apply
 
-      - name: Download the plan file from the plan job
+      # The official action verifies the artifact against the digest recorded at upload and fails on a mismatch. An expired plan (after one day) fails here: re-run the whole workflow, not only Apply.
+      - name: Download Plan
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: plan-${{ inputs.environment }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/plan/
+          name: terraform-plan-${{ inputs.environment }}
+          path: ${{ runner.temp }}
 
-      - name: Check this is the plan that was reviewed
-        env:
-          PLAN_SHA256: ${{ needs.plan.outputs.plan_sha256 }}
-        run: echo "$PLAN_SHA256  $RUNNER_TEMP/plan/plan.tfplan" | sha256sum --check
-
-      - name: Apply the plan file
-        run: terraform -chdir="$TF_ROOT" apply "$RUNNER_TEMP/plan/plan.tfplan"
+      - name: Apply
+        run: terraform -chdir="$TF_ROOT" apply "$RUNNER_TEMP/tfplan"

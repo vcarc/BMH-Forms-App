@@ -107,14 +107,13 @@ class TestExpressionEvaluator(unittest.TestCase):
 
 
 class TestReleaseConditions(unittest.TestCase):
-    """The real `if` of the jobs that decide what a run does, evaluated on named scenarios. Prod is released only by hand; a push or a pull request never reaches it."""
+    """The real `if` of the jobs that decide what a run does, evaluated on named scenarios. Prod is released only by hand; a push never reaches it."""
 
     # (event, environment input, action input, images result) -> (publish runs, staging released, prod released)
     SCENARIOS = [
         ("push", "", "", "success", True, True, False),
         ("push", "", "", "failure", True, False, False),
         ("push", "", "", "skipped", True, False, False),
-        ("pull_request", "", "", "skipped", False, True, False),
         ("workflow_dispatch", "staging", "Build & Deploy", "success", True, True, False),
         ("workflow_dispatch", "staging", "Deploy Existing Image", "success", False, True, False),
         ("workflow_dispatch", "staging", "Deploy Existing Image", "skipped", False, False, False),
@@ -147,9 +146,8 @@ class TestReleaseConditions(unittest.TestCase):
         context = self.context("push", "", "", "success", ref="refs/heads/other")
         self.assertFalse(runs(self.jobs["publish"]["if"], context))
 
-    def test_the_images_job_waits_for_a_published_or_skipped_publish_and_never_runs_on_a_pull_request(self):
-        for event, publish, expected in [("push", "success", True), ("push", "skipped", True), ("push", "failure", False), ("pull_request", "skipped", False),
-                                         ("workflow_dispatch", "success", True)]:
+    def test_the_images_job_waits_for_a_published_or_skipped_publish(self):
+        for event, publish, expected in [("push", "success", True), ("push", "skipped", True), ("push", "failure", False), ("workflow_dispatch", "success", True)]:
             context = {"github": {"event_name": event}, "needs": {"publish": {"result": publish}}}
             with self.subTest(event=event, publish=publish):
                 self.assertEqual(runs(self.jobs["images"]["if"], context), expected)
@@ -161,7 +159,6 @@ class TestRunName(unittest.TestCase):
         return interpolate(load("cd.yml")["run-name"], context)
 
     def test_each_event_gets_its_title(self):
-        self.assertEqual(self.title("pull_request"), "PR #12 → staging: Terraform Plan")
         self.assertEqual(self.title("push"), "main → staging: Build & Deploy")
         self.assertEqual(self.title("workflow_dispatch", environment="prod", action="Deploy Existing Image"), "prod: Deploy Existing Image")
         self.assertEqual(self.title("workflow_dispatch", environment="staging", action="Build & Deploy"), "staging: Build & Deploy")

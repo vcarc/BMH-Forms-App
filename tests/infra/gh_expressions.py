@@ -311,9 +311,3 @@ def job_runs(if_expression, context, needs_results=None):
     results = list(needs_results) if needs_results is not None else [need.get("result") for need in (lookup(context, "needs") or {}).values()]
     status = "failure" if "failure" in results else "cancelled" if "cancelled" in results else "skipped" if "skipped" in results else "success"
     return runs(if_expression, context, status)
-
-
-def evaluate_if(text, event, only_if_server_exists, server_exists):
-    """The `if:` of one infra.yml plan step, with the three values those conditions read."""
-    return runs(text, {"github": {"event_name": event}, "inputs": {"only_if_server_exists": only_if_server_exists},
-                       "steps": {"exists": {"outputs": {"server_exists": server_exists}}}})

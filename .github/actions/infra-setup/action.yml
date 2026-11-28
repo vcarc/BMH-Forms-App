@@ -1,19 +1,18 @@
-name: Set up infrastructure job
-description: Sign in to AWS with the plan or apply role, install Terraform, and initialize the environment's state.
-# Needs, from the calling workflow: ENVIRONMENT, TF_ROOT (infra/environments/<environment>, where Terraform runs), AWS_ACCOUNT_ID and AWS_REGION.
-# The repository must already be checked out. The state key is written in the environment's own versions.tf.
+name: Setup Terraform
+description: Authenticate to AWS with the plan or apply role, install the pinned Terraform and initialize the environment's remote state.
+# Reads ENVIRONMENT, TF_ROOT, AWS_ACCOUNT_ID and AWS_REGION from the calling job's environment. The repository must already be checked out.
 inputs:
   role:
-    description: plan (read-only, any branch) or apply (protected GitHub Environment).
+    description: plan (any branch; reads state and AWS, writes only the state lock) or apply (protected GitHub Environment, main only).
     required: true
 runs:
   using: composite
   steps:
-    - name: Load pinned versions
+    - name: Load Terraform Version
       shell: bash
-      run: grep -E '^[A-Z_]+=' versions.env >> "$GITHUB_ENV"
+      run: grep '^TERRAFORM_VERSION=' versions.env >> "$GITHUB_ENV"
 
-    - name: Sign in to AWS
+    - name: Authenticate AWS
       uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
       with:
         role-to-assume: arn:aws:iam::${{ env.AWS_ACCOUNT_ID }}:role/bmh-${{ env.ENVIRONMENT }}-${{ inputs.role }}
@@ -26,6 +25,6 @@ runs:
         terraform_version: ${{ env.TERRAFORM_VERSION }}
         terraform_wrapper: false
 
-    - name: Initialize Terraform state
+    - name: Initialize Backend
       shell: bash
       run: terraform -chdir="$TF_ROOT" init -input=false -lockfile=readonly
