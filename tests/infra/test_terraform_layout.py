@@ -99,6 +99,12 @@ class TestStagingCanBeDestroyedAndProdCannot(unittest.TestCase):
         self.assertEqual(normalise(module_name), "<prefix>-backups-<account>-<region>-an")
         self.assertEqual(normalise(module_name), normalise(bootstrap_name))
 
+    def test_the_alert_recipient_stays_a_sensitive_value_in_every_plan(self):
+        """Terraform hides a value read with .value as (sensitive value) in the plan and the run summary; insecure_value would print the address."""
+        text = module_text()
+        self.assertIn("endpoint  = data.aws_ssm_parameter.alert_recipient.value", text)
+        self.assertNotIn("alert_recipient.insecure_value", text)
+
     def test_the_module_has_no_switch_that_keeps_part_of_an_environment_alive(self):
         text = module_text()
         for gone in ("instance_enabled", "synthetic_data", "import_existing"):

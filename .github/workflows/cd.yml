@@ -1,12 +1,12 @@
-# Purpose: Publish the application images after a merge, bring staging's infrastructure up to date with Terraform and deploy the same image digests to it with Ansible. Prod is deployed by hand.
-# Trigger: a push to main (not documentation or bootstrap changes); a manual run (only main can publish, apply or deploy); a pull request that changes the infrastructure (Terraform plan of staging, never a deploy).
+# Purpose: Publish the application images after a merge and deploy the same image digests to staging with Ansible. Prod is deployed by hand. CD never provisions infrastructure: that is Infra - Terraform.
+# Trigger: a push to main (not documentation or bootstrap changes) or a manual run; only main can publish or deploy.
 # Flow: build and push the images (skipped when both exist) → resolve the digests once → release staging (release-environment.yml).
-# Staging is off most of the time: with no server a push plans, applies and deploys nothing and its release ends green. Create it by hand with Infra - Terraform (Apply).
-# Prod is never released by a push. A manual run for prod accepts only Deploy Existing Image: it deploys an already published revision to the server that Infra - Terraform created, without Terraform.
+# Staging is off most of the time: with no server a push deploys nothing and its release ends green. Create it by hand with Infra - Terraform (Apply).
+# Prod is never released by a push. A manual run for prod accepts only Deploy Existing Image: it deploys an already published revision to the server that Infra - Terraform created.
 # Prerequisites: the GitHub Environment, the bmh-<environment>-plan/apply/deploy roles from infra/bootstrap (applied by hand), the hand-made Parameter Store values (docs/AWS_SETUP.md) and a server created by Infra - Terraform.
-#   Infra - Terraform and the deploy job share the <environment>-host concurrency group; they never overlap because Terraform finishes before the deploy job starts. The whole run takes the cd-<ref> lock: runs for one ref go one after the other (manual runs have their own group per environment).
+#   Infra - Terraform and the deploy job share the <environment>-host concurrency group, so they never overlap. The whole run takes the cd-<ref> lock: runs for one ref go one after the other (manual runs have their own group per environment).
 name: CD
-run-name: "${{ github.event_name == 'pull_request' && format('PR #{0} → staging: Terraform Plan', github.event.pull_request.number) || github.event_name == 'workflow_dispatch' && format('{0}: {1}', inputs.environment, inputs.action) || 'main → staging: Build & Deploy' }}"
+run-name: "${{ github.event_name == 'workflow_dispatch' && format('{0}: {1}', inputs.environment, inputs.action) || 'main → staging: Build & Deploy' }}"
 'on':
   push:
     branches:
@@ -15,15 +15,6 @@ run-name: "${{ github.event_name == 'pull_request' && format('PR #{0} → stagin
       - 'docs/**'
       - '**.md'
       - 'infra/bootstrap/**'
-  pull_request:
-    paths:
-      - 'infra/environments/**'
-      - 'infra/modules/**'
-      - '.github/workflows/cd.yml'
-      - '.github/workflows/infra.yml'
-      - '.github/workflows/release-environment.yml'
-      - '.github/actions/infra-setup/**'
-      - 'versions.env'
   workflow_dispatch:
     inputs:
       environment:
@@ -39,7 +30,7 @@ run-name: "${{ github.event_name == 'pull_request' && format('PR #{0} → stagin
           - 'Deploy Existing Image'
         default: 'Build & Deploy'
         required: true
-        description: Build & Deploy builds and publishes the current main commit, then deploys it (staging only). Deploy Existing Image deploys an already published revision without Terraform; it is the manual rollback and the only action for prod.
+        description: Build & Deploy builds and publishes the current main commit, then deploys it (staging only). Deploy Existing Image deploys an already published revision; it is the manual rollback and the only action for prod.
       revision:
         type: string
         required: false
@@ -51,7 +42,7 @@ concurrency:
   # (the newest main commit is the one that matters). `queue: max` would keep them all but actionlint 1.7.12 rejects it.
   # A manual run (a rollback, say) has its own group per environment, so a newer push never replaces it while it waits;
   # the <environment>-host group of the deploy job makes deploys of one environment wait for each other (a third waiting run replaces the older waiting one, which cancels that run's nested job).
-  # infra.yml and release-environment.yml use other group names (plan-<environment>-<run>, <environment>-host); the same name here would deadlock them.
+  # Infra - Terraform (plan-pr-<number> for pull requests, <environment>-host for manual runs) and release-environment.yml use other group names; the same name here would deadlock them.
   group: cd-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && format('manual-{0}', inputs.environment) || 'release' }}
   cancel-in-progress: false
 defaults:
@@ -149,7 +140,7 @@ jobs:
   images:
     name: Find Published Image Digests
     needs: publish
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && contains(fromJSON('["success","skipped"]'), needs.publish.result) }}
+    if: ${{ !cancelled() && contains(fromJSON('["success","skipped"]'), needs.publish.result) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -185,19 +176,14 @@ jobs:
         GHCR_TOKEN: ${{ github.token }}
       run: python3 scripts/ci/publish_images.py resolve >> "$GITHUB_OUTPUT"
 
-  # Staging: a push applies Terraform (only when its server exists) and deploys; a pull request only plans. A manual run for staging does the same
-  # as a push, except that Deploy Existing Image skips Terraform.
+  # Staging: a push or a manual run for staging deploys to its server when it has one.
   release-staging:
     name: Release Staging
     needs: images
-    if: >-
-      !cancelled() && (github.event_name == 'pull_request' ||
-      (needs.images.result == 'success' && (github.event_name == 'push' || inputs.environment == 'staging')))
+    if: ${{ !cancelled() && needs.images.result == 'success' && (github.event_name == 'push' || inputs.environment == 'staging') }}
     uses: ./.github/workflows/release-environment.yml
     with:
       environment: staging
-      terraform_action: ${{ github.event_name == 'pull_request' && 'Plan' || inputs.action == 'Deploy Existing Image' && 'None' || 'Apply' }}
-      deploy: ${{ github.event_name != 'pull_request' }}
       image: ${{ needs.images.outputs.image }}
       nginx_image: ${{ needs.images.outputs.nginx_image }}
       revision: ${{ needs.images.outputs.revision }}
@@ -206,7 +192,7 @@ jobs:
       id-token: write
       packages: read
 
-  # Prod: only a manual Deploy Existing Image. Its infrastructure is created and changed by hand with Infra - Terraform, never here.
+  # Prod: only a manual Deploy Existing Image. Its infrastructure is changed by hand with Infra - Terraform, never here.
   release-prod:
     name: Release Prod
     needs: images
@@ -214,7 +200,6 @@ jobs:
     uses: ./.github/workflows/release-environment.yml
     with:
       environment: prod
-      deploy: true
       image: ${{ needs.images.outputs.image }}
       nginx_image: ${{ needs.images.outputs.nginx_image }}
       revision: ${{ needs.images.outputs.revision }}
