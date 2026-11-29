@@ -81,7 +81,7 @@ COPY --chown=appuser:appuser migrations/ ./migrations/
 COPY --from=css-builder --chown=appuser:appuser /build/app/static/dist/css ./app/static/dist/css
 ARG BMH_VERSION=dev
 ENV APP_ENV=production STATIC_FILE_VERSION=${BMH_VERSION} BMH_VERSIONED_ASSETS=true
-LABEL io.bmh.app="true" org.opencontainers.image.revision="${BMH_VERSION}"
+LABEL io.bmh.app="true"
 USER appuser
 EXPOSE 5000
 CMD ["gunicorn", "--config", "gunicorn.conf.py", "app:create_app()"]

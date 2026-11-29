@@ -26,12 +26,12 @@ def load_workflow(name):
     return workflow, workflow.get("on", workflow.get(True))
 
 
-def run_step(step, env, bin_dir=None):
+def run_step(step, env, bin_dir=None, cwd=None):
     """Run one step's script the way GitHub does (bash -eo pipefail) with the given environment."""
     environment = dict(os.environ, **env)
     if bin_dir:
         environment["PATH"] = f"{bin_dir}:{os.environ['PATH']}"
-    return subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], env=environment, capture_output=True, text=True)
+    return subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], env=environment, capture_output=True, text=True, cwd=cwd)
 
 
 def fake_terraform(temp, show_text="", show_json=None, plan_exit_code=0):
@@ -245,80 +245,244 @@ class TestInfrastructureWorkflow(unittest.TestCase):
 
 
 class TestCiWorkflow(unittest.TestCase):
-    """ci.yml grants no write permission or cloud token, and decides which jobs a change needs."""
+    """ci.yml tests, scans and releases every time; only a push to main publishes, and a release is authorized only after every job passed."""
 
-    def test_ci_grants_no_write_permission_and_no_cloud_token(self):
-        """Structural only: GitHub's token permissions cannot be run locally; this guards the least-privilege security rule."""
-        ci, _ = load_workflow("ci.yml")
-        granted = [ci.get("permissions", {})] + [job.get("permissions", {}) for job in ci["jobs"].values()]
-        for permissions in granted:
-            self.assertNotIn("write", permissions.values())
-            self.assertNotIn("id-token", permissions)
+    PUBLISHING = ["Authenticate GHCR", "Publish Images", "Record Release"]
 
-    def test_changed_files_select_the_app_recovery_and_visual_jobs(self):
-        ci, _ = load_workflow("ci.yml")
-        step = ci["jobs"]["changes"]["steps"][0]
-        self.assertEqual(step["with"]["predicate-quantifier"], "some-with-excludes")
-        filters = yaml.safe_load(step["with"]["filters"])
-        self.assertEqual(set(filters), {"app", "recovery", "visual"})
+    def setUp(self):
+        self.workflow, self.trigger = load_workflow("ci.yml")
+        self.jobs = self.workflow["jobs"]
+        self.steps = [step["name"] for step in self.jobs["publish"]["steps"]]
+        self.step = {step["name"]: step for step in self.jobs["publish"]["steps"]}
 
-        def matches(rules, path):
-            def regex(rule):
-                glob = re.escape(rule.lstrip("!")).replace(r"\*\*", ".*").replace(r"\*", "[^/]*")
-                return re.fullmatch(glob, path) is not None
-            included = any(regex(rule) for rule in rules if not rule.startswith("!"))
-            return included and not any(regex(rule) for rule in rules if rule.startswith("!"))
+    def event(self, name, ref="refs/heads/main"):
+        return {"github": {"event_name": name, "ref": ref, "event": {"pull_request": {"number": 7}}}}
 
-        def selected(group, *paths):
-            return any(matches(filters[group], p) for p in paths)
+    def fake_docker(self, temp, fail_on=(), repo_digests=None):
+        """A stand-in for docker: records its arguments, fails for the given words and answers `image inspect` with the repository digests of a reference."""
+        (temp / "bin").mkdir()
+        (temp / "bin/docker").write_text(
+            "#!/usr/bin/env python3\nimport json, sys\n"
+            f"open({str(temp / 'calls')!r}, 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
+            f"fail_on, repo_digests = {list(fail_on)!r}, {repo_digests or {}!r}\n"
+            "line = ' '.join(sys.argv[1:])\n"
+            "if any(word in line for word in fail_on):\n    sys.exit(1)\n"
+            "if sys.argv[1:3] == ['image', 'inspect']:\n"
+            "    if sys.argv[-1] not in repo_digests:\n        sys.exit(1)\n"
+            "    print(json.dumps(repo_digests[sys.argv[-1]]))\n")
+        (temp / "bin/docker").chmod(0o755)
+        return temp / "bin"
 
-        # Infrastructure, its scripts and its tests, and documentation do not need the app jobs; unknown files do.
-        app_table = [
-            (["docs/TESTING.md", "README.md"], False), ([], False), (["docs/AWS_SETUP.md"], False),
-            (["infra/README.md"], False), (["infra/modules/environment/main.tf"], False),
-            (["infra/ansible/tasks/https.yml"], False), (["infra/ansible/templates/environment.j2"], False),
-            (["scripts/ci/publish_images.py"], False), (["scripts/ci/acceptance.py"], False),
-            (["tests/infra/test_publish_images.py"], False), (["tests/infra/test_new_check.py"], False),
-            ([".github/workflows/infra.yml"], False), ([".github/actions/ssh-access/action.yml"], False),
-            ([".github/actions/infra-setup/action.yml"], False),
-            (["app/models.py"], True), (["tests/unit/test_backup_scripts.py"], True), (["Dockerfile"], True),
-            (["scripts/deploy.sh"], True), (["deploy/systemd/bmh-backup@.service"], True), (["versions.env"], True),
-            (["requirements/base.txt"], True), ([".dockerignore"], True), (["somewhere/unknown.txt"], True),
-            ([".github/workflows/ci.yml"], True), ([".github/actions/bake/action.yml"], True),
-            (["app/models.py", "infra/README.md"], True),
-        ]
-        for paths, app in app_table:
-            with self.subTest(group="app", paths=paths):
-                self.assertEqual(selected("app", *paths), app)
+    def calls(self, temp):
+        return (temp / "calls").read_text().splitlines() if (temp / "calls").exists() else []
 
-        # The two long jobs run only for what they exercise: a feature or test change skips Recovery, a script or compose change skips Visual.
-        long_jobs = [
-            (["app/blueprints/forms/routes.py"], False, True), (["app/templates/base.html"], False, True),
-            (["tests/unit/test_something.py"], False, False), (["scripts/deploy.sh"], True, False),
-            (["docker-compose.prod.yml"], True, False), (["app/models.py"], True, True),
-            (["migrations/versions/x.py"], True, False), (["Dockerfile"], True, True),
-            ([".dockerignore"], True, True), (["requirements/base.txt"], True, True),
-            (["requirements/prod.txt"], True, True), ([".github/workflows/ci.yml"], True, True),
-            (["infra/ansible/tasks/https.yml"], False, False), (["infra/ansible/templates/environment.j2"], False, False),
-            (["docs/TESTING.md"], False, False),
-        ]
-        for paths, recovery, visual in long_jobs:
-            with self.subTest(group="recovery and visual", paths=paths):
-                self.assertEqual((selected("recovery", *paths), selected("visual", *paths)), (recovery, visual))
-        for name in ("recovery", "visual"):
-            self.assertIn(f"needs.changes.outputs.{name} == 'true'", ci["jobs"][name]["if"])
-            self.assertIn("needs.changes.outputs.app == 'true'", ci["jobs"][name]["if"])
-        outputs = ci["jobs"]["changes"]["outputs"]
-        self.assertEqual(set(outputs), {"app", "recovery", "visual"})
-        for value in outputs.values():
-            self.assertIn("github.event_name == 'workflow_dispatch'", value)
+    def test_every_job_runs_every_time_with_nothing_chosen_by_changed_files_except_the_release_authorization(self):
+        self.assertEqual(set(self.jobs), {"static", "unit", "visual", "publish", "authorize"})
+        self.assertEqual(set(self.trigger), {"pull_request", "push", "workflow_dispatch"})
+        for name, job in self.jobs.items():
+            self.assertEqual("if" in job or "needs" in job, name == "authorize", name)
+        self.assertNotIn("paths", self.trigger["pull_request"] or {})
+        self.assertNotIn("paths-ignore", self.trigger["push"] or {})
+        self.assertNotIn("paths-filter", (ROOT / ".github/workflows/ci.yml").read_text())
 
-    def test_infra_checks_run_on_every_pull_request(self):
-        """Structural only: whether GitHub skips a job (needs, if) cannot be run locally."""
-        ci, _ = load_workflow("ci.yml")
-        infrastructure = ci["jobs"]["infrastructure"]
-        self.assertNotIn("needs", infrastructure)
-        self.assertNotIn("if", infrastructure)
+    def test_write_permissions_are_held_only_by_the_jobs_that_need_them_and_nothing_gets_a_cloud_token(self):
+        """Structural only: token permissions exist only on GitHub's runners; this guards the least-privilege rule."""
+        self.assertEqual(self.workflow["permissions"], {"contents": "read"})
+        for name, job in self.jobs.items():
+            permissions = job.get("permissions", {})
+            self.assertNotIn("id-token", permissions, name)
+            self.assertEqual(permissions.get("packages") == "write", name == "publish", name)
+            self.assertEqual(permissions.get("contents") == "write", name == "authorize", name)
+
+    def test_a_pull_request_run_is_replaced_by_a_newer_push_but_a_run_on_main_is_never_cancelled(self):
+        group, cancel = self.workflow["concurrency"]["group"], self.workflow["concurrency"]["cancel-in-progress"]
+        pull_request, push = self.event("pull_request", "refs/pull/7/merge"), self.event("push")
+        self.assertEqual(interpolate(group, pull_request), "ci-7")
+        self.assertIs(interpolate(cancel, pull_request), True)
+        self.assertIs(interpolate(cancel, push), False)
+
+    def test_images_are_scanned_and_tested_before_anything_signs_in_and_published_only_by_a_push_to_main(self):
+        self.assertEqual(self.steps[self.steps.index("Authenticate GHCR"):], self.PUBLISHING)
+        for scan in ("Scan Application Image", "Scan Nginx Image"):
+            self.assertLess(self.steps.index(scan), self.steps.index("Start Test Stack"))
+            self.assertLess(self.steps.index(scan), self.steps.index("Authenticate GHCR"))
+        for name in self.PUBLISHING:
+            for event, ref, expected in [("push", "refs/heads/main", True), ("pull_request", "refs/pull/7/merge", False),
+                                         ("workflow_dispatch", "refs/heads/main", False), ("workflow_dispatch", "refs/heads/other", False),
+                                         ("push", "refs/heads/other", False)]:
+                with self.subTest(step=name, event=event, ref=ref):
+                    self.assertEqual(runs(self.step[name]["if"], self.event(event, ref)), expected)
+            # A failed test, scan or publish leaves every step after it skipped: no status function brings them back.
+            self.assertFalse(runs(self.step[name]["if"], self.event("push"), "failure"), name)
+        self.assertNotIn("continue-on-error", json.dumps(self.jobs["publish"]))
+        self.assertEqual(self.step["Upload Test Reports"]["if"], "${{ always() }}")
+
+    def test_the_stack_is_removed_before_the_independent_operational_tests_and_cleaned_up_when_a_test_fails(self):
+        self.assertLess(self.steps.index("Stop Test Stack"), self.steps.index("Test Backup & Restore"))
+        self.assertLess(self.steps.index("Stop Test Stack"), self.steps.index("Test Deployment & Rollback"))
+        self.assertLess(self.steps.index("Test Proxy & Runtime"), self.steps.index("Start Test Stack"))
+        for name in ("Collect Stack Logs", "Stop Test Stack"):
+            for stack, failed, expected in [("success", "failure", True), ("failure", "failure", True), ("skipped", "failure", False)]:
+                context = {"steps": {"stack": {"outcome": stack}}}
+                self.assertEqual(runs(self.step[name]["if"], context, failed), expected, name)
+        self.assertIn("down", self.step["Stop Test Stack"]["run"])
+
+    def scan(self, step_name, fail_on=()):
+        with tempfile.TemporaryDirectory(prefix="scan-") as directory:
+            temp = Path(directory)
+            bin_dir = self.fake_docker(temp, fail_on=fail_on)
+            result = run_step(self.step[step_name], {"BMH_TEST_APP_IMAGE": "sha256:app", "BMH_TEST_NGINX_IMAGE": "sha256:nginx",
+                                                     "TRIVY_VERSION": "9.9.9@sha256:" + "d" * 64}, bin_dir, cwd=temp)
+            return result, self.calls(temp)
+
+    def test_each_runtime_image_gets_one_saved_report_a_table_from_it_and_a_gate_that_blocks_only_fixable_critical_findings(self):
+        for step, image, report in (("Scan Application Image", "sha256:app", "trivy-application.json"), ("Scan Nginx Image", "sha256:nginx", "trivy-nginx.json")):
+            with self.subTest(step=step):
+                result, calls = self.scan(step)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                scan, table, gate = calls
+                for call in calls:
+                    self.assertIn("ghcr.io/aquasecurity/trivy:9.9.9@sha256:" + "d" * 64, call)
+                # The report keeps unfixed findings and is saved in the folder that is uploaded with the test reports; it never fails the job.
+                self.assertIn("--severity HIGH,CRITICAL --format json", scan)
+                self.assertIn(f"--output /reports/{report}", scan)
+                self.assertTrue(scan.endswith(image), scan)
+                self.assertNotIn("--ignore-unfixed", scan)
+                self.assertNotIn("--exit-code", scan)
+                self.assertIn(f"convert --format table --quiet /reports/{report}", table)
+                # Only the gate can fail on findings, with its own exit code, so a scanner error (exit code 1) is never mistaken for a finding.
+                self.assertIn("--severity CRITICAL --ignore-unfixed --exit-code 10", gate)
+                self.assertTrue(gate.endswith(image), gate)
+        upload = next(step for step in self.jobs["publish"]["steps"] if step["name"] == "Upload Test Reports")["with"]["path"]
+        self.assertEqual(upload, "test-artifacts/verification/")
+        self.assertIn('-v "$PWD/test-artifacts/verification:/reports"', self.step["Scan Application Image"]["run"])
+
+    def test_a_fixable_critical_finding_or_a_scanner_error_fails_the_step(self):
+        result, calls = self.scan("Scan Application Image", fail_on=["--exit-code 10"])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(len(calls), 3)
+        result, calls = self.scan("Scan Application Image", fail_on=["image --scanners vuln --severity HIGH,CRITICAL"])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(len(calls), 1, "a scanner error must stop the step before any gate decision")
+
+    def test_both_images_are_scanned_even_when_the_first_scan_fails_and_nothing_after_the_scans_then_runs(self):
+        nginx_scan = self.step["Scan Nginx Image"]["if"]
+        for application, failed, expected in [("success", "success", True), ("failure", "failure", True), ("skipped", "failure", False)]:
+            context = {"steps": {"scan_application": {"outcome": application}}}
+            self.assertEqual(runs(nginx_scan, context, failed), expected, application)
+        self.assertFalse(runs(nginx_scan, {"steps": {"scan_application": {"outcome": "success"}}}, "cancelled"))
+        for later in ("Test Proxy & Runtime", "Start Test Stack", "Authenticate GHCR", "Publish Images"):
+            self.assertFalse(runs(self.step[later].get("if"), self.event("push"), "failure"), later)
+
+    def test_trivy_stays_pinned_to_an_immutable_digest_instead_of_a_tag_or_an_action(self):
+        """A digest cannot be moved after the fact, which is what the March 2026 compromise did to tags. It says nothing about signatures: see the verification notes in versions.env."""
+        self.assertRegex((ROOT / "versions.env").read_text(), r"(?m)^TRIVY_VERSION=\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$")
+        for path in (ROOT / ".github").rglob("*.yml"):
+            self.assertNotIn("aquasecurity/", path.read_text().replace("ghcr.io/aquasecurity/trivy", ""), path.name)
+
+    def publish(self, attempt, fail_on=()):
+        with tempfile.TemporaryDirectory(prefix="publish-") as directory:
+            temp = Path(directory)
+            bin_dir = self.fake_docker(temp, fail_on=fail_on)
+            (temp / "env").touch()
+            result = run_step(self.step["Publish Images"], {"GITHUB_REPOSITORY": "Owner/Repo", "GITHUB_RUN_ID": "4242", "GITHUB_RUN_ATTEMPT": str(attempt), "GITHUB_ENV": str(temp / "env"),
+                                                            "BMH_TEST_APP_IMAGE": "sha256:app", "BMH_TEST_NGINX_IMAGE": "sha256:nginx"}, bin_dir)
+            return result, self.calls(temp), (temp / "env").read_text().splitlines()
+
+    def test_every_attempt_publishes_the_tested_image_ids_under_its_own_build_tag(self):
+        result, first, env = self.publish(1)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(first, ["tag sha256:app ghcr.io/owner/repo:build-4242-1", "tag sha256:nginx ghcr.io/owner/repo-nginx:build-4242-1",
+                                 "push ghcr.io/owner/repo:build-4242-1", "push ghcr.io/owner/repo-nginx:build-4242-1"])
+        self.assertEqual(env, ["RELEASE_APP=ghcr.io/owner/repo:build-4242-1", "RELEASE_NGINX=ghcr.io/owner/repo-nginx:build-4242-1"])
+        _, second, _ = self.publish(2)
+        self.assertFalse({call for call in first if call.startswith("push")} & {call for call in second if call.startswith("push")}, "a rerun must never push to an earlier attempt's tag")
+
+    def test_a_failed_push_fails_the_job_so_nothing_is_recorded_or_authorized(self):
+        for failing in ("repo:build", "repo-nginx:build"):
+            with self.subTest(failing=failing):
+                result, _, env = self.publish(1, fail_on=[f"push ghcr.io/owner/{failing}"])
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(env, [])
+
+    def record(self, repo_digests):
+        with tempfile.TemporaryDirectory(prefix="record-") as directory:
+            temp = Path(directory)
+            bin_dir = self.fake_docker(temp, repo_digests=repo_digests)
+            (temp / "out").touch()
+            result = run_step(self.step["Record Release"], {"GITHUB_RUN_ATTEMPT": "2", "GITHUB_OUTPUT": str(temp / "out"), "GITHUB_STEP_SUMMARY": str(temp / "summary"),
+                                                            "RELEASE_APP": "ghcr.io/owner/repo:build-4242-2", "RELEASE_NGINX": "ghcr.io/owner/repo-nginx:build-4242-2"}, bin_dir)
+            return result, (temp / "out").read_text().splitlines()
+
+    def test_the_recorded_digest_is_the_one_of_the_repository_the_image_was_pushed_to_even_when_the_image_has_others(self):
+        ours_app, ours_nginx = "ghcr.io/owner/repo@sha256:" + "1" * 64, "ghcr.io/owner/repo-nginx@sha256:" + "2" * 64
+        result, output = self.record({"ghcr.io/owner/repo:build-4242-2": ["docker.io/other/repo@sha256:" + "9" * 64, ours_app],
+                                      "ghcr.io/owner/repo-nginx:build-4242-2": [ours_nginx, "ghcr.io/owner/repo@sha256:" + "8" * 64]})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(output, [f"image={ours_app}", f"nginx_image={ours_nginx}", "build_attempt=2"])
+
+    def test_an_image_without_exactly_one_digest_of_its_repository_is_never_recorded(self):
+        ours_nginx = "ghcr.io/owner/repo-nginx@sha256:" + "2" * 64
+        for name, digests in [("no digest at all", []), ("only another repository", ["ghcr.io/other/repo@sha256:" + "1" * 64]),
+                              ("two different digests", ["ghcr.io/owner/repo@sha256:" + "1" * 64, "ghcr.io/owner/repo@sha256:" + "3" * 64])]:
+            with self.subTest(name):
+                result, output = self.record({"ghcr.io/owner/repo:build-4242-2": digests, "ghcr.io/owner/repo-nginx:build-4242-2": [ours_nginx]})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(output, [])
+
+    def test_the_release_is_created_only_after_every_job_passed_and_only_by_a_push_to_main(self):
+        authorize = self.jobs["authorize"]
+        self.assertEqual(sorted(authorize["needs"]), ["publish", "static", "unit", "visual"])
+        results = {"static": "success", "unit": "success", "visual": "success", "publish": "success"}
+        for event, ref, changes, expected in [("push", "refs/heads/main", {}, True), ("push", "refs/heads/main", {"visual": "failure"}, False),
+                                              ("push", "refs/heads/main", {"unit": "skipped"}, False), ("push", "refs/heads/main", {"publish": "cancelled"}, False),
+                                              ("pull_request", "refs/pull/7/merge", {}, False), ("workflow_dispatch", "refs/heads/main", {}, False)]:
+            context = {**self.event(event, ref), "needs": {name: {"result": result} for name, result in {**results, **changes}.items()}}
+            with self.subTest(event=event, changes=changes):
+                self.assertEqual(job_runs(authorize["if"], context), expected)
+        # It runs no repository code: no checkout and no action, only the one command that creates the release.
+        self.assertEqual([step["name"] for step in authorize["steps"]], ["Create Release"])
+        self.assertNotIn("uses", authorize["steps"][0])
+
+    def test_the_release_is_named_after_the_authorizing_attempt_and_records_the_images_of_the_build_attempt(self):
+        step = self.jobs["authorize"]["steps"][0]
+        with tempfile.TemporaryDirectory(prefix="authorize-") as directory:
+            temp = Path(directory)
+            (temp / "bin").mkdir()
+            (temp / "bin/gh").write_text(f'#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> {temp / "gh-calls"}\n')
+            (temp / "bin/gh").chmod(0o755)
+            env = {"GITHUB_SHA": "a" * 40, "GITHUB_RUN_ID": "4242", "GITHUB_RUN_ATTEMPT": "3", "GITHUB_REPOSITORY": "Owner/Repo", "BUILD_ATTEMPT": "1",
+                   "IMAGE": "ghcr.io/owner/repo@sha256:" + "1" * 64, "NGINX_IMAGE": "ghcr.io/owner/repo-nginx@sha256:" + "2" * 64}
+            result = run_step(step, env, temp / "bin", cwd=temp)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            record = json.loads((temp / "release.json").read_text())
+            call = (temp / "gh-calls").read_text()
+        # Attempt 3 completed the workflow, but the images were built by attempt 1 and kept when only the failed jobs ran again.
+        self.assertEqual(record, {"revision": "a" * 40, "run_id": 4242, "run_attempt": 3, "build_attempt": 1, "image": env["IMAGE"], "nginx_image": env["NGINX_IMAGE"]})
+        self.assertTrue(call.startswith("release create release-4242-3 release.json --repo Owner/Repo --target " + "a" * 40), call)
+        self.assertIn("--latest=false", call)
+
+    def test_the_unit_job_leaves_out_exactly_the_markers_that_the_release_job_runs(self):
+        """pytest.ini declares the markers and the unit job lists them again: a new marker must be added to both or the test fails."""
+        markers = set(re.findall(r"^\s+(needs_\w+):", (ROOT / "pytest.ini").read_text(), re.M))
+        python = next(step["run"] for step in self.jobs["unit"]["steps"] if step["name"] == "Test Python")
+        self.assertEqual(set(re.findall(r"needs_\w+", python)), markers)
+
+    def test_every_bake_target_a_workflow_asks_for_is_defined(self):
+        defined = set(re.findall(r'^(?:target|group) "(\w+)"', (ROOT / "docker-bake.hcl").read_text(), re.M))
+        asked = set()
+        for name in ("ci.yml", "update-screenshots.yml"):
+            workflow, _ = load_workflow(name)
+            for job in workflow["jobs"].values():
+                asked |= {step["with"]["targets"] for step in job["steps"] if step.get("uses") == "./.github/actions/bake"}
+        self.assertTrue(asked and asked <= defined, (asked, defined))
+
+    def test_both_runtime_images_are_built_locally_with_the_revision_label_and_are_only_pushed_by_the_publish_step(self):
+        text = (ROOT / "docker-bake.hcl").read_text()
+        self.assertIn('"org.opencontainers.image.revision" = GITHUB_SHA', text)
+        self.assertIn('output = ["type=docker"]', text)
+        self.assertNotIn("ghcr.io", text)
+        self.assertNotIn("org.opencontainers.image.revision", (ROOT / "Dockerfile").read_text())
 
 
 class TestUpdateScreenshotsWorkflow(unittest.TestCase):
@@ -347,7 +511,11 @@ def needs_of(job):
 
 
 class TestCdWorkflow(unittest.TestCase):
-    """cd.yml builds once and calls one release workflow per environment; these tests check the rules that must always hold, not the wording."""
+    """cd.yml deploys a release that CI authorized and calls one release workflow per environment; these tests check the rules that must always hold, not the wording."""
+
+    SHA = "b" * 40
+    REPO = "Owner/Repo"
+    TAG = "release-55-2"
 
     def setUp(self):
         self.workflow, self.trigger = load_workflow("cd.yml")
@@ -356,54 +524,230 @@ class TestCdWorkflow(unittest.TestCase):
         self.rjobs = self.reusable["jobs"]
         self.deploy = self.rjobs["deploy"]
         self.host = self.rjobs["host"]
+        self.resolve = self.jobs["resolve"]
+        self.steps = {step["name"]: step for step in self.resolve["steps"]}
         self.staging, self.prod = self.jobs["release-staging"], self.jobs["release-prod"]
 
-    def test_the_two_releases_are_the_same_workflow_with_the_same_images_and_prod_does_not_wait_for_staging(self):
-        """Structural only: GitHub's reusable-workflow calls and job graph cannot be run locally."""
-        self.assertEqual(self.staging["uses"], "./.github/workflows/release-environment.yml")
-        self.assertEqual(self.staging["uses"], self.prod["uses"])
-        self.assertEqual(needs_of(self.staging), ["images"])
-        self.assertEqual(needs_of(self.prod), ["images"])
-        for job in (self.staging, self.prod):
-            self.assertEqual(job["permissions"], {"contents": "read", "id-token": "write", "packages": "read"})
-        for key in ("image", "nginx_image", "revision"):
-            self.assertEqual(self.staging["with"][key], self.prod["with"][key])
-            self.assertIn("needs.images.outputs", self.prod["with"][key])
-        self.assertNotIn("outputs", self.reusable_trigger["workflow_call"])
-        self.assertEqual({name for name, job in self.jobs.items() if "uses" in job}, {"release-staging", "release-prod"})
+    def automatic(self, conclusion="success", event="push", branch="main", attempt=2):
+        return {"github": {"event_name": "workflow_run", "event": {"workflow_run": {"id": 55, "run_attempt": attempt, "conclusion": conclusion, "event": event, "head_branch": branch}}}}
 
-    def test_cd_never_provisions_infrastructure_and_a_pull_request_never_reaches_it(self):
-        """Structural only: Terraform runs only in Infra - Terraform; CD deploys to the server that exists."""
-        self.assertEqual(set(self.trigger), {"push", "workflow_dispatch"})
-        self.assertEqual(list(self.reusable_trigger), ["workflow_call"])
-        self.assertNotIn("terraform", self.rjobs)
+    def manual(self, environment="staging", release="release-55-1"):
+        return {"github": {"event_name": "workflow_dispatch"}, "inputs": {"environment": environment, "release": release}}
+
+    def test_cd_runs_after_ci_or_by_hand_and_names_the_ci_workflow_it_follows(self):
+        self.assertEqual(set(self.trigger), {"workflow_run", "workflow_dispatch"})
+        self.assertEqual(self.trigger["workflow_run"]["workflows"], [load_workflow("ci.yml")[0]["name"]])
+        self.assertEqual(self.trigger["workflow_run"]["types"], ["completed"])
+        self.assertNotIn("concurrency", self.workflow)
+
+    def test_cd_never_builds_publishes_or_provisions(self):
+        """Structural only: CD deploys the digests CI recorded and Terraform runs only in Infra - Terraform."""
+        for workflow in ("cd.yml", "release-environment.yml"):
+            text = (ROOT / ".github/workflows" / workflow).read_text()
+            for forbidden in (r"actions/bake", r"docker/bake-action", r"docker build(?!x)", r"docker push", r"docker tag", r"terraform apply", r"infra\.yml"):
+                self.assertIsNone(re.search(forbidden, text), f"{workflow} must not use {forbidden}")
+        self.assertFalse((ROOT / "scripts/ci/publish_images.py").exists())
         for key in ("terraform_action", "deploy"):
             self.assertNotIn(key, self.reusable_trigger["workflow_call"]["inputs"])
-            for job in (self.staging, self.prod):
-                self.assertNotIn(key, job["with"])
-        for workflow in (self.jobs, self.rjobs):
-            self.assertEqual([name for name, job in workflow.items() if "terraform" in job.get("uses", "")], [])
 
-    def test_only_main_may_release_and_prod_takes_only_an_image_that_exists(self):
-        step = next(step for step in self.jobs["images"]["steps"] if step["name"] == "Check that this run may release")
+    def test_only_a_successful_push_to_main_ci_run_starts_an_automatic_deploy_and_only_staging_gets_it(self):
+        for context, expected in [(self.automatic(), True), (self.automatic("failure"), False), (self.automatic("cancelled"), False),
+                                  (self.automatic(event="pull_request"), False), (self.automatic(event="workflow_dispatch"), False),
+                                  (self.automatic(branch="feature"), False), (self.manual(), True)]:
+            with self.subTest(run=context["github"].get("event", context["github"])):
+                self.assertEqual(runs(self.resolve["if"], context), expected)
+        released = {"needs": {"resolve": {"result": "success"}}}
+        for context, staging, prod in [(self.automatic(), True, False), (self.manual("staging"), True, False), (self.manual("prod"), False, True)]:
+            with self.subTest(event=context["github"]["event_name"], environment=context.get("inputs", {}).get("environment")):
+                self.assertEqual(job_runs(self.staging["if"], {**context, **released}), staging)
+                self.assertEqual(job_runs(self.prod["if"], {**context, **released}), prod)
+        for name in ("release-staging", "release-prod"):
+            for result in ("skipped", "failure"):
+                context = {**self.manual("prod" if name == "release-prod" else "staging"), "needs": {"resolve": {"result": result}}}
+                self.assertFalse(job_runs(self.jobs[name]["if"], context), (name, result))
 
-        def run(ref, environment, action):
-            env = dict(os.environ, GITHUB_REF=ref, ENVIRONMENT=environment, ACTION=action)
-            return subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], env=env, capture_output=True, text=True)
+    def test_an_automatic_run_deploys_the_release_of_the_attempt_that_completed_and_never_the_newest_or_latest_one(self):
+        """Releases are immutable per attempt, so a rerun that finishes while CD runs cannot change what this run deploys."""
+        self.assertEqual(interpolate(self.resolve["env"]["TAG"], self.automatic(attempt=2)), "release-55-2")
+        self.assertEqual(interpolate(self.resolve["env"]["TAG"], self.automatic(attempt=3)), "release-55-3")
+        self.assertEqual(interpolate(self.resolve["env"]["TAG"], self.manual(release="release-9-1")), "release-9-1")
+        self.assertEqual(self.trigger["workflow_dispatch"]["inputs"]["release"]["required"], True)
+        self.assertNotRegex(json.dumps(self.resolve), r"release list|--latest|releases/latest")
 
-        for ref, environment, action, passes in [("refs/heads/main", "", "", True), ("refs/heads/main", "staging", "Build & Deploy", True),
-                                                 ("refs/heads/main", "staging", "Deploy Existing Image", True), ("refs/heads/main", "prod", "Deploy Existing Image", True),
-                                                 ("refs/heads/main", "prod", "Build & Deploy", False), ("refs/heads/other", "staging", "Build & Deploy", False),
-                                                 ("refs/heads/other", "", "", False)]:
-            with self.subTest(ref=ref, environment=environment, action=action):
-                result = run(ref, environment, action)
+    def test_a_release_must_be_requested_from_main_by_its_tag(self):
+        step = self.steps["Check Release Rules"]
+        for ref, tag, passes in [("refs/heads/main", "release-123-1", True), ("refs/heads/other", "release-123-1", False), ("refs/heads/main", "", False),
+                                 ("refs/heads/main", "latest", False), ("refs/heads/main", "release-123", False), ("refs/heads/main", "build-123-1", False),
+                                 ("refs/heads/main", "release-1-1;echo", False)]:
+            with self.subTest(ref=ref, tag=tag):
+                result = run_step(step, {"GITHUB_REF": ref, "TAG": tag})
                 self.assertEqual(result.returncode == 0, passes)
                 if not passes:
                     self.assertIn("::error::", result.stdout)
 
+    def fake_gh(self, temp, release=None, record=None, run=None):
+        """A stand-in for gh: `release view` prints the release, `release download --output` writes the record, `api` prints the CI run attempt or fails when there is none."""
+        (temp / "bin").mkdir()
+        (temp / "fixture.json").write_text(json.dumps({"release": release, "record": record, "run": run}))
+        (temp / "bin/gh").write_text(
+            "#!/usr/bin/env python3\nimport json, sys\n"
+            f"open({str(temp / 'calls')!r}, 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
+            f"fixture = json.load(open({str(temp / 'fixture.json')!r}))\n"
+            "if sys.argv[1:3] == ['release', 'view']:\n    print(json.dumps(fixture['release']))\n"
+            "elif sys.argv[1:3] == ['release', 'download']:\n"
+            "    record = fixture['record']\n    open(sys.argv[sys.argv.index('--output') + 1], 'w').write(record if isinstance(record, str) else json.dumps(record))\n"
+            "elif sys.argv[1] == 'api':\n"
+            "    run = fixture['run']\n"
+            "    if run is None:\n        print('gh: Not Found (HTTP 404)', file=sys.stderr)\n        sys.exit(1)\n"
+            "    if isinstance(run, dict) and '__error__' in run:\n        print(run['__error__'], file=sys.stderr)\n        sys.exit(1)\n"
+            "    print(json.dumps(run))\n"
+            "else:\n    sys.exit(1)\n")
+        (temp / "bin/gh").chmod(0o755)
+        return temp / "bin"
+
+    def release(self, **changes):
+        return {**{"tagName": self.TAG, "isDraft": False, "isImmutable": False, "author": {"login": "github-actions[bot]"}}, **changes}
+
+    def read_release(self, release):
+        with tempfile.TemporaryDirectory(prefix="read-release-") as directory:
+            temp = Path(directory)
+            bin_dir = self.fake_gh(temp, release=release, record=self.record())
+            result = run_step(self.steps["Read Release"], {"TAG": self.TAG, "GITHUB_REPOSITORY": self.REPO, "RUNNER_TEMP": str(temp)}, bin_dir)
+            return result, (temp / "calls").read_text().splitlines(), (temp / "release.json").exists()
+
+    def test_only_a_published_release_created_by_the_ci_bot_is_read_and_its_record_is_not_even_downloaded_otherwise(self):
+        result, calls, downloaded = self.read_release(self.release())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(downloaded)
+        self.assertEqual(len(calls), 2)
+        for name, release in [("a draft", self.release(isDraft=True)), ("a person's release", self.release(author={"login": "someone"})),
+                              ("another tag", self.release(tagName="release-55-1"))]:
+            with self.subTest(name):
+                result, calls, downloaded = self.read_release(release)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(downloaded)
+                self.assertEqual(len(calls), 1)
+                self.assertIn("::error::", result.stdout)
+
+    def record(self, **changes):
+        record = {"revision": self.SHA, "run_id": 55, "run_attempt": 2, "build_attempt": 1,
+                  "image": "ghcr.io/owner/repo@sha256:" + "1" * 64, "nginx_image": "ghcr.io/owner/repo-nginx@sha256:" + "2" * 64}
+        return {**record, **changes}
+
+    def attempt(self, **changes):
+        run = {"path": ".github/workflows/ci.yml", "event": "push", "head_branch": "main", "conclusion": "success", "run_attempt": 2, "head_sha": self.SHA,
+               "head_repository": {"full_name": self.REPO}}
+        return {**run, **changes}
+
+    GONE = object()
+
+    def verify(self, record=None, attempt=None, immutable=False, trigger=""):
+        with tempfile.TemporaryDirectory(prefix="verify-release-") as directory:
+            temp = Path(directory)
+            bin_dir = self.fake_gh(temp, run=None if attempt is self.GONE else attempt or self.attempt())
+            record = record if record is not None else self.record()
+            (temp / "release.json").write_text(record if isinstance(record, str) else json.dumps(record))
+            (temp / "meta.json").write_text(json.dumps(self.release(isImmutable=immutable)))
+            (temp / "out").touch()
+            result = run_step(self.steps["Verify Release"], {"TAG": self.TAG, "GITHUB_REPOSITORY": self.REPO, "RUNNER_TEMP": str(temp), "GITHUB_OUTPUT": str(temp / "out"),
+                                                             "TRIGGER_REVISION": trigger}, bin_dir)
+            return result, (temp / "out").read_text(), (temp / "calls").read_text().splitlines() if (temp / "calls").exists() else []
+
+    def test_the_deployed_images_are_exactly_the_digests_of_the_record_and_the_exact_authorizing_attempt_is_the_one_checked(self):
+        result, output, calls = self.verify()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(output.splitlines(), ["image=ghcr.io/owner/repo@sha256:" + "1" * 64, "nginx_image=ghcr.io/owner/repo-nginx@sha256:" + "2" * 64, f"revision={self.SHA}"])
+        # The attempt that authorized the release (2), never the latest attempt of the run: a later failed rerun must not invalidate it.
+        self.assertEqual(calls, ["api repos/Owner/Repo/actions/runs/55/attempts/2"])
+
+    def test_a_record_of_another_release_with_a_tag_or_a_foreign_image_or_an_impossible_build_attempt_is_refused(self):
+        for name, record in [("another run", self.record(run_id=56)), ("another attempt", self.record(run_attempt=1)), ("a short revision", self.record(revision="abc")),
+                             ("a build attempt later than the authorizing one", self.record(build_attempt=3)), ("build attempt zero", self.record(build_attempt=0)),
+                             ("a fractional build attempt", self.record(build_attempt=1.5)), ("a text build attempt", self.record(build_attempt="1")),
+                             ("no build attempt", {key: value for key, value in self.record().items() if key != "build_attempt"}),
+                             ("a tag instead of a digest", self.record(image="ghcr.io/owner/repo:latest")), ("a short digest", self.record(image="ghcr.io/owner/repo@sha256:abc")),
+                             ("an image of another repository", self.record(image="ghcr.io/evil/repo@sha256:" + "1" * 64)),
+                             ("an nginx image of another repository", self.record(nginx_image="ghcr.io/owner/other-nginx@sha256:" + "2" * 64)),
+                             ("the app image where nginx belongs", self.record(nginx_image="ghcr.io/owner/repo@sha256:" + "2" * 64)),
+                             ("a missing image", {key: value for key, value in self.record().items() if key != "image"}), ("no JSON", "not json")]:
+            with self.subTest(name):
+                result, output, _ = self.verify(record=record)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(output, "")
+
+    def test_the_authorizing_attempt_must_be_a_successful_push_to_main_attempt_of_ci_for_that_exact_revision(self):
+        for name, change in [("a failed attempt", {"conclusion": "failure"}), ("an unfinished attempt", {"conclusion": None}), ("another workflow", {"path": ".github/workflows/infra.yml"}),
+                             ("a pull request attempt", {"path": ".github/workflows/ci.yml@refs/pull/7/merge", "event": "pull_request"}),
+                             ("a manual CI attempt", {"event": "workflow_dispatch"}), ("another branch", {"head_branch": "feature"}), ("another revision", {"head_sha": "c" * 40}),
+                             ("another attempt number", {"run_attempt": 3}), ("a fork", {"head_repository": {"full_name": "someone/repo"}})]:
+            with self.subTest(name):
+                result, output, _ = self.verify(attempt=self.attempt(**change))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(output, "")
+                self.assertIn("::error::", result.stdout)
+        # A failing check is final: it never falls back to the immutability rule, which is only for history that is gone.
+        result, _, _ = self.verify(attempt=self.attempt(conclusion="failure"), immutable=True)
+        self.assertNotEqual(result.returncode, 0)
+
+    def test_after_a_workflow_run_the_release_must_carry_the_revision_of_that_run(self):
+        self.assertEqual(self.verify(trigger=self.SHA)[0].returncode, 0)
+        self.assertEqual(self.verify(trigger="")[0].returncode, 0)
+        result, output, _ = self.verify(trigger="c" * 40)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(output, "")
+
+    def test_a_release_whose_actions_history_is_gone_is_deployed_only_when_github_enforces_its_immutability(self):
+        """Never accepted unchecked: refused unless immutable, so rollback stays possible exactly as long as GitHub guarantees the record."""
+        result, output, _ = self.verify(attempt=self.GONE, immutable=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(output, "")
+        self.assertIn("::error::", result.stdout)
+        result, output, _ = self.verify(attempt=self.GONE, immutable=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("::warning::", result.stdout)
+        self.assertIn("image=ghcr.io/owner/repo@sha256:", output)
+        # Even then the record itself must still be valid.
+        self.assertNotEqual(self.verify(record=self.record(build_attempt=3), attempt=self.GONE, immutable=True)[0].returncode, 0)
+
+    def test_only_a_missing_attempt_selects_the_immutability_rule_and_every_other_failed_request_stops_the_deploy_even_for_an_immutable_release(self):
+        """Permission errors, rate limits, server errors and network failures do not mean the history is gone: the authorization was not checked, so nothing is deployed."""
+        for name, error in [("no permission", "gh: Forbidden (HTTP 403)"), ("a bad credential", "gh: Bad credentials (HTTP 401)"), ("a rate limit", "gh: API rate limit exceeded (HTTP 429)"),
+                            ("a server error", "gh: Internal Server Error (HTTP 500)"), ("a gateway error", "gh: Bad Gateway (HTTP 502)"),
+                            ("a network failure", "error connecting to api.github.com"), ("an unprocessable request", "gh: Unprocessable Entity (HTTP 422)")]:
+            for immutable in (False, True):
+                with self.subTest(name, immutable=immutable):
+                    result, output, _ = self.verify(attempt={"__error__": error}, immutable=immutable)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(output, "")
+                    self.assertIn("::error::", result.stdout)
+                    self.assertNotIn("::warning::", result.stdout)
+
+    def test_immutability_alone_never_replaces_a_failed_authorization_check(self):
+        for change in ({"conclusion": "failure"}, {"head_sha": "c" * 40}, {"event": "pull_request"}):
+            with self.subTest(change):
+                self.assertNotEqual(self.verify(attempt=self.attempt(**change), immutable=True)[0].returncode, 0)
+        self.assertNotEqual(self.verify(record=self.record(build_attempt=3), attempt=self.GONE, immutable=True)[0].returncode, 0)
+
+    def test_staging_and_prod_get_the_very_same_image_pair_from_this_one_job(self):
+        for key in ("image", "nginx_image", "revision"):
+            self.assertEqual(self.staging["with"][key], self.prod["with"][key])
+            self.assertIn("needs.resolve.outputs", self.prod["with"][key])
+        self.assertEqual(self.resolve["outputs"].keys(), {"image", "nginx_image", "revision"})
+        self.assertEqual([name for name, job in {**self.jobs, **self.rjobs}.items() if any(step["name"] == "Verify Release" for step in job.get("steps", []))], ["resolve"])
+
+    def test_the_two_releases_are_the_same_workflow_and_prod_does_not_wait_for_staging(self):
+        """Structural only: GitHub's reusable-workflow calls and job graph cannot be run locally."""
+        self.assertEqual(self.staging["uses"], "./.github/workflows/release-environment.yml")
+        self.assertEqual(self.staging["uses"], self.prod["uses"])
+        self.assertEqual(needs_of(self.staging), ["resolve"])
+        self.assertEqual(needs_of(self.prod), ["resolve"])
+        for job in (self.staging, self.prod):
+            self.assertEqual(job["permissions"], {"contents": "read", "id-token": "write", "packages": "read"})
+        self.assertNotIn("outputs", self.reusable_trigger["workflow_call"])
+        self.assertEqual({name for name, job in self.jobs.items() if "uses" in job}, {"release-staging", "release-prod"})
+
     def test_no_job_hard_codes_its_environment(self):
         """Structural only: it reads the YAML text for names, which no script run can show."""
-        # Environments come from an input; only the two calls in cd.yml name staging or prod, as the input of the release workflow.
         self.assertEqual(self.deploy["environment"]["name"], "${{ inputs.environment }}")
         for workflow in (self.workflow, self.reusable, load_workflow("infra.yml")[0]):
             for name, job in workflow["jobs"].items():
@@ -414,43 +758,31 @@ class TestCdWorkflow(unittest.TestCase):
         code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
         self.assertNotRegex(code, r"\b(staging|prod)\b")
 
-    def test_every_conditional_job_survives_skipped_needs_but_never_a_failed_one(self):
-        for name in ("images", "release-staging", "release-prod"):
+    def test_a_deploy_survives_skipped_needs_but_never_a_failed_one(self):
+        for name in ("release-staging", "release-prod"):
             job = self.jobs[name]
             self.assertIn("!cancelled()", job["if"], name)
-            for need in needs_of(job):
-                self.assertIn(f"needs.{need}.result", job["if"], f"{name} does not check {need}")
+            self.assertIn("needs.resolve.result == 'success'", job["if"], name)
         self.assertNotIn("needs", self.host)
         self.assertEqual(needs_of(self.deploy), ["host"])
 
-    def test_images_are_resolved_once_on_the_build_side(self):
-        self.assertEqual(self.jobs["images"]["outputs"].keys(), {"image", "nginx_image", "revision"})
-        resolvers = [name for name, job in {**self.jobs, **self.rjobs}.items()
-                     if any("publish_images.py resolve" in step.get("run", "") for step in job.get("steps", []))]
-        self.assertEqual(resolvers, ["images"])
-        self.assertEqual(self.jobs["images"]["permissions"], {"contents": "read", "packages": "read"})
-
-    def test_locks_never_deadlock_and_deploys_never_cancel(self):
-        # The run lock is cd-<ref>; a called workflow with such a group would wait for the run that called it.
+    def test_deploys_of_one_environment_wait_for_each_other_and_for_terraform_and_never_cancel(self):
         infra_group = load_workflow("infra.yml")[0]["concurrency"]["group"]
-        for group in (infra_group, self.deploy["concurrency"]["group"]):
-            self.assertFalse(group.startswith("cd-"), group)
-        self.assertTrue(self.workflow["concurrency"]["group"].startswith("cd-${{ github.ref }}"))
-        self.assertIs(self.workflow["concurrency"]["cancel-in-progress"], False)
-        self.assertIs(self.deploy["concurrency"]["cancel-in-progress"], False)
-        self.assertEqual(self.deploy["concurrency"]["group"], "${{ inputs.environment }}-host")
         self.assertIn("-host", infra_group)
+        self.assertEqual(self.deploy["concurrency"]["group"], "${{ inputs.environment }}-host")
+        self.assertIs(self.deploy["concurrency"]["cancel-in-progress"], False)
         self.assertNotIn("concurrency", self.host)
 
-    def test_permissions_are_least_privilege_per_job_and_nothing_writes_to_the_repository(self):
-        for workflow in (self.workflow, self.reusable):
-            self.assertEqual(workflow["permissions"], {"contents": "read"})
-        self.assertEqual(self.jobs["publish"]["permissions"], {"contents": "read", "packages": "write"})
+    def test_permissions_are_least_privilege_per_job_and_nothing_writes_to_the_repository_or_the_registry(self):
+        self.assertEqual(self.workflow["permissions"], {})
+        self.assertEqual(self.reusable["permissions"], {"contents": "read"})
+        self.assertEqual(self.resolve["permissions"], {"contents": "read", "actions": "read"})
         self.assertEqual(self.host["permissions"], {"contents": "read", "id-token": "write"})
         self.assertEqual(self.deploy["permissions"], {"contents": "read", "id-token": "write", "packages": "read"})
         for jobs in (self.jobs, self.rjobs):
             for name, job in jobs.items():
-                self.assertNotEqual(job.get("permissions", {}).get("contents"), "write", name)
+                for scope in ("contents", "packages", "actions"):
+                    self.assertNotEqual(job.get("permissions", {}).get(scope), "write", name)
         # A caller must grant at least what its nested jobs ask for.
         rank = {"read": 1, "write": 2}
         for job in (self.staging, self.prod):
@@ -459,17 +791,7 @@ class TestCdWorkflow(unittest.TestCase):
                     self.assertGreaterEqual(rank.get(job["permissions"].get(scope), 0), rank[level], scope)
         # The read-only host job has no GitHub Environment, so it keeps the plan role's OIDC subject.
         self.assertNotIn("environment", self.host)
-        self.assertNotIn("environment", self.jobs["publish"])
         self.assertEqual(next(step for step in self.host["steps"] if step.get("uses") == "./.github/actions/infra-setup")["with"], {"role": "plan"})
-
-    def test_the_registry_token_reaches_only_the_steps_that_talk_to_the_registry(self):
-        for job in (self.jobs["publish"], self.jobs["images"], self.deploy):
-            self.assertNotIn("GHCR_TOKEN", job.get("env", {}))
-            for step in job["steps"]:
-                if "GHCR_TOKEN" in step.get("env", {}):
-                    self.assertEqual(step["env"]["GHCR_USERNAME"], "${{ github.actor }}")
-                    self.assertEqual(step["env"]["GHCR_TOKEN"], "${{ github.token }}")
-        self.assertNotIn("GHCR_USER:", (ROOT / ".github/workflows/cd.yml").read_text())
 
     def test_only_the_diagnostics_step_may_fail_without_failing_the_job(self):
         for step in self.deploy["steps"]:
@@ -477,12 +799,25 @@ class TestCdWorkflow(unittest.TestCase):
                 self.assertNotIn("continue-on-error", step, step["name"])
         self.assertNotIn("terraform -chdir", yaml.safe_dump(self.deploy))
 
-    def test_a_missing_server_is_skipped_green_on_a_push_and_fails_a_manual_run(self):
+    def test_a_missing_server_is_skipped_green_after_ci_and_fails_a_manual_run(self):
         self.assertNotIn("outputs", self.deploy)
         self.assertNotIn("if", self.deploy["steps"][-1])  # runs only when every step before it succeeded
         self.assertIn("needs.host.outputs.active", self.deploy["if"])
         for output in ("active", "instance", "region", "address", "dns_managed", "configuration"):
             self.assertIn(output, self.host["outputs"])
+        fail = next(step for step in self.host["steps"] if step["name"] == "Fail a manual run when there is no server")
+        for event, expected in [("workflow_run", False), ("workflow_dispatch", True)]:
+            context = {"steps": {"host": {"outputs": {"active": "false"}}}, "github": {"event_name": event}}
+            self.assertEqual(runs(fail["if"], context), expected, event)
+
+    def test_the_registry_token_reaches_only_the_steps_that_talk_to_the_registry(self):
+        self.assertNotIn("GHCR_TOKEN", self.deploy.get("env", {}))
+        for step in self.deploy["steps"]:
+            if "GHCR_TOKEN" in step.get("env", {}):
+                self.assertEqual(step["env"]["GHCR_USERNAME"], "${{ github.actor }}")
+                self.assertEqual(step["env"]["GHCR_TOKEN"], "${{ github.token }}")
+        self.assertNotIn("GHCR_TOKEN", json.dumps(self.resolve))
+        self.assertNotIn("GHCR_USER:", (ROOT / ".github/workflows/cd.yml").read_text())
 
 
 class TestReleaseEnvironmentDeployJob(unittest.TestCase):

@@ -14,21 +14,24 @@ variable "RUNNER_ARCH" { default = "X64" }
 # Each architecture keeps its own build cache.
 variable "ARCH" { default = RUNNER_ARCH == "ARM64" ? "arm64" : "amd64" }
 
-# Two groups: full and runtime; tools is built alone.
+# CI builds the full group once: the application and Nginx images that are tested and published, and the tools image that tests them. Tools can also be built alone.
 group "full" { targets = ["app", "nginx", "tools"] }
-group "runtime" { targets = ["app", "nginx"] }
 
 target "_common" {
   context = "."
   attest = ["type=provenance,disabled=true"]
   output = ["type=docker"]
+  labels = {
+    "org.opencontainers.image.revision" = GITHUB_SHA
+    "org.opencontainers.image.source"   = "https://github.com/${GITHUB_REPOSITORY}"
+  }
 }
 
 target "app" {
   inherits = ["_common"]
   dockerfile = "Dockerfile"
   target = "prod"
-  tags = ["ghcr.io/${lower(GITHUB_REPOSITORY)}:sha-${GITHUB_SHA}", "bmh-verify-web:test"]
+  tags = ["bmh-verify-web:test"]
   args = { PYTHON_VERSION = PYTHON_VERSION, NODE_VERSION = NODE_VERSION, BMH_VERSION = GITHUB_SHA }
   cache-from = ["type=gha,scope=app-${ARCH}"]
   cache-to = ["type=gha,mode=max,scope=app-${ARCH}"]

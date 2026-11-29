@@ -1,389 +1,358 @@
-# Test every pull request to main (and manual runs) before it can merge. Tests only: this workflow never deploys or publishes.
-# The infrastructure checks run on every pull request, so documentation-only changes run only those.
-# Detect Changed Files decides whether the app jobs are needed: they run when app files change.
-name: CI
-run-name: "${{ github.event_name == 'pull_request' && format('PR #{0}', github.event.pull_request.number) || github.ref_name }}: Lint & Test"
+# Full validation on every pull request and every push to main; nothing is skipped by changed files.
+# Static Checks, Unit Tests, Visual Tests and Build & Publish run in parallel. Build & Publish builds the images once, tests those exact images
+# and, on a push to main only, publishes them to GHCR. CD deploys the published digests and never rebuilds.
+
+name: CI - Test & Publish
+run-name: "${{ github.event_name == 'pull_request' && format('PR #{0}: Test', github.event.pull_request.number) || github.event_name == 'push' && 'main: Test & Publish' || format('{0}: Test', github.ref_name) }}"
+
 'on':
   pull_request:
-    branches:
-    - main
+    branches: [main]
+  push:
+    branches: [main]
   workflow_dispatch:
-permissions:
-  contents: read
+
+# A newer push to a pull request replaces its running checks. A run on main is never cancelled, so a publish is never cut short.
+# GitHub keeps one waiting run per group: a main run waiting behind another is replaced by a newer one, and the replaced commit is then neither tested nor published.
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
 defaults:
   run:
     shell: bash
-jobs:
-  # Decide which app jobs are relevant while keeping this workflow present on every PR.
-  # A pull request is read through the GitHub API, so no checkout is needed; a manual run selects everything.
-  changes:
-    name: Detect Changed Files
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      app: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.app == 'true' }}
-      recovery: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.recovery == 'true' }}
-      visual: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.visual == 'true' }}
-    steps:
-    - name: List which check groups the changed files need
-      id: filter
-      if: ${{ github.event_name == 'pull_request' }}
-      uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
-      with:
-        predicate-quantifier: some-with-excludes
-        filters: |
-          # App checks: every file except documentation and the files only the infrastructure checks use (unknown files run the app checks).
-          app:
-          - '**'
-          - '!docs/**'
-          - '!README.md'
-          - '!infra/**'
-          - '!scripts/ci/**'
-          - '!.github/workflows/infra.yml'
-          - '!.github/actions/infra-*/**'
-          - '!.github/actions/ssh-*/**'
-          - '!.github/actions/install-tools/**'
-          - '!tests/infra/**'
-          # Deployment and recovery tests: the images, the deploy and backup scripts, the database migrations and what the production app needs to start.
-          recovery:
-          - 'Dockerfile'
-          - 'docker-bake.hcl'
-          - 'docker-compose*.yml'
-          - 'nginx/**'
-          - '.dockerignore'
-          - 'versions.env'
-          - 'requirements/**'
-          - 'scripts/deploy.sh'
-          - 'scripts/backup.sh'
-          - 'scripts/restore.sh'
-          - 'scripts/init_database.py'
-          - 'migrations/**'
-          - 'app/__init__.py'
-          - 'app/models.py'
-          - 'app/database.py'
-          - 'app/extensions.py'
-          - 'config.py'
-          - 'gunicorn.conf.py'
-          - 'run_scheduler.py'
-          - 'tests/integration/infrastructure/**'
-          - 'tests/integration/database/test_backup_restore.py'
-          - 'tests/stack/**'
-          - 'tests/support/**'
-          - '.env.example'
-          - '.github/actions/bake/**'
-          - '.github/workflows/ci.yml'
-          # Visual tests render real app pages with synthetic data, so any app change can alter them.
-          visual:
-          - 'app/**'
-          - 'config.py'
-          - 'tests/visual/**'
-          - 'tests/fixtures/**'
-          - 'tests/support/**'
-          - 'package*.json'
-          - 'Dockerfile'
-          - '.dockerignore'
-          - 'docker-bake.hcl'
-          - 'versions.env'
-          - 'requirements/**'
-          - '.github/actions/bake/**'
-          - '.github/workflows/ci.yml'
 
-  # Check the infrastructure and server setup files without changing AWS.
-  infrastructure:
-    name: Infra Lint & Test
+jobs:
+  static:
+    name: Static Checks
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    permissions:
-      contents: read
+    env:
+      TF_PLUGIN_CACHE_DIR: ${{ github.workspace }}/.terraform-cache
     steps:
-    - name: Check out
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        persist-credentials: false
-        fetch-depth: 2
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
 
-    - name: Load tool versions
-      run: grep -E '^[A-Z_]+=' versions.env >> "$GITHUB_ENV"
+      - name: Load Tool Versions
+        run: grep -E '^[A-Z_]+=' versions.env >> "$GITHUB_ENV"
 
-    # Markdown is skipped: two spaces at the end of a line are a Markdown line break.
-    # On a pull request this covers the whole change (HEAD^1 is the base); a manual run checks only its last commit.
-    - name: Check the diff for whitespace errors
-      run: git diff --check HEAD^1 HEAD -- . ':!*.md'
+      # Markdown is skipped: two spaces at the end of a line are a Markdown line break.
+      # On a pull request this covers the whole change (HEAD^1 is the base); on a push or a manual run, the last commit.
+      - name: Check Whitespace
+        run: git diff --check HEAD^1 HEAD -- . ':!*.md'
 
-    - name: Check workflows with actionlint
-      run: docker run --rm -v "$PWD":/repo -w /repo rhysd/actionlint:"$ACTIONLINT_VERSION" -pyflakes=
+      - name: Lint Workflows
+        run: docker run --rm -v "$PWD":/repo -w /repo rhysd/actionlint:"$ACTIONLINT_VERSION" -pyflakes=
 
-    - name: Check every shell script with shellcheck
-      # Every tracked shell script, so a new script is checked without editing this list (new files count once they are added to git).
-      run: git ls-files -z '*.sh' | xargs -0 docker run --rm -v "$PWD":/repo -w /repo koalaman/shellcheck:"$SHELLCHECK_VERSION" -x
+      # Every tracked shell script, so a new script is checked without editing a list.
+      - name: Lint Shell Scripts
+        run: git ls-files -z '*.sh' | xargs -0 docker run --rm -v "$PWD":/repo -w /repo koalaman/shellcheck:"$SHELLCHECK_VERSION" -x
 
-    # Providers are downloaded once and restored on the next run while the lock files stay the same.
-    - name: Prepare the Terraform provider cache
-      run: |
-        mkdir -p "$RUNNER_TEMP/terraform-plugins"
-        printf 'TF_PLUGIN_CACHE_DIR=%s\n' "$RUNNER_TEMP/terraform-plugins" >> "$GITHUB_ENV"
+      # Terraform downloads each provider once; the cache is restored while the lock files stay the same.
+      - name: Prepare Terraform Cache
+        run: mkdir -p "$TF_PLUGIN_CACHE_DIR"
 
-    - name: Restore the Terraform provider cache
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ${{ runner.temp }}/terraform-plugins
-        key: terraform-providers-${{ hashFiles('infra/**/.terraform.lock.hcl') }}
+      - name: Restore Terraform Cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.TF_PLUGIN_CACHE_DIR }}
+          key: terraform-providers-${{ hashFiles('infra/**/.terraform.lock.hcl') }}
 
-    - name: Install Terraform
-      uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
-      with:
-        terraform_version: ${{ env.TERRAFORM_VERSION }}
-        terraform_wrapper: false
+      - name: Install Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
 
-    - name: Check Terraform format
-      run: terraform fmt -check -recursive infra
+      - name: Check Terraform Format
+        run: terraform fmt -check -recursive infra
 
-    - name: Validate and test each Terraform root
-      run: |
-        for root in infra/bootstrap infra/environments/staging infra/environments/prod; do
-          terraform -chdir="$root" init -backend=false -input=false -lockfile=readonly
-          terraform -chdir="$root" validate
-          terraform -chdir="$root" test
-        done
+      - name: Lint Terraform
+        run: docker run --rm -v "$PWD":/repo -w /repo/infra ghcr.io/terraform-linters/tflint:"$TFLINT_VERSION" --recursive --format=compact
 
-    - name: Test Terraform module
-      run: |
-        terraform -chdir=infra/modules/environment init -backend=false -input=false -lockfile=readonly
-        terraform -chdir=infra/modules/environment test
+      # The module is tested on its own; it cannot be validated alone because it expects its callers' provider aliases.
+      - name: Validate & Test Terraform
+        run: |
+          for root in infra/bootstrap infra/environments/* infra/modules/environment; do
+            terraform -chdir="$root" init -backend=false -input=false -lockfile=readonly
+            if [ "$root" != infra/modules/environment ]; then terraform -chdir="$root" validate; fi
+            terraform -chdir="$root" test
+          done
 
-    - name: Lint Terraform with tflint
-      run: docker run --rm -v "$PWD":/repo -w /repo/infra ghcr.io/terraform-linters/tflint:"$TFLINT_VERSION" --recursive --format=compact
+      - name: Install Ansible Tools
+        run: |
+          python3 -m venv "$RUNNER_TEMP/ansible"
+          "$RUNNER_TEMP/ansible/bin/pip" install --require-hashes -r infra/ansible/requirements.txt
+          "$RUNNER_TEMP/ansible/bin/pip" install --quiet --require-hashes -r infra/ansible/lint.txt
+          printf '%s\n' "$RUNNER_TEMP/ansible/bin" >> "$GITHUB_PATH"
 
-    - name: Install Ansible and ansible-lint
-      run: |
-        python3 -m venv "$RUNNER_TEMP/ansible"
-        "$RUNNER_TEMP/ansible/bin/pip" install --require-hashes -r infra/ansible/requirements.txt
-        "$RUNNER_TEMP/ansible/bin/pip" install --quiet --require-hashes -r infra/ansible/lint.txt
-        printf '%s\n' "$RUNNER_TEMP/ansible/bin" >> "$GITHUB_PATH"
+      - name: Lint Ansible
+        working-directory: infra/ansible
+        run: ansible-lint --offline
 
-    - name: Lint Ansible
-      working-directory: infra/ansible
-      run: ansible-lint --offline
+      - name: Test Pipeline Logic
+        run: sudo -E env "PATH=$PATH" "$RUNNER_TEMP/ansible/bin/python" -m unittest discover -s tests/infra -t . -v
 
-    - name: Run pipeline unit tests
-      run: sudo -E env "PATH=$PATH" "$RUNNER_TEMP/ansible/bin/python" -m unittest discover -s tests/infra -t . -v
-
-  # Run the source tests and frontend checks without starting application services.
   unit:
     name: Unit Tests
-    needs: changes
-    if: ${{ needs.changes.outputs.app == 'true' }}
-    permissions:
-      contents: read
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
       BMH_VERIFICATION_ARTIFACTS: ${{ github.workspace }}/test-artifacts/verification
     steps:
-    - name: Check out
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        persist-credentials: false
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-    - name: Build test tools
-      uses: ./.github/actions/bake
-      with:
-        targets: tools
+      - name: Build Test Image
+        uses: ./.github/actions/bake
+        with:
+          targets: tools
 
-    - name: Check that the Python files compile
-      run: docker run --rm --network none -v "$PWD:/workspace:ro" -w /workspace bmh-verify-tools:test python -X pycache_prefix=/tmp/pyc -m compileall -q app scripts tests config.py
+      - name: Compile Python
+        run: docker run --rm --network none -v "$PWD:/workspace:ro" -w /workspace bmh-verify-tools:test python -X pycache_prefix=/tmp/pyc -m compileall -q app scripts tests config.py
 
-    # One worker per CPU, each test file kept on one worker; the 30 slowest tests are listed in the log.
-    - name: Run Python tests
-      run: |
-        docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 \
-          -v "$PWD:/workspace:ro" -v "$PWD/test-artifacts/verification:/artifacts" -w /workspace \
-          bmh-verify-tools:test python -m pytest tests/unit tests/integration tests/frontend \
-          -m "not (needs_mysql or needs_redis or needs_docker or needs_host or needs_browser)" \
-          -n auto --dist loadfile --durations=30 \
-          -p no:cacheprovider -p tests.support.verification_plugin --junitxml=/artifacts/python.xml
+      # One worker per CPU, each test file kept on one worker; the 30 slowest tests are listed in the log.
+      - name: Test Python
+        run: |
+          docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 \
+            -v "$PWD:/workspace:ro" -v "$PWD/test-artifacts/verification:/artifacts" -w /workspace \
+            bmh-verify-tools:test python -m pytest tests/unit tests/integration tests/frontend \
+            -m "not (needs_mysql or needs_redis or needs_docker or needs_host or needs_browser)" \
+            -n auto --dist loadfile --durations=30 \
+            -p no:cacheprovider -p tests.support.verification_plugin --junitxml=/artifacts/python.xml
 
-    - name: Run CSS and JavaScript tests
-      run: |
-        docker run --rm --network none -v "$PWD/tests/frontend:/app/tests/frontend:ro" bmh-verify-tools:test npm run test:css
-        docker run --rm --network none -v "$PWD/tests/frontend:/app/tests/frontend:ro" bmh-verify-tools:test npm run test:js
+      - name: Test CSS & JavaScript
+        run: |
+          docker run --rm --network none -v "$PWD/tests/frontend:/app/tests/frontend:ro" bmh-verify-tools:test npm run test:css
+          docker run --rm --network none -v "$PWD/tests/frontend:/app/tests/frontend:ro" bmh-verify-tools:test npm run test:js
 
-    - name: Upload reports
-      if: ${{ always() }}
-      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-      with:
-        name: ci-${{ github.job }}-${{ github.run_attempt }}
-        path: test-artifacts/verification/
-        retention-days: 7
-        if-no-files-found: warn
+      - name: Upload Test Reports
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-unit-${{ github.run_attempt }}
+          path: test-artifacts/verification/
+          retention-days: 7
+          if-no-files-found: warn
 
-  # Check the built app against real MySQL, Redis and SMTP, then complete all browser journeys.
-  integration:
-    name: Integration & Browser Tests
-    needs: changes
-    if: ${{ needs.changes.outputs.app == 'true' }}
+  visual:
+    name: Visual Tests
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The approved references must exist and match the commit before anything is compared with them.
+      - name: Validate Screenshot Baselines
+        run: |
+          test -n "$(git ls-files tests/visual/baseline)"
+          test -z "$(git status --porcelain --untracked-files=all -- tests/visual/baseline)"
+
+      # The ARM64 browser and fonts of the approved screenshots.
+      - name: Build Test Image
+        uses: ./.github/actions/bake
+        with:
+          targets: tools
+
+      - name: Test Screenshot Comparator
+        run: |
+          docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/workspace:ro" -w /workspace \
+            bmh-verify-tools:test python -m unittest tests.visual.check_comparator -v
+
+      - name: Compare Screenshots
+        run: |
+          tests/visual/run_screenshot_tool.sh --output /artifacts/visual \
+            --css /app/app/static/dist/css/output.css --baseline tests/visual/baseline --extra-states
+
+      - name: Upload Visual Reports
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-visual-${{ github.run_attempt }}
+          path: test-artifacts/visual/
+          retention-days: 7
+
+  publish:
+    name: Build & Publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
     permissions:
       contents: read
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
+      packages: write
+    outputs:
+      image: ${{ steps.record.outputs.image }}
+      nginx_image: ${{ steps.record.outputs.nginx_image }}
+      build_attempt: ${{ steps.record.outputs.build_attempt }}
     env:
       COMPOSE_PROJECT_NAME: bmh-ci-${{ github.run_id }}-${{ github.run_attempt }}
       COMPOSE_FILE: docker-compose.test.yml
       COMPOSE_ENV_FILES: versions.env
       BMH_VERIFICATION_ARTIFACTS: ${{ github.workspace }}/test-artifacts/verification
     steps:
-    - name: Check out
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        persist-credentials: false
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-    - name: Build app, Nginx and test tools
-      uses: ./.github/actions/bake
-      with:
-        targets: full
+      # The application and Nginx images are built once. Every step below uses these exact images by ID, and the last steps publish them.
+      - name: Build Images
+        uses: ./.github/actions/bake
+        with:
+          targets: full
 
-    - name: Check PDF rendering and screenshot comparator
-      run: |
-        docker run --rm --network none -e BMH_TEST_PDF_RUNTIME=1 -e BMH_PDF_ARTIFACTS=/artifacts/pdf \
-          -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/workspace:ro" -v "$PWD/test-artifacts/verification:/artifacts" \
-          -w /workspace bmh-verify-tools:test python -m unittest \
-          tests.integration.infrastructure.test_pdf_runtime tests.visual.check_comparator -v
+      # Trivy runs from a signed, digest-pinned container (TRIVY_VERSION in versions.env). Per image: one scan saves every HIGH and CRITICAL finding as JSON next to the
+      # test reports, the table printed from that file keeps unfixed findings visible, and a second scan fails the job (exit code 10) only for CRITICAL findings that have a fix.
+      # Any other non-zero exit code is a scanner error, which fails the job too. The Nginx scan runs even when the application scan failed, so one run reports both images.
+      - name: Scan Application Image
+        id: scan_application
+        run: |
+          trivy() { docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v trivy-cache:/root/.cache -v "$PWD/test-artifacts/verification:/reports" ghcr.io/aquasecurity/trivy:"$TRIVY_VERSION" "$@"; }
+          trivy image --scanners vuln --severity HIGH,CRITICAL --format json --output /reports/trivy-application.json --quiet "$BMH_TEST_APP_IMAGE"
+          trivy convert --format table --quiet /reports/trivy-application.json
+          trivy image --scanners vuln --severity CRITICAL --ignore-unfixed --exit-code 10 --quiet "$BMH_TEST_APP_IMAGE"
 
-    - name: Start test stack
-      run: docker compose up -d --wait --wait-timeout 180 db redis mail web nginx
+      - name: Scan Nginx Image
+        if: ${{ !cancelled() && steps.scan_application.outcome != 'skipped' }}
+        run: |
+          trivy() { docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v trivy-cache:/root/.cache -v "$PWD/test-artifacts/verification:/reports" ghcr.io/aquasecurity/trivy:"$TRIVY_VERSION" "$@"; }
+          trivy image --scanners vuln --severity HIGH,CRITICAL --format json --output /reports/trivy-nginx.json --quiet "$BMH_TEST_NGINX_IMAGE"
+          trivy convert --format table --quiet /reports/trivy-nginx.json
+          trivy image --scanners vuln --severity CRITICAL --ignore-unfixed --exit-code 10 --quiet "$BMH_TEST_NGINX_IMAGE"
 
-    - name: Check test network has no internet access
-      run: test "$(docker network inspect --format '{{.Internal}}' "$COMPOSE_PROJECT_NAME"_verification)" = true
+      # No services are needed for the next two tests: they start their own containers.
+      - name: Test Proxy & Runtime
+        run: |
+          BMH_TEST_COMPOSE_CONFIG=1 python3 -m unittest tests.integration.infrastructure.test_compose_startup -v
+          BMH_TEST_CONTAINER_RUNTIME=1 BMH_RUNTIME_WEB_IMAGE="$BMH_TEST_APP_IMAGE" BMH_RUNTIME_NGINX_IMAGE="$BMH_TEST_NGINX_IMAGE" \
+            python3 -m unittest tests.integration.infrastructure.test_container_runtime -v
 
-    - name: Run MySQL tests
-      run: docker compose run --rm --no-deps mysql-tests
+      # Real PDF rendering in the production image, as its application user; only the tests are mounted.
+      - name: Test PDF Rendering
+        run: |
+          docker run --rm --network none -e BMH_TEST_PDF_RUNTIME=1 -e BMH_PDF_ARTIFACTS=/artifacts/pdf -e PYTHONDONTWRITEBYTECODE=1 \
+            -v "$PWD/tests:/app/tests:ro" -v "$PWD/test-artifacts/verification:/artifacts" -w /app \
+            "$BMH_TEST_APP_IMAGE" python -m unittest tests.integration.infrastructure.test_pdf_runtime -v
 
-    - name: Run Redis tests
-      run: docker compose run --rm --no-deps redis-tests
+      - name: Start Test Stack
+        id: stack
+        run: docker compose up -d --wait --wait-timeout 180 db redis mail web nginx
 
-    - name: Check email delivery
-      run: docker compose exec -T web python /test-support/assert_smtp_transport.py
+      - name: Verify Network Isolation
+        run: test "$(docker network inspect --format '{{.Internal}}' "$COMPOSE_PROJECT_NAME"_verification)" = true
 
-    - name: Run all browser journeys
-      run: docker compose run --rm --no-deps browser
+      - name: Test Database Startup
+        run: |
+          docker compose exec -T web \
+            python -c 'from application import configure_test_secrets; configure_test_secrets(); from app.database import main; raise SystemExit(main(["--validate-only"]))'
 
-    - name: Check outage recovery
-      run: bash tests/integration/outage_recovery.sh
+      - name: Test MySQL
+        run: docker compose run --rm --no-deps mysql-tests
 
-    - name: Save stack logs
-      if: ${{ always() }}
-      run: docker compose logs --no-color > test-artifacts/verification/stack.log
+      - name: Test Redis
+        run: docker compose run --rm --no-deps redis-tests
 
-    - name: Upload reports
-      if: ${{ always() }}
-      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-      with:
-        name: ci-${{ github.job }}-${{ github.run_attempt }}
-        path: test-artifacts/verification/
-        retention-days: 7
-        if-no-files-found: warn
+      - name: Test Email Delivery
+        run: docker compose exec -T web python /test-support/assert_smtp_transport.py
 
-  # Check the real deployment and recovery procedures on their own disposable containers.
-  recovery:
-    name: Deployment & Recovery Tests
-    needs: changes
-    if: ${{ needs.changes.outputs.app == 'true' && needs.changes.outputs.recovery == 'true' }}
-    permissions:
-      contents: read
+      - name: Run Browser Tests
+        run: docker compose run --rm --no-deps browser
+
+      - name: Test Outage Recovery
+        run: bash tests/integration/outage_recovery.sh
+
+      - name: Collect Stack Logs
+        if: ${{ always() && steps.stack.outcome != 'skipped' }}
+        run: docker compose logs --no-color > test-artifacts/verification/stack.log
+
+      # The backup and deployment tests start their own containers: the test stack is removed first so they never share its resources.
+      - name: Stop Test Stack
+        if: ${{ always() && steps.stack.outcome != 'skipped' }}
+        run: docker compose down --volumes --remove-orphans
+
+      - name: Test Backup & Restore
+        run: BMH_TEST_BACKUP_RESTORE=1 python3 -m unittest tests.integration.database.test_backup_restore -v
+
+      - name: Test Deployment & Rollback
+        run: |
+          BMH_TEST_DEPLOYMENT_REHEARSAL=1 BMH_REHEARSAL_WEB_IMAGE="$BMH_TEST_APP_IMAGE" BMH_REHEARSAL_NGINX_IMAGE="$BMH_TEST_NGINX_IMAGE" \
+            python3 -m unittest tests.integration.infrastructure.test_deployment_rehearsal -v
+
+      - name: Upload Test Reports
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-publish-${{ github.run_attempt }}
+          path: test-artifacts/verification/
+          retention-days: 7
+          if-no-files-found: warn
+
+      # Only a push to main publishes, and only after every scan and test above passed.
+      - name: Authenticate GHCR
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      # Every attempt publishes under its own build- tag, so nothing is ever overwritten and no existing-tag check is needed.
+      # The tag is put on the verified image ID right before the push: what is pushed is exactly what was scanned and tested.
+      - name: Publish Images
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        run: |
+          repo="ghcr.io/${GITHUB_REPOSITORY,,}"
+          build="build-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          docker tag "$BMH_TEST_APP_IMAGE" "$repo:$build"
+          docker tag "$BMH_TEST_NGINX_IMAGE" "$repo-nginx:$build"
+          docker push "$repo:$build"
+          docker push "$repo-nginx:$build"
+          echo "RELEASE_APP=$repo:$build" >> "$GITHUB_ENV"
+          echo "RELEASE_NGINX=$repo-nginx:$build" >> "$GITHUB_ENV"
+
+      # The digest of a pushed image is the one of the repository it was pushed to: an image can carry digests of other repositories too, so it is selected by name.
+      # The job outputs are what the Authorize Release job records once every other job has passed; a rerun of only the failed jobs keeps them.
+      - name: Record Release
+        id: record
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        run: |
+          digest() { docker image inspect --format '{{json .RepoDigests}}' "$1" | jq -er --arg repo "${1%:*}" '[.[] | select(startswith($repo + "@"))] | unique | select(length == 1) | .[0]'; }
+          app=$(digest "$RELEASE_APP")
+          nginx=$(digest "$RELEASE_NGINX")
+          { echo "image=$app"; echo "nginx_image=$nginx"; echo "build_attempt=$GITHUB_RUN_ATTEMPT"; } >> "$GITHUB_OUTPUT"
+          { echo '### Published images'; echo "- \`$app\`"; echo "- \`$nginx\`"; } >> "$GITHUB_STEP_SUMMARY"
+
+  # The release exists only when every job above passed: this job is what makes the published images deployable. It holds the only write permission
+  # (to create the release) and runs no repository code. The release is named after this attempt; its record names the build attempt that produced the images.
+  authorize:
+    name: Authorize Release
+    needs: [static, unit, visual, publish]
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 5
+    permissions:
+      contents: write
     env:
-      BMH_VERIFICATION_ARTIFACTS: ${{ github.workspace }}/test-artifacts/verification
+      GH_TOKEN: ${{ github.token }}
+      IMAGE: ${{ needs.publish.outputs.image }}
+      NGINX_IMAGE: ${{ needs.publish.outputs.nginx_image }}
+      BUILD_ATTEMPT: ${{ needs.publish.outputs.build_attempt }}
     steps:
-    - name: Check out
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        persist-credentials: false
-
-    - name: Build app and Nginx
-      uses: ./.github/actions/bake
-      with:
-        targets: runtime
-
-    - name: Check proxy reload and shutdown
-      run: |
-        BMH_TEST_COMPOSE_CONFIG=1 python3 -m unittest tests.integration.infrastructure.test_compose_startup -v
-        BMH_TEST_CONTAINER_RUNTIME=1 BMH_RUNTIME_WEB_IMAGE="$BMH_TEST_APP_IMAGE" BMH_RUNTIME_NGINX_IMAGE="$BMH_TEST_NGINX_IMAGE" \
-          python3 -m unittest tests.integration.infrastructure.test_container_runtime -v
-
-    - name: Restore a backup into empty MySQL
-      run: BMH_TEST_BACKUP_RESTORE=1 python3 -m unittest tests.integration.database.test_backup_restore -v
-
-    - name: Rehearse deploy and rollback
-      run: |
-        BMH_TEST_DEPLOYMENT_REHEARSAL=1 BMH_REHEARSAL_WEB_IMAGE="$BMH_TEST_APP_IMAGE" \
-          BMH_REHEARSAL_NGINX_IMAGE="$BMH_TEST_NGINX_IMAGE" python3 -m unittest \
-          tests.integration.infrastructure.test_deployment_rehearsal -v
-
-    - name: Upload reports
-      if: ${{ always() }}
-      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-      with:
-        name: ci-${{ github.job }}-${{ github.run_attempt }}
-        path: test-artifacts/verification/
-        retention-days: 7
-        if-no-files-found: warn
-
-  # Take screenshots and compare them with the approved images in the repository.
-  visual:
-    name: Visual Tests
-    needs: changes
-    if: ${{ needs.changes.outputs.app == 'true' && needs.changes.outputs.visual == 'true' }}
-    permissions:
-      contents: read
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 20
-    steps:
-    - name: Check out
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        persist-credentials: false
-
-    # Use the same browser and fonts as the approved screenshots.
-    - name: Build screenshot tools
-      uses: ./.github/actions/bake
-      with:
-        targets: tools
-
-    - name: Compare all approved screenshots
-      run: |
-        tests/visual/run_screenshot_tool.sh --output /artifacts/visual \
-          --css /app/app/static/dist/css/output.css --baseline tests/visual/baseline --extra-states
-
-    - name: Check approved screenshots were not modified
-      run: python3 tests/support/artifacts.py --check-baseline
-
-    - name: Upload comparisons
-      if: ${{ always() }}
-      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-      with:
-        name: visual-${{ github.run_attempt }}
-        path: test-artifacts/visual/
-        retention-days: 7
-
-  # The one check to require in a ruleset or branch protection: conditional jobs (skipped when their files did not change) and renamed jobs cannot break it.
-  # A skipped job passes; a failed or cancelled one fails this check (always() stays in the step too: a step of an always() job still gets the implicit success() of its own job status, which is cancelled in a cancelled run, so without it the step would be skipped and the run could stay green).
-  all-ci-jobs-passed:
-    name: All CI Jobs Passed
-    needs: [changes, infrastructure, unit, integration, recovery, visual]
-    if: ${{ always() }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 2
-    permissions: {}
-    steps:
-    - name: Fail when a CI job failed or was cancelled
-      if: ${{ always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
-      run: |
-        echo "A CI job failed or was cancelled; open the jobs above."
-        exit 1
+      - name: Create Release
+        run: |
+          jq -n --arg revision "$GITHUB_SHA" --argjson run_id "$GITHUB_RUN_ID" --argjson run_attempt "$GITHUB_RUN_ATTEMPT" --argjson build_attempt "$BUILD_ATTEMPT" \
+            --arg image "$IMAGE" --arg nginx_image "$NGINX_IMAGE" \
+            '{revision: $revision, run_id: $run_id, run_attempt: $run_attempt, build_attempt: $build_attempt, image: $image, nginx_image: $nginx_image}' > release.json
+          gh release create "release-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" release.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
+            --title "main ${GITHUB_SHA::7}: CI run $GITHUB_RUN_ID, attempt $GITHUB_RUN_ATTEMPT" \
+            --notes "Images built by attempt $BUILD_ATTEMPT of CI run $GITHUB_RUN_ID. Deploy this release from the CD workflow by its tag."
