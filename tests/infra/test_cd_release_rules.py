@@ -114,7 +114,7 @@ class TestRunName(unittest.TestCase):
         return interpolate(load("cd.yml")["run-name"], context)
 
     def test_a_deploy_run_names_its_environment_and_release(self):
-        self.assertEqual(self.title("workflow_run"), "main → staging: Deploy release-55-2")
+        self.assertEqual(self.title("workflow_run"), "staging: Deploy release-55-2")
         self.assertEqual(self.title("workflow_dispatch", environment="prod", release="release-9-1"), "prod: Deploy release-9-1")
 
 
