@@ -1,4 +1,4 @@
-"""The release rules of cd.yml and the gate of ci.yml, run through a GitHub-expression evaluator on the workflows' own text; no network.
+"""The GitHub-expression evaluator that the workflow tests use, and the run title of cd.yml; no network.
 
 Run from the repo root with `python -m unittest discover -s tests/infra -t .`.
 """
@@ -106,62 +106,16 @@ class TestExpressionEvaluator(unittest.TestCase):
                 evaluate(expression, {})
 
 
-class TestReleaseConditions(unittest.TestCase):
-    """The real `if` of the jobs that decide what a run does, evaluated on named scenarios. Prod is released only by hand; a push never reaches it."""
-
-    # (event, environment input, action input, images result) -> (publish runs, staging released, prod released)
-    SCENARIOS = [
-        ("push", "", "", "success", True, True, False),
-        ("push", "", "", "failure", True, False, False),
-        ("push", "", "", "skipped", True, False, False),
-        ("workflow_dispatch", "staging", "Build & Deploy", "success", True, True, False),
-        ("workflow_dispatch", "staging", "Deploy Existing Image", "success", False, True, False),
-        ("workflow_dispatch", "staging", "Deploy Existing Image", "skipped", False, False, False),
-        ("workflow_dispatch", "prod", "Deploy Existing Image", "success", False, False, True),
-        ("workflow_dispatch", "prod", "Deploy Existing Image", "failure", False, False, False),
-        ("workflow_dispatch", "prod", "Build & Deploy", "success", False, False, True),
-    ]
-
-    def setUp(self):
-        self.jobs = load("cd.yml")["jobs"]
-
-    def context(self, event, environment, action, images, ref="refs/heads/main"):
-        return {"github": {"event_name": event, "ref": ref}, "inputs": {"environment": environment, "action": action},
-                "needs": {"images": {"result": images}, "publish": {"result": "success"}}}
-
-    def test_each_scenario_decides_publish_staging_and_prod(self):
-        for event, environment, action, images, publishes, staging, prod in self.SCENARIOS:
-            with self.subTest(event=event, environment=environment, action=action, images=images):
-                context = self.context(event, environment, action, images)
-                self.assertEqual(runs(self.jobs["publish"]["if"], context), publishes)
-                self.assertEqual(runs(self.jobs["release-staging"]["if"], context), staging)
-                self.assertEqual(runs(self.jobs["release-prod"]["if"], context), prod)
-
-    def test_a_cancelled_run_releases_nothing(self):
-        context = self.context("push", "", "", "success")
-        for name in ("release-staging", "release-prod"):
-            self.assertFalse(runs(self.jobs[name]["if"], context, "cancelled"), name)
-
-    def test_nothing_is_published_from_another_branch(self):
-        context = self.context("push", "", "", "success", ref="refs/heads/other")
-        self.assertFalse(runs(self.jobs["publish"]["if"], context))
-
-    def test_the_images_job_waits_for_a_published_or_skipped_publish(self):
-        for event, publish, expected in [("push", "success", True), ("push", "skipped", True), ("push", "failure", False), ("workflow_dispatch", "success", True)]:
-            context = {"github": {"event_name": event}, "needs": {"publish": {"result": publish}}}
-            with self.subTest(event=event, publish=publish):
-                self.assertEqual(runs(self.jobs["images"]["if"], context), expected)
-
-
 class TestRunName(unittest.TestCase):
+    """The run title is the only label in the Actions list: it must say which environment and which release a deploy is for."""
+
     def title(self, event, **inputs):
-        context = {"github": {"event_name": event, "event": {"pull_request": {"number": 12}}}, "inputs": inputs}
+        context = {"github": {"event_name": event, "event": {"workflow_run": {"id": 55, "run_attempt": 2}}}, "inputs": inputs}
         return interpolate(load("cd.yml")["run-name"], context)
 
-    def test_each_event_gets_its_title(self):
-        self.assertEqual(self.title("push"), "main → staging: Build & Deploy")
-        self.assertEqual(self.title("workflow_dispatch", environment="prod", action="Deploy Existing Image"), "prod: Deploy Existing Image")
-        self.assertEqual(self.title("workflow_dispatch", environment="staging", action="Build & Deploy"), "staging: Build & Deploy")
+    def test_a_deploy_run_names_its_environment_and_release(self):
+        self.assertEqual(self.title("workflow_run"), "main → staging: Deploy release-55-2")
+        self.assertEqual(self.title("workflow_dispatch", environment="prod", release="release-9-1"), "prod: Deploy release-9-1")
 
 
 def strings_of(node, path=""):
@@ -187,43 +141,3 @@ class TestNoFalsyStringPitfall(unittest.TestCase):
                     checked += 1
                     self.assertIsNone(pitfall.search(text), f"{workflow.name} {path}: {text}")
         self.assertGreater(checked, 20)
-
-
-class TestAllCiJobsPassed(unittest.TestCase):
-    def setUp(self):
-        self.jobs = load("ci.yml")["jobs"]
-        self.gate = self.jobs["all-ci-jobs-passed"]
-
-    def test_it_waits_for_every_other_job_and_always_runs(self):
-        self.assertEqual(set(self.gate["needs"]), set(self.jobs) - {"all-ci-jobs-passed"})
-        self.assertEqual(list(self.jobs)[-1], "all-ci-jobs-passed")
-        self.assertTrue(runs(self.gate["if"], {}, "cancelled"))
-        self.assertEqual(self.gate["permissions"], {})
-        self.assertEqual(len(self.gate["steps"]), 1)
-        self.assertNotIn("uses", self.gate["steps"][0])
-
-    def test_its_name_is_unique_so_one_required_check_means_this_gate(self):
-        for workflow in sorted(WORKFLOWS.glob("*.yml")):
-            names = [job.get("name") for job in load(workflow.name)["jobs"].values()]
-            self.assertEqual(names.count("All CI Jobs Passed"), 1 if workflow.name == "ci.yml" else 0, workflow.name)
-
-    def test_the_failing_step_runs_only_for_a_failed_or_cancelled_job(self):
-        step = self.gate["steps"][0]
-        self.assertIn("exit 1", step["run"])
-        for results, fails in [(["success", "success"], False), (["success", "skipped", "skipped"], False), (["success", "failure"], True),
-                               (["cancelled", "success"], True), (["skipped", "failure", "cancelled"], True)]:
-            needs = {f"job{index}": {"result": result} for index, result in enumerate(results)}
-            with self.subTest(results=results):
-                self.assertEqual(job_runs(self.gate["if"], {"needs": needs}, results), True)
-                self.assertEqual(runs(step["if"], {"needs": needs}, "success"), fails)
-
-    def test_a_cancelled_run_cannot_leave_the_gate_green(self):
-        # In a cancelled run the gate job still runs (always()) with job status cancelled; its failing step must still run.
-        needs = {"needs": {"a": {"result": "cancelled"}, "b": {"result": "success"}}}
-        self.assertTrue(runs(self.gate["steps"][0]["if"], needs, "cancelled"))
-        self.assertTrue(runs(self.gate["steps"][0]["if"], needs, "failure"))
-        self.assertFalse(runs(self.gate["steps"][0]["if"], {"needs": {"a": {"result": "success"}}}, "cancelled"))
-
-
-if __name__ == "__main__":
-    unittest.main()

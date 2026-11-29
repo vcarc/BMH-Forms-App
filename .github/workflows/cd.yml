@@ -1,20 +1,19 @@
-# Purpose: Publish the application images after a merge and deploy the same image digests to staging with Ansible. Prod is deployed by hand. CD never provisions infrastructure: that is Infra - Terraform.
-# Trigger: a push to main (not documentation or bootstrap changes) or a manual run; only main can publish or deploy.
-# Flow: build and push the images (skipped when both exist) → resolve the digests once → release staging (release-environment.yml).
-# Staging is off most of the time: with no server a push deploys nothing and its release ends green. Create it by hand with Infra - Terraform (Apply).
-# Prod is never released by a push. A manual run for prod accepts only Deploy Existing Image: it deploys an already published revision to the server that Infra - Terraform created.
+# Purpose: Deploy a release that CI authorized. CD never builds, tests or publishes images and never provisions infrastructure (that is Infra - Terraform).
+# Trigger: CI - Test & Publish completes successfully for a push to main (staging is deployed with the release of that very run attempt); or a manual run that deploys any earlier release to staging or prod.
+# Flow: read the GitHub Release that CI created after every job passed → check its record against the CI run (revision and workflow) → release the environment (release-environment.yml) with the recorded image digests.
+# A release is permanent: it stays as long as it is not deleted, so a rollback is the deploy of an earlier release from the Releases page. The images it names must still exist in the registry.
+# Staging is off most of the time: with no server an automatic run deploys nothing and ends green. Create it by hand with Infra - Terraform (Apply).
+# Prod is never released automatically. A manual run deploys the release that was chosen.
 # Prerequisites: the GitHub Environment, the bmh-<environment>-plan/apply/deploy roles from infra/bootstrap (applied by hand), the hand-made Parameter Store values (docs/AWS_SETUP.md) and a server created by Infra - Terraform.
-#   Infra - Terraform and the deploy job share the <environment>-host concurrency group, so they never overlap. The whole run takes the cd-<ref> lock: runs for one ref go one after the other (manual runs have their own group per environment).
+#   Infra - Terraform and the deploy job share the <environment>-host concurrency group, so they never overlap. This workflow has no lock of its own: a CI run that failed would still start a CD run
+#   (it ends skipped) and, sharing a lock, could replace a waiting release.
 name: CD
-run-name: "${{ github.event_name == 'workflow_dispatch' && format('{0}: {1}', inputs.environment, inputs.action) || 'main → staging: Build & Deploy' }}"
+run-name: "${{ github.event_name == 'workflow_run' && format('main → staging: Deploy release-{0}-{1}', github.event.workflow_run.id, github.event.workflow_run.run_attempt) || format('{0}: Deploy {1}', inputs.environment, inputs.release) }}"
 'on':
-  push:
-    branches:
-      - main
-    paths-ignore:
-      - 'docs/**'
-      - '**.md'
-      - 'infra/bootstrap/**'
+  workflow_run:
+    workflows: ['CI - Test & Publish']
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       environment:
@@ -22,187 +21,107 @@ run-name: "${{ github.event_name == 'workflow_dispatch' && format('{0}: {1}', in
         options: [staging, prod]
         default: staging
         required: true
-        description: Which environment? A manual run works only on this one.
-      action:
-        type: choice
-        options:
-          - 'Build & Deploy'
-          - 'Deploy Existing Image'
-        default: 'Build & Deploy'
-        required: true
-        description: Build & Deploy builds and publishes the current main commit, then deploys it (staging only). Deploy Existing Image deploys an already published revision; it is the manual rollback and the only action for prod.
-      revision:
+        description: Which environment?
+      release:
         type: string
-        required: false
-        description: Deploy Existing Image only (required there) - the full 40-character commit on main to deploy. Ignored by Build & Deploy.
-permissions:
-  contents: read
-concurrency:
-  # Whole-run lock: runs for one ref go one after the other. GitHub keeps one waiting run per group, so a newer waiting run replaces an older one
-  # (the newest main commit is the one that matters). `queue: max` would keep them all but actionlint 1.7.12 rejects it.
-  # A manual run (a rollback, say) has its own group per environment, so a newer push never replaces it while it waits;
-  # the <environment>-host group of the deploy job makes deploys of one environment wait for each other (a third waiting run replaces the older waiting one, which cancels that run's nested job).
-  # Infra - Terraform (plan-pr-<number> for pull requests, <environment>-host for manual runs) and release-environment.yml use other group names; the same name here would deadlock them.
-  group: cd-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && format('manual-{0}', inputs.environment) || 'release' }}
-  cancel-in-progress: false
+        required: true
+        description: The tag of a release created by CI, such as release-123456789-1 (see the Releases page). Choose an earlier release to roll back.
+permissions: {}
 defaults:
   run:
     shell: bash
 jobs:
-  # Build the application and Nginx images once, run a small set of release tests on them, and push exactly those images.
-  publish:
-    name: Docker Build, Test & Push Images To GHCR
-    if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || (inputs.action == 'Build & Deploy' && inputs.environment == 'staging')) }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      packages: write
-    env:
-      COMPOSE_PROJECT_NAME: bmh-cd-${{ github.run_id }}-${{ github.run_attempt }}
-      COMPOSE_FILE: docker-compose.test.yml
-      COMPOSE_ENV_FILES: versions.env
-      BMH_VERIFICATION_ARTIFACTS: ${{ github.workspace }}/test-artifacts/verification
-      REVISION: ${{ github.sha }}
-    steps:
-    - name: Check out source
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        persist-credentials: false
-
-    # Both images of this commit may already exist (a re-run); then nothing is built, tested or pushed.
-    - name: Check whether the images are already published
-      id: status
-      env:
-        GHCR_USERNAME: ${{ github.actor }}
-        GHCR_TOKEN: ${{ github.token }}
-      run: python3 scripts/ci/publish_images.py status >> "$GITHUB_OUTPUT"
-
-    # Build once here; the following steps use these exact images.
-    - name: Build the application, Nginx and test tools
-      id: candidate
-      if: ${{ steps.status.outputs.exists != 'true' }}
-      uses: ./.github/actions/bake
-      with:
-        targets: full
-
-    # Start a temporary copy of the app with its database, cache and email server.
-    - name: Start disposable application, MySQL, Redis and SMTP
-      if: ${{ steps.status.outputs.exists != 'true' }}
-      run: |
-        docker compose up -d --wait --wait-timeout 180 db redis mail web nginx
-        test "$(docker network inspect --format '{{.Internal}}' "$COMPOSE_PROJECT_NAME"_verification)" = true
-
-    - name: Check fresh database startup
-      if: ${{ steps.status.outputs.exists != 'true' }}
-      run: |
-        docker compose exec -T web \
-          python -c 'from application import configure_test_secrets; configure_test_secrets(); from app.database import main; raise SystemExit(main(["--validate-only"]))'
-
-    - name: Check SMTP delivery, certificate rejection and timeout
-      if: ${{ steps.status.outputs.exists != 'true' }}
-      run: |
-        docker compose exec -T web python /test-support/assert_smtp_transport.py
-
-    - name: Smoke-test login, PDF/email sharing and CSRF/AJAX
-      if: ${{ steps.status.outputs.exists != 'true' }}
-      run: |
-        docker compose run --rm --no-deps browser python -m pytest \
-          tests/browser/test_journeys.py::test_login_dashboard_secure_cookie_and_logout \
-          tests/browser/test_journeys.py::test_report_download_and_email_otp_sharing \
-          tests/browser/test_journeys.py::test_missing_csrf_is_rejected_but_browser_ajax_works \
-          -q -p no:cacheprovider -p tests.support.verification_plugin --junitxml=/artifacts/browser.xml --timeout=180
-
-    # Save the service logs and remove the temporary services, even if a test failed.
-    - name: Collect disposable-stack logs
-      if: ${{ always() && steps.candidate.outcome != 'skipped' }}
-      run: |
-        docker compose logs --no-color > test-artifacts/verification/stack.log || true
-
-    # Push the images that passed the release tests; the script checks the registry copy is the tested image.
-    - name: Push the tested images to GHCR
-      if: ${{ steps.status.outputs.exists != 'true' }}
-      env:
-        GHCR_USERNAME: ${{ github.actor }}
-        GHCR_TOKEN: ${{ github.token }}
-      run: python3 scripts/ci/publish_images.py publish >> "$GITHUB_OUTPUT"
-
-    - name: Upload test reports and failure traces
-      if: ${{ always() && steps.candidate.outcome != 'skipped' }}
-      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-      with:
-        name: docker-publish-${{ github.run_attempt }}
-        path: test-artifacts/verification/
-        retention-days: 7
-        if-no-files-found: warn
-
-  # Resolve the digests of the published images once: staging and prod get exactly the same images. Also the only guard that stops a run from another branch.
-  images:
-    name: Find Published Image Digests
-    needs: publish
-    if: ${{ !cancelled() && contains(fromJSON('["success","skipped"]'), needs.publish.result) }}
+  # Only a successful push-to-main CI run (or a manual run) gets this far. An automatic run reads the release of exactly the attempt that completed, never the newest one.
+  resolve:
+    name: Resolve Release
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
-      packages: read
+      actions: read
     outputs:
-      image: ${{ steps.images.outputs.image }}
-      nginx_image: ${{ steps.images.outputs.nginx_image }}
-      revision: ${{ steps.images.outputs.revision }}
+      image: ${{ steps.release.outputs.image }}
+      nginx_image: ${{ steps.release.outputs.nginx_image }}
+      revision: ${{ steps.release.outputs.revision }}
     env:
-      REVISION: ${{ inputs.action == 'Deploy Existing Image' && (inputs.revision || 'missing') || github.sha }}
+      TAG: ${{ github.event_name == 'workflow_run' && format('release-{0}-{1}', github.event.workflow_run.id, github.event.workflow_run.run_attempt) || inputs.release }}
+      GH_TOKEN: ${{ github.token }}
     steps:
-    - name: Check that this run may release
-      env:
-        ENVIRONMENT: ${{ inputs.environment }}
-        ACTION: ${{ inputs.action }}
+    - name: Check Release Rules
       run: |
-        [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::CD only publishes and deploys from main."; exit 1; }
-        if [ "$ENVIRONMENT" = prod ] && [ "$ACTION" != 'Deploy Existing Image' ]; then
-          echo "::error::Prod is deployed only from an image that already exists: choose Deploy Existing Image with the full commit."
+        [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::CD only deploys from main."; exit 1; }
+        [[ "$TAG" =~ ^release-[0-9]+-[0-9]+$ ]] || { echo "::error::A release tag looks like release-<CI run ID>-<attempt>."; exit 1; }
+
+    # Only the CI workflow creates these releases, as the GitHub Actions bot, and only after every one of its jobs passed.
+    - name: Read Release
+      run: |
+        gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isImmutable,author > "$RUNNER_TEMP/meta.json"
+        jq -e --arg tag "$TAG" '.tagName == $tag and .isDraft == false and .author.login == "github-actions[bot]"' "$RUNNER_TEMP/meta.json" > /dev/null \
+          || { echo "::error::$TAG is not a published release created by CI."; exit 1; }
+        gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern release.json --output "$RUNNER_TEMP/release.json"
+
+    # The record must belong to the tag, name only this repository's images by digest, come from a build attempt that is not later than the authorizing one,
+    # and (after a CI run) carry the revision of that run. The authorizing attempt itself must be a successful push-to-main attempt of ci.yml.
+    # Only when GitHub answers that the attempt does not exist (HTTP 404) is the release trusted on its immutability alone, which protects the record from change but cannot prove the CI authorization;
+    # any other answer (no permission, rate limit, server or network error) stops the deploy, and a failed check is never bypassed.
+    - name: Verify Release
+      id: release
+      env:
+        TRIGGER_REVISION: ${{ github.event.workflow_run.head_sha }}
+      run: |
+        repo="ghcr.io/${GITHUB_REPOSITORY,,}"
+        record="$RUNNER_TEMP/release.json"
+        jq -e --arg tag "$TAG" --arg repo "$repo" --arg trigger "$TRIGGER_REVISION" '
+          "release-\(.run_id)-\(.run_attempt)" == $tag and (.revision | test("^[0-9a-f]{40}$")) and ($trigger == "" or .revision == $trigger)
+          and (.build_attempt | . == floor and . >= 1) and .build_attempt <= .run_attempt
+          and (.image | test("^[a-z0-9./_-]+@sha256:[0-9a-f]{64}$") and startswith($repo + "@"))
+          and (.nginx_image | test("^[a-z0-9./_-]+@sha256:[0-9a-f]{64}$") and startswith($repo + "-nginx@"))' "$record" > /dev/null \
+          || { echo "::error::The record of release $TAG is not valid."; exit 1; }
+        run_id=$(jq -r .run_id "$record")
+        attempt=$(jq -r .run_attempt "$record")
+        if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/attempts/$attempt" > "$RUNNER_TEMP/attempt.json" 2> "$RUNNER_TEMP/attempt.err"; then
+          jq -e --arg repo "$GITHUB_REPOSITORY" --arg revision "$(jq -r .revision "$record")" --argjson attempt "$attempt" '
+            .path == ".github/workflows/ci.yml" and .event == "push" and .head_branch == "main" and .conclusion == "success"
+            and .run_attempt == $attempt and .head_sha == $revision and .head_repository.full_name == $repo' "$RUNNER_TEMP/attempt.json" > /dev/null \
+            || { echo "::error::Attempt $attempt of CI run $run_id is not a successful push to main of ci.yml for the recorded revision."; exit 1; }
+        elif grep -q 'HTTP 404' "$RUNNER_TEMP/attempt.err"; then
+          jq -e '.isImmutable == true' "$RUNNER_TEMP/meta.json" > /dev/null \
+            || { echo "::error::GitHub no longer has attempt $attempt of CI run $run_id and release $TAG is not immutable, so its record cannot be trusted."; exit 1; }
+          echo "::warning::GitHub no longer has attempt $attempt of CI run $run_id: $TAG is deployed because it is immutable (the record is protected from change; the CI authorization can no longer be re-checked)."
+        else
+          echo "::error::GitHub could not be asked about attempt $attempt of CI run $run_id, so $TAG was not checked: $(cat "$RUNNER_TEMP/attempt.err")"
           exit 1
         fi
+        jq -r '"image=\(.image)", "nginx_image=\(.nginx_image)", "revision=\(.revision)"' "$record" >> "$GITHUB_OUTPUT"
 
-    - name: Check out source
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        persist-credentials: false
-
-    - name: Find the image digests of the revision
-      id: images
-      env:
-        GHCR_USERNAME: ${{ github.actor }}
-        GHCR_TOKEN: ${{ github.token }}
-      run: python3 scripts/ci/publish_images.py resolve >> "$GITHUB_OUTPUT"
-
-  # Staging: a push or a manual run for staging deploys to its server when it has one.
+  # Staging: every automatic run, or a manual run for staging; it deploys only when staging has a server.
   release-staging:
     name: Release Staging
-    needs: images
-    if: ${{ !cancelled() && needs.images.result == 'success' && (github.event_name == 'push' || inputs.environment == 'staging') }}
+    needs: resolve
+    if: ${{ !cancelled() && needs.resolve.result == 'success' && (github.event_name == 'workflow_run' || inputs.environment == 'staging') }}
     uses: ./.github/workflows/release-environment.yml
     with:
       environment: staging
-      image: ${{ needs.images.outputs.image }}
-      nginx_image: ${{ needs.images.outputs.nginx_image }}
-      revision: ${{ needs.images.outputs.revision }}
+      image: ${{ needs.resolve.outputs.image }}
+      nginx_image: ${{ needs.resolve.outputs.nginx_image }}
+      revision: ${{ needs.resolve.outputs.revision }}
     permissions:
       contents: read
       id-token: write
       packages: read
 
-  # Prod: only a manual Deploy Existing Image. Its infrastructure is changed by hand with Infra - Terraform, never here.
+  # Prod: only a manual run. Its infrastructure is changed by hand with Infra - Terraform, never here.
   release-prod:
     name: Release Prod
-    needs: images
-    if: ${{ !cancelled() && needs.images.result == 'success' && github.event_name == 'workflow_dispatch' && inputs.environment == 'prod' }}
+    needs: resolve
+    if: ${{ !cancelled() && needs.resolve.result == 'success' && github.event_name == 'workflow_dispatch' && inputs.environment == 'prod' }}
     uses: ./.github/workflows/release-environment.yml
     with:
       environment: prod
-      image: ${{ needs.images.outputs.image }}
-      nginx_image: ${{ needs.images.outputs.nginx_image }}
-      revision: ${{ needs.images.outputs.revision }}
+      image: ${{ needs.resolve.outputs.image }}
+      nginx_image: ${{ needs.resolve.outputs.nginx_image }}
+      revision: ${{ needs.resolve.outputs.revision }}
     permissions:
       contents: read
       id-token: write
