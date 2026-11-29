@@ -8,7 +8,7 @@
 #   Infra - Terraform and the deploy job share the <environment>-host concurrency group, so they never overlap. This workflow has no lock of its own: a CI run that failed would still start a CD run
 #   (it ends skipped) and, sharing a lock, could replace a waiting release.
 name: CD
-run-name: "${{ github.event_name == 'workflow_run' && format('main → staging: Deploy release-{0}-{1}', github.event.workflow_run.id, github.event.workflow_run.run_attempt) || format('{0}: Deploy {1}', inputs.environment, inputs.release) }}"
+run-name: "${{ github.event_name == 'workflow_run' && format('staging: Deploy release-{0}-{1}', github.event.workflow_run.id, github.event.workflow_run.run_attempt) || format('{0}: Deploy {1}', inputs.environment, inputs.release) }}"
 'on':
   workflow_run:
     workflows: ['CI - Test & Publish']
