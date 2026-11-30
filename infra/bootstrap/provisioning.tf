@@ -107,19 +107,19 @@ resource "aws_iam_policy" "infrastructure" {
     {
       Sid      = "ManageEnvironmentLogGroups"
       Effect   = "Allow"
-      Action   = ["logs:CreateLogGroup", "logs:DeleteLogGroup", "logs:PutRetentionPolicy", "logs:DeleteRetentionPolicy", "logs:ListTagsForResource", "logs:TagResource", "logs:UntagResource", "logs:DescribeMetricFilters", "logs:PutMetricFilter", "logs:DeleteMetricFilter"]
+      Action   = ["logs:CreateLogGroup", "logs:PutRetentionPolicy", "logs:ListTagsForResource", "logs:TagResource", "logs:UntagResource", "logs:DescribeMetricFilters", "logs:PutMetricFilter"]
       Resource = flatten([for service in ["app", "nginx", "backup"] : ["arn:aws:logs:${var.aws_region}:${var.aws_account_id}:log-group:/bmh/${each.key}/${service}", "arn:aws:logs:${var.aws_region}:${var.aws_account_id}:log-group:/bmh/${each.key}/${service}:*"]])
     },
     {
       Sid      = "ManageEnvironmentAlarms"
       Effect   = "Allow"
-      Action   = ["cloudwatch:DescribeAlarms", "cloudwatch:PutMetricAlarm", "cloudwatch:DeleteAlarms", "cloudwatch:ListTagsForResource", "cloudwatch:TagResource", "cloudwatch:UntagResource"]
+      Action   = ["cloudwatch:DescribeAlarms", "cloudwatch:PutMetricAlarm", "cloudwatch:ListTagsForResource", "cloudwatch:TagResource", "cloudwatch:UntagResource"]
       Resource = ["arn:aws:cloudwatch:${var.aws_region}:${var.aws_account_id}:alarm:${local.names[each.key].alarm_prefix}-health", "arn:aws:cloudwatch:${var.aws_region}:${var.aws_account_id}:alarm:${local.names[each.key].nginx_alarm}"]
     },
     {
       Sid      = "ManageAlertTopic"
       Effect   = "Allow"
-      Action   = ["sns:CreateTopic", "sns:DeleteTopic", "sns:GetTopicAttributes", "sns:SetTopicAttributes", "sns:ListTagsForResource", "sns:TagResource", "sns:UntagResource", "sns:GetSubscriptionAttributes", "sns:SetSubscriptionAttributes"]
+      Action   = ["sns:CreateTopic", "sns:GetTopicAttributes", "sns:SetTopicAttributes", "sns:ListTagsForResource", "sns:TagResource", "sns:UntagResource", "sns:GetSubscriptionAttributes", "sns:SetSubscriptionAttributes"]
       Resource = "arn:aws:sns:${var.aws_region}:${var.aws_account_id}:${local.names[each.key].sns_topic}"
     },
     {
@@ -204,7 +204,8 @@ resource "aws_iam_role_policy" "dns" {
   ] })
 }
 # Staging is disposable: its Terraform destroy removes everything Terraform created there (the server, the backup bucket with its backups and
-# the Terraform-managed parameters). Every grant names its resource and production's roles hold none of them. The parameters a person created
+# the Terraform-managed parameters, log groups, alarms and the alert topic). Every grant names its resource and production's roles hold none of them:
+# a deletion of its logs or alerting would be as silent as it is hard to notice. The parameters a person created
 # (see ReadPersonOwnedParameters) are never listed here, so they survive every destroy and re-create.
 resource "aws_iam_role_policy" "staging_destroy" {
   for_each = setintersection(local.infrastructure_roles, toset(["staging"]))
@@ -242,6 +243,24 @@ resource "aws_iam_role_policy" "staging_destroy" {
     },
     {
       Sid    = "DeleteTerraformManagedParameters"
+    {
+      Sid      = "DeleteEnvironmentLogGroups"
+      Effect   = "Allow"
+      Action   = ["logs:DeleteLogGroup", "logs:DeleteRetentionPolicy", "logs:DeleteMetricFilter"]
+      Resource = flatten([for service in ["app", "nginx", "backup"] : ["arn:aws:logs:${var.aws_region}:${var.aws_account_id}:log-group:/bmh/${each.key}/${service}", "arn:aws:logs:${var.aws_region}:${var.aws_account_id}:log-group:/bmh/${each.key}/${service}:*"]])
+    },
+    {
+      Sid      = "DeleteEnvironmentAlarms"
+      Effect   = "Allow"
+      Action   = ["cloudwatch:DeleteAlarms"]
+      Resource = ["arn:aws:cloudwatch:${var.aws_region}:${var.aws_account_id}:alarm:${local.names[each.key].alarm_prefix}-health", "arn:aws:cloudwatch:${var.aws_region}:${var.aws_account_id}:alarm:${local.names[each.key].nginx_alarm}"]
+    },
+    {
+      Sid      = "DeleteAlertTopic"
+      Effect   = "Allow"
+      Action   = ["sns:DeleteTopic"]
+      Resource = "arn:aws:sns:${var.aws_region}:${var.aws_account_id}:${local.names[each.key].sns_topic}"
+    },
       Effect = "Allow"
       Action = ["ssm:DeleteParameter"]
       Resource = concat(
