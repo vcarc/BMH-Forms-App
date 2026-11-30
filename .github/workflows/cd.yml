@@ -74,7 +74,8 @@ jobs:
       env:
         TRIGGER_REVISION: ${{ github.event.workflow_run.head_sha }}
       run: |
-        # shellcheck disable=SC2016 # the jq programs are single-quoted on purpose: $name inside them is jq's, not the shell's
+        # The jq programs are single-quoted on purpose: $name inside them is jq's, not the shell's.
+        # shellcheck disable=SC2016
         repo="ghcr.io/${GITHUB_REPOSITORY,,}"
         record="$RUNNER_TEMP/release.json"
         digest='^[a-z0-9./_-]+@sha256:[0-9a-f]{64}$'
