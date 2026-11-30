@@ -323,7 +323,7 @@ class TestReleaseFolders(DeployHarness):
         self.assertLessEqual(len(kept), 5)
         self.assertNotIn(f'{0:040d}', kept)
 
-    def test_a_failed_deploy_leaves_current_where_it_was(self):
+    def test_a_deploy_that_fails_after_traffic_moved_makes_the_running_release_current_and_stays_failed(self):
         old, new = '1' * 40, '2' * 40
         self.install(old, 1000)
         folder = self.install(new, 5000)
@@ -331,8 +331,9 @@ class TestReleaseFolders(DeployHarness):
         self.env['BMH_SMOKE_DOWN'] = '1'
         self.state['registry'][R1] = image('r1')
         self.assertNotEqual(self.deploy(R1, script=folder / 'scripts/deploy.sh').returncode, 0)
-        self.assertEqual(os.readlink(self.root / 'current'), 'releases/' + old)
-        self.assertFalse((self.root / '.deploy/previous-release').exists())
+        # The new release took traffic, so it is the one running; the old one stays recorded for a rollback.
+        self.assertEqual(os.readlink(self.root / 'current'), 'releases/' + new)
+        self.assertEqual((self.root / '.deploy/previous-release').read_text().strip(), old)
 
     def test_the_compose_project_and_files_come_from_the_release_and_the_shared_folder(self):
         new = '2' * 40
