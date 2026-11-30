@@ -6,6 +6,7 @@ Run explicitly on the Docker host; the containers it starts are disposable.
 
 import os
 import json
+import shutil
 import tempfile
 from pathlib import Path
 import subprocess
@@ -89,15 +90,19 @@ class TestBackupRestore(unittest.TestCase):
                                       env=dict(os.environ, BMH_DB_CONTAINER=self.container, BMH_SECRETS_DIR=secrets.name))
             self.assertEqual(accounts.returncode, 0, accounts.stderr)
 
-        # The host lock the scripts take (the server's is created by Ansible), and the marker the restore window leaves (written by `restore.sh maintenance-on`,
-        # which needs the server's Compose files and is covered by tests/unit/test_backup_scripts.py).
-        lock = Path(secrets.name) / "host.lock"
+        # The scripts find their state folder (.deploy) next to themselves, so they run from a throwaway copy: the restore marker and everything else
+        # they write stay in a temporary folder and never touch a checkout's own .deploy. The host lock is a temporary file (the server's is made by Ansible).
+        host = Path(secrets.name) / "host"
+        (host / "scripts").mkdir(parents=True)
+        (host / ".deploy").mkdir()
+        for name in ("backup.sh", "restore.sh", "lib.sh"):
+            shutil.copy(ROOT / "scripts" / name, host / "scripts" / name)
+        lock = host / "host.lock"
         lock.touch()
-        marker = ROOT / ".deploy/restore-in-progress"
-        marker.parent.mkdir(exist_ok=True)
+        marker = host / ".deploy/restore-in-progress"  # what `restore.sh maintenance-on` writes; that command needs the server's Compose files and is covered by tests/unit/test_backup_scripts.py
 
         # A fresh install has nothing to protect: a pre-migration backup of a database without tables does nothing.
-        skipped = subprocess.run(["bash", str(ROOT / "scripts/backup.sh"), "pre-migration"],
+        skipped = subprocess.run(["bash", str(host / "scripts/backup.sh"), "pre-migration"],
                                  env=dict(os.environ, COMPOSE_PROJECT_NAME=self.container, BMH_ENVIRONMENT="staging",
                                           BMH_BACKUP_BUCKET="unused", BMH_BACKUP_REGION="us-east-1", BMH_LOCK_FILE=str(lock)),
                                  capture_output=True, text=True, timeout=60)
@@ -165,7 +170,7 @@ DO INSERT INTO restore_audit VALUES ('event-fired');
                         BMH_BACKUP_SERVER="synthetic-server", BMH_BACKUP_METRIC_REGION="us-east-1", BMH_LOCK_FILE=str(lock))
 
             def script(name, *args, **extra):
-                return subprocess.run(["bash", str(ROOT / "scripts" / name), *args], env={**base, **extra},
+                return subprocess.run(["bash", str(host / "scripts" / name), *args], env={**base, **extra},
                                       capture_output=True, text=True, timeout=120)
 
             # Real Docker, MySQL and gzip; only S3 and CloudWatch are doubles.
@@ -187,7 +192,6 @@ DO INSERT INTO restore_audit VALUES ('event-fired');
 
             # A database that still has tables is never overwritten.
             marker.touch()
-            self.addCleanup(lambda: marker.unlink(missing_ok=True))
             refused = script("restore.sh", str(key), AWS_PROFILE="synthetic-restore")
             self.assertEqual(refused.returncode, 1)
             self.assertIn("not empty", refused.stderr)

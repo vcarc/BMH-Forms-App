@@ -49,11 +49,14 @@ services:
       timeout: 2s
       retries: 20
     networks: [verification]
-  # Create a test certificate for the web and email servers.
   # One-day self-signed certificate for Nginx and Mailpit, made with the application image's cryptography library: the hardened Nginx image carries no openssl.
   certificates:
     image: ${BMH_TEST_APP_IMAGE:-bmh-verify-web:test}
+    # Root only to write into the new, root-owned volume; nothing else is allowed.
     user: root
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
     entrypoint: [python, -c]
     command:
       - |
@@ -70,10 +73,11 @@ services:
                        .add_extension(x509.SubjectAlternativeName([x509.DNSName('nginx'), x509.DNSName('mail')]), critical=False).sign(key, hashes.SHA256()))
         cert = certificate.public_bytes(serialization.Encoding.PEM)
         pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL, serialization.NoEncryption())
-        for filename, data in (('cert.pem', cert), ('key.pem', pem), ('bundle.pem', cert + pem)):
+        # The certificate is public (the application image trusts it); the key and the bundle are read only by root-run Nginx and Mailpit.
+        for filename, data, mode in (('cert.pem', cert, 0o644), ('key.pem', pem, 0o600), ('bundle.pem', cert + pem, 0o600)):
             with open('/certs/' + filename, 'wb') as output:
                 output.write(data)
-            os.chmod('/certs/' + filename, 0o644)
+            os.chmod('/certs/' + filename, mode)
     volumes: [certificates:/certs]
     networks: [verification]
   # Capture test emails and links used by browser tests.
