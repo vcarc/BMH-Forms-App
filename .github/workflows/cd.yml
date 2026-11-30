@@ -1,6 +1,6 @@
 # Purpose: Deploy a release that CI authorized. CD never builds, tests or publishes images and never provisions infrastructure (that is Infra - Terraform).
-# Trigger: CI - Test & Publish completes successfully for a push to main (staging is deployed with the release of that very run attempt); or a manual run that deploys any earlier release to staging or prod.
-# Flow: read the GitHub Release that CI created after every job passed → check its record against the CI run (revision and workflow) → release the environment (release-environment.yml) with the recorded image digests.
+# Trigger: CI completes successfully for a push to main (staging is deployed with the release of that very run attempt); or a manual run that deploys any earlier release to staging or prod.
+# Flow: read the GitHub Release that CI created after every job passed → check its record against the CI run (revision and workflow) → release the environment (deploy-environment.yml) with the recorded image digests.
 # A release is permanent: it stays as long as it is not deleted, so a rollback is the deploy of an earlier release from the Releases page. The images it names must still exist in the registry.
 # Staging is off most of the time: with no server an automatic run deploys nothing and ends green. Create it by hand with Infra - Terraform (Apply).
 # Prod is never released automatically. A manual run deploys the release that was chosen, staging first: staging's state is read from Terraform's remote state on every run,
@@ -13,7 +13,7 @@ name: CD
 run-name: "${{ github.event_name == 'workflow_run' && format('staging: Deploy release-{0}-{1}', github.event.workflow_run.id, github.event.workflow_run.run_attempt) || format('{0}: Deploy {1}', inputs.environment, inputs.release) }}"
 'on':
   workflow_run:
-    workflows: ['CI - Test & Publish']
+    workflows: ['CI']
     types: [completed]
     branches: [main]
   workflow_dispatch:
@@ -120,7 +120,7 @@ jobs:
     name: Release Staging
     needs: resolve
     if: ${{ !cancelled() && needs.resolve.result == 'success' }}
-    uses: ./.github/workflows/release-environment.yml
+    uses: ./.github/workflows/deploy-environment.yml
     with:
       environment: staging
       image: ${{ needs.resolve.outputs.image }}
@@ -137,7 +137,7 @@ jobs:
     name: Release Prod
     needs: [resolve, release-staging]
     if: ${{ !cancelled() && needs.resolve.result == 'success' && needs.release-staging.result == 'success' && github.event_name == 'workflow_dispatch' && inputs.environment == 'prod' }}
-    uses: ./.github/workflows/release-environment.yml
+    uses: ./.github/workflows/deploy-environment.yml
     with:
       environment: prod
       image: ${{ needs.resolve.outputs.image }}

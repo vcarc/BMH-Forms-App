@@ -2,7 +2,7 @@
 # Static Checks, Unit Tests, Visual Tests and Build & Publish run in parallel. Build & Publish builds the images once, tests those exact images
 # and, on a push to main only, publishes them to GHCR. CD deploys the published digests and never rebuilds.
 
-name: CI - Test & Publish
+name: CI
 run-name: "${{ github.event_name == 'pull_request' && format('PR #{0}: Test', github.event.pull_request.number) || github.event_name == 'push' && 'main: Test & Publish' || format('{0}: Test', github.ref_name) }}"
 
 'on':
