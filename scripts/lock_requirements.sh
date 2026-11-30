@@ -48,9 +48,9 @@ docker run --rm \
     set --
     if [ "$LOCK_UPGRADE" = 1 ]; then set -- --upgrade; fi
     cd requirements
-    CUSTOM_COMPILE_COMMAND="pip-compile --generate-hashes --no-emit-index-url --output-file=base.txt base.in" pip-compile "$@" --generate-hashes --no-emit-index-url --index-url https://pypi.org/simple -o base.txt base.in
-    CUSTOM_COMPILE_COMMAND="pip-compile --generate-hashes --no-emit-index-url --output-file=dev.txt --constraint=base.txt dev.in" pip-compile "$@" --generate-hashes --no-emit-index-url --index-url https://pypi.org/simple -c base.txt -o dev.txt dev.in
-    CUSTOM_COMPILE_COMMAND="pip-compile --generate-hashes --no-emit-index-url --output-file=prod.txt --constraint=base.txt prod.in" pip-compile "$@" --generate-hashes --no-emit-index-url --index-url https://pypi.org/simple -c base.txt -o prod.txt prod.in
+    CUSTOM_COMPILE_COMMAND="scripts/lock_requirements.sh" pip-compile "$@" --generate-hashes --no-emit-index-url --index-url https://pypi.org/simple -o base.txt base.in
+    CUSTOM_COMPILE_COMMAND="scripts/lock_requirements.sh" pip-compile "$@" --generate-hashes --no-emit-index-url --index-url https://pypi.org/simple -c base.txt -o dev.txt dev.in
+    CUSTOM_COMPILE_COMMAND="scripts/lock_requirements.sh" pip-compile "$@" --generate-hashes --no-emit-index-url --index-url https://pypi.org/simple -c base.txt -o prod.txt prod.in
     cd ../infra/ansible
     CUSTOM_COMPILE_COMMAND="scripts/lock_requirements.sh" pip-compile "$@" --generate-hashes --no-emit-index-url --index-url https://pypi.org/simple -o requirements.txt requirements.in
     CUSTOM_COMPILE_COMMAND="scripts/lock_requirements.sh" pip-compile "$@" --generate-hashes --no-emit-index-url --index-url https://pypi.org/simple -o lint.txt lint.in
