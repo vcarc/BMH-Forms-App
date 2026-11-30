@@ -51,7 +51,7 @@ class TestParametersDeclaration(unittest.TestCase):
             self.assertIn(entry['type'], ('String', 'SecureString'))
             self.assertIn(entry['creator'], ('person', 'terraform', 'generated', 'iam-key'))
             if entry['creator'] == 'iam-key':
-                self.assertIn(entry['user'], ('server', 'email'))
+                self.assertIn(entry['user'], ('server', 'logs', 'email'))
             self.assertNotIn((entry['path'], entry['name']), seen)
             seen.add((entry['path'], entry['name']))
 
