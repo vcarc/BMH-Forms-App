@@ -1,87 +1,129 @@
 ---
-# Imported by deploy.yml: delivers the selected commit to the host without changing the commissioned environment.
-- name: Transfer the runner checkout without GitHub credentials
+# Imported by deploy.yml: puts the selected commit on the host as an immutable release folder, releases/<commit>, next to the others, and changes nothing else.
+# The folder is a native `git archive` of exactly that commit (only what the host runs: the Compose file, versions.env, scripts/ and deploy/, which holds the
+# systemd units and the Chromium seccomp profile), so there is no Git repository on the server and no file of another commit can be left in it.
+# It is built in a preparation folder and renamed into place only when complete: a folder named releases/<commit> is therefore always whole, an interrupted
+# preparation leaves only a .prepare-* folder (deploy.sh removes old ones), and two runs preparing the same commit cannot expose half of it.
+# An existing release folder is never changed. `current` is switched by deploy.sh, after the release works.
+- name: Look for the release folder
+  ansible.builtin.stat:
+    path: "{{ bmh_release }}"
+    follow: false
+  register: bmh_release_stat
+
+- name: Stop when the release path is not a plain folder
+  ansible.builtin.assert:
+    that: not bmh_release_stat.stat.exists or (bmh_release_stat.stat.isdir and not bmh_release_stat.stat.islnk)
+    fail_msg: "{{ bmh_release }} exists but is not a folder. Move it away by hand; nothing was changed."
+
+- name: Prepare the release folder
+  when: not bmh_release_stat.stat.exists
   block:
-    - name: Allocate a private bundle path on the runner
+    - name: Allocate a private archive path on the runner
       ansible.builtin.tempfile:
         state: file
-        suffix: .bundle
+        suffix: .tar
       delegate_to: localhost
       become: false
-      register: bmh_bundle
+      register: bmh_archive
 
-    - name: Bundle the selected commit locally
+    - name: Archive the selected commit on the runner
       ansible.builtin.command:
-        argv: [git, -C, "{{ bmh_source }}", bundle, create, "{{ bmh_bundle.path }}", HEAD]
+        argv: [git, -C, "{{ bmh_source }}", archive, --format=tar, "--output={{ bmh_archive.path }}", "{{ bmh_commit }}",
+               docker-compose.prod.yml, versions.env, scripts, deploy]
       delegate_to: localhost
       become: false
       changed_when: false
 
-    - name: Copy the bundle to the host
+    - name: Make the preparation folder
+      ansible.builtin.tempfile:
+        state: directory
+        path: "{{ bmh_root }}/releases"
+        prefix: .prepare-
+      register: bmh_prepare
+
+    - name: Copy and extract the archive
+      ansible.builtin.unarchive:
+        src: "{{ bmh_archive.path }}"
+        dest: "{{ bmh_prepare.path }}"
+
+    - name: Check that everything a deploy needs is in it
+      ansible.builtin.stat:
+        path: "{{ bmh_prepare.path }}/{{ item }}"
+      register: bmh_release_files
+      loop:
+        - docker-compose.prod.yml
+        - versions.env
+        - scripts/deploy.sh
+        - scripts/lib.sh
+        - scripts/backup.sh
+        - scripts/restore.sh
+        - scripts/renew-certificate.sh
+        - scripts/server-maintenance.sh
+        - scripts/database-accounts.sh
+        - deploy/seccomp/chromium.json
+        - deploy/systemd/bmh-backup@.service
+
+    - name: Stop when a file is missing
+      ansible.builtin.assert:
+        that: item.stat.exists and item.stat.isreg
+        fail_msg: "The archive of {{ bmh_commit }} has no {{ item.item }}."
+      loop: "{{ bmh_release_files.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Record the commit in the folder
       ansible.builtin.copy:
-        src: "{{ bmh_bundle.path }}"
-        dest: /var/tmp/bmh-source.bundle
-        owner: "{{ bmh_user }}"
-        mode: '0600'
+        dest: "{{ bmh_prepare.path }}/REVISION"
+        content: "{{ bmh_commit }}\n"
+        mode: '0644'
 
-    - name: Initialize the host checkout if absent
-      ansible.builtin.command:
-        argv: [git, init, "{{ bmh_root }}"]
-        creates: "{{ bmh_root }}/.git"
+    - name: Make the folder read-only
+      ansible.builtin.file:
+        path: "{{ bmh_prepare.path }}"
+        recurse: true
+        mode: a-w
 
-    - name: Refuse to overwrite local tracked changes
+    # A rename inside one folder is atomic. When another run published the same commit first, the rename fails and that folder (identical) is used.
+    - name: Move it into place
       ansible.builtin.command:
-        argv: [git, -C, "{{ bmh_root }}", status, --porcelain, --untracked-files=no]
-      register: bmh_dirty
-      changed_when: false
-      failed_when: bmh_dirty.stdout | length > 0
-
-    - name: Import the bundle into the host repository
-      ansible.builtin.command:
-        argv: [git, -C, "{{ bmh_root }}", fetch, /var/tmp/bmh-source.bundle, HEAD]
-      changed_when: false
-
-    - name: Read the current source revision
-      ansible.builtin.command:
-        argv: [git, -C, "{{ bmh_root }}", rev-parse, --verify, HEAD]
-      register: bmh_current_commit
-      changed_when: false
+        argv: [mv, -T, "{{ bmh_prepare.path }}", "{{ bmh_release }}"]
+      register: bmh_publish
       failed_when: false
+      changed_when: bmh_publish.rc == 0
 
-    - name: Check out the selected source commit
-      ansible.builtin.command:
-        argv: [git, -C, "{{ bmh_root }}", checkout, --detach, "{{ bmh_commit }}"]
-      when: bmh_current_commit.stdout != bmh_commit
-      changed_when: true
+    - name: Check the release folder exists
+      ansible.builtin.stat:
+        path: "{{ bmh_release }}/REVISION"
+      register: bmh_published
+
+    - name: Stop when the release could not be published
+      ansible.builtin.assert:
+        that: bmh_published.stat.exists
+        fail_msg: "Could not publish {{ bmh_release }}: {{ bmh_publish.stderr | default('') }}"
   always:
-    - name: Remove the remote source bundle
-      ansible.builtin.file:
-        path: /var/tmp/bmh-source.bundle
-        state: absent
+    - name: Look for a preparation folder that was not moved
+      ansible.builtin.stat:
+        path: "{{ bmh_prepare.path | default(omit) }}"
+      register: bmh_leftover
+      when: bmh_prepare is defined and bmh_prepare.path is defined
 
-    - name: Remove the runner source bundle
+    - name: Make a leftover preparation folder writable
+      ansible.builtin.command:
+        argv: [chmod, -R, u+w, "{{ bmh_prepare.path }}"]
+      when: bmh_leftover.stat.exists | default(false)
+      changed_when: true
+
+    - name: Remove a leftover preparation folder
       ansible.builtin.file:
-        path: "{{ bmh_bundle.path }}"
+        path: "{{ bmh_prepare.path }}"
+        state: absent
+      when: bmh_leftover.stat.exists | default(false)
+
+    - name: Remove the runner archive
+      ansible.builtin.file:
+        path: "{{ bmh_archive.path }}"
         state: absent
       delegate_to: localhost
       become: false
-      when: bmh_bundle.path is defined
-
-- name: Sign in to the private container registry
-  ansible.builtin.command:
-    argv: [docker, login, ghcr.io, --username, "{{ lookup('ansible.builtin.env', 'GHCR_USERNAME') }}", --password-stdin]
-    stdin: "{{ lookup('ansible.builtin.env', 'GHCR_TOKEN') }}"
-  no_log: true
-  changed_when: false
-
-- name: Restrict the Docker credential directory
-  ansible.builtin.file:
-    path: "{{ bmh_home }}/.docker"
-    owner: "{{ bmh_user }}"
-    mode: '0700'
-
-- name: Restrict the Docker credential file
-  ansible.builtin.file:
-    path: "{{ bmh_home }}/.docker/config.json"
-    owner: "{{ bmh_user }}"
-    mode: '0600'
+      when: bmh_archive is defined and bmh_archive.path is defined

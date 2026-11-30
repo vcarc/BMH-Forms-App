@@ -11,17 +11,18 @@
 #   BMH_DB_CONTAINER                 optional; otherwise found by Compose labels
 # The S3 key is mysql/<kind>/bmh-<env>-YYYY-MM-DD-HH-MM-<8 hex>.sql.gz; the time is always UTC (see main).
 # Exit codes: 0 done; 70 stored in S3 but the daily metric could not be published; anything else, nothing usable was stored.
-# Self-contained on purpose: scripts/restore.sh has the same in_database and find_database_container.
+# It takes the host lock (waiting up to 30 minutes for a deploy, a restore or an update) unless the caller, deploy.sh, already holds it.
 # Logs in to MySQL as bmh_backup (read-only, see scripts/database-accounts.sh), not as root.
 # One AWS profile, bmh-server-<env>: it uploads to S3 (upload only, no read or delete) and publishes the metric.
 set -euo pipefail
+# shellcheck source=scripts/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+bmh_locate
 
 DATABASE=bmh_db
 work=''        # temporary directory; global because the exit trap runs after main has returned
 container=''   # database container, set by find_database_container and used by in_database
 NAMESPACE=BMH/Backups
-
-die() { echo "$*" >&2; exit 1; }
 
 usage() {
     echo 'Usage: scripts/backup.sh daily|pre-migration|manual' >&2
@@ -48,9 +49,8 @@ find_database_container() {
         return
     fi
 
-    local project=${COMPOSE_PROJECT_NAME:-$(basename "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)")}
-    # Compose writes the project label in lower case.
-    project=$(printf '%s' "$project" | tr '[:upper:]' '[:lower:]')
+    local project
+    project=$(bmh_project)
     container=$(docker ps --quiet \
         --filter "label=com.docker.compose.project=$project" \
         --filter 'label=com.docker.compose.service=db')
@@ -121,6 +121,8 @@ main() {
         : "${BMH_BACKUP_SERVER:?}" "${BMH_BACKUP_METRIC_REGION:?}"
     fi
 
+    # The dump must not run while a deploy migrates the database or a restore fills it.
+    acquire_host_lock 1800
     find_database_container
 
     # A first deploy has nothing to protect; the migration may create the schema.

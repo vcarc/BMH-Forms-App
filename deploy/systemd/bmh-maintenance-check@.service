@@ -10,7 +10,7 @@ Type=oneshot
 # Docker, curl, openssl and the alert need no root: the deployment user is in the docker group and owns the credentials and .deploy/environment.
 User=%i
 Environment=AWS_SHARED_CREDENTIALS_FILE=/home/%i/.aws/credentials
-ExecStart=/opt/bmh-forms-app/scripts/server-maintenance.sh check
+ExecStart=/opt/bmh-forms-app/current/scripts/server-maintenance.sh check
 # Up to five minutes of retries, so the script sends its own alert well before systemd would stop it.
 TimeoutStartSec=15min
 StandardOutput=journal

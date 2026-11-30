@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Create an administrator using a one-off container from the active release.
 set -euo pipefail
-
-die() { echo "$*" >&2; exit 1; }
+# shellcheck source=scripts/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+bmh_locate
 
 usage() {
     cat >&2 <<'USAGE'
@@ -18,15 +19,14 @@ USAGE
     exit 2
 }
 
-dc() { docker compose -f docker-compose.prod.yml --env-file versions.env --env-file .env "$@"; }
-
 [ "$#" -ge 3 ] || usage
 for argument in "${@:4}"; do
     # Only these two. A password on the command line would show in the process list and the shell history.
     case "$argument" in --password-stdin | --cvs-member) ;; *) usage ;; esac
 done
 
-cd "$(dirname "${BASH_SOURCE[0]}")/.."
+cd "$ROOT"
+bmh_compose_files
 [ -f .env ] || die 'Missing .env: the server is not configured. Run the Configure step first.'
 
 # Run the image the web container runs now.

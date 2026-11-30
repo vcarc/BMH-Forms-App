@@ -27,18 +27,24 @@ class BackupScriptTests(unittest.TestCase):
         (self.work / "s3").mkdir()
         for name in ("aws", "docker"):
             fake_backup_cli.install(self.work / "bin", name)
-        # A copy of the scripts in a fake checkout: restore.sh takes the deploy lock under its own .deploy folder.
+        # A copy of the scripts in a fake checkout (the plain layout: the release folder is also the shared one, so .deploy is beside scripts).
         (self.work / "repo/scripts").mkdir(parents=True)
-        for script in ("backup.sh", "restore.sh"):
+        for script in ("backup.sh", "restore.sh", "lib.sh"):
             shutil.copy(ROOT / "scripts" / script, self.work / "repo/scripts" / script)
+        # The host lock is a file the scripts only open; the marker of an entered maintenance window is what restore.sh needs.
+        (self.work / "host.lock").touch()
+        (self.work / "repo/.deploy").mkdir()
+        (self.work / "repo/.deploy/restore-in-progress").touch()
+        (self.work / "repo/.env").write_text("DOMAIN='synthetic.example.test'\n")
         self.log = self.work / "log"
         self.env = dict(
             os.environ, PATH=f"{self.work / 'bin'}{os.pathsep}{os.environ['PATH']}",
             FAKE_LOG=str(self.log), FAKE_S3=str(self.work / "s3"), FAKE_IMPORT=str(self.work / "imported.sql"),
             FAKE_TABLES="3", BMH_ENVIRONMENT="staging", BMH_BACKUP_BUCKET="synthetic-bucket",
             BMH_BACKUP_REGION="sa-east-1", BMH_BACKUP_SERVER="synthetic-server", BMH_BACKUP_METRIC_REGION="us-east-1",
-            TMPDIR=str(self.work),
+            TMPDIR=str(self.work), BMH_LOCK_FILE=str(self.work / "host.lock"),
         )
+        self.env.pop("BMH_LOCK_HELD", None)
 
     def run_script(self, script, *args, **env):
         return subprocess.run(["bash", str(self.work / "repo/scripts" / script), *args], env={**self.env, **env},
@@ -317,7 +323,7 @@ class BackupScriptTests(unittest.TestCase):
             with self.subTest(services):
                 result = self.run_script("restore.sh", self.local_dump(), FAKE_TABLES="0", FAKE_RUNNING_SERVICES=services)
                 self.assertEqual(result.returncode, 1)
-                self.assertIn("Stop the application first", result.stderr)
+                self.assertIn("The application is still running", result.stderr)
                 self.assertFalse((self.work / "imported.sql").exists())
 
     def test_restore_ignores_the_services_that_do_not_write(self):
@@ -329,8 +335,8 @@ class BackupScriptTests(unittest.TestCase):
         (self.work / "bin/flock").chmod(0o755)
         result = self.run_script("restore.sh", self.local_dump(), FAKE_TABLES="0")
         self.assertEqual(result.returncode, 1)
-        self.assertIn("Could not take the deploy lock", result.stderr)
-        self.assertNotIn("A deploy or backup is running", result.stderr)
+        self.assertIn("Could not take the host lock", result.stderr)
+        self.assertNotIn("holds the host lock", result.stderr)
 
     def test_a_metric_failure_after_the_upload_keeps_the_backup_and_exits_70(self):
         result = self.run_script("backup.sh", "daily", FAKE_METRIC_FAIL="1", BMH_METRIC_RETRY_DELAY="0")
@@ -340,15 +346,53 @@ class BackupScriptTests(unittest.TestCase):
         self.assertEqual(sum("cloudwatch" in call for call in self.calls("aws")), 3)
 
     def test_restore_refuses_while_a_deploy_holds_the_lock(self):
-        state = self.work / "repo/.deploy"
-        state.mkdir()
-        with open(state / "deploy.lock", "w") as lock:
+        with open(self.work / "host.lock") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             result = self.run_script("restore.sh", self.local_dump(), FAKE_TABLES="0")
         self.assertEqual(result.returncode, 1)
-        self.assertIn("A deploy or backup is running", result.stderr)
+        self.assertIn("holds the host lock", result.stderr)
         self.assertEqual(self.calls("docker"), [])
         self.assertFalse((self.work / "imported.sql").exists())
+
+    def test_backup_does_not_wait_for_the_lock_its_parent_holds_but_never_believes_a_claim_alone(self):
+        script = str(self.work / "repo/scripts/backup.sh")
+        env = {**self.env, "BMH_LOCK_HELD": "1"}
+        # Called by deploy.sh: the parent holds the lock (descriptor 9) and the backup inherits it, so it does not wait for itself.
+        parent = 'exec 9< "$BMH_LOCK_FILE"; flock -n 9; exec bash "$0" "$@"'
+        held = subprocess.run(["bash", "-c", parent, script, "manual"], env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(held.returncode, 0, held.stderr)
+        # The same claim while someone else holds the lock, or with no descriptor at all, is not believed: the backup waits (the stand-in gives up at once).
+        (self.work / "bin/flock").write_text("#!/bin/sh\nexit 1\n")
+        (self.work / "bin/flock").chmod(0o755)
+        for command in (["bash", script, "manual"], ["bash", "-c", 'exec 9< "$BMH_LOCK_FILE"; exec bash "$0" "$@"', script, "manual"]):
+            claimed = subprocess.run(command, env=env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(claimed.returncode, 1)
+            self.assertIn("holds the host lock", claimed.stderr)
+
+    def test_a_restore_needs_the_maintenance_window_to_be_entered_first(self):
+        (self.work / "repo/.deploy/restore-in-progress").unlink()
+        result = self.run_script("restore.sh", self.local_dump(), FAKE_TABLES="0")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("restore.sh maintenance-on", result.stderr)
+        self.assertFalse((self.work / "imported.sql").exists())
+
+    def test_maintenance_on_writes_the_marker_first_and_stops_every_writer_under_the_lock(self):
+        (self.work / "repo/.deploy/restore-in-progress").unlink()
+        result = self.run_script("restore.sh", "maintenance-on")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.work / "repo/.deploy/restore-in-progress").exists())
+        [stop] = [c for c in self.calls("docker") if "stop" in c]
+        self.assertEqual(stop[-3:], ["web", "scheduler", "phpmyadmin"])
+        # Nginx's upstream names no container meanwhile, so it also starts (after a reboot) and answers its maintenance page.
+        self.assertEqual((self.work / "repo/.deploy/routing/web.conf").read_text(), "server 127.0.0.1:5000;\n")
+        # A deploy cannot undo it meanwhile: it refuses while the marker exists (tests/unit/test_deploy_rolling.py).
+
+    def test_a_failed_import_leaves_the_application_stopped_and_the_marker_in_place(self):
+        result = self.run_script("restore.sh", self.local_dump(), FAKE_TABLES="0", FAKE_IMPORT_FAIL="1")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("maintenance is still on", result.stderr)
+        self.assertTrue((self.work / "repo/.deploy/restore-in-progress").exists())
+        self.assertFalse([c for c in self.calls("docker") if "up" in c or "start" in c])
 
 
 class BackupUnitTests(unittest.TestCase):
@@ -360,18 +404,18 @@ class BackupUnitTests(unittest.TestCase):
         self.unit.optionxform = str
         self.unit.read(ROOT / "deploy/systemd/bmh-backup@.service")
 
-    def test_it_runs_backup_sh_daily_under_the_lock_deploy_sh_holds(self):
+    def test_it_runs_backup_sh_daily_from_the_active_release_which_takes_the_host_lock_itself(self):
         command = self.unit["Service"]["ExecStart"].split()
-        self.assertEqual(command, ["/usr/bin/flock", "-w", "1800", "/opt/bmh-forms-app/.deploy/deploy.lock",
-                                   "/opt/bmh-forms-app/scripts/backup.sh", "daily"])
+        self.assertEqual(command, ["/opt/bmh-forms-app/current/scripts/backup.sh", "daily"])
 
     def test_it_keeps_its_limits_and_sandbox(self):
         service = self.unit["Service"]
         for key, value in {"CPUQuota": "25%", "MemoryMax": "256M", "Nice": "10", "NoNewPrivileges": "true",
                            "PrivateTmp": "true", "ProtectSystem": "strict", "ProtectHome": "read-only",
-                           "ReadWritePaths": "/opt/bmh-forms-app/.deploy", "UMask": "0077"}.items():
+                           "UMask": "0077"}.items():
             self.assertEqual(service[key], value, key)
         self.assertEqual(service["EnvironmentFile"], "/opt/bmh-forms-app/.deploy/environment")
+        self.assertNotIn("ReadWritePaths", service, "the backup writes nothing under the shared folder; the lock is in /run/lock")
         # 30 minutes of waiting for a deploy plus the 45 minutes the dump had before.
         self.assertEqual(service["TimeoutStartSec"], "75min")
         # Docker restarting must fail the dump and let Restart= retry it, not stop the unit; a stored backup is never dumped again.

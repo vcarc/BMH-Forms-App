@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 import time
 import unittest
@@ -40,7 +41,8 @@ class TestRollingDeploy(DeployHarness):
         # Compose is told the image by variable and the environment files by option.
         up_web = next(e for e in self.entries() if '--scale' in e['args'])
         self.assertEqual(up_web['image'], R2)
-        self.assertEqual(up_web['args'][:5], ['compose', '--env-file', 'versions.env', '--env-file', '.env'])
+        self.assertEqual(up_web['args'][:7], ['compose', '--project-directory', str(self.root), '--env-file', str(self.root / 'versions.env'),
+                                              '--env-file', str(self.root / '.env')])
 
     def test_same_image_rerun_changes_nothing(self):
         self.live(R2)
@@ -119,7 +121,8 @@ class TestRollingDeploy(DeployHarness):
         self.assertEqual(sorted(p.name for p in (self.root / '.deploy/assets').glob('.extract.*')), [])
         self.assertEqual(self.web_images(), [R1])
         self.assertFalse(self.ran(lambda a: a[-2:] == ['-s', 'reload']))
-        self.assertFalse((self.root / '.deploy/routing/web.conf').exists())
+        # Nothing was routed to a new container: the default file the first deploy wrote still names the web service.
+        self.assertEqual((self.root / '.deploy/routing/web.conf').read_text(), 'server web:5000;\n')
         self.assertFalse((self.root / '.deploy/new-release-live').exists())
 
     def test_image_without_release_id_is_rejected_before_any_change(self):
@@ -154,11 +157,12 @@ class TestRollingDeploy(DeployHarness):
 
     def test_third_party_version_bumps_reach_the_running_server(self):
         self.live(R2)
-        self.write_versions(PHPMYADMIN_VERSION='5.3', CERTBOT_VERSION='v5.9.0')
+        self.write_versions(PHPMYADMIN_VERSION='5.3')
         result = self.deploy(R2)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.running('phpmyadmin')[0]['image'], 'phpmyadmin/phpmyadmin:5.3')
-        self.assertEqual(self.running('certbot')[0]['image'], 'certbot/certbot:v5.9.0')
+        # Certbot is a one-shot service (scripts/renew-certificate.sh), never started or replaced by a deploy.
+        self.assertEqual(self.running('certbot'), [])
         self.assertEqual(self.running('web')[0]['id'], 'web-old')
         self.assertEqual(self.running('db')[0]['id'], 'db-old')
 
@@ -262,8 +266,7 @@ class TestSchema(DeployHarness):
         self.assertIn('Migration failed', result.stderr)
         self.assertIn('The old web container keeps serving', result.stderr)
         self.assertIn('scheduler is still stopped', result.stderr)
-        self.assertIn('COMPOSE_FILE=docker-compose.prod.yml BMH_APP_IMAGE=' + R2, result.stderr)
-        self.assertIn('--env-file versions.env --env-file .env run --rm --no-deps -T web flask', result.stderr)
+        self.assertIn('BMH_APP_IMAGE=' + R2 + ' scripts/compose.sh run --rm --no-deps -T web flask', result.stderr)
         self.assertEqual(self.running('scheduler'), [])
         self.assertEqual([c['id'] for c in self.running('web')], ['web-old'])
         self.assertFalse(self.ran(lambda a: '--scale' in a))
@@ -287,9 +290,63 @@ class TestSchema(DeployHarness):
         self.assertFalse(self.ran(lambda a: a == ['start', 'scheduler-old']))
 
 
+class TestReleaseFolders(DeployHarness):
+    """The installed layout: ROOT/releases/<commit> folders, the shared state in ROOT, and `current` pointing at the active release."""
+
+    def install(self, name, age):
+        folder = self.root / 'releases' / name
+        shutil.copytree(self.root / 'scripts', folder / 'scripts')
+        for file in ('docker-compose.prod.yml', 'versions.env'):
+            shutil.copy(self.root / file, folder / file)
+        os.utime(folder, (age, age))
+        return folder
+
+    def test_a_successful_deploy_switches_current_to_its_release_remembers_the_previous_one_and_keeps_the_newest_few(self):
+        old, new = '1' * 40, '2' * 40
+        self.install(old, 1000)
+        folder = self.install(new, 5000)
+        (self.root / 'current').symlink_to('releases/' + old)
+        for index in range(6):
+            self.install(f'{index:040d}', 100 + index)
+        (self.root / 'releases/.prepare-left-behind').mkdir()
+        os.utime(self.root / 'releases/.prepare-left-behind', (1000, 1000))
+        self.state['registry'][R1] = image('r1')
+        result = self.deploy(R1, script=folder / 'scripts/deploy.sh')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(os.readlink(self.root / 'current'), 'releases/' + new)
+        self.assertEqual((self.root / '.deploy/previous-release').read_text(), old + '\n')
+        kept = sorted(p.name for p in (self.root / 'releases').iterdir())
+        # The active and the previous release survive however old they are; of the rest only the newest are kept, and an old preparation folder goes.
+        self.assertIn(old, kept)
+        self.assertIn(new, kept)
+        self.assertNotIn('.prepare-left-behind', kept)
+        self.assertLessEqual(len(kept), 5)
+        self.assertNotIn(f'{0:040d}', kept)
+
+    def test_a_failed_deploy_leaves_current_where_it_was(self):
+        old, new = '1' * 40, '2' * 40
+        self.install(old, 1000)
+        folder = self.install(new, 5000)
+        (self.root / 'current').symlink_to('releases/' + old)
+        self.env['BMH_SMOKE_DOWN'] = '1'
+        self.state['registry'][R1] = image('r1')
+        self.assertNotEqual(self.deploy(R1, script=folder / 'scripts/deploy.sh').returncode, 0)
+        self.assertEqual(os.readlink(self.root / 'current'), 'releases/' + old)
+        self.assertFalse((self.root / '.deploy/previous-release').exists())
+
+    def test_the_compose_project_and_files_come_from_the_release_and_the_shared_folder(self):
+        new = '2' * 40
+        folder = self.install(new, 5000)
+        self.state['registry'][R1] = image('r1')
+        self.assertEqual(self.deploy(R1, script=folder / 'scripts/deploy.sh').returncode, 0)
+        up = next(e for e in self.entries() if e['args'][:1] == ['compose'] and 'up' in e['args'])
+        self.assertEqual(up['args'][1:3], ['--project-directory', str(self.root)])
+        self.assertEqual(up['args'][3:5], ['--env-file', str(folder / 'versions.env')])
+
+
 class TestFirstDeployAndGuards(DeployHarness):
     def test_first_deploy_starts_the_whole_stack_on_the_certificate_ansible_provided(self):
-        (self.root / 'nginx/ssl/.placeholder').write_text('')
+        (self.root / 'nginx/tls/.placeholder').write_text('')
         self.state['registry'][R1] = image('r1')
         result = self.deploy(R1)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -300,29 +357,51 @@ class TestFirstDeployAndGuards(DeployHarness):
 
     def test_missing_certificate_stops_before_anything_is_touched_and_none_is_created(self):
         self.state['registry'][R1] = image('r1')
-        for missing in ('cert.pem', 'key.pem'):
-            (self.root / 'nginx/ssl' / missing).unlink()
-            result = self.deploy(R1)
-            self.assertEqual(result.returncode, 1)
-            self.assertIn('No certificate for Nginx', result.stderr)
-            self.assertIn('infra/ansible/deploy.yml', result.stderr)
-            self.assertFalse((self.root / 'nginx/ssl' / missing).exists())
-            self.assertEqual(self.running('db'), [])
-            (self.root / 'nginx/ssl' / missing).write_text('issued')
+        (self.root / 'nginx/tls/bundle.pem').unlink()
+        result = self.deploy(R1)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('No certificate for Nginx', result.stderr)
+        self.assertIn('infra/ansible/deploy.yml', result.stderr)
+        self.assertFalse((self.root / 'nginx/tls/bundle.pem').exists())
+        self.assertEqual(self.running('db'), [])
 
-    def test_certificate_symlinks_this_user_cannot_follow_count_as_present(self):
-        # On a server the pair links into Certbot's root-only folders: the deploy user cannot follow the links,
-        # Nginx (root) can. Dangling links model that: the script must not refuse them.
+    def test_a_bundle_this_user_cannot_read_counts_as_present(self):
+        # Certbot's container (root) writes the real bundle, mode 0600: the deploy user only tests that it exists, and Nginx (root) reads it.
         self.state['registry'][R1] = image('r1')
-        for name in ('cert.pem', 'key.pem'):
-            (self.root / 'nginx/ssl' / name).unlink()
-            (self.root / 'nginx/ssl' / name).symlink_to('live/example/unreadable-' + name)
+        (self.root / 'nginx/tls/bundle.pem').chmod(0)
         result = self.deploy(R1)
         self.assertNotIn('No certificate for Nginx', result.stderr)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_a_deploy_does_not_start_while_another_operation_holds_the_host_lock(self):
+        import fcntl
+        self.state['registry'][R1] = image('r1')
+        with open(self.root / 'host.lock') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            result = self.deploy(R1)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('holds the host lock', result.stderr)
+        self.assertEqual(self.running('db'), [])
+
+    def test_a_deploy_refuses_while_a_restore_is_unfinished_unless_it_is_the_maintenance_deploy_that_ends_it(self):
+        self.state['registry'][R1] = image('r1')
+        (self.root / '.deploy/restore-in-progress').touch()
+        refused = self.deploy(R1)
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn('database restore did not finish', refused.stderr)
+        self.assertEqual(self.running('db'), [])
+        allowed = self.deploy(R1, '--maintenance')
+        self.assertEqual(allowed.returncode, 0, allowed.stdout + allowed.stderr)
+        self.assertFalse((self.root / '.deploy/restore-in-progress').exists())
+
+    def test_a_deploy_creates_the_default_routing_file_nginx_includes(self):
+        self.state['registry'][R1] = image('r1')
+        (self.root / '.deploy/routing').mkdir()
+        self.assertEqual(self.deploy(R1).returncode, 0)
+        self.assertTrue((self.root / '.deploy/routing/web.conf').read_text().startswith('server '))
+
     def test_placeholder_marker_keeps_the_smoke_check_insecure_on_a_retry(self):
-        (self.root / 'nginx/ssl/.placeholder').write_text('')
+        (self.root / 'nginx/tls/.placeholder').write_text('')
         self.state['registry'][R1] = image('r1')
         self.env['BMH_SMOKE_DOWN'] = '1'
         self.assertNotEqual(self.deploy(R1).returncode, 0)
@@ -330,7 +409,7 @@ class TestFirstDeployAndGuards(DeployHarness):
         self.log.unlink()
         self.assertEqual(self.deploy(R1).returncode, 0)
         self.assertTrue(any('--insecure' in a for a in self.calls() if a[:1] == ['host-curl']))
-        (self.root / 'nginx/ssl/.placeholder').unlink()
+        (self.root / 'nginx/tls/.placeholder').unlink()
         self.log.unlink()
         self.assertEqual(self.deploy(R1).returncode, 0)
         self.assertFalse(any('--insecure' in a for a in self.calls() if a[:1] == ['host-curl']))
@@ -345,16 +424,16 @@ class TestFirstDeployAndGuards(DeployHarness):
     def test_second_deploy_fails_fast_while_the_lock_is_held(self):
         self.live(R1)
         self.state['registry'][R2] = image('r2')
-        holder = subprocess.Popen(['flock', str(self.root / '.deploy/deploy.lock'), 'sleep', '30'])
+        holder = subprocess.Popen(['flock', str(self.root / 'host.lock'), 'sleep', '30'])
         self.addCleanup(holder.wait)
         self.addCleanup(holder.kill)
         deadline = time.time() + 5
         while time.time() < deadline and subprocess.run(
-                ['flock', '-n', str(self.root / '.deploy/deploy.lock'), 'true']).returncode == 0:
+                ['flock', '-n', str(self.root / 'host.lock'), 'true']).returncode == 0:
             time.sleep(0.05)
         result = self.deploy(R2)
         self.assertEqual(result.returncode, 1)
-        self.assertIn('Another deploy or the daily backup is running', result.stderr)
+        self.assertIn('holds the host lock', result.stderr)
         self.assertEqual(self.calls(), [])
 
     def test_invalid_arguments_stop_before_any_operation(self):

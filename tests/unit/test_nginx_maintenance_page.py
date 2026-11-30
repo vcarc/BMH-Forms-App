@@ -3,7 +3,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-CONFIG = (ROOT / 'nginx' / 'prod' / 'nginx.conf').read_text()
+CONFIG = (ROOT / 'nginx' / 'prod' / 'templates' / 'default.conf.template').read_text()
 PAGE = ROOT / 'nginx' / 'prod' / 'maintenance.html'
 
 

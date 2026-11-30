@@ -8,10 +8,9 @@
   loop:
     - "{{ bmh_root }}"
     - "{{ bmh_root }}/.deploy"
-    - "{{ bmh_root }}/nginx/ssl"
+    - "{{ bmh_root }}/releases"
+    - "{{ bmh_root }}/nginx/tls"
     - "{{ bmh_root }}/nginx"
-    - "{{ bmh_root }}/.git"
-    - "{{ bmh_home }}/.docker"
   register: bmh_paths
 
 - name: Reject symlinked installation paths

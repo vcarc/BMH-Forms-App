@@ -1,21 +1,23 @@
 #!/usr/bin/env bash
-# Keeps the server patched and tells the operator when it is not healthy. Run by systemd (see deploy/systemd/bmh-maintenance-*): update as root, check as the deployment user.
-#   update  Wednesday 03:30 Sao Paulo: wait for any deploy or backup, install Ubuntu security updates, reboot if one is pending.
-#   check   after every boot (and at the end of update): containers healthy, the site answers over HTTPS, the certificate is not about to expire.
+# Tells the operator when the server is not healthy. Run as the deployment user (never root) from the active release by systemd (deploy/systemd/bmh-maintenance-*,
+# bmh-certificate-alert@) and by scripts/server-update.sh, which runs as root and drops to this user for everything below.
+#   check                    after every boot and after the weekly update: containers healthy, the site answers over HTTPS, the certificate is not about to expire.
+#   alert SUBJECT MESSAGE    send one alert email (used for a failed update and a failed certificate renewal).
 # Silent when everything works. A failure sends one email through the alert topic and fails the unit, so it shows in the journal too.
-# BMH_REBOOT_FLAG only exists so the tests can point at a fake reboot-required file. Reads .deploy/environment (written by Ansible) for BMH_ENVIRONMENT, BMH_DOMAIN, BMH_ALERT_TOPIC_ARN and BMH_BACKUP_METRIC_REGION.
+# Reads .deploy/environment (written by Ansible) for BMH_ENVIRONMENT, BMH_DOMAIN, BMH_ALERT_TOPIC_ARN and BMH_BACKUP_METRIC_REGION.
 set -euo pipefail
-
-cd "$(dirname "${BASH_SOURCE[0]}")/.."
+# shellcheck source=scripts/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+bmh_locate
 set -a
 # shellcheck source=/dev/null
-. .deploy/environment
+. "$STATE/environment"
 set +a
 # The alert goes out with the server's own AWS profile (the units point AWS_SHARED_CREDENTIALS_FILE at the deploy user's file).
 export AWS_PROFILE="bmh-server-$BMH_ENVIRONMENT" AWS_PAGER=
 
 mode=${1:-}
-case "$mode" in update | check) ;; *) echo "Usage: $0 update|check" >&2; exit 2 ;; esac
+case "$mode" in check | alert) ;; *) echo "Usage: $0 check | alert SUBJECT MESSAGE" >&2; exit 2 ;; esac
 # Renewal starts 30 days before expiry, so under 21 days left means several attempts have already failed.
 minimum_certificate_days=21
 
@@ -29,13 +31,13 @@ alert() {
 
 Server: $BMH_DOMAIN ($BMH_ENVIRONMENT)
 Time: $(date -u '+%Y-%m-%d %H:%M UTC')
-Details: ssh to the server and run: journalctl -u 'bmh-maintenance-*' --since today"
+Details: ssh to the server and run: journalctl -u 'bmh-*' --since today"
   aws sns publish --topic-arn "$BMH_ALERT_TOPIC_ARN" --region "$BMH_BACKUP_METRIC_REGION" \
     --subject "BMH $BMH_ENVIRONMENT: $2" --message "$message" > /dev/null \
     || echo "The alert could not be sent." >&2
 }
 
-# Any failure that did not send its own alert (a failed apt run, for example) still sends one.
+# Any failure that did not send its own alert still sends one.
 finish() {
   local code=$?
   [ "$code" -eq 0 ] || [ "$alerted" -eq 1 ] || alert "The $mode run stopped with exit code $code." "server $mode failed"
@@ -73,31 +75,10 @@ check() {
   return 1
 }
 
-update() {
-  # deploy.sh holds this lock for a whole deploy and the backup holds it too: never patch in the middle of either.
-  exec 9> .deploy/deploy.lock
-  # Say it when waiting, so a quiet wait is not mistaken for a hang.
-  if ! flock -n 9; then
-    echo "A deploy or backup holds the lock: waiting up to 30 minutes."
-    flock -w 1800 9 || { alert "A deploy or backup held the lock for 30 minutes, so the weekly update was skipped." "weekly update skipped"; return 1; }
-  fi
-  echo "Installing the Ubuntu updates."
-  export DEBIAN_FRONTEND=noninteractive
-  # A failed update must not hide an unhealthy site or an expiring certificate: the check below runs either way, but nothing reboots.
-  local failed=0
-  # Docker is not upgraded here: its version is pinned in infra/ansible/configure.yml and changes only through a pull request.
-  { apt-get -o DPkg::Lock::Timeout=1800 update -qq && unattended-upgrade; } || failed=$?
-  if [ "$failed" -ne 0 ]; then
-    alert "The Ubuntu update failed with exit code $failed. The health check still ran." "weekly update failed"
-    check || true
-    return "$failed"
-  fi
-  if [ -f "${BMH_REBOOT_FLAG:-/var/run/reboot-required}" ]; then
-    echo "A reboot is pending: rebooting. bmh-maintenance-check runs after the boot."
-    systemctl reboot
-    return 0
-  fi
-  check
-}
-
-"$mode"   # update or check, validated at the top
+case "$mode" in
+  check) check ;;
+  alert)
+    [ "$#" -eq 3 ] || { echo "Usage: $0 alert SUBJECT MESSAGE" >&2; exit 2; }
+    alert "$3" "$2"
+    ;;
+esac

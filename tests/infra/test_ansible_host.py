@@ -37,13 +37,20 @@ module.exit_json(changed=False)
 def deploy_steps(section, skip=(), replace=None):
     """The tasks of deploy.yml's `section`, in its order, with each import pointing at the real file (or at `replace`)."""
     replace = replace or {}
-    for task in yaml.safe_load((ANSIBLE / 'deploy.yml').read_text())[0][section]:
-        imported = task.get('ansible.builtin.import_tasks')
-        if imported in skip:
-            continue
-        if imported:
-            task = dict(task, **{'ansible.builtin.import_tasks': str(replace.get(imported, ANSIBLE / imported))})
-        yield task
+
+    def point(tasks):
+        for task in tasks:
+            imported = task.get('ansible.builtin.import_tasks')
+            if imported in skip:
+                continue
+            if imported:
+                task = dict(task, **{'ansible.builtin.import_tasks': str(replace.get(imported, ANSIBLE / imported))})
+            for part in ('block', 'always', 'rescue'):
+                if part in task:
+                    task = dict(task, **{part: list(point(task[part]))})
+            yield task
+
+    yield from point(yaml.safe_load((ANSIBLE / 'deploy.yml').read_text())[0][section])
 
 
 def fake_systemd(folder):
@@ -55,7 +62,11 @@ def fake_systemd(folder):
     # If either is missing the rewrite does nothing, and the rehearsal (root in CI) would write to the real /etc/systemd/system.
     assert 'ansible.builtin.systemd_service' in text and '/etc/systemd/system/' in text, 'timers.yml changed: update fake_systemd'
     tasks = folder / 'timer-tasks.yml'
-    tasks.write_text(text.replace('ansible.builtin.systemd_service', 'fake_systemd').replace('/etc/systemd/system', str(folder / 'systemd')))
+    assert '/usr/local/sbin/bmh-server-update' in text and '/etc/bmh/maintenance.env' in text, 'timers.yml changed: update fake_systemd'
+    (folder / 'bmh').mkdir()
+    (folder / 'sbin').mkdir()
+    tasks.write_text(text.replace('ansible.builtin.systemd_service', 'fake_systemd').replace('/etc/systemd/system', str(folder / 'systemd'))
+                     .replace('/usr/local/sbin', str(folder / 'sbin')).replace('/etc/bmh', str(folder / 'bmh')))
     return library, tasks
 
 
@@ -85,49 +96,6 @@ class TestHostConfiguration(unittest.TestCase):
 
     def render(self, name):
         return self.engine.get_template(name).render(**self.values)
-
-    def test_root_owned_certbot_files_remain_private_and_renewable(self):
-        # This suite runs as root in the Linux Ansible controller image.
-        self.assertEqual(os.geteuid(), 0, "Run the permission test as root on Linux")
-        with tempfile.TemporaryDirectory(prefix='bmh-certbot-permissions-') as temporary:
-            folder = Path(temporary)
-            folder.chmod(0o755)
-            ssl = folder / 'ssl'
-            ssl.mkdir(mode=0o755)
-            archive = ssl / 'archive'
-            live = ssl / 'live'
-            archive.mkdir(mode=0o700)
-            live.mkdir(mode=0o700)
-            domain = live / 'staging.example.test'
-            domain.mkdir()
-            for name in ('fullchain', 'privkey'):
-                (archive / (name + '1.pem')).write_text('first-' + name)
-                (archive / (name + '1.pem')).chmod(0o600)
-                (domain / (name + '.pem')).symlink_to('../../archive/' + name + '1.pem')
-            # A deployment user cannot follow these files on the host.
-            denied = subprocess.run([sys.executable, '-c',
-                'import os,sys; os.setgid(65534); os.setuid(65534); '
-                'sys.exit(0 if not os.path.isfile(sys.argv[1]) else 1)',
-                str(domain / 'fullchain.pem')], capture_output=True, text=True)
-            self.assertEqual(denied.returncode, 0, denied.stderr)
-            # The linking step of the certificate task runs inside the Certbot container; run it on this folder instead.
-            task = (ANSIBLE / 'tasks/https.yml').read_text()
-            linking = task.split("--entrypoint sh certbot -ec '", 1)[1].split("' bmh-certificates", 1)[0]
-            script = 'sh -ec "$1" bmh-certificates "$2" staging.example.test'
-            for generation in (1, 2):
-                if generation == 2:
-                    for name in ('fullchain', 'privkey'):
-                        (archive / (name + '2.pem')).write_text('renewed-' + name)
-                        (domain / (name + '.pem')).unlink()
-                        (domain / (name + '.pem')).symlink_to('../../archive/' + name + '2.pem')
-                result = subprocess.run(['bash', '-c', script, 'bash', linking, str(ssl)], text=True, capture_output=True)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(os.readlink(ssl / 'cert.pem'), 'live/staging.example.test/fullchain.pem')
-                self.assertEqual((ssl / 'key.pem').stat().st_mode & 0o777, 0o600)
-                self.assertEqual((ssl / 'key.pem').stat().st_uid, 0)
-                self.assertEqual(archive.stat().st_mode & 0o777, 0o700)
-                self.assertEqual(live.stat().st_mode & 0o777, 0o700)
-            self.assertEqual((ssl / 'cert.pem').read_text(), 'renewed-fullchain')
 
     def test_environment_holds_exactly_what_the_host_scripts_read(self):
         values = dict(line.split('=', 1) for line in self.render('environment.j2').splitlines())
@@ -210,33 +178,41 @@ class TestHostConfiguration(unittest.TestCase):
 
     def test_release_runs_in_deploy_order_with_certbot_only_when_dns_is_managed(self):
         user = getpass.getuser()
+        commit = 'a' * 40
         image = 'ghcr.io/example/app@sha256:' + '1' * 64
-        timers = ['systemctl daemon-reload', 'systemctl enable --now bmh-backup@' + user + '.timer',
-                  'systemctl enable --now bmh-maintenance-update@' + user + '.timer', 'systemctl enable bmh-maintenance-check@' + user + '.service']
 
         with tempfile.TemporaryDirectory(prefix='bmh-release-rehearsal-') as temporary:
             folder = Path(temporary)
             target, tools, units, calls = folder / 'app', folder / 'bin', folder / 'systemd', folder / 'calls'
-            for path in (target / 'scripts', target / '.deploy', tools, units):
+            release = target / 'releases' / commit
+            for path in (release / 'scripts', target / '.deploy', tools, units, folder / 'login'):
                 path.mkdir(parents=True)
-            shutil.copytree(ROOT / 'deploy/systemd', target / 'deploy/systemd')
-            # deploy.sh must get the image and nothing else (no migration flag).
-            (target / 'scripts/deploy.sh').write_text('#!/bin/bash\nset -eu\nprintf "deploy.sh %s\\n" "$*" >> "$CALL_LOG"\ntest -z "${2:-}"\n')
+            # deploy.sh must get the image and nothing else (no migration flag); the certificate script runs from the same release folder.
+            (release / 'scripts/deploy.sh').write_text('#!/bin/bash\nset -eu\nprintf "deploy.sh %s %s\\n" "$(basename "$(dirname "$(dirname "$0")")")" "$*" >> "$CALL_LOG"\n'
+                                                       'printf "docker-config %s\\n" "${DOCKER_CONFIG:-none}" >> "$CALL_LOG"\ntest -z "${2:-}"\n')
+            (release / 'scripts/renew-certificate.sh').write_text('#!/bin/bash\nset -eu\nprintf "certonly renew-certificate.sh\\n" >> "$CALL_LOG"\n'
+                                                                  'rm -f "$(dirname "$0")/../../../nginx/tls/.placeholder"\n')
             (tools / 'docker').write_text('#!/bin/sh\nset -eu\nprintf "docker %s\\n" "$*" >> "$CALL_LOG"\n'
-                                          'case "$*" in *"compose version"*) exit 0 ;; *) echo fixture-image ;; esac\n')
-            for command in [target / 'scripts/deploy.sh', tools / 'docker']:
+                                          'case "$*" in *"compose version"*) exit 0 ;; login*) cat > /dev/null ;; *) echo fixture-image ;; esac\n')
+            for command in [release / 'scripts/deploy.sh', release / 'scripts/renew-certificate.sh', tools / 'docker']:
                 command.chmod(0o755)
+            # What timers.yml copies from the runner's checkout of the revision.
+            source = folder / 'source'
+            shutil.copytree(ROOT / 'deploy', source / 'deploy')
+            (source / 'scripts').mkdir()
+            shutil.copy(ROOT / 'scripts/server-update.sh', source / 'scripts')
             library, timer_tasks = fake_systemd(folder)
             steps = list(deploy_steps('tasks', skip=['tasks/source.yml'], replace={'tasks/timers.yml': timer_tasks}))
             play = folder / 'release.yml'
             play.write_text(yaml.safe_dump([dict(
                 name='Release rehearsal', hosts='localhost', gather_facts=False,
-                vars=dict(bmh_root=str(target), bmh_user=user, bmh_environment='staging', bmh_domain=DOMAIN, bmh_image=image,
+                vars=dict(bmh_root=str(target), bmh_user=user, bmh_environment='staging', bmh_domain=DOMAIN, bmh_image=image, bmh_commit=commit,
+                          bmh_release=str(release), bmh_source=str(source), bmh_docker_login_dir=str(folder / 'login'),
                           bmh_nginx_image='ghcr.io/example/app-nginx@sha256:' + '2' * 64),
                 environment=dict(PATH=str(tools) + ':' + os.environ['PATH'], CALL_LOG=str(calls)),
                 tasks=steps)]))
             env = dict(os.environ, ANSIBLE_LOCAL_TEMP=str(folder / 'local'), ANSIBLE_REMOTE_TEMP=str(folder / 'remote'),
-                       ANSIBLE_LIBRARY=str(library), RUNNER_TEMP=str(folder))
+                       ANSIBLE_LIBRARY=str(library), RUNNER_TEMP=str(folder), GHCR_USERNAME='synthetic', GHCR_TOKEN='synthetic-token')
 
             def run(**variables):
                 """Run the release once; return what it called (deploy.sh, docker, systemctl) and its output."""
@@ -246,23 +222,34 @@ class TestHostConfiguration(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 return calls.read_text().splitlines(), result.stdout
 
-            placeholder = target / 'nginx/ssl/.placeholder'
+            placeholder = target / 'nginx/tls/.placeholder'
+            timers = ['systemctl daemon-reload', 'systemctl enable --now bmh-backup@' + user + '.timer',
+                      'systemctl enable --now bmh-maintenance-update@' + user + '.timer', 'systemctl enable bmh-maintenance-check@' + user + '.service']
 
             # An environment that does not manage its DNS record keeps the placeholder certificate; the rest of the release still runs.
             lines, output = run(bmh_dns_managed=False)
-            self.assertIn('deploy.sh ' + image, lines)
+            self.assertIn('deploy.sh ' + commit + ' ' + image, lines)
             self.assertFalse(any('certonly' in line for line in lines))
             self.assertTrue(placeholder.is_file())
             self.assertIn('Keeping the placeholder certificate', output)
-            # Every shipped unit is installed and only enabled: no backup runs at install, the first is the next 06:00 UTC.
+            # Every shipped unit is installed and only enabled: no backup runs at install, the first is the next 06:00 UTC; no certificate timer without DNS.
             self.assertEqual([line for line in lines if line.startswith('systemctl')], timers)
             self.assertEqual(sorted(p.name for p in units.iterdir()), sorted(p.name for p in (ROOT / 'deploy/systemd').iterdir()))
+            # The one script root runs comes from the runner, root-owned in a protected path, with its settings.
+            self.assertEqual((folder / 'sbin/bmh-server-update').read_text(), (ROOT / 'scripts/server-update.sh').read_text())
+            self.assertEqual((folder / 'bmh/maintenance.env').read_text(), f'BMH_USER={user}\nBMH_ROOT={target}\n')
+            # The registry login is in a folder of its own for the run (DOCKER_CONFIG), and nothing is left of it afterwards.
+            config = next(line for line in lines if line.startswith('docker-config ')).split(' ', 1)[1]
+            self.assertTrue(config.startswith(str(folder / 'login') + '/login-'), config)
+            self.assertEqual(list((folder / 'login').iterdir()), [])
+            self.assertFalse((Path.home() / '.docker/config.json').exists() and 'synthetic-token' in (Path.home() / '.docker/config.json').read_text())
 
-            # When Terraform says DNS is managed, Certbot issues the real certificate after deploy.sh starts Nginx, then the timers are set up.
+            # When Terraform says DNS is managed, the certificate script runs after deploy.sh starts Nginx, then the timers are set up (with the certificate timer).
             lines, _ = run(bmh_dns_managed=True)
             first = lambda text: next(i for i, line in enumerate(lines) if text in line)
-            self.assertLess(first('deploy.sh ' + image), first('certonly'))
+            self.assertLess(first('deploy.sh '), first('certonly'))
             self.assertLess(first('certonly'), first('systemctl'))
+            self.assertIn('systemctl enable --now bmh-certificate@' + user + '.timer', lines)
             self.assertFalse(placeholder.exists())
 
     def test_mysql_option_files_escape_a_password_the_way_mysql_reads_it_back(self):
@@ -328,7 +315,7 @@ class TestHostConfiguration(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='bmh-placeholder-rehearsal-') as temporary:
             folder = Path(temporary)
             root = folder / 'app'
-            ssl = root / 'nginx/ssl'
+            ssl = root / 'nginx/tls'
             root.mkdir()  # Configure creates the installation directory
             play = folder / 'placeholder.yml'
             play.write_text(yaml.safe_dump([dict(
@@ -346,12 +333,13 @@ class TestHostConfiguration(unittest.TestCase):
                 changed, output = re.search(r'OUTCOME (\w+)\|([^"\n]*)', result.stdout).groups()
                 return changed == 'True', output
 
-            def expired_pair(name):
-                key, request = str(ssl / 'key.pem'), str(folder / 'request.csr')
+            def expired_bundle(name):
+                key, request, certificate = str(folder / 'key.pem'), str(folder / 'request.csr'), str(folder / 'cert.pem')
                 subprocess.run(['openssl', 'req', '-new', '-nodes', '-newkey', 'rsa:2048', '-keyout', key,
                                 '-out', request, '-subj', '/CN=' + name], check=True, capture_output=True)
                 subprocess.run(['openssl', 'x509', '-req', '-in', request, '-signkey', key, '-days', '0',
-                                '-out', str(ssl / 'cert.pem')], check=True, capture_output=True)
+                                '-out', certificate], check=True, capture_output=True)
+                (ssl / 'bundle.pem').write_text(Path(certificate).read_text() + Path(key).read_text())
 
             def expires(path):
                 return subprocess.run(['openssl', 'x509', '-checkend', '3600', '-noout', '-in', str(path)],
@@ -359,50 +347,29 @@ class TestHostConfiguration(unittest.TestCase):
 
             self.assertEqual(run(), (True, 'created the placeholder certificate'))
             self.assertTrue((ssl / '.placeholder').is_file())
-            self.assertEqual(oct((ssl / 'key.pem').stat().st_mode & 0o777), '0o600')
+            self.assertEqual((ssl / 'bundle.pem.good').read_text(), (ssl / 'bundle.pem').read_text())
+            self.assertEqual(oct((ssl / 'bundle.pem').stat().st_mode & 0o777), '0o600')
             self.assertIn('DNS:staging.example.test', subprocess.check_output(
-                ['openssl', 'x509', '-in', str(ssl / 'cert.pem'), '-noout', '-ext', 'subjectAltName'], text=True))
-            first = (ssl / 'cert.pem').read_text()
+                ['openssl', 'x509', '-in', str(ssl / 'bundle.pem'), '-noout', '-ext', 'subjectAltName'], text=True))
+            first = (ssl / 'bundle.pem').read_text()
             # A retry while the placeholder is valid changes nothing.
             self.assertEqual(run(), (False, 'kept the existing certificate'))
-            self.assertEqual((ssl / 'cert.pem').read_text(), first)
+            self.assertEqual((ssl / 'bundle.pem').read_text(), first)
 
             # An expired placeholder is replaced: it is never silently served.
-            expired_pair('old')
-            self.assertTrue(expires(ssl / 'cert.pem'))
+            expired_bundle('old')
+            self.assertTrue(expires(ssl / 'bundle.pem'))
             self.assertEqual(run(), (True, 'renewed the expiring placeholder certificate'))
-            self.assertFalse(expires(ssl / 'cert.pem'))
+            self.assertFalse(expires(ssl / 'bundle.pem'))
             self.assertTrue((ssl / '.placeholder').is_file())
 
             # A real certificate (no marker) is never touched, even when it is expired: Certbot renews it.
             (ssl / '.placeholder').unlink()
-            expired_pair('real')
-            real = (ssl / 'cert.pem').read_text()
+            expired_bundle('real')
+            real = (ssl / 'bundle.pem').read_text()
             self.assertEqual(run(), (False, 'kept the existing certificate'))
-            self.assertEqual((ssl / 'cert.pem').read_text(), real)
+            self.assertEqual((ssl / 'bundle.pem').read_text(), real)
             self.assertFalse((ssl / '.placeholder').exists())
-
-            # Certbot's symlinks win over a stale marker and are never written through.
-            live = ssl / 'live/staging.example.test'
-            live.mkdir(parents=True)
-            (live / 'fullchain.pem').write_text('issued certificate')
-            (live / 'privkey.pem').write_text('issued key')
-            for link, name in (('cert.pem', 'fullchain.pem'), ('key.pem', 'privkey.pem')):
-                (ssl / link).unlink()
-                (ssl / link).symlink_to('live/staging.example.test/' + name)
-            (ssl / '.placeholder').write_text('')
-            self.assertEqual(run(), (False, 'kept the existing certificate'))
-            self.assertEqual((live / 'privkey.pem').read_text(), 'issued key')
-            self.assertEqual((live / 'fullchain.pem').read_text(), 'issued certificate')
-            self.assertTrue((ssl / 'cert.pem').is_symlink() and (ssl / 'key.pem').is_symlink())
-
-            # A key without a certificate is an unknown state: stop instead of replacing it.
-            for link in ('cert.pem', 'key.pem'):
-                (ssl / link).unlink()
-            (ssl / 'key.pem').write_text('flat key')
-            self.assertIn('refusing to replace', run(success=False))
-            self.assertEqual((ssl / 'key.pem').read_text(), 'flat key')
-            self.assertFalse((ssl / 'cert.pem').exists())
 
     def test_source_delivery_and_rerun_preserve_runtime_state(self):
         # Real Git bundle transfer and real Ansible file operations. Only external
@@ -411,7 +378,11 @@ class TestHostConfiguration(unittest.TestCase):
             folder = Path(temporary)
             source, target, home, tools = [folder / name for name in ['source', 'target', 'home', 'bin']]
             for path in [source, home, tools]: path.mkdir()
-            (source / '.gitignore').write_text('.deploy/\nnginx/ssl/\nlogs/\n')
+            # What the archive carries (only these paths), and a file it must leave out.
+            shutil.copytree(ROOT / 'scripts', source / 'scripts', ignore=shutil.ignore_patterns('__pycache__'))
+            shutil.copytree(ROOT / 'deploy', source / 'deploy')
+            for name in ('docker-compose.prod.yml', 'versions.env'):
+                shutil.copy(ROOT / name, source / name)
             (source / 'application.txt').write_text('synthetic source')
             def git(*args):
                 return subprocess.run(['git', '-C', str(source), *args], check=True, capture_output=True, text=True).stdout.strip()
@@ -420,7 +391,7 @@ class TestHostConfiguration(unittest.TestCase):
             git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-m', 'synthetic fixture')
             for name, body in [('aws', '# Like the real CLI, a profile must exist in the credentials file.\n'
                                  'grep -q "^\\[$2\\]" "$FAKE_AWS_HOME/.aws/credentials" 2>/dev/null || { echo "The config profile ($2) could not be found" >&2; exit 255; }\n'
-                                 'echo arn:aws:iam::000000000000:user/bmh-server-staging'), ('docker', 'cat >/dev/null')]:
+                                 'echo arn:aws:iam::000000000000:user/bmh-server-staging'), ('docker', 'cat >/dev/null'), ('systemd-tmpfiles', 'exit 0')]:
                 path = tools / name
                 path.write_text('#!/bin/sh\n' + body + '\n')
                 path.chmod(0o755)
@@ -428,8 +399,10 @@ class TestHostConfiguration(unittest.TestCase):
             (home / '.docker/config.json').write_text('{"auths": {}}')
             shutil.copytree(ANSIBLE / 'templates', folder / 'templates')  # next to the rehearsal playbooks, where Ansible looks for templates
             play = folder / 'rehearse.yml'
-            variables = dict(self.values, bmh_source=str(source), bmh_root=str(target),
-                             bmh_home=str(home), bmh_user=getpass.getuser(), bmh_commit=git('rev-parse', 'HEAD'))
+            commit = git('rev-parse', 'HEAD')
+            release = target / 'releases' / commit
+            variables = dict(self.values, bmh_source=str(source), bmh_root=str(target), bmh_release=str(release),
+                             bmh_home=str(home), bmh_user=getpass.getuser(), bmh_commit=commit, bmh_tmpfiles_file=str(folder / 'tmpfiles.conf'))
             # What deploy.yml runs before and for the source: the installation checks (a release never commissions a server), then the delivery.
             validate = {'ansible.builtin.import_tasks': str(ANSIBLE / 'tasks/validate-installation.yml'),
                         'vars': {'bmh_require_existing_configuration': True}}
@@ -443,7 +416,7 @@ class TestHostConfiguration(unittest.TestCase):
             configure.write_text(yaml.safe_dump([dict(
                 name='Configure an empty host', hosts='localhost', gather_facts=False,
                 vars=dict(self.values, bmh_root=str(target), bmh_home=str(home),
-                          bmh_user=getpass.getuser()),
+                          bmh_user=getpass.getuser(), bmh_tmpfiles_file=str(folder / 'tmpfiles.conf')),
                 environment={'PATH': str(tools) + ':' + os.environ['PATH']},
                 handlers=[{'name': 'Load CloudWatch configuration', 'ansible.builtin.debug': {'msg': 'agent reload'}}],
                 tasks=[{'ansible.builtin.import_tasks': str(ANSIBLE / 'tasks/validate-installation.yml')},
@@ -495,7 +468,7 @@ class TestHostConfiguration(unittest.TestCase):
                 self.assertFalse((target / '.git').exists())
             environment.write_text(configured)
             run()
-            certificate = target / 'nginx/ssl/key.pem'
+            certificate = target / 'nginx/tls/bundle.pem'
             certificate.write_text('synthetic certificate state')
             (target / '.deploy/last-failed-deploy.log').write_text('synthetic deploy state')
             kept = ['deploy.lock', 'routing', 'assets']
@@ -509,9 +482,22 @@ class TestHostConfiguration(unittest.TestCase):
             self.assertEqual(certificate.read_text(), 'synthetic certificate state')
             self.assertEqual((target / '.deploy/last-failed-deploy.log').read_text(), 'synthetic deploy state')
             self.assertEqual((target / '.deploy/environment').stat().st_mode & 0o777, 0o600)
-            self.assertEqual((target / 'application.txt').read_text(), 'synthetic source')
-            self.assertFalse(list(folder.glob('*.bundle')))
-            (target / 'application.txt').write_text('local tracked edit')
-            result = subprocess.run(['ansible-playbook', '-i', 'localhost,', '-c', 'local', str(play)], env=env, capture_output=True, text=True, timeout=120)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertEqual((target / 'application.txt').read_text(), 'local tracked edit')
+            # The release folder is a complete archive of exactly that commit (only the paths a server runs), read-only, with its revision recorded,
+            # and a second run neither touches it nor leaves a preparation folder or a runner archive behind.
+            self.assertEqual((release / 'REVISION').read_text(), commit + '\n')
+            self.assertFalse((release / 'application.txt').exists())
+            for name in ('docker-compose.prod.yml', 'versions.env', 'scripts/deploy.sh', 'scripts/lib.sh', 'deploy/seccomp/chromium.json', 'deploy/systemd/bmh-backup@.service'):
+                self.assertTrue((release / name).is_file(), name)
+            for path in (release, release / 'scripts', release / 'scripts/deploy.sh', release / 'REVISION'):
+                self.assertEqual(path.stat().st_mode & 0o222, 0, path)
+            self.assertEqual([p.name for p in (target / 'releases').iterdir()], [commit])
+            self.assertFalse(list(folder.glob('*.tar')))
+            modified = (release / 'REVISION').stat().st_mtime_ns
+            run()
+            self.assertEqual((release / 'REVISION').stat().st_mtime_ns, modified)
+            # A release path that is not a folder is never replaced.
+            shutil.rmtree(release, onerror=lambda function, path, error: (os.chmod(path, 0o700), function(path)))
+            release.write_text('not a folder')
+            self.assertEqual(release.read_text(), 'not a folder')
+            run(success=False)
+            self.assertEqual(release.read_text(), 'not a folder')

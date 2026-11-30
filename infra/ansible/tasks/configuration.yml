@@ -15,7 +15,33 @@
     owner: "{{ bmh_user }}"
     group: "{{ bmh_user }}"
     mode: '0755'
-  loop: [.deploy, nginx/ssl, nginx/certbot]
+  loop: [.deploy, releases, nginx/tls, nginx/certbot]
+
+# Certbot's own folder (the ACME account key and every certificate version): root only, never mounted into Nginx.
+- name: Create Certbot's private folder
+  ansible.builtin.file:
+    path: "{{ bmh_root }}/.deploy/letsencrypt"
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+
+# The host lock and the registry login folder live in /run (a root-owned, sticky tmpfs), so the deployment user can neither replace nor truncate the lock:
+# it is created by systemd-tmpfiles at boot, root-owned, writable for the docker group only. Everything that changes shared state takes it (scripts/lib.sh).
+- name: Describe the host lock and the registry login folder
+  ansible.builtin.copy:
+    dest: "{{ bmh_tmpfiles_file | default('/etc/tmpfiles.d/bmh-forms-app.conf') }}"
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      f /run/lock/bmh-forms-app.lock 0660 root docker -
+      d /run/bmh-docker 1770 root docker -
+
+- name: Create them now
+  ansible.builtin.command:
+    argv: [systemd-tmpfiles, --create, "{{ bmh_tmpfiles_file | default('/etc/tmpfiles.d/bmh-forms-app.conf') }}"]
+  changed_when: false
 
 - name: Create the AWS credentials directory
   ansible.builtin.file:

@@ -14,7 +14,7 @@ R1, R2 = 'ghcr.io/bmh/app:r1', 'ghcr.io/bmh/app:r2'
 VERSIONS = {'DB_VERSION': '8.0', 'REDIS_VERSION': '7-alpine', 'PHPMYADMIN_VERSION': '5.2',
             'CERTBOT_VERSION': 'v5.8.0'}
 THIRD_PARTY = {'db': 'mysql:8.0', 'redis': 'redis:7-alpine', 'nginx': 'bmh-production-nginx:local',
-               'phpmyadmin': 'phpmyadmin/phpmyadmin:5.2', 'certbot': 'certbot/certbot:v5.8.0'}
+               'phpmyadmin': 'phpmyadmin/phpmyadmin:5.2'}
 
 
 NGINX = THIRD_PARTY['nginx']
@@ -26,8 +26,13 @@ def image(release, schema=1, **extra):
 
 
 def compose_command(args):
-    """The Compose subcommand of a logged docker call (without the --env-file options)."""
-    return args[5:] if args[:1] == ['compose'] else args
+    """The Compose subcommand of a logged docker call (without the --project-directory and --env-file options)."""
+    if args[:1] != ['compose']:
+        return args
+    rest = args[1:]
+    while rest[:1] and rest[0] in ('--project-directory', '--env-file'):
+        rest = rest[2:]
+    return rest
 
 
 class DeployHarness(unittest.TestCase):
@@ -39,12 +44,14 @@ class DeployHarness(unittest.TestCase):
         self.bin.mkdir()
         (self.root / 'scripts').mkdir()
         shutil.copy(ROOT / 'scripts/deploy.sh', self.root / 'scripts/deploy.sh')
+        shutil.copy(ROOT / 'scripts/lib.sh', self.root / 'scripts/lib.sh')
         (self.root / 'docker-compose.prod.yml').write_text('services: {}\n')
         self.write_versions()
         (self.root / '.env').write_text("DOMAIN='synthetic.example.test'\nDB_PASSWORD='secret'\n")
-        (self.root / 'nginx/ssl').mkdir(parents=True)
-        (self.root / 'nginx/ssl/cert.pem').write_text('issued')
-        (self.root / 'nginx/ssl/key.pem').write_text('issued key')
+        (self.root / 'nginx/tls').mkdir(parents=True)
+        (self.root / 'nginx/tls/bundle.pem').write_text('issued bundle')
+        # The host lock is a file the deploy only opens (systemd-tmpfiles makes it on a server).
+        (self.root / 'host.lock').touch()
         (self.root / '.deploy').mkdir()
         (self.root / '.deploy/environment').write_text('BMH_ENVIRONMENT=prod\n')
         self.state_file = self.root / 'state.json'
@@ -74,8 +81,8 @@ open(sys.argv[sys.argv.index('-D') + 1], 'w').write(f'HTTP/2 200\\r\\nx-bmh-rele
 """)
         self.env = dict(os.environ, PATH=f'{self.bin}{os.pathsep}{os.environ["PATH"]}',
                         BMH_FAKE_STATE=str(self.state_file), BMH_COMMAND_LOG=str(self.log),
-                        BMH_READY_TIMEOUT='6')
-        for name in ('BMH_APP_IMAGE', 'BMH_SMOKE_INSECURE', 'DB_VERSION', 'REDIS_VERSION'):
+                        BMH_READY_TIMEOUT='6', BMH_LOCK_FILE=str(self.root / 'host.lock'))
+        for name in ('BMH_APP_IMAGE', 'BMH_SMOKE_INSECURE', 'BMH_LOCK_HELD', 'DB_VERSION', 'REDIS_VERSION'):
             self.env.pop(name, None)
         self.env['BMH_NGINX_IMAGE'] = NGINX
         self.state = {'images': {NGINX: image('proxy', labels=[])}, 'registry': {}, 'containers': [],
@@ -96,11 +103,11 @@ open(sys.argv[sys.argv.index('-D') + 1], 'w').write(f'HTTP/2 200\\r\\nx-bmh-rele
         self.state['schema'] = schema
         self.state['containers'] = [
             {'id': s + '-old', 'service': s, 'image': ref if s in ('web', 'scheduler') else THIRD_PARTY[s], 'running': True}
-            for s in ('db', 'redis', 'web', 'scheduler', 'nginx', 'phpmyadmin', 'certbot')]
+            for s in ('db', 'redis', 'web', 'scheduler', 'nginx', 'phpmyadmin')]
 
-    def deploy(self, *args):
+    def deploy(self, *args, script=None):
         self.state_file.write_text(json.dumps(self.state))
-        result = subprocess.run(['bash', str(self.root / 'scripts/deploy.sh'), *args], cwd=self.bin,
+        result = subprocess.run(['bash', str(script or self.root / 'scripts/deploy.sh'), *args], cwd=self.bin,
                                 env=self.env, text=True, capture_output=True, timeout=30)
         self.state = json.loads(self.state_file.read_text())
         return result

@@ -1,5 +1,7 @@
 # Installed by Ansible (infra/ansible/tasks/timers.yml) together with bmh-maintenance-update@.timer; the timer starts this unit.
-# The instance is the Linux user whose AWS credentials send the alert email. It runs as root because it installs updates and may reboot.
+# The instance is the Linux user whose AWS credentials send the alert email. It runs as root because it installs updates and may reboot, and so it runs only
+# /usr/local/sbin/bmh-server-update (root-owned, installed by Ansible from scripts/server-update.sh) with /etc/bmh/maintenance.env; that script runs the
+# release's own scripts as the deployment user, never as root. The weekly timer does not override Ubuntu's daily unattended-upgrades (apt-daily-upgrade).
 [Unit]
 Description=BMH weekly server updates (%i)
 Wants=network-online.target
@@ -9,8 +11,9 @@ After=network-online.target docker.service apt-daily.service apt-daily-upgrade.s
 [Service]
 Type=oneshot
 Environment=AWS_SHARED_CREDENTIALS_FILE=/home/%i/.aws/credentials
-# Up to 30 minutes waiting for a deploy or backup, then the updates and the five-minute health check.
-ExecStart=/opt/bmh-forms-app/scripts/server-maintenance.sh update
+# Up to 30 minutes waiting for the host lock, then the updates, the five-minute health check and, if asked, the reboot (the lock is held until it happens).
+EnvironmentFile=/etc/bmh/maintenance.env
+ExecStart=/usr/local/sbin/bmh-server-update
 TimeoutStartSec=90min
 StandardOutput=journal
 StandardError=journal

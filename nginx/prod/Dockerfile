@@ -5,20 +5,14 @@
 ARG NGINX_VERSION
 FROM nginx:${NGINX_VERSION}
 
-# Install openssl and gettext (for envsubst). Renewal runs in the certbot container.
-RUN apk add --no-cache openssl gettext
+# The official image's own start-up does the work: it renders /etc/nginx/templates/*.template into /etc/nginx/conf.d and starts Nginx in the foreground
+# as PID 1. Only DOMAIN is substituted; docker-compose.prod.yml requires it. Certificates are published by scripts/renew-certificate.sh on the host.
+ENV NGINX_ENVSUBST_FILTER=^DOMAIN$
 
-# Copy the server configuration used after deployment.
+# The fixed server configuration, and the part of it that depends on the environment.
 COPY nginx/prod/nginx.conf /etc/nginx/nginx.conf
-COPY nginx/prod/default-upstream.conf /etc/nginx/default-upstream.conf
+COPY nginx/prod/templates/default.conf.template /etc/nginx/templates/default.conf.template
 # Copy the page Nginx serves itself while the application is unreachable.
 COPY nginx/prod/maintenance.html /usr/share/nginx/maintenance/maintenance.html
 
-# Copy the script that prepares HTTPS and starts Nginx.
-COPY --chmod=755 nginx/start-nginx.sh /start-nginx.sh
-
-# Expose ports
 EXPOSE 80 443
-
-# Use custom startup script
-CMD ["/start-nginx.sh"]

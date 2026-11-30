@@ -48,24 +48,22 @@ class TestDeploymentRehearsal(unittest.TestCase):
                                 cwd=self.work)
 
     def install_certificate_like_a_server(self):
-        """The layout the certificate task of https.yml leaves: a root-only live/ folder and links the deploy user cannot follow."""
+        """What scripts/renew-certificate.sh leaves: ONE bundle (chain and key) written by Certbot's container as root, mode 0600, which the deploy user cannot read."""
         domain = 'synthetic.example.test'
-        # The image the server task runs these commands in.
+        # The image the server runs these commands in.
         certbot = 'certbot/certbot:' + re.search(r'^CERTBOT_VERSION=(.+)$', (ROOT / 'versions.env').read_text(), re.M).group(1)
         issued = Path(tempfile.mkdtemp(prefix=self.project + '-issued-'))
         self.addCleanup(shutil.rmtree, issued, ignore_errors=True)
         self.run_command(['openssl', 'req', '-x509', '-nodes', '-newkey', 'rsa:2048', '-days', '1',
             '-keyout', str(issued / 'privkey.pem'), '-out', str(issued / 'fullchain.pem'), '-subj', '/CN=' + domain])
-        ssl_folder = self.work / 'nginx/ssl'
-        # Root made these files: the same container removes them, or the temporary folder cannot be deleted.
-        self.addCleanup(lambda: subprocess.run([self.engine, 'run', '--rm', '--user', '0', '--entrypoint', 'sh', '-v', f'{ssl_folder}:/ssl',
-            certbot, '-c', 'rm -rf /ssl/live /ssl/cert.pem /ssl/key.pem'], capture_output=True, check=False))
-        self.docker('run', '--rm', '--user', '0', '--entrypoint', 'sh', '-v', f'{ssl_folder}:/ssl', '-v', f'{issued}:/in:ro', certbot,
-            '-ec', f'mkdir -p /ssl/live/{domain}; cp /in/fullchain.pem /in/privkey.pem /ssl/live/{domain}/; '
-            f'chmod 644 /ssl/live/{domain}/fullchain.pem; chmod 600 /ssl/live/{domain}/privkey.pem; chmod 700 /ssl/live; '
-            f'ln -sf live/{domain}/fullchain.pem /ssl/cert.pem; ln -sf live/{domain}/privkey.pem /ssl/key.pem')
-        self.assertTrue(os.path.lexists(ssl_folder / 'cert.pem'))
-        self.assertFalse(os.path.exists(ssl_folder / 'cert.pem'), 'the deploy user cannot follow the certificate link')
+        tls_folder = self.work / 'nginx/tls'
+        # Root made this file: the same container removes it, or the temporary folder cannot be deleted.
+        self.addCleanup(lambda: subprocess.run([self.engine, 'run', '--rm', '--user', '0', '--entrypoint', 'sh', '-v', f'{tls_folder}:/tls',
+            certbot, '-c', 'rm -f /tls/bundle.pem'], capture_output=True, check=False))
+        self.docker('run', '--rm', '--user', '0', '--entrypoint', 'sh', '-v', f'{tls_folder}:/tls', '-v', f'{issued}:/in:ro', certbot,
+            '-ec', 'umask 077; cat /in/fullchain.pem /in/privkey.pem > /tls/.bundle.new; mv -f /tls/.bundle.new /tls/bundle.pem')
+        self.assertTrue(os.path.lexists(tls_folder / 'bundle.pem'))
+        self.assertFalse(os.access(tls_folder / 'bundle.pem', os.R_OK), 'the deploy user cannot read the published bundle')
 
     def setUp(self):
         self.assertNotEqual(os.geteuid(), 0, 'the deploy user is not root')
@@ -76,9 +74,10 @@ class TestDeploymentRehearsal(unittest.TestCase):
         self.work = Path(self.temporary.name).resolve()
         self.images = [self.project + ':' + release for release in ('release-a', 'release-b')]
         self.addCleanup(self.cleanup)
-        for directory in ('bin', 'nginx/ssl', 'nginx/certbot', '.deploy/assets'):
+        for directory in ('bin', 'nginx/tls', 'nginx/certbot', '.deploy/assets'):
             (self.work / directory).mkdir(parents=True, exist_ok=True)
         shutil.copytree(ROOT / 'scripts', self.work / 'scripts')
+        (self.work / 'host.lock').touch()  # the host lock: a file systemd-tmpfiles makes on a server
         shutil.copytree(ROOT / 'tests/stack', self.work / 'support')
         shutil.copy(ROOT / 'docker-compose.prod.yml', self.work)
         # The seccomp profile docker-compose.prod.yml gives web: part of the release, next to the Compose file.
@@ -88,7 +87,7 @@ class TestDeploymentRehearsal(unittest.TestCase):
             'from application import configure_test_secrets\nconfigure_test_secrets()\n')
         self.install_certificate_like_a_server()
         # The marker Ansible leaves with its placeholder: deploy.sh then checks HTTPS insecurely, as on a first deploy.
-        (self.work / 'nginx/ssl/.placeholder').touch()
+        (self.work / 'nginx/tls/.placeholder').touch()
         candidate = os.getenv('BMH_REHEARSAL_WEB_IMAGE', 'bmh-verify-web:test')
         # Use a fixture-owned local name when deriving releases, including when
         # the candidate has a private GHCR reference. No registry login is needed.
@@ -110,7 +109,7 @@ class TestDeploymentRehearsal(unittest.TestCase):
             MAIL_PASSWORD='synthetic', MAIL_DEFAULT_SENDER='synthetic', FAKE_LOG=str(self.work / 'fake-calls.jsonl'),
             FAKE_S3=str(self.work / 's3'),
             BMH_APP_IMAGE=self.images[0], BMH_NGINX_IMAGE=os.getenv('BMH_REHEARSAL_NGINX_IMAGE', 'bmh-verify-nginx:test'),
-            PYTHONDONTWRITEBYTECODE='1',
+            PYTHONDONTWRITEBYTECODE='1', BMH_RELEASE_DIR=str(self.work), BMH_LOCK_FILE=str(self.work / 'host.lock'),
             GUNICORN_WORKERS='1', GUNICORN_THREADS='2')
         self.environment.update(line.split('=', 1) for line in (ROOT / 'versions.env').read_text().splitlines()
                                 if line and not line.startswith('#'))
@@ -343,7 +342,7 @@ with app.app_context():
         volume_text = text.replace('    volumes: !reset []\n    tmpfs: [/var/lib/mysql]\n', '    volumes: !override [db_data:/var/lib/mysql]\n', 1)
         self.assertNotEqual(volume_text, text)
         override.write_text(volume_text)
-        services = ('db', 'redis', 'nginx', 'phpmyadmin', 'certbot')
+        services = ('db', 'redis', 'nginx', 'phpmyadmin')
         containers = lambda: {service: self.compose('ps', '-q', service) for service in services}
         self.deploy(self.images[0])
         first = containers()

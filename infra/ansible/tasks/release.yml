@@ -23,31 +23,32 @@
   changed_when: false
 
 # Nginx cannot start without a certificate, and Certbot (in https.yml, after the deploy) needs Nginx running to answer
-# its challenge. This task is the only place that creates a certificate: a one-day self-signed placeholder, marked with
-# nginx/ssl/.placeholder so deploy.sh checks HTTPS insecurely until https.yml installs the real certificate and removes the marker.
-# A certificate that is already there (Certbot's symlinks or a flat pair) is never touched; only a
-# placeholder that is about to expire is replaced, so a retry days later never serves an expired one.
+# its challenge. This task is the only place that creates a placeholder: a one-day self-signed certificate, written like the real one as a single bundle
+# (chain and key in nginx/tls/bundle.pem), marked with nginx/tls/.placeholder so deploy.sh checks HTTPS insecurely until scripts/renew-certificate.sh
+# publishes the real certificate and removes the marker. A real bundle is never touched; only a placeholder that is about to expire is replaced,
+# so a retry days later never serves an expired one.
 - name: Make sure Nginx has a certificate to start with
   ansible.builtin.shell: |
     set -euo pipefail
-    mkdir -p nginx/ssl
-    cd nginx/ssl
-    if [ -e cert.pem ] || [ -L cert.pem ]; then
-      if [ ! -f .placeholder ] || [ -L cert.pem ] || [ -L key.pem ] || openssl x509 -checkend 3600 -noout -in cert.pem >/dev/null; then
+    mkdir -p nginx/tls
+    cd nginx/tls
+    if [ -e bundle.pem ]; then
+      if [ ! -f .placeholder ] || openssl x509 -checkend 3600 -noout -in bundle.pem >/dev/null; then
         echo 'kept the existing certificate'
         exit 0
       fi
       action='renewed the expiring placeholder certificate'
-    elif [ -e key.pem ] || [ -L key.pem ]; then
-      echo 'key.pem exists without cert.pem; refusing to replace it.' >&2
-      exit 1
     else
       action='created the placeholder certificate'
     fi
-    (umask 077; openssl req -x509 -nodes -days 1 -newkey rsa:2048 -keyout key.pem -out cert.pem \
-      -subj "/CN=$DOMAIN" -addext "subjectAltName=DNS:$DOMAIN" >/dev/null)
-    chmod 644 cert.pem
-    chmod 600 key.pem
+    scratch=$(mktemp -d)
+    (umask 077; openssl req -x509 -nodes -days 1 -newkey rsa:2048 -keyout "$scratch/key.pem" -out "$scratch/cert.pem" \
+      -subj "/CN=$DOMAIN" -addext "subjectAltName=DNS:$DOMAIN" >/dev/null
+     cat "$scratch/cert.pem" "$scratch/key.pem" > .bundle.new
+     mv -f .bundle.new bundle.pem)
+    rm -rf "$scratch"
+    # The placeholder is what Nginx is started with, so it is the first known-good bundle.
+    cp -p bundle.pem bundle.pem.good
     touch .placeholder
     echo "$action"
   args:
@@ -61,7 +62,7 @@
 # deploy.sh skips the swap when this release already runs, and still applies third-party changes.
 - name: Deploy the selected application and proxy
   ansible.builtin.command:
-    argv: [bash, scripts/deploy.sh, "{{ bmh_image }}"]
+    argv: [bash, "{{ bmh_release }}/scripts/deploy.sh", "{{ bmh_image }}"]
   args:
     chdir: "{{ bmh_root }}"
   environment:

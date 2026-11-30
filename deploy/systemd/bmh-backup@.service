@@ -19,9 +19,9 @@ Environment=AWS_CLI_AUTO_PROMPT=off
 # Non-secret settings written by Ansible: environment, bucket, regions, server name.
 EnvironmentFile=/opt/bmh-forms-app/.deploy/environment
 UMask=0077
-# deploy.sh holds this lock for the whole deploy, so a backup waits for it (up to 30 minutes) instead of
-# dumping a database that is being migrated. backup.sh takes no lock itself.
-ExecStart=/usr/bin/flock -w 1800 /opt/bmh-forms-app/.deploy/deploy.lock /opt/bmh-forms-app/scripts/backup.sh daily
+# backup.sh takes the host lock itself (up to 30 minutes of waiting for a deploy, a restore or an update) instead of dumping a database that is being
+# migrated. It runs from the active release (the `current` link), which a deploy switches only after the new release works.
+ExecStart=/opt/bmh-forms-app/current/scripts/backup.sh daily
 Restart=on-failure
 # backup.sh exits 70 when the backup is stored but its metric could not be published: repeating the dump would not help.
 RestartPreventExitStatus=70
@@ -36,7 +36,6 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=read-only
-ReadWritePaths=/opt/bmh-forms-app/.deploy
 StandardOutput=journal
 StandardError=journal
 SyslogIdentifier=bmh-backup-%i

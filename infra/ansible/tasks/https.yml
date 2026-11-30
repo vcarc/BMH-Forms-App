@@ -1,58 +1,11 @@
 ---
-# Imported by deploy.yml after the release, unless the environment does not manage its DNS record. deploy.sh has already started Nginx,
-# so it can answer the HTTP-01 challenge.
-- name: Issue or refresh the application HTTPS certificate
-  ansible.builtin.shell: |
-    set -euo pipefail
-    dc() { docker compose --env-file versions.env --env-file .env -f docker-compose.prod.yml "$@"; }
-
-    if ! [[ "$DOMAIN" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*[a-zA-Z0-9]$ ]] || [[ "$DOMAIN" == *..* ]]; then
-        echo 'Invalid certificate domain.' >&2
-        exit 1
-    fi
-    mkdir -p ./nginx/certbot/.well-known/acme-challenge
-
-    # Override the /bin/sh -c entrypoint set in docker-compose.prod.yml so that
-    # certbot certonly arguments are passed directly to the certbot binary.
-    dc run --rm --entrypoint certbot certbot \
-        certonly \
-        --webroot \
-        --webroot-path=/var/www/certbot \
-        --domains "$DOMAIN" \
-        --email "admin@$DOMAIN" \
-        --agree-tos \
-        --no-eff-email \
-        --keep-until-expiring
-
-    # Certbot owns live/ and archive/ as root. Link the pair it issued from its container rather than
-    # weakening permissions so the deployment user can traverse them.
-    dc run --rm --no-deps -T --user 0 --entrypoint sh certbot -ec '
-        cd "$1"
-        domain=$2
-        if [ -d cert.pem ] || [ -d key.pem ]; then
-            echo "Certificate paths must be files, not directories." >&2
-            exit 1
-        fi
-        if [ ! -s "live/$domain/fullchain.pem" ] || [ ! -s "live/$domain/privkey.pem" ]; then
-            echo "Certbot returned without the expected certificate files." >&2
-            exit 1
-        fi
-        ln -sf "live/$domain/fullchain.pem" cert.pem
-        ln -sf "live/$domain/privkey.pem" key.pem
-        chmod 644 cert.pem
-        chmod 600 key.pem
-        ' bmh-certificates /etc/letsencrypt "$DOMAIN"
-
-    # The real certificate is installed: deploy.sh may check HTTPS strictly again.
-    rm -f nginx/ssl/.placeholder
-
-    dc exec -T nginx nginx -t
-    dc exec -T nginx nginx -s reload
-  args:
-    chdir: "{{ bmh_root }}"
-    executable: /bin/bash
-  environment:
-    BMH_NGINX_IMAGE: "{{ bmh_nginx_image }}"
-    DOMAIN: "{{ bmh_domain }}"
-  # --keep-until-expiring renews only when due, so a run reports no change.
-  changed_when: false
+# Imported by deploy.yml after the release, unless the environment does not manage its DNS record. deploy.sh has already started Nginx, so it can answer the
+# HTTP-01 challenge. This is the same script the bmh-certificate@ timer runs twice a day: it issues the certificate when there is none (and renews it when
+# due), publishes it to Nginx as one bundle, reloads Nginx and checks which certificate Nginx serves; it fails the deploy when any of that does not hold.
+# Certbot's own folder (.deploy/letsencrypt) is never given to Nginx.
+- name: Issue or refresh the application HTTPS certificate and publish it
+  ansible.builtin.command:
+    argv: [bash, "{{ bmh_release }}/scripts/renew-certificate.sh"]
+  # The script reports what it did; a run with nothing due changes nothing.
+  register: bmh_certificate
+  changed_when: "'bundle is published' in bmh_certificate.stdout"
