@@ -6,8 +6,11 @@ state_bucket_name = "bmh-terraform-state-128902946203-us-east-1"
 aws_region        = "us-east-1"
 ssm_region        = "sa-east-1"
 
-# Plan roles trust repository branches (read-only); apply roles trust only the matching GitHub Environment, restricted to main.
+# Every GitHub role requires these exact numeric IDs (gh api repos/vcarc/BMH-Forms-App --jq '.id, .owner.id'). Plan roles trust repository
+# branches and pull requests (read-only); apply and deploy roles trust only the matching GitHub Environment, and only runs on main.
 github_repository           = "vcarc/BMH-Forms-App"
+github_repository_id        = "888987006"
+github_owner_id             = "62429917"
 create_github_oidc_provider = false
 
 # Environments allowed to provision infrastructure. Policy, bucket, topic and alarm names are derived as bmh-<env>-<purpose>.
@@ -17,7 +20,8 @@ environments = {
   staging = {
     dns_record = { zone_id = "Z040567839JI8VB7FWVGY", name = "staging-forms.casadosinsights.com.br" }
   }
-  prod = {}
+  # Only this GitHub user (numeric ID) can start a run that assumes prod's apply or deploy role. Staging automation is not limited by actor.
+  prod = { authorized_actor_ids = ["62429917"] }
 }
 
 # Existing IAM user allowed to assume the operator roles with MFA, and the environments that get one (never prod).

@@ -9,8 +9,8 @@ variables {
   operator_user_arn           = null
   operator_environments       = []
   create_github_oidc_provider = false
-  github_owner_id             = null
-  github_repository_id        = null
+  github_owner_id             = "123"
+  github_repository_id        = "456"
   aws_region                  = "us-east-1"
   ssm_region                  = "sa-east-1"
   aws_account_id              = "000000000000"

@@ -1,11 +1,21 @@
 locals {
   github_enabled       = var.github_repository != null
   github_repository    = coalesce(var.github_repository, "unused/unused")
-  github_owner         = split("/", local.github_repository)[0]
-  github_name          = split("/", local.github_repository)[1]
-  github_subject_base  = var.github_owner_id != null && var.github_repository_id != null ? "repo:${local.github_owner}@${var.github_owner_id}/${local.github_name}@${var.github_repository_id}" : "repo:${local.github_repository}"
+  github_subject_base  = "repo:${local.github_repository}"
   github_provider_arn  = "arn:aws:iam::${var.aws_account_id}:oidc-provider/token.actions.githubusercontent.com"
   infrastructure_roles = local.github_enabled ? toset(keys(var.environments)) : toset([])
+  # Every GitHub role requires the STS audience and the exact numeric repository and owner IDs. A name can be released and
+  # reused after a rename or deletion; the IDs cannot (https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_iam-condition-keys.html).
+  github_identity = {
+    "token.actions.githubusercontent.com:aud"                 = "sts.amazonaws.com"
+    "token.actions.githubusercontent.com:repository_id"       = var.github_repository_id
+    "token.actions.githubusercontent.com:repository_owner_id" = var.github_owner_id
+  }
+  # The pipeline roles of an environment that lists authorized_actor_ids also require the person who started the run. This does not
+  # limit what a collaborator's workflow code can do once it runs; it limits who can start a run that assumes the role.
+  github_actor = { for environment, config in var.environments : environment => length(config.authorized_actor_ids) == 0 ? {} : {
+    "token.actions.githubusercontent.com:actor_id" = sort(tolist(config.authorized_actor_ids))
+  } }
 }
 # One provider per AWS account; import or reuse it if another repo already uses it.
 resource "aws_iam_openid_connect_provider" "github" {
@@ -26,7 +36,7 @@ resource "aws_iam_role" "infra_plan" {
       Action    = "sts:AssumeRoleWithWebIdentity"
       Principal = { Federated = var.create_github_oidc_provider ? aws_iam_openid_connect_provider.github[0].arn : local.github_provider_arn }
       Condition = {
-        StringEquals = { "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com" }
+        StringEquals = local.github_identity
         StringLike   = { "token.actions.githubusercontent.com:sub" = ["${local.github_subject_base}:ref:refs/heads/*", "${local.github_subject_base}:pull_request"] }
       }
     }]
@@ -43,18 +53,14 @@ resource "aws_iam_role" "infra_apply" {
       Effect    = "Allow"
       Action    = "sts:AssumeRoleWithWebIdentity"
       Principal = { Federated = var.create_github_oidc_provider ? aws_iam_openid_connect_provider.github[0].arn : local.github_provider_arn }
-      Condition = { StringEquals = {
-        "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
+      # A job that names an environment carries sub = ...:environment:<name>, which is what keeps staging and prod apart. The branch is
+      # not part of that subject, so ref pins the run to main (GitHub Environment branch rules do not apply to a private Free repository).
+      Condition = { StringEquals = merge(local.github_identity, local.github_actor[each.key], {
         "token.actions.githubusercontent.com:sub" = "${local.github_subject_base}:environment:${each.key}"
-      } }
+        "token.actions.githubusercontent.com:ref" = "refs/heads/main"
+      }) }
     }]
   })
-  lifecycle {
-    precondition {
-      condition     = (var.github_owner_id == null) == (var.github_repository_id == null)
-      error_message = "Set both GitHub IDs for immutable subjects, or leave both unset."
-    }
-  }
 }
 resource "aws_iam_role_policy" "infra_plan" {
   for_each = local.infrastructure_roles
@@ -194,10 +200,12 @@ resource "aws_iam_role" "deploy" {
       Effect    = "Allow"
       Action    = "sts:AssumeRoleWithWebIdentity"
       Principal = { Federated = var.create_github_oidc_provider ? aws_iam_openid_connect_provider.github[0].arn : local.github_provider_arn }
-      Condition = { StringEquals = {
-        "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
-        "token.actions.githubusercontent.com:sub" = "${local.github_subject_base}:environment:${each.key}"
-      } }
+      # deploy-environment.yml is a reusable workflow, the only one that signs in with this role: job_workflow_ref names it, at main.
+      Condition = { StringEquals = merge(local.github_identity, local.github_actor[each.key], {
+        "token.actions.githubusercontent.com:sub"              = "${local.github_subject_base}:environment:${each.key}"
+        "token.actions.githubusercontent.com:ref"              = "refs/heads/main"
+        "token.actions.githubusercontent.com:job_workflow_ref" = "${local.github_repository}/.github/workflows/deploy-environment.yml@refs/heads/main"
+      }) }
     }]
   })
 }

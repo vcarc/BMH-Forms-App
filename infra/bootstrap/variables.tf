@@ -28,9 +28,13 @@ variable "github_repository" {
     condition     = var.github_repository == null || can(regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", var.github_repository))
     error_message = "Use owner/repository, without a URL or wildcard."
   }
+  validation {
+    condition     = var.github_repository == null || (var.github_owner_id != null && var.github_repository_id != null)
+    error_message = "Set github_owner_id and github_repository_id with github_repository (gh api repos/<owner>/<repository> --jq '.id, .owner.id')."
+  }
 }
 variable "github_owner_id" {
-  description = "Set with github_repository_id when GitHub uses immutable OIDC subjects."
+  description = "Numeric GitHub ID of the repository owner. Required with github_repository: every GitHub role checks it."
   type        = string
   default     = null
   validation {
@@ -39,7 +43,7 @@ variable "github_owner_id" {
   }
 }
 variable "github_repository_id" {
-  description = "Numeric GitHub repository ID. Set it together with the owner ID for immutable OIDC subjects, or leave both unset."
+  description = "Numeric GitHub repository ID. Required with github_repository: every GitHub role checks it."
   type        = string
   default     = null
   validation {
@@ -85,12 +89,18 @@ variable "environments" {
   description = "Environments allowed to provision infrastructure, by name. Resource names come from the bmh-<env>-<purpose> convention. static_ip_name is an existing Lightsail static IP that bootstrap owns; dns_record is the one A record the apply role may change. Write the same DNS record in the environment's own root."
   type = map(object({
     static_ip_name = optional(string)
+    # Numeric GitHub IDs allowed to start a run that assumes this environment's apply and deploy roles. Empty means any actor.
+    authorized_actor_ids = optional(set(string), [])
     dns_record = optional(object({
       zone_id = string
       name    = string
     }))
   }))
   default = {}
+  validation {
+    condition     = alltrue([for config in values(var.environments) : alltrue([for id in config.authorized_actor_ids : can(regex("^[0-9]+$", id))])])
+    error_message = "authorized_actor_ids must be numeric GitHub user IDs (gh api users/<login> --jq .id)."
+  }
   validation {
     condition     = alltrue([for environment in keys(var.environments) : can(regex("^[a-z0-9-]+$", environment))])
     error_message = "Environment names use lowercase letters, digits and hyphens: they become part of bmh-<env> AWS names."
