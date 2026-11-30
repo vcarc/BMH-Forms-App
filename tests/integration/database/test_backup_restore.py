@@ -89,10 +89,17 @@ class TestBackupRestore(unittest.TestCase):
                                       env=dict(os.environ, BMH_DB_CONTAINER=self.container, BMH_SECRETS_DIR=secrets.name))
             self.assertEqual(accounts.returncode, 0, accounts.stderr)
 
+        # The host lock the scripts take (the server's is created by Ansible), and the marker the restore window leaves (written by `restore.sh maintenance-on`,
+        # which needs the server's Compose files and is covered by tests/unit/test_backup_scripts.py).
+        lock = Path(secrets.name) / "host.lock"
+        lock.touch()
+        marker = ROOT / ".deploy/restore-in-progress"
+        marker.parent.mkdir(exist_ok=True)
+
         # A fresh install has nothing to protect: a pre-migration backup of a database without tables does nothing.
         skipped = subprocess.run(["bash", str(ROOT / "scripts/backup.sh"), "pre-migration"],
                                  env=dict(os.environ, COMPOSE_PROJECT_NAME=self.container, BMH_ENVIRONMENT="staging",
-                                          BMH_BACKUP_BUCKET="unused", BMH_BACKUP_REGION="us-east-1"),
+                                          BMH_BACKUP_BUCKET="unused", BMH_BACKUP_REGION="us-east-1", BMH_LOCK_FILE=str(lock)),
                                  capture_output=True, text=True, timeout=60)
         self.assertEqual(skipped.returncode, 0, skipped.stderr)
         self.assertIn("no tables", skipped.stdout)
@@ -155,7 +162,7 @@ DO INSERT INTO restore_audit VALUES ('event-fired');
                         FAKE_LOG=str(log), FAKE_S3=str(work / "s3"), TMPDIR=str(work),
                         COMPOSE_PROJECT_NAME=self.container, BMH_ENVIRONMENT="staging",
                         BMH_BACKUP_BUCKET="synthetic-backups", BMH_BACKUP_REGION="us-east-1",
-                        BMH_BACKUP_SERVER="synthetic-server", BMH_BACKUP_METRIC_REGION="us-east-1")
+                        BMH_BACKUP_SERVER="synthetic-server", BMH_BACKUP_METRIC_REGION="us-east-1", BMH_LOCK_FILE=str(lock))
 
             def script(name, *args, **extra):
                 return subprocess.run(["bash", str(ROOT / "scripts" / name), *args], env={**base, **extra},
@@ -179,6 +186,8 @@ DO INSERT INTO restore_audit VALUES ('event-fired');
                 self.assertIn("denied", denied.stderr, statement)
 
             # A database that still has tables is never overwritten.
+            marker.touch()
+            self.addCleanup(lambda: marker.unlink(missing_ok=True))
             refused = script("restore.sh", str(key), AWS_PROFILE="synthetic-restore")
             self.assertEqual(refused.returncode, 1)
             self.assertIn("not empty", refused.stderr)
