@@ -178,6 +178,8 @@ print(json.dumps(statuses))
                      '"GET /redefinir-senha/[redacted] HTTP/1.1" 200', '"GET /confirmar-email/[redacted] HTTP/1.1" 200',
                      '"GET /avaliacoes/form?[redacted] HTTP/1.1" 200', '"GET /plain-page HTTP/1.1" 200', '"GET /health HTTP/1.1" 404'):
             self.assertIn(line, log)
+        # The size is not asserted: the synthetic application sends no Content-Length, so Nginx chunks the reply and $body_bytes_sent counts the chunk
+        # framing (29 bytes for the 18-byte body). It has no bearing on what is redacted.
         self.assertRegex(log, r'"GET /plain-page HTTP/1\.1" 200 \d+ "-" ')
         self.assertRegex(log, r'"GET /with-referer HTTP/1\.1" 200 \d+ "' + re.escape(origin) + '" ')
 
