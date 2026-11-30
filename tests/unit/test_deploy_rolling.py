@@ -323,6 +323,18 @@ class TestReleaseFolders(DeployHarness):
         self.assertLessEqual(len(kept), 5)
         self.assertNotIn(f'{0:040d}', kept)
 
+    def test_a_deploy_that_fails_before_traffic_moves_leaves_current_on_the_old_release(self):
+        old, new = '1' * 40, '2' * 40
+        self.install(old, 1000)
+        folder = self.install(new, 5000)
+        (self.root / 'current').symlink_to('releases/' + old)
+        self.live(R1)
+        self.state['registry'][R2] = image('r2')
+        self.env['BMH_PARTIAL_SCALE'] = '1'  # the new web container cannot be started beside the old one
+        self.assertNotEqual(self.deploy(R2, script=folder / 'scripts/deploy.sh').returncode, 0)
+        self.assertEqual(os.readlink(self.root / 'current'), 'releases/' + old)
+        self.assertFalse((self.root / '.deploy/previous-release').exists())
+
     def test_a_deploy_that_fails_after_traffic_moved_makes_the_running_release_current_and_stays_failed(self):
         old, new = '1' * 40, '2' * 40
         self.install(old, 1000)
