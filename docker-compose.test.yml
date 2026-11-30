@@ -38,7 +38,7 @@ services:
       retries: 60
     networks: [verification]
   # Start Redis with the production users (default off, PING-only health, application user bmh) and no saved data.
-  # tests/stack/redis.acl holds only `user` lines (Redis rejects comments in an ACL file before 8.8); tests/unit/test_redis_acl.py keeps it equal to infra/ansible/templates/redis.acl.j2.
+  # tests/stack/redis.acl holds only `user` lines (Redis rejects comments in an ACL file before 8.8); tests/unit/ops/test_redis_acl.py keeps it equal to infra/ansible/templates/redis.acl.j2.
   redis:
     image: redis:${REDIS_VERSION:?Load versions.env}
     volumes: [./tests/stack/redis.acl:/etc/redis/users.acl:ro]

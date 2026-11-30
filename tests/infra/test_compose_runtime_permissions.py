@@ -1,7 +1,7 @@
 """Runtime permissions of the containers, read from the real Compose files and the seccomp profile; no Docker.
 
-Run from the repo root with `python -m unittest discover -s tests/infra -t .` in a venv with infra/ansible/requirements.txt.
-The application side (the browser's launch flags and the development switch) is in tests/unit/test_container_hardening.py.
+Run from the repo root with `python -m tests.infra` in a venv with infra/ansible/requirements.txt.
+The application side (the browser's launch flags and the development switch) is in tests/unit/ops/test_chromium_sandbox.py.
 """
 import json
 from pathlib import Path

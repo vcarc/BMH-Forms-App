@@ -1,6 +1,6 @@
 """infra/ansible/tasks/swap.yml against stand-in swapon, blkid, mkswap and fallocate; no real swap, and the files are in a temporary folder.
 
-Run from the repo root with `python -m unittest discover -s tests/infra -t .` in a venv with infra/ansible/requirements.txt, as root.
+Run from the repo root with `python -m tests.infra` in a venv with infra/ansible/requirements.txt, as root.
 """
 import os
 from pathlib import Path
@@ -24,8 +24,12 @@ exit 2''',
 }
 
 
-@unittest.skipUnless(os.geteuid() == 0, 'Needs root, like the other host tests')
 class TestSwap(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Like the other host tests: the Infra job runs as root, and a run that is not root fails instead of skipping.
+        assert os.geteuid() == 0, 'The infrastructure tests must run as root'
+
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory(prefix='bmh-swap-')
         self.addCleanup(self.directory.cleanup)

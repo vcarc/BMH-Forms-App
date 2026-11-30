@@ -1,6 +1,6 @@
 """Host configuration and application release checks using a disposable filesystem.
 
-No AWS, Docker daemon or SSH. Run from the repo root with `python -m unittest discover -s tests/infra -t .` in a venv with infra/ansible/requirements.txt, as root for the host tests.
+No AWS, Docker daemon or SSH. Run from the repo root with `python -m tests.infra` in a venv with infra/ansible/requirements.txt, as root for the host tests.
 """
 import getpass
 import json

@@ -97,7 +97,7 @@ jobs:
         run: ansible-lint --offline
 
       - name: Test Pipeline Logic
-        run: sudo -E env "PATH=$PATH" "$RUNNER_TEMP/ansible/bin/python" -m unittest discover -s tests/infra -t . -v
+        run: sudo -E env "PATH=$PATH" "$RUNNER_TEMP/ansible/bin/python" -m tests.infra -v
 
   unit:
     name: Unit Tests

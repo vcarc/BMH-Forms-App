@@ -2,7 +2,7 @@
 
 The stub plays Certbot's containers (issue, publish, restore) and Nginx (`nginx -t`, reload) and an `openssl` that reports the fingerprint of the certificate
 Nginx currently serves; a reload makes it serve the published one unless RELOAD_APPLIES=0.
-Run from the repo root with `python -m unittest discover -s tests/infra -t .` in a venv with infra/ansible/requirements.txt.
+Run from the repo root with `python -m tests.infra` in a venv with infra/ansible/requirements.txt.
 """
 
 import json

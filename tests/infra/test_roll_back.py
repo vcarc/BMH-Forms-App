@@ -1,6 +1,6 @@
 """scripts/ci/roll_back.sh with stub ssh and ansible-playbook commands on PATH; no server, Ansible or network.
 
-Run from the repo root with `python -m unittest discover -s tests/infra -t .`.
+Run from the repo root with `python -m tests.infra`.
 """
 import json
 import os

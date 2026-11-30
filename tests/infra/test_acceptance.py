@@ -1,6 +1,6 @@
 """scripts/ci/acceptance.py argument parsing and the Chromium address and certificate settings; no browser needed.
 
-Run from the repo root with `python -m unittest discover -s tests/infra -t .`.
+Run from the repo root with `python -m tests.infra`.
 """
 import importlib.util
 from pathlib import Path

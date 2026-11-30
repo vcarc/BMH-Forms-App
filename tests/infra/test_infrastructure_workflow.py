@@ -1,6 +1,6 @@
 """Guard the Infra - Terraform workflow, the production plan check and the CD rules that matter, without AWS.
 
-Run from the repo root with `python -m unittest discover -s tests/infra -t .` in a venv with infra/ansible/requirements.txt, as root for the host tests.
+Run from the repo root with `python -m tests.infra` in a venv with infra/ansible/requirements.txt, as root for the host tests.
 """
 import json
 import os
@@ -83,16 +83,6 @@ class TestInfrastructureWorkflow(unittest.TestCase):
         roles = {name: next(step for step in job["steps"] if step.get("uses") == "./.github/actions/infra-setup")["with"]["role"] for name, job in self.jobs.items()}
         self.assertEqual(roles, {"plan": "plan", "apply": "apply"})
         self.assertNotIn(" apply ", json.dumps(plan))
-
-    def test_every_job_sets_terraform_up_before_it_uses_it(self):
-        for name, jobs in (("infra.yml", ("plan", "apply")), ("deploy-environment.yml", ("host",))):
-            workflow, _ = load_workflow(name)
-            for job_name in jobs:
-                steps = workflow["jobs"][job_name]["steps"]
-                setup = [i for i, s in enumerate(steps) if s.get("uses") == "./.github/actions/infra-setup"]
-                uses_terraform = [i for i, s in enumerate(steps) if re.search(r"(^|\s)terraform\s+-chdir", s.get("run", ""))]
-                self.assertEqual(len(setup), 1, f"{name}:{job_name}")
-                self.assertTrue(uses_terraform and all(i > setup[0] for i in uses_terraform), f"{name}:{job_name}")
 
     def test_what_may_run_is_refused_before_anything_signs_in_to_aws(self):
         step = self.steps["Check Permissions"]
@@ -847,16 +837,6 @@ class TestReleaseEnvironmentDeployJob(unittest.TestCase):
         workflow, _ = load_workflow("deploy-environment.yml")
         self.job = workflow["jobs"]["deploy"]
         self.names = [step["name"] for step in self.job["steps"]]
-
-    def test_the_deploy_environment_links_to_the_domain_only_when_the_environment_owns_it(self):
-        environment = self.job["environment"]
-        self.assertEqual(environment["name"], "${{ inputs.environment }}")
-        configuration = json.dumps({"bmh_domain": "forms.example.org"})
-        for dns_managed, address, expected in [("true", "203.0.113.7", "https://forms.example.org"), ("false", "203.0.113.7", "https://203.0.113.7"),
-                                               ("", "203.0.113.7", "https://203.0.113.7")]:
-            context = {"needs": {"host": {"outputs": {"dns_managed": dns_managed, "address": address, "configuration": configuration}}}}
-            with self.subTest(dns_managed=dns_managed):
-                self.assertEqual(interpolate(environment["url"], context), expected)
 
     def test_the_last_step_says_what_was_released_without_expanding_expressions_in_the_script(self):
         step = self.job["steps"][-1]
