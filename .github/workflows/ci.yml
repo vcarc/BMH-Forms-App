@@ -211,24 +211,22 @@ jobs:
         with:
           targets: full
 
-      # Trivy runs from a signed, digest-pinned container (TRIVY_VERSION in versions.env). Per image: one scan saves every HIGH and CRITICAL finding as JSON next to the
-      # test reports, the table printed from that file keeps unfixed findings visible, and a second scan fails the job (exit code 10) only for CRITICAL findings that have a fix.
-      # Any other non-zero exit code is a scanner error, which fails the job too. The Nginx scan runs even when the application scan failed, so one run reports both images.
+      # Trivy runs from a signed, digest-pinned container (TRIVY_VERSION in versions.env), see ./.github/actions/scan-image: one saved report per image
+      # next to the test reports, and a gate that fails only for CRITICAL findings that have a fix. The Nginx scan runs even when the application scan failed,
+      # so one run reports both images.
       - name: Scan Application Image
         id: scan_application
-        run: |
-          trivy() { docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v trivy-cache:/root/.cache -v "$PWD/test-artifacts/verification:/reports" ghcr.io/aquasecurity/trivy:"$TRIVY_VERSION" "$@"; }
-          trivy image --scanners vuln --severity HIGH,CRITICAL --format json --output /reports/trivy-application.json --quiet "$BMH_TEST_APP_IMAGE"
-          trivy convert --format table --quiet /reports/trivy-application.json
-          trivy image --scanners vuln --severity CRITICAL --ignore-unfixed --exit-code 10 --quiet "$BMH_TEST_APP_IMAGE"
+        uses: ./.github/actions/scan-image
+        with:
+          image: ${{ env.BMH_TEST_APP_IMAGE }}
+          name: application
 
       - name: Scan Nginx Image
         if: ${{ !cancelled() && steps.scan_application.outcome != 'skipped' }}
-        run: |
-          trivy() { docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v trivy-cache:/root/.cache -v "$PWD/test-artifacts/verification:/reports" ghcr.io/aquasecurity/trivy:"$TRIVY_VERSION" "$@"; }
-          trivy image --scanners vuln --severity HIGH,CRITICAL --format json --output /reports/trivy-nginx.json --quiet "$BMH_TEST_NGINX_IMAGE"
-          trivy convert --format table --quiet /reports/trivy-nginx.json
-          trivy image --scanners vuln --severity CRITICAL --ignore-unfixed --exit-code 10 --quiet "$BMH_TEST_NGINX_IMAGE"
+        uses: ./.github/actions/scan-image
+        with:
+          image: ${{ env.BMH_TEST_NGINX_IMAGE }}
+          name: nginx
 
       # No services are needed for the next two tests: they start their own containers.
       - name: Test Proxy & Runtime
