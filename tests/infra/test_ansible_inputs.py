@@ -1,6 +1,6 @@
 """Keep the Ansible controller pins and the host environment template aligned with the app files they depend on.
 
-Run from the repo root with `python -m unittest discover -s tests/infra -t .` in a venv with infra/ansible/requirements.txt, as root for the host tests.
+Run from the repo root with `python -m tests.infra` in a venv with infra/ansible/requirements.txt, as root for the host tests.
 """
 from pathlib import Path
 import re

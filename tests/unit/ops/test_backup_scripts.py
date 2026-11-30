@@ -12,7 +12,7 @@ from pathlib import Path
 
 from tests.support import fake_backup_cli
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 KEY = "mysql/daily/bmh-staging-2030-01-01-00-00-3fa9c2d1.sql.gz"
 OLD_KEY = "mysql/daily/20300101T000000Z-" + "a" * 32 + ".sql.gz"
 DUMP = fake_backup_cli.GOOD_DUMP.encode()
@@ -385,7 +385,7 @@ class BackupScriptTests(unittest.TestCase):
         self.assertEqual(stop[-3:], ["web", "scheduler", "phpmyadmin"])
         # Nginx's upstream names no container meanwhile, so it also starts (after a reboot) and answers its maintenance page.
         self.assertEqual((self.work / "repo/.deploy/routing/web.conf").read_text(), "server 127.0.0.1:5000;\n")
-        # A deploy cannot undo it meanwhile: it refuses while the marker exists (tests/unit/test_deploy_rolling.py).
+        # A deploy cannot undo it meanwhile: it refuses while the marker exists (tests/unit/ops/test_deploy_rolling.py).
 
     def test_a_failed_import_leaves_the_application_stopped_and_the_marker_in_place(self):
         result = self.run_script("restore.sh", self.local_dump(), FAKE_TABLES="0", FAKE_IMPORT_FAIL="1")

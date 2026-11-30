@@ -1,6 +1,6 @@
 """The GitHub-expression evaluator that the workflow tests use, and the run title of cd.yml; no network.
 
-Run from the repo root with `python -m unittest discover -s tests/infra -t .`.
+Run from the repo root with `python -m tests.infra`.
 """
 from pathlib import Path
 import re

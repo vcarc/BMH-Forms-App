@@ -1,6 +1,6 @@
 """Run the shell of the deploy-environment.yml deploy job's steps (Require main, Write the release settings) on fixtures; no AWS or network.
 
-Run from the repo root with `python -m unittest discover -s tests/infra -t .` in a venv with infra/ansible/requirements.txt, as root for the host tests.
+Run from the repo root with `python -m tests.infra` in a venv with infra/ansible/requirements.txt, as root for the host tests.
 """
 import json
 import os

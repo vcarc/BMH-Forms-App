@@ -9,7 +9,7 @@ import sys
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 EMAIL, NAME, CPF = "admin@example.test", "Name with spaces", "123.456.789-00"
 
 

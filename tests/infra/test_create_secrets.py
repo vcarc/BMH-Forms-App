@@ -1,6 +1,6 @@
 """create-secrets.yml fills in only what is missing, never overwrites, never prints a value and accepts only staging and prod.
 
-The runs use a fake `aws` on PATH. Run from the repo root with `python -m unittest discover -s tests/infra -t .` in a venv with infra/ansible/requirements.txt, as root for the host tests.
+The runs use a fake `aws` on PATH. Run from the repo root with `python -m tests.infra` in a venv with infra/ansible/requirements.txt, as root for the host tests.
 """
 import base64
 import hashlib

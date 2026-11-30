@@ -99,7 +99,7 @@ class TestBackupRestore(unittest.TestCase):
             shutil.copy(ROOT / "scripts" / name, host / "scripts" / name)
         lock = host / "host.lock"
         lock.touch()
-        marker = host / ".deploy/restore-in-progress"  # what `restore.sh maintenance-on` writes; that command needs the server's Compose files and is covered by tests/unit/test_backup_scripts.py
+        marker = host / ".deploy/restore-in-progress"  # what `restore.sh maintenance-on` writes; that command needs the server's Compose files and is covered by tests/unit/ops/test_backup_scripts.py
 
         # A fresh install has nothing to protect: a pre-migration backup of a database without tables does nothing.
         skipped = subprocess.run(["bash", str(host / "scripts/backup.sh"), "pre-migration"],

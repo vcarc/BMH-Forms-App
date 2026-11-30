@@ -1,7 +1,7 @@
 """scripts/server-maintenance.sh (health check and alert, run as the deployment user) and scripts/server-update.sh (the weekly update, the one script root runs),
 with stub commands: silent when healthy, one alert email when not, reboot only when pending and the lock held until then.
 
-Run from the repo root with `python -m unittest discover -s tests/infra -t .` in a venv with infra/ansible/requirements.txt.
+Run from the repo root with `python -m tests.infra` in a venv with infra/ansible/requirements.txt.
 """
 import os
 from pathlib import Path
