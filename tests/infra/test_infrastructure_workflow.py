@@ -497,12 +497,21 @@ class TestUpdateScreenshotsWorkflow(unittest.TestCase):
         self.assertEqual(self.job["permissions"],
                          {"contents": "write", "pull-requests": "write", "actions": "write"})
 
-    def test_the_push_token_goes_through_git_environment_config_never_the_command_line(self):
-        checkout = next(step for step in self.job["steps"] if step.get("uses", "").startswith("actions/checkout"))
+    def test_the_push_token_comes_from_the_environment_through_the_gh_credential_helper_after_the_containers_finished(self):
+        steps = self.job["steps"]
+        checkout = next(step for step in steps if step.get("uses", "").startswith("actions/checkout"))
         self.assertIs(checkout["with"]["persist-credentials"], False)
-        run = next(step for step in self.job["steps"] if step["name"].startswith("Open a PR"))["run"]
-        self.assertIn("GIT_CONFIG_VALUE_0=", run)
-        self.assertNotRegex(run, r"git -c [^\n]*extraheader")
+        names = [step["name"] for step in steps]
+        push = next(step for step in steps if step["name"].startswith("Open a PR"))
+        run = push["run"]
+        self.assertEqual(push["env"]["GH_TOKEN"], "${{ github.token }}")
+        self.assertIn("gh auth setup-git", run)
+        self.assertNotIn("--global", run)
+        self.assertNotIn("extraheader", run)
+        # Only the last step has the token, and it runs after every step that starts a screenshot container.
+        self.assertEqual(names[-1], push["name"])
+        self.assertEqual([step["name"] for step in steps if "GH_TOKEN" in step.get("env", {})], [push["name"]])
+        self.assertLess(run.index("gh auth setup-git"), run.index("git push"))
 
 
 
