@@ -1,14 +1,14 @@
 ---
 # Included by create-secrets.yml, once per IAM user that holds an access key (item is its `user` in infra/parameters.yml).
 # Runs on the operator's machine and needs bmh_ssm_region, bmh_environment, bmh_wanted and bmh_existing_names from that play.
-# server: the key itself is stored. email: the SES SMTP login is stored, which is the key id plus a password derived from the secret.
+# server and logs: the key itself is stored. email: the SES SMTP login is stored, which is the key id plus a password derived from the secret.
 # Nothing that exists is ever changed or deleted, on any environment: the pair is created only when neither half is in Parameter Store,
 # and the only key this ever deletes is the one it created in the same run, when storing it fails.
 - name: Work out the user and the two parameter names
   ansible.builtin.set_fact:
     bmh_iam_user: "bmh-{{ item }}-{{ bmh_environment }}"
-    bmh_access_name: "/bmh/{{ bmh_environment }}/{{ {'server': 'server-access-key', 'email': 'mail-username'}[item] }}"
-    bmh_secret_name: "/bmh/{{ bmh_environment }}/{{ {'server': 'server-secret-key', 'email': 'mail-password'}[item] }}"
+    bmh_access_name: "/bmh/{{ bmh_environment }}/{{ {'server': 'server-access-key', 'logs': 'logs-access-key', 'email': 'mail-username'}[item] }}"
+    bmh_secret_name: "/bmh/{{ bmh_environment }}/{{ {'server': 'server-secret-key', 'logs': 'logs-secret-key', 'email': 'mail-password'}[item] }}"
     bmh_created: {}
     bmh_removed: {}
 

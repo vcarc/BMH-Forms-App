@@ -2,8 +2,8 @@
 # The one declaration of every SSM parameter an environment needs.
 # name: relative to its path. path: app is /bmh/<environment>/, backup is /bmh/backup/<environment>/.
 # creator: person (typed by hand in Parameter Store, never in git), terraform (app_parameters or backup settings),
-#          generated (random, made by create-secrets), iam-key (access key of an IAM user, named by user: server is bmh-server-<env>, email is
-#          bmh-email-<env>; the email key is stored as the SES SMTP login, see tasks/create-iam-key.yml).
+#          generated (random, made by create-secrets), iam-key (access key of an IAM user, named by user: server is bmh-server-<env> (backups and
+#          alerts), logs is bmh-logs-<env> (the CloudWatch agent), email is bmh-email-<env>; the email key is stored as the SES SMTP login, see tasks/create-iam-key.yml).
 - {name: secret-key, path: app, type: SecureString, creator: generated}
 - {name: db-password, path: app, type: SecureString, creator: generated}
 - {name: db-root-password, path: app, type: SecureString, creator: generated}
@@ -19,6 +19,8 @@
 - {name: recaptcha-site-key, path: app, type: String, creator: person}
 - {name: server-access-key, path: app, type: String, creator: iam-key, user: server}
 - {name: server-secret-key, path: app, type: SecureString, creator: iam-key, user: server}
+- {name: logs-access-key, path: app, type: String, creator: iam-key, user: logs}
+- {name: logs-secret-key, path: app, type: SecureString, creator: iam-key, user: logs}
 - {name: bucket, path: backup, type: String, creator: terraform}
 - {name: region, path: backup, type: String, creator: terraform}
 - {name: alert-recipient, path: backup, type: String, creator: person}

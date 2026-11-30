@@ -72,7 +72,7 @@ def fake_systemd(folder):
 
 DOMAIN = 'staging.example.test'
 SYNTHETIC_PARAMETERS = {'/bmh/staging/' + name: {'Type': 'String', 'Value': 'synthetic-' + name} for name in [
-    'server-access-key', 'server-secret-key', 'db-user', 'db-password', 'db-root-password', 'db-backup-password', 'redis-password',
+    'server-access-key', 'server-secret-key', 'logs-access-key', 'logs-secret-key', 'db-user', 'db-password', 'db-root-password', 'db-backup-password', 'redis-password',
     'secret-key', 'recaptcha-site-key', 'recaptcha-secret-key', 'mail-server', 'mail-username', 'mail-password', 'mail-sender']}
 # Configure stops when the domain parameter is not the domain Terraform manages.
 SYNTHETIC_PARAMETERS['/bmh/staging/domain'] = {'Type': 'String', 'Value': DOMAIN}
@@ -163,9 +163,25 @@ class TestHostConfiguration(unittest.TestCase):
             self.assertEqual(streams[0]['matches'], [{'SYSLOG_IDENTIFIER': 'bmh-app'}])
             self.assertEqual(streams[1]['matches'], [{'SYSLOG_IDENTIFIER': 'bmh-nginx'}])
             self.assertEqual(streams[2]['units'], ['bmh-backup@ubuntu.service'])
+            # The agent runs as its own user, never root, with its own credentials (tasks/logging.yml).
+            self.assertEqual(config['agent']['run_as_user'], 'cwagent')
             # The agent only ships logs: retention and metrics are managed elsewhere.
             self.assertTrue(all('retention_in_days' not in stream for stream in streams))
             self.assertNotIn('metrics', config)
+
+    def test_the_agent_signs_in_with_its_own_identity_and_group_not_the_servers(self):
+        tasks = {task['name']: task for task in yaml.safe_load((ANSIBLE / 'tasks/logging.yml').read_text())}
+        user = tasks["Create the collector's user"]['ansible.builtin.user']
+        self.assertEqual((user['name'], user['groups'], user['append'], user['system']), ('cwagent', 'systemd-journal', True, True))
+        credentials = tasks["Write the collector's AWS credentials"]
+        self.assertEqual(credentials['ansible.builtin.copy']['mode'], '0400')
+        self.assertEqual(credentials['ansible.builtin.copy']['owner'], 'cwagent')
+        self.assertIn('logs-access-key', credentials['ansible.builtin.copy']['content'])
+        self.assertNotIn('server-access-key', credentials['ansible.builtin.copy']['content'])
+        profile = tasks['Configure the agent credential profile']['ansible.builtin.copy']['content']
+        self.assertIn('bmh-logs-{{ bmh_environment }}', profile)
+        self.assertIn('/etc/bmh/cloudwatch-credentials', profile)
+        self.assertNotIn('.aws/credentials', profile)
 
     def test_logging_override_is_bounded_and_does_not_change_stateful_services(self):
         content = self.render('compose.logging.yml.j2')

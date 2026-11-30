@@ -51,7 +51,7 @@
     group: "{{ bmh_user }}"
     mode: '0700'
 
-# The server's one AWS identity: backup upload, backup metric and logs.
+# The identity of the server's own scripts: backup upload, backup metric and the alert email. The CloudWatch agent has its own (logging.yml).
 - name: Write the server's AWS credentials
   ansible.builtin.copy:
     dest: "{{ bmh_home }}/.aws/credentials"
@@ -64,7 +64,6 @@
       aws_secret_access_key = {{ bmh_ssm['/bmh/' ~ bmh_environment ~ '/server-secret-key'].Value }}
       region = {{ bmh_region }}
   no_log: true
-  notify: Load CloudWatch configuration
 
 # The key must belong to this environment's server user (bmh-server-<env>): the account alone would accept another environment's key or another user's.
 - name: Verify the server profile is the IAM user of this environment

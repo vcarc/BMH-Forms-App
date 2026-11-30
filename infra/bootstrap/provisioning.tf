@@ -4,10 +4,11 @@ locals {
   person_owned_parameters = { staging = ["allowed-cidrs"] }
   # Two naming patterns, both derived here and in the environment module, never passed in:
   #   bmh-<env>-<purpose>  everything the environment owns: policies, bucket, topic, alarms, pipeline roles, instance.
-  #   bmh-<purpose>-<env>  IAM users (bmh-server-<env>, bmh-email-<env>, bmh-restore-<env>) and the operator role.
+  #   bmh-<purpose>-<env>  IAM users (bmh-server-<env>, bmh-logs-<env>, bmh-email-<env>, bmh-restore-<env>) and the operator role.
   names = { for environment in keys(var.environments) : environment => {
     restore_policy = "bmh-${environment}-restore-policy"
     server_policy  = "bmh-${environment}-server-policy"
+    logs_policy    = "bmh-${environment}-logs-policy"
     email_policy   = "bmh-${environment}-email-policy"
     bucket         = "bmh-${environment}-backups-${var.aws_account_id}-${var.aws_region}-an" # S3 account-regional namespace, as in the module
     sns_topic      = "bmh-${environment}-backup-alerts"
@@ -18,6 +19,7 @@ locals {
   service_users = merge(
     { for environment in keys(var.environments) : "${environment}-restore" => { environment = environment, kind = "restore" } },
     { for environment in keys(var.environments) : "${environment}-server" => { environment = environment, kind = "server" } },
+    { for environment in keys(var.environments) : "${environment}-logs" => { environment = environment, kind = "logs" } },
     { for environment in keys(var.environments) : "${environment}-email" => { environment = environment, kind = "email" } },
   )
   state_keys = { for environment in keys(var.environments) : environment => "bmh/${environment}/terraform.tfstate" }
@@ -242,8 +244,6 @@ resource "aws_iam_role_policy" "staging_destroy" {
       ]
     },
     {
-      Sid    = "DeleteTerraformManagedParameters"
-    {
       Sid      = "DeleteEnvironmentLogGroups"
       Effect   = "Allow"
       Action   = ["logs:DeleteLogGroup", "logs:DeleteRetentionPolicy", "logs:DeleteMetricFilter"]
@@ -261,6 +261,8 @@ resource "aws_iam_role_policy" "staging_destroy" {
       Action   = ["sns:DeleteTopic"]
       Resource = "arn:aws:sns:${var.aws_region}:${var.aws_account_id}:${local.names[each.key].sns_topic}"
     },
+    {
+      Sid    = "DeleteTerraformManagedParameters"
       Effect = "Allow"
       Action = ["ssm:DeleteParameter"]
       Resource = concat(
