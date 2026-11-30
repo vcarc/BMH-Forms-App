@@ -36,7 +36,9 @@ resource "aws_iam_user_policy_attachment" "restore" {
   lifecycle { create_before_destroy = true }
 }
 
-# The one identity of the server: backup upload, backup metric, logs and the alert email. It can read and list nothing.
+# The identity of the server's own scripts: backup upload, backup metric and the alert email. It can read and list nothing.
+# TEMPORARY: it still carries PublishApplicationLogs, because the CloudWatch agent signed in with this identity before it got its own (bmh-logs-<env>,
+# below). Remove that statement once the agent runs as cwagent with the logs key on staging and logs are flowing, so no running server loses its logs.
 # The description below is the original one: AWS cannot edit a policy description, so changing it would replace the policy.
 resource "aws_iam_policy" "server" {
   for_each    = var.environments
@@ -75,6 +77,27 @@ resource "aws_iam_user_policy_attachment" "server" {
   for_each   = var.environments
   user       = aws_iam_user.service["${each.key}-server"].name
   policy_arn = aws_iam_policy.server[each.key].arn
+  lifecycle { create_before_destroy = true }
+}
+
+# The CloudWatch agent's identity, separate from the server's scripts: it only creates its log streams and writes events to this
+# environment's three log groups, which Terraform creates (so no CreateLogGroup), and it can touch nothing else.
+resource "aws_iam_policy" "logs" {
+  for_each    = var.environments
+  name        = local.names[each.key].logs_policy
+  description = "Write the server's journal to this environment's CloudWatch log groups."
+  policy = jsonencode({ Version = "2012-10-17", Statement = [{
+    Sid      = "PublishApplicationLogs"
+    Effect   = "Allow"
+    Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    Resource = [for service in ["app", "nginx", "backup"] : "arn:aws:logs:${var.aws_region}:${var.aws_account_id}:log-group:/bmh/${each.key}/${service}:log-stream:*"]
+  }] })
+  lifecycle { create_before_destroy = true }
+}
+resource "aws_iam_user_policy_attachment" "logs" {
+  for_each   = var.environments
+  user       = aws_iam_user.service["${each.key}-logs"].name
+  policy_arn = aws_iam_policy.logs[each.key].arn
   lifecycle { create_before_destroy = true }
 }
 

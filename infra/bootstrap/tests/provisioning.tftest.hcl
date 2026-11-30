@@ -133,7 +133,7 @@ run "staging_may_delete_only_what_terraform_created_there" {
 run "service_policies_are_static_least_privilege" {
   command = plan
   assert {
-    condition     = length(aws_iam_user.service) == 3 && length(aws_iam_user_policy_attachment.restore) == 1 && length(aws_iam_user_policy_attachment.server) == 1 && length(aws_iam_user_policy_attachment.email) == 1 && alltrue([for user in aws_iam_user.service : user.permissions_boundary == null])
+    condition     = length(aws_iam_user.service) == 4 && length(aws_iam_user_policy_attachment.logs) == 1 && length(aws_iam_user_policy_attachment.restore) == 1 && length(aws_iam_user_policy_attachment.server) == 1 && length(aws_iam_user_policy_attachment.email) == 1 && alltrue([for user in aws_iam_user.service : user.permissions_boundary == null])
     error_message = "Each service user gets exactly one bootstrap-owned policy and no permission boundary."
   }
   assert {
@@ -142,7 +142,7 @@ run "service_policies_are_static_least_privilege" {
   }
   assert {
     condition     = [for s in jsondecode(aws_iam_policy.server["staging"].policy).Statement : s.Sid] == ["S3BackupUpload", "PublishBackupHealth", "PublishApplicationLogs", "SendServerAlerts"] && toset(jsondecode(aws_iam_policy.server["staging"].policy).Statement[0].Action) == toset(["s3:PutObject", "s3:AbortMultipartUpload"]) && jsondecode(aws_iam_policy.server["staging"].policy).Statement[0].Resource == "arn:aws:s3:::bmh-staging-backups-000000000000-us-east-1-an/mysql/*"
-    error_message = "The server identity uploads backups only under mysql/, publishes the metric and writes logs."
+    error_message = "The server identity uploads backups only under mysql/, publishes the metric and writes logs (until the log agent's own identity replaces that)."
   }
   assert {
     condition     = !strcontains(aws_iam_policy.server["staging"].policy, "ssm:") && !strcontains(aws_iam_policy.server["staging"].policy, "s3:Get") && !strcontains(aws_iam_policy.server["staging"].policy, "s3:List") && !strcontains(aws_iam_policy.server["staging"].policy, "s3:Delete") && alltrue([for arn in jsondecode(aws_iam_policy.server["staging"].policy).Statement[2].Resource : startswith(arn, "arn:aws:logs:us-east-1:000000000000:log-group:/bmh/staging/")])
@@ -312,3 +312,22 @@ run "only_staging_may_delete_its_logs_alarms_and_alert_topic" {
   }
 }
 
+run "the_log_agent_has_its_own_identity_that_only_writes_its_environments_logs" {
+  command = plan
+  variables {
+    github_repository = "synthetic-owner/synthetic-repo"
+    environments      = { staging = {}, prod = {} }
+  }
+  assert {
+    condition     = aws_iam_user.service["staging-logs"].name == "bmh-logs-staging" && aws_iam_policy.logs["prod"].name == "bmh-prod-logs-policy" && length(aws_iam_user_policy_attachment.logs) == 2
+    error_message = "Each environment gets a bmh-logs-<env> user with its own bmh-<env>-logs-policy."
+  }
+  assert {
+    condition     = toset(flatten([for s in jsondecode(aws_iam_policy.logs["staging"].policy).Statement : s.Action])) == toset(["logs:CreateLogStream", "logs:PutLogEvents"]) && alltrue([for resource in flatten([for s in jsondecode(aws_iam_policy.logs["staging"].policy).Statement : s.Resource]) : startswith(resource, "arn:aws:logs:us-east-1:000000000000:log-group:/bmh/staging/") && endswith(resource, ":log-stream:*")])
+    error_message = "The log agent may only create streams and put events, in this environment's three log groups."
+  }
+  assert {
+    condition     = !strcontains(aws_iam_policy.logs["staging"].policy, "s3:") && !strcontains(aws_iam_policy.logs["staging"].policy, "sns:") && !strcontains(aws_iam_policy.logs["staging"].policy, "cloudwatch:")
+    error_message = "The log agent's identity holds nothing but logs: no S3, SNS or CloudWatch metric permission."
+  }
+}

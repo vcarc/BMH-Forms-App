@@ -102,7 +102,7 @@ class TestCreateSecretsRun(unittest.TestCase):
     def test_creates_what_is_missing_then_changes_nothing(self):
         first = self.run_playbook()
         self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
-        for name in ('secret-key', 'db-password', 'db-root-password', 'redis-password', 'server-access-key', 'server-secret-key', 'mail-username', 'mail-password'):
+        for name in ('secret-key', 'db-password', 'db-root-password', 'redis-password', 'server-access-key', 'server-secret-key', 'logs-access-key', 'logs-secret-key', 'mail-username', 'mail-password'):
             self.assertIn(f'%bmh%staging%{name}', self.stored())
         self.assertEqual(self.parameter('staging', 'server-secret-key').read_text(), 'fake-secret-value')
         self.assertEqual(self.parameter('staging', 'mail-username').read_text(), 'AKIAFAKEKEY')
@@ -138,10 +138,11 @@ class TestCreateSecretsRun(unittest.TestCase):
         self.assertEqual(self.parameter('prod', 'mail-username').read_text(), 'AKIAHANDMADE')
         self.assertEqual(self.parameter('prod', 'mail-password').read_text(), 'hand-made-password')
         self.assertEqual(self.parameter('prod', 'db-password').read_text(), 'kept-password')
-        for name in ('secret-key', 'db-root-password', 'redis-password', 'server-access-key', 'server-secret-key'):
+        for name in ('secret-key', 'db-root-password', 'redis-password', 'server-access-key', 'server-secret-key', 'logs-access-key', 'logs-secret-key'):
             self.assertIn(f'%bmh%prod%{name}', self.stored())
         calls = self.calls()
         self.assertIn('iam create-access-key --user-name bmh-server-prod', calls)
+        self.assertIn('iam create-access-key --user-name bmh-logs-prod', calls)
         self.assertNotIn('bmh-email-prod', calls)
         self.assertNotIn('delete-parameters', calls)
 

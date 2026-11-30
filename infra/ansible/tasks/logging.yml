@@ -40,16 +40,52 @@
       MaxRetentionSec=7day
   notify: Restart system journal
 
-# Points the agent at the server profile of the AWS credentials file that configuration.yml writes.
+# The agent runs as its own user (run_as_user in cloudwatch.json.j2), which reads the journal through the systemd-journal group and signs
+# in with its own IAM identity (bmh-logs-<env>: it can only write this environment's log streams). The key is not the server's: the backup
+# scripts' profile (configuration.yml) cannot write logs, and a stolen log key cannot touch backups.
+- name: Create the collector's user
+  ansible.builtin.user:
+    name: cwagent
+    system: true
+    shell: /usr/sbin/nologin
+    create_home: false
+    groups: systemd-journal
+    append: true
+
+- name: Write the collector's AWS credentials
+  ansible.builtin.copy:
+    dest: /etc/bmh/cloudwatch-credentials
+    owner: cwagent
+    group: cwagent
+    mode: '0400'
+    content: |
+      [bmh-logs-{{ bmh_environment }}]
+      aws_access_key_id = {{ bmh_ssm['/bmh/' ~ bmh_environment ~ '/logs-access-key'].Value }}
+      aws_secret_access_key = {{ bmh_ssm['/bmh/' ~ bmh_environment ~ '/logs-secret-key'].Value }}
+      region = {{ bmh_region }}
+  no_log: true
+  notify: Load CloudWatch configuration
+
+# The key must belong to this environment's logs user: the account alone would accept another environment's key or another user's.
+- name: Verify the collector's profile is the IAM user of this environment
+  ansible.builtin.command:
+    argv: [aws, --profile, "bmh-logs-{{ bmh_environment }}", --region, "{{ bmh_ssm_region }}", sts, get-caller-identity, --query, Arn, --output, text]
+  environment:
+    AWS_SHARED_CREDENTIALS_FILE: /etc/bmh/cloudwatch-credentials
+  register: bmh_logs_identity
+  changed_when: false
+  failed_when: bmh_logs_identity.stdout | trim != 'arn:aws:iam::' ~ bmh_account_id ~ ':user/bmh-logs-' ~ bmh_environment
+  become_user: cwagent
+
 - name: Configure the agent credential profile
   ansible.builtin.copy:
     dest: /opt/aws/amazon-cloudwatch-agent/etc/common-config.toml
     owner: root
-    mode: '0600'
+    mode: '0644'
     content: |
       [credentials]
-      shared_credential_profile = "bmh-server-{{ bmh_environment }}"
-      shared_credential_file = "{{ bmh_home }}/.aws/credentials"
+      shared_credential_profile = "bmh-logs-{{ bmh_environment }}"
+      shared_credential_file = "/etc/bmh/cloudwatch-credentials"
   notify: Load CloudWatch configuration
 
 - name: Configure journal collection
