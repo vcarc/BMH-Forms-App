@@ -1,0 +1,38 @@
+name: Scan image for vulnerabilities
+description: Save every HIGH and CRITICAL finding of one image as a JSON report, print the table from it and fail only for CRITICAL findings that have a fix.
+# Trivy runs from a signed, digest-pinned container (TRIVY_VERSION in versions.env, loaded into the job environment by the caller). One scan saves the
+# report; the table printed from that file keeps unfixed findings visible; a second scan fails the step (exit code 10) only for CRITICAL findings that
+# have a fix. Any other non-zero exit code is a scanner error and fails the step too. Used by CI (images built in the job, named by ID) and by
+# Scan Images (published and third-party images, named by reference).
+inputs:
+  image:
+    description: The image to scan, as a reference or as the ID of an image in the local Docker.
+    required: true
+  name:
+    description: Report name; the report is saved as trivy-<name>.json.
+    required: true
+  reports:
+    description: Folder, relative to the workspace, that receives the report.
+    default: test-artifacts/verification
+  registry-login:
+    description: "'true' signs in to the image's registry with the workflow's token; only for GHCR images, never for another registry."
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Scan image
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        REPORT: ${{ inputs.name }}
+        REPORTS: ${{ inputs.reports }}
+        REGISTRY_LOGIN: ${{ inputs.registry-login }}
+        TRIVY_USERNAME: ${{ github.actor }}
+        TRIVY_PASSWORD: ${{ github.token }}
+      run: |
+        mkdir -p "$REPORTS"
+        auth=(); if [ "$REGISTRY_LOGIN" = true ]; then auth=(-e TRIVY_USERNAME -e TRIVY_PASSWORD); fi
+        trivy() { docker run --rm "${auth[@]}" -v /var/run/docker.sock:/var/run/docker.sock -v trivy-cache:/root/.cache -v "$PWD/$REPORTS:/reports" ghcr.io/aquasecurity/trivy:"$TRIVY_VERSION" "$@"; }
+        trivy image --scanners vuln --severity HIGH,CRITICAL --format json --output "/reports/trivy-$REPORT.json" --quiet "$IMAGE"
+        trivy convert --format table --quiet "/reports/trivy-$REPORT.json"
+        trivy image --scanners vuln --severity CRITICAL --ignore-unfixed --exit-code 10 --quiet "$IMAGE"

@@ -1,0 +1,144 @@
+# Scans the images that run in production for known vulnerabilities, with the shared scan-image action (the Trivy container pinned in versions.env).
+# - Every Monday, and on request: the application and Nginx images of the newest release (digests from its release record) and the four third-party
+#   images pinned in versions.env (MySQL, Redis, Certbot, phpMyAdmin). An upstream rebuild fixes findings without any change in this repository.
+# - On a pull request that changes versions.env: only the third-party images whose pin changed. The application and Nginx images that such a pull request
+#   builds are already scanned by CI.
+# A fixable CRITICAL finding, or a scanner error, fails the run. HIGH findings and unfixed CRITICAL findings are counted in the run summary and saved
+# as JSON reports (7 days, like the CI reports). Most HIGH findings have no fix yet: failing on them would only block releases until upstream rebuilds.
+
+name: Scan Images
+run-name: "${{ github.event_name == 'pull_request' && format('PR #{0}', github.event.pull_request.number) || 'main' }}: Scan Runtime Images"
+
+'on':
+  schedule:
+    - cron: '17 5 * * 1'
+  pull_request:
+    branches: [main]
+    paths: [versions.env]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: scan-images-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  scan:
+    name: Scan Runtime Images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # contents: the checkout and the release record. packages: pull the private GHCR images with the workflow's token.
+    permissions:
+      contents: read
+      packages: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check Out Source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Load Image Versions
+        run: grep -E '^[A-Z_]+_VERSION=' versions.env >> "$GITHUB_ENV"
+
+      # A pull request is checked out as a merge with its base (the first parent): the lines of versions.env it added say which pins changed.
+      # A scheduled or manual run scans all four.
+      - name: Choose Third-Party Images
+        id: images
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            changed=$(git diff -U0 HEAD^1 HEAD -- versions.env | sed -n 's/^+\([A-Z_]*_VERSION\)=.*/\1/p' | tr '\n' ' ')
+          else
+            changed='DB_VERSION REDIS_VERSION CERTBOT_VERSION PHPMYADMIN_VERSION '
+          fi
+          echo "Scanning third-party images for: ${changed:-nothing}"
+          for pin in DB_VERSION REDIS_VERSION CERTBOT_VERSION PHPMYADMIN_VERSION; do
+            case " $changed " in *" $pin "*) echo "$pin=true" >> "$GITHUB_OUTPUT" ;; *) echo "$pin=false" >> "$GITHUB_OUTPUT" ;; esac
+          done
+
+      # The newest release's record names the published images by digest (private, in GHCR). The token goes to the registry named in each image, so
+      # the record is only used when CI created the release and both images are this repository's, by digest: a record cannot send the token elsewhere.
+      - name: Find Published Images
+        id: published
+        if: ${{ github.event_name != 'pull_request' }}
+        run: |
+          gh release view --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,author > "$RUNNER_TEMP/meta.json"
+          jq -e '(.tagName | test("^release-[0-9]+-[0-9]+$")) and .isDraft == false and .author.login == "github-actions[bot]"' "$RUNNER_TEMP/meta.json" > /dev/null \
+            || { echo "::error::The newest release is not a published release created by CI."; exit 1; }
+          gh release download "$(jq -r .tagName "$RUNNER_TEMP/meta.json")" --repo "$GITHUB_REPOSITORY" --pattern release.json --output "$RUNNER_TEMP/release.json"
+          export REPO_IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}" DIGEST='^[a-z0-9./_-]+@sha256:[0-9a-f]{64}$'
+          jq -e '(.image | test(env.DIGEST) and startswith(env.REPO_IMAGE + "@")) and (.nginx_image | test(env.DIGEST) and startswith(env.REPO_IMAGE + "-nginx@"))' \
+            "$RUNNER_TEMP/release.json" > /dev/null || { echo "::error::The release record does not name this repository's images by digest."; exit 1; }
+          jq -r '"application=\(.image)", "nginx=\(.nginx_image)"' "$RUNNER_TEMP/release.json" >> "$GITHUB_OUTPUT"
+
+      # Every image is scanned even when an earlier scan failed, so one run reports them all; the run fails if any scan did.
+      - name: Scan Published Application Image
+        if: ${{ steps.published.outcome == 'success' }}
+        uses: ./.github/actions/scan-image
+        with:
+          image: ${{ steps.published.outputs.application }}
+          name: application
+          reports: reports
+          registry-login: 'true'
+
+      - name: Scan Published Nginx Image
+        if: ${{ !cancelled() && steps.published.outcome == 'success' }}
+        uses: ./.github/actions/scan-image
+        with:
+          image: ${{ steps.published.outputs.nginx }}
+          name: nginx
+          reports: reports
+          registry-login: 'true'
+
+      - name: Scan MySQL Image
+        if: ${{ !cancelled() && steps.images.outputs.DB_VERSION == 'true' }}
+        uses: ./.github/actions/scan-image
+        with:
+          image: mysql:${{ env.DB_VERSION }}
+          name: mysql
+          reports: reports
+
+      - name: Scan Redis Image
+        if: ${{ !cancelled() && steps.images.outputs.REDIS_VERSION == 'true' }}
+        uses: ./.github/actions/scan-image
+        with:
+          image: redis:${{ env.REDIS_VERSION }}
+          name: redis
+          reports: reports
+
+      - name: Scan Certbot Image
+        if: ${{ !cancelled() && steps.images.outputs.CERTBOT_VERSION == 'true' }}
+        uses: ./.github/actions/scan-image
+        with:
+          image: certbot/certbot:${{ env.CERTBOT_VERSION }}
+          name: certbot
+          reports: reports
+
+      - name: Scan phpMyAdmin Image
+        if: ${{ !cancelled() && steps.images.outputs.PHPMYADMIN_VERSION == 'true' }}
+        uses: ./.github/actions/scan-image
+        with:
+          image: phpmyadmin/phpmyadmin:${{ env.PHPMYADMIN_VERSION }}
+          name: phpmyadmin
+          reports: reports
+
+      - name: Summarize Findings
+        if: ${{ !cancelled() }}
+        run: |
+          shopt -s nullglob
+          for report in reports/trivy-*.json; do
+            jq -r --arg name "$(basename "$report" .json | sed 's/^trivy-//')" '[.Results[]?.Vulnerabilities[]?] as $v
+              | "- \($name): CRITICAL \($v | map(select(.Severity == "CRITICAL")) | length) (\($v | map(select(.Severity == "CRITICAL" and .FixedVersion)) | length) fixable), HIGH \($v | map(select(.Severity == "HIGH")) | length) (\($v | map(select(.Severity == "HIGH" and .FixedVersion)) | length) fixable)"' \
+              "$report" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: Save Scan Reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-scan-reports-${{ github.run_id }}
+          path: reports/
+          retention-days: 7

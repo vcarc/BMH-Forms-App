@@ -317,41 +317,61 @@ class TestCiWorkflow(unittest.TestCase):
                 self.assertEqual(runs(self.step[name]["if"], context, failed), expected, name)
         self.assertIn("down", self.step["Stop Test Stack"]["run"])
 
-    def scan(self, step_name, fail_on=()):
+    def scan(self, image, name, fail_on=()):
+        """Run the shared scan-image step the way CI calls it, with its inputs as environment (what the composite action maps them to)."""
+        step = yaml.safe_load((ROOT / ".github/actions/scan-image/action.yml").read_text())["runs"]["steps"][0]
         with tempfile.TemporaryDirectory(prefix="scan-") as directory:
             temp = Path(directory)
             bin_dir = self.fake_docker(temp, fail_on=fail_on)
-            result = run_step(self.step[step_name], {"BMH_TEST_APP_IMAGE": "sha256:app", "BMH_TEST_NGINX_IMAGE": "sha256:nginx",
-                                                     "TRIVY_VERSION": "9.9.9@sha256:" + "d" * 64}, bin_dir, cwd=temp)
+            result = run_step(step, {"IMAGE": image, "REPORT": name, "REPORTS": "test-artifacts/verification", "REGISTRY_LOGIN": "false",
+                                     "TRIVY_VERSION": "9.9.9@sha256:" + "d" * 64}, bin_dir, cwd=temp)
             return result, self.calls(temp)
 
     def test_each_runtime_image_gets_one_saved_report_a_table_from_it_and_a_gate_that_blocks_only_fixable_critical_findings(self):
-        for step, image, report in (("Scan Application Image", "sha256:app", "trivy-application.json"), ("Scan Nginx Image", "sha256:nginx", "trivy-nginx.json")):
+        action = yaml.safe_load((ROOT / ".github/actions/scan-image/action.yml").read_text())
+        for step, image, report in (("Scan Application Image", "sha256:app", "application"), ("Scan Nginx Image", "sha256:nginx", "nginx")):
             with self.subTest(step=step):
-                result, calls = self.scan(step)
+                # CI calls the shared action, with the image it built and a report name; the action's own default is the folder uploaded with the test reports.
+                self.assertEqual(self.step[step]["uses"], "./.github/actions/scan-image")
+                self.assertEqual(self.step[step]["with"], {"image": "${{ env.BMH_TEST_" + ("APP" if report == "application" else "NGINX") + "_IMAGE }}", "name": report})
+                result, calls = self.scan(image, report)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 scan, table, gate = calls
                 for call in calls:
                     self.assertIn("ghcr.io/aquasecurity/trivy:9.9.9@sha256:" + "d" * 64, call)
+                    # No registry credentials leave the job for an image that is not from GHCR (and CI scans local images).
+                    self.assertNotIn("TRIVY_PASSWORD", call)
                 # The report keeps unfixed findings and is saved in the folder that is uploaded with the test reports; it never fails the job.
                 self.assertIn("--severity HIGH,CRITICAL --format json", scan)
-                self.assertIn(f"--output /reports/{report}", scan)
+                self.assertIn(f"--output /reports/trivy-{report}.json", scan)
                 self.assertTrue(scan.endswith(image), scan)
                 self.assertNotIn("--ignore-unfixed", scan)
                 self.assertNotIn("--exit-code", scan)
-                self.assertIn(f"convert --format table --quiet /reports/{report}", table)
+                self.assertIn(f"convert --format table --quiet /reports/trivy-{report}.json", table)
                 # Only the gate can fail on findings, with its own exit code, so a scanner error (exit code 1) is never mistaken for a finding.
                 self.assertIn("--severity CRITICAL --ignore-unfixed --exit-code 10", gate)
                 self.assertTrue(gate.endswith(image), gate)
         upload = next(step for step in self.jobs["publish"]["steps"] if step["name"] == "Upload Test Reports")["with"]["path"]
         self.assertEqual(upload, "test-artifacts/verification/")
-        self.assertIn('-v "$PWD/test-artifacts/verification:/reports"', self.step["Scan Application Image"]["run"])
+        self.assertEqual(action["inputs"]["reports"]["default"] + "/", upload)
+        self.assertIn('-v "$PWD/$REPORTS:/reports"', action["runs"]["steps"][0]["run"])
+
+    def test_registry_credentials_reach_trivy_only_when_the_caller_asks_for_them(self):
+        step = yaml.safe_load((ROOT / ".github/actions/scan-image/action.yml").read_text())["runs"]["steps"][0]
+        for login, expected in (("false", False), ("true", True)):
+            with tempfile.TemporaryDirectory(prefix="scan-") as directory:
+                temp = Path(directory)
+                bin_dir = self.fake_docker(temp)
+                result = run_step(step, {"IMAGE": "ghcr.io/o/r@sha256:" + "a" * 64, "REPORT": "application", "REPORTS": "reports", "REGISTRY_LOGIN": login,
+                                         "TRIVY_VERSION": "9.9.9"}, bin_dir, cwd=temp)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(all("-e TRIVY_USERNAME -e TRIVY_PASSWORD" in call for call in self.calls(temp)), expected, login)
 
     def test_a_fixable_critical_finding_or_a_scanner_error_fails_the_step(self):
-        result, calls = self.scan("Scan Application Image", fail_on=["--exit-code 10"])
+        result, calls = self.scan("sha256:app", "application", fail_on=["--exit-code 10"])
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(len(calls), 3)
-        result, calls = self.scan("Scan Application Image", fail_on=["image --scanners vuln --severity HIGH,CRITICAL"])
+        result, calls = self.scan("sha256:app", "application", fail_on=["image --scanners vuln --severity HIGH,CRITICAL"])
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(len(calls), 1, "a scanner error must stop the step before any gate decision")
 
