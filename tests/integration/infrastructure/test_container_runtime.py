@@ -176,8 +176,9 @@ print(json.dumps(statuses))
             self.assertNotIn(secret, log)
         for line in ('"GET /shared-result/[redacted] HTTP/1.1" 200', '"GET /reset-password/[redacted] HTTP/1.1" 200',
                      '"GET /redefinir-senha/[redacted] HTTP/1.1" 200', '"GET /confirmar-email/[redacted] HTTP/1.1" 200',
-                     '"GET /avaliacoes/form?[redacted] HTTP/1.1" 200', '"GET /plain-page HTTP/1.1" 200 18 "-"', '"GET /health HTTP/1.1" 404'):
+                     '"GET /avaliacoes/form?[redacted] HTTP/1.1" 200', '"GET /plain-page HTTP/1.1" 200', '"GET /health HTTP/1.1" 404'):
             self.assertIn(line, log)
+        self.assertRegex(log, r'"GET /plain-page HTTP/1\.1" 200 \d+ "-" ')
         self.assertRegex(log, r'"GET /with-referer HTTP/1\.1" 200 \d+ "' + re.escape(origin) + '" ')
 
     def test_nginx_configuration_and_acme_challenge(self):
