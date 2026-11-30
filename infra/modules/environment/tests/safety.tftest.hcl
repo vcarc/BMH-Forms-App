@@ -198,8 +198,8 @@ run "naming_a_static_ip_attaches_it_and_points_dns_at_it" {
   variables {
     environment    = "prod"
     static_ip_name = "synthetic-prod"
-    domain     = "prod.example.test"
-    dns_record = { zone_id = "ZSYNTHETIC" }
+    domain         = "prod.example.test"
+    dns_record     = { zone_id = "ZSYNTHETIC" }
   }
   assert {
     condition     = output.host_configuration.bmh_dns_managed && output.host_configuration.bmh_address == "203.0.113.30" && aws_route53_record.app[0].records == toset(["203.0.113.30"])
