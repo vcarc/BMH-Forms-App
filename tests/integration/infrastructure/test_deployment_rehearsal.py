@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import socket
 import ssl
 import sys
 import subprocess
@@ -18,6 +19,7 @@ import time
 import unittest
 import urllib.request
 import urllib.error
+from unittest import mock
 from uuid import uuid4
 
 # Keep direct unittest execution available on hosts without pytest.
@@ -68,6 +70,12 @@ class TestDeploymentRehearsal(unittest.TestCase):
     def setUp(self):
         self.assertNotEqual(os.geteuid(), 0, 'the deploy user is not root')
         self.engine = shutil.which('docker')
+        # Nginx answers only its configured name (any other TLS server name is rejected), so the test's clients name the domain and the name
+        # resolves to the loopback address of the published port.
+        real_getaddrinfo = socket.getaddrinfo
+        patch = mock.patch('socket.getaddrinfo', lambda host, *args, **kwargs: real_getaddrinfo('127.0.0.1' if host == self.DOMAIN else host, *args, **kwargs))
+        patch.start()
+        self.addCleanup(patch.stop)
         self.project = 'bmh-deploy-check-' + uuid4().hex[:10]
         self.temporary = tempfile.TemporaryDirectory(prefix=self.project + '-')
         self.addCleanup(self.temporary.cleanup)
@@ -183,14 +191,14 @@ if args[:2] == ['image', 'ls']:
 os.execv({self.engine!r}, [{self.engine!r}, *args])
 """)
         # Translate the host-only TLS probe to the fixture's ephemeral loopback
-        # port, avoiding the user's ports 80/443. The actual HTTPS path is used.
+        # port, avoiding the user's ports 80/443. The actual HTTPS path is used, with the configured server name.
         self.stub('curl', f"""import os, subprocess, sys
 command = {self.compose_command!r} + ['port', 'nginx', '443']
 port = subprocess.check_output(command, text=True).strip().rsplit(':', 1)[1]
 args = sys.argv[1:]
 index = args.index('--resolve')
-del args[index:index + 2]
-args = [a.replace('https://synthetic.example.test/', 'https://127.0.0.1:' + port + '/') for a in args]
+args[index + 1] = 'synthetic.example.test:' + port + ':127.0.0.1'
+args = [a.replace('https://synthetic.example.test/', 'https://synthetic.example.test:' + port + '/') for a in args]
 result = subprocess.run(['/usr/bin/curl', *args], capture_output=True, text=True)
 with open({str(self.work / 'curl-debug.log')!r}, 'a') as stream:
     stream.write(str(args) + '\\n' + result.stderr + '\\n')
@@ -198,6 +206,8 @@ sys.stdout.write(result.stdout)
 sys.stderr.write(result.stderr)
 sys.exit(result.returncode)
 """)
+
+    DOMAIN = 'synthetic.example.test'
 
     def stub(self, name, code):
         path = self.work / 'bin' / name
@@ -251,7 +261,7 @@ with app.app_context():
     db.session.commit()
 """)
         port = self.compose('port', 'nginx', '443').rsplit(':', 1)[1]
-        base = 'https://127.0.0.1:' + port
+        base = 'https://' + self.DOMAIN + ':' + port
         context = ssl._create_unverified_context()
         stop = threading.Event()
         errors, submissions = [], []
@@ -266,7 +276,7 @@ with app.app_context():
                     request = urllib.request.Request(base + f'/form1/save-answer?token=rehearsal-form-{index}&prof=1',
                         data=b'{"question_id":1,"answer":3}',
                         headers={'Content-Type': 'application/json', 'X-CSRFToken': token,
-                                 'Referer': 'https://127.0.0.1/login'}, method='POST')
+                                 'Referer': 'https://' + self.DOMAIN + '/login'}, method='POST')
                     with opener.open(request, timeout=15) as response:
                         self.assertEqual(response.status, 200)
                         self.assertTrue(json.load(response)['success'])
@@ -302,7 +312,7 @@ with app.app_context():
         self.compose('restart', 'nginx')
         # Docker may assign a new ephemeral published port on restart.
         port = self.compose('port', 'nginx', '443').rsplit(':', 1)[1]
-        base = 'https://127.0.0.1:' + port
+        base = 'https://' + self.DOMAIN + ':' + port
         deadline = time.monotonic() + 30
         while True:
             try:
