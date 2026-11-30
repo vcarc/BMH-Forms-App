@@ -53,6 +53,7 @@ services:
   # One-day self-signed certificate for Nginx and Mailpit, made with the application image's cryptography library: the hardened Nginx image carries no openssl.
   certificates:
     image: ${BMH_TEST_APP_IMAGE:-bmh-verify-web:test}
+    user: root
     entrypoint: [python, -c]
     command:
       - |
