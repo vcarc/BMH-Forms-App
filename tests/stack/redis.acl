@@ -1,5 +1,3 @@
-# The users of the verification stack: the same rules as infra/ansible/templates/redis.acl.j2, with the synthetic password's hash.
-# tests/unit/test_redis_acl.py keeps the two in step.
 user default off
 user health on nopass resetkeys resetchannels -@all +ping
 user bmh on #0c0351cbda96cde022d6f226d679e3d9d261064d0258e42d956ed2ef15e3642a ~* resetchannels -@all +auth +client|setinfo +client|setname +select +ping +get +mget +set +setnx +setex +del +exists +expire +pexpire +ttl +pttl +incrby +scan +keys +info +script|load +evalsha
