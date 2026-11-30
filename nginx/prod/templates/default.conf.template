@@ -3,9 +3,20 @@
     include /etc/nginx/mime.types;
     default_type application/octet-stream;
 
-    # Logging format
-    log_format main '$remote_addr - $remote_user [$time_local] "$request" '
-                    '$status $body_bytes_sent "$http_referer" '
+    # Logging format. Several links are credentials (a shared result link opens patient results, password reset and email confirmation links
+    # change accounts) and query strings carry form tokens and search terms with patient names: the log keeps the shape of the request,
+    # never those values. The Referer is reduced to its origin, since the browser sends the full previous page address.
+    map $request_uri $log_uri {
+        ~^(?<token_route>/(?:shared-result|reset-password|redefinir-senha|confirmar-email))/ "$token_route/[redacted]";
+        ~^(?<plain_path>[^?]*)\?                                                              "$plain_path?[redacted]";
+        default                                                                              $request_uri;
+    }
+    map $http_referer $log_referer {
+        ~^(?<referer_origin>https?://[^/]+) $referer_origin;
+        default                             "-";
+    }
+    log_format main '$remote_addr - $remote_user [$time_local] "$request_method $log_uri $server_protocol" '
+                    '$status $body_bytes_sent "$log_referer" '
                     '"$http_user_agent" "$http_x_forwarded_for" '
                     'rt=$request_time uct="$upstream_connect_time" '
                     'uht="$upstream_header_time" urt="$upstream_response_time"';

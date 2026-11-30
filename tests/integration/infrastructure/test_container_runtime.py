@@ -4,6 +4,7 @@ BMH_TEST_CONTAINER_RUNTIME=1 python -m unittest tests.integration.infrastructure
 """
 import json
 import os
+import re
 import subprocess
 import tempfile
 import time
@@ -142,6 +143,42 @@ def create_app():
             subprocess.run(['docker', 'rm', '--force', name], capture_output=True)
         subprocess.run(['docker', 'network', 'rm', cls.network], capture_output=True)
         cls.temporary.cleanup()
+
+    def test_access_log_hides_link_tokens_query_strings_and_referers_and_routing_is_unchanged(self):
+        """Real requests through the built image: the redacting maps in the template must be accepted and must change only what is logged."""
+        probe = r"""import json, ssl, sys, urllib.request, urllib.error
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, request, fp, code, message, headers, newurl):
+        return None
+opener = urllib.request.build_opener(NoRedirect, urllib.request.HTTPSHandler(context=ssl._create_unverified_context()))
+statuses = {}
+for path, referer in json.loads(sys.argv[2]):
+    request = urllib.request.Request(sys.argv[1] + path, headers={'Referer': referer} if referer else {})
+    try:
+        with opener.open(request, timeout=5) as response:
+            statuses[path] = response.status
+    except urllib.error.HTTPError as error:
+        statuses[path] = error.code
+print(json.dumps(statuses))
+"""
+        origin = 'https://' + self.domain
+        requests = [
+            ('/shared-result/SYNTHETIC-SHARED-TOKEN', None), ('/reset-password/SYNTHETIC-RESET-TOKEN', None),
+            ('/redefinir-senha/SYNTHETIC-REDEFINE-TOKEN', None), ('/confirmar-email/SYNTHETIC-CONFIRM-TOKEN', None),
+            ('/avaliacoes/form?token=SYNTHETIC-QUERY-TOKEN&search=Maria+Silva', None),
+            ('/plain-page', None), ('/with-referer', origin + '/shared-result/SYNTHETIC-REFERER-TOKEN?x=SYNTHETIC-REFERER-QUERY'), ('/health', None)]
+        statuses = json.loads(docker('run', '--rm', '--network', self.network, '--entrypoint', 'python', self.web_image, '-c', probe, origin, json.dumps(requests)))
+        # Routing is untouched: the application answers every page, and Nginx still hides its own health endpoint.
+        self.assertEqual(statuses, {path: 404 if path == '/health' else 200 for path, _ in requests})
+        log = docker('logs', self.nginx)
+        for secret in ('SYNTHETIC-SHARED-TOKEN', 'SYNTHETIC-RESET-TOKEN', 'SYNTHETIC-REDEFINE-TOKEN', 'SYNTHETIC-CONFIRM-TOKEN', 'SYNTHETIC-QUERY-TOKEN',
+                       'Maria+Silva', 'SYNTHETIC-REFERER-TOKEN', 'SYNTHETIC-REFERER-QUERY'):
+            self.assertNotIn(secret, log)
+        for line in ('"GET /shared-result/[redacted] HTTP/1.1" 200', '"GET /reset-password/[redacted] HTTP/1.1" 200',
+                     '"GET /redefinir-senha/[redacted] HTTP/1.1" 200', '"GET /confirmar-email/[redacted] HTTP/1.1" 200',
+                     '"GET /avaliacoes/form?[redacted] HTTP/1.1" 200', '"GET /plain-page HTTP/1.1" 200 18 "-"', '"GET /health HTTP/1.1" 404'):
+            self.assertIn(line, log)
+        self.assertRegex(log, r'"GET /with-referer HTTP/1\.1" 200 \d+ "' + re.escape(origin) + '" ')
 
     def test_nginx_configuration_and_acme_challenge(self):
         docker('exec', self.nginx, 'nginx', '-t')
