@@ -1,0 +1,58 @@
+"""Runtime permissions of the containers, read from the real Compose files and the seccomp profile; no Docker.
+
+Run from the repo root with `python -m unittest discover -s tests/infra -t .` in a venv with infra/ansible/requirements.txt.
+The application side (the browser's launch flags and the development switch) is in tests/unit/test_container_hardening.py.
+"""
+import json
+from pathlib import Path
+import unittest
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def services(name):
+    return yaml.safe_load((ROOT / name).read_text())["services"]
+
+
+class ComposeHardeningTests(unittest.TestCase):
+    def test_web_gets_what_the_browser_sandbox_needs_and_nothing_more(self):
+        for name in ("docker-compose.prod.yml", "docker-compose.test.yml"):
+            web = services(name)["web"]
+            self.assertEqual(web["cap_drop"], ["ALL"], name)
+            self.assertEqual(web["cap_add"], ["SYS_CHROOT"], name)
+            self.assertIn("no-new-privileges:true", web["security_opt"], name)
+            self.assertIn("seccomp=./deploy/seccomp/chromium.json", web["security_opt"], name)
+            self.assertFalse(web.get("privileged"), name)
+            self.assertNotIn("ipc", web, name)
+
+    def test_the_scheduler_gets_no_capability_and_no_browser_profile(self):
+        scheduler = services("docker-compose.prod.yml")["scheduler"]
+        self.assertEqual(scheduler["cap_drop"], ["ALL"])
+        self.assertNotIn("cap_add", scheduler)
+        self.assertEqual(scheduler["security_opt"], ["no-new-privileges:true"])
+
+    def test_the_data_services_run_unprivileged_with_the_capabilities_that_were_measured(self):
+        compose = services("docker-compose.prod.yml")
+        for name, user in (("db", "mysql"), ("redis", "redis")):
+            self.assertEqual(compose[name]["user"], user, name)
+            self.assertEqual(compose[name]["cap_drop"], ["ALL"], name)
+            self.assertNotIn("cap_add", compose[name], name)
+            self.assertEqual(compose[name]["security_opt"], ["no-new-privileges:true"], name)
+        self.assertTrue(compose["redis"]["read_only"])
+        phpmyadmin = compose["phpmyadmin"]
+        self.assertEqual(phpmyadmin["cap_drop"], ["ALL"])
+        self.assertEqual(sorted(phpmyadmin["cap_add"]), sorted(["SETUID", "SETGID", "NET_BIND_SERVICE", "CHOWN", "DAC_OVERRIDE"]))
+        self.assertEqual(phpmyadmin["security_opt"], ["no-new-privileges:true"])
+        self.assertFalse(phpmyadmin["ports"] if "ports" in phpmyadmin else False, "phpMyAdmin stays off the host ports")
+
+    def test_the_seccomp_profile_denies_by_default(self):
+        profile = json.loads((ROOT / "deploy/seccomp/chromium.json").read_text())
+        self.assertEqual(profile["defaultAction"], "SCMP_ACT_ERRNO")
+        self.assertTrue(profile["syscalls"])
+
+
+
+if __name__ == "__main__":
+    unittest.main()
