@@ -272,9 +272,12 @@ jobs:
       - name: Test Outage Recovery
         run: bash tests/integration/outage_recovery.sh
 
+      # Printed as well as saved: a service that never started (Start Test Stack failed) is then explained in the job log itself.
       - name: Collect Stack Logs
         if: ${{ always() && steps.stack.outcome != 'skipped' }}
-        run: docker compose logs --no-color > test-artifacts/verification/stack.log
+        run: |
+          docker compose ps -a
+          docker compose logs --no-color | tee test-artifacts/verification/stack.log
 
       # The backup and deployment tests start their own containers: the test stack is removed first so they never share its resources.
       - name: Stop Test Stack

@@ -10,7 +10,9 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def rules(text):
-    """Each user's rules without the password hash."""
+    """Each user's rules without the password hash. Redis (before 8.8) rejects any ACL-file line that is not a `user` line, so none is accepted here."""
+    for line in text.splitlines():
+        assert not line.strip() or line.startswith("user "), f"Redis would refuse this ACL line: {line!r}"
     return {line.split()[1]: re.sub(r"#[0-9a-f]{64}", "#hash", line) for line in text.splitlines() if line.startswith("user ")}
 
 
