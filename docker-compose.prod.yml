@@ -1,5 +1,10 @@
 # Run published application and Nginx images on the server.
 # Deployment supplies image versions, settings and secrets. Keep database data between releases.
+# One project for every release: the containers and volumes keep the same names, whichever release folder this file comes from.
+# The scripts run it with --project-directory <the shared folder>, so ./.deploy and ./nginx are the shared state, while BMH_RELEASE_DIR (set by
+# scripts/lib.sh) is the release folder, the only place a release's own files (the seccomp profile) are read from.
+name: bmh-forms-app
+
 x-default-logging: &default-logging
   driver: json-file
   options:
@@ -40,14 +45,25 @@ services:
     ports:
       - "80:80"
       - "443:443"
+    # The image's own start-up renders the server configuration (DOMAIN only) into /etc/nginx/conf.d and runs Nginx as PID 1; the root
+    # filesystem is read-only. The master needs the capabilities to start workers as nginx and to bind ports 80 and 443 (measured).
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETUID, SETGID, NET_BIND_SERVICE]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /etc/nginx/conf.d
+      - /var/cache/nginx
+      - /var/run
+      - /tmp
     volumes:
-      - ./nginx/ssl:/etc/nginx/ssl:ro
-      - ./nginx/certbot:/var/www/certbot
+      # Only the published bundle (chain and key in one file), never Certbot's own folder with the account key.
+      - ./nginx/tls:/etc/nginx/tls:ro
+      - ./nginx/certbot:/var/www/certbot:ro
       - ./.deploy/assets:/srv/bmh-releases:ro
       - ./.deploy/routing:/etc/nginx/routing:ro
     environment:
       DOMAIN: ${DOMAIN:?Set DOMAIN in .env}
-      SSL_MODE: production
     depends_on:
       web:
         condition: service_healthy
@@ -76,14 +92,14 @@ services:
       SCHEDULER_ENABLED: "false"  # The scheduler service runs the scheduled tasks
     # Only web renders PDFs. Chromium keeps its own sandbox: it needs the user namespaces and clone calls that Docker's default
     # seccomp profile blocks, plus SYS_CHROOT; nothing else (no privileged mode, SYS_ADMIN, host IPC or unconfined seccomp).
-    # deploy/seccomp/chromium.json is Playwright's profile (https://playwright.dev/docs/docker), copied from
+    # deploy/seccomp/chromium.json (part of every release) is Playwright's profile (https://playwright.dev/docs/docker), copied from
     # https://raw.githubusercontent.com/microsoft/playwright/main/utils/docker/seccomp_profile.json on 2026-11-29.
     # When Docker or Playwright is updated, diff the new upstream profile against this file and replace it after reviewing the difference.
     cap_drop: [ALL]
     cap_add: [SYS_CHROOT]
     security_opt:
       - no-new-privileges:true
-      - seccomp=./deploy/seccomp/chromium.json
+      - seccomp=${BMH_RELEASE_DIR:?Run docker compose through the scripts of a release (scripts/lib.sh sets BMH_RELEASE_DIR)}/deploy/seccomp/chromium.json
     secrets: *app-secrets
     depends_on:
       db:
@@ -255,23 +271,23 @@ services:
     logging: *default-logging
 
   # Check for certificate renewal every twelve hours.
+  # Never started by `up` (profile): scripts/renew-certificate.sh runs it once, from a systemd timer, with `docker compose run --rm`.
+  # Its folder holds the ACME account key and every certificate version; only the published bundle reaches Nginx.
   certbot:
     image: certbot/certbot:${CERTBOT_VERSION:?Load versions.env}
-    # Clear certbot's own entrypoint so the command below runs in sh.
-    entrypoint: []
+    profiles: [certificates]
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /var/log/letsencrypt
+      - /var/lib/letsencrypt
+      - /tmp
     volumes:
-      - ./nginx/ssl:/etc/letsencrypt
+      - ./.deploy/letsencrypt:/etc/letsencrypt
       - ./nginx/certbot:/var/www/certbot  # Webroot for the HTTP-01 challenge
-    command:
-      - /bin/sh
-      - -c
-      - >
-        trap exit TERM;
-        while :; do
-          sleep 12h & wait $${!};
-          certbot renew --webroot --webroot-path=/var/www/certbot;
-        done
-    restart: unless-stopped
+      - ./nginx/tls:/published            # The one bundle Nginx reads
     networks:
       - bmh-network
     logging: *default-logging

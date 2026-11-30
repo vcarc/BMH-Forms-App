@@ -550,14 +550,15 @@ class TestCdWorkflow(unittest.TestCase):
         for key in ("terraform_action", "deploy"):
             self.assertNotIn(key, self.reusable_trigger["workflow_call"]["inputs"])
 
-    def test_only_a_successful_push_to_main_ci_run_starts_an_automatic_deploy_and_only_staging_gets_it(self):
+    def test_only_a_successful_push_to_main_ci_run_starts_an_automatic_deploy_and_only_staging_gets_it_while_a_manual_prod_release_goes_through_staging(self):
         for context, expected in [(self.automatic(), True), (self.automatic("failure"), False), (self.automatic("cancelled"), False),
                                   (self.automatic(event="pull_request"), False), (self.automatic(event="workflow_dispatch"), False),
                                   (self.automatic(branch="feature"), False), (self.manual(), True)]:
             with self.subTest(run=context["github"].get("event", context["github"])):
                 self.assertEqual(runs(self.resolve["if"], context), expected)
-        released = {"needs": {"resolve": {"result": "success"}}}
-        for context, staging, prod in [(self.automatic(), True, False), (self.manual("staging"), True, False), (self.manual("prod"), False, True)]:
+        released = {"needs": {"resolve": {"result": "success"}, "release-staging": {"result": "success"}}}
+        # Staging is released by every automatic run and every manual run (a prod release deploys the same release to staging first); prod only by a manual prod run.
+        for context, staging, prod in [(self.automatic(), True, False), (self.manual("staging"), True, False), (self.manual("prod"), True, True)]:
             with self.subTest(event=context["github"]["event_name"], environment=context.get("inputs", {}).get("environment")):
                 self.assertEqual(job_runs(self.staging["if"], {**context, **released}), staging)
                 self.assertEqual(job_runs(self.prod["if"], {**context, **released}), prod)
@@ -565,6 +566,35 @@ class TestCdWorkflow(unittest.TestCase):
             for result in ("skipped", "failure"):
                 context = {**self.manual("prod" if name == "release-prod" else "staging"), "needs": {"resolve": {"result": result}}}
                 self.assertFalse(job_runs(self.jobs[name]["if"], context), (name, result))
+
+    def test_prod_waits_for_staging_and_a_staging_that_did_not_succeed_never_lets_it_through(self):
+        # A staging that is intentionally absent ends green (the reusable workflow finds no server and stops), so only success continues.
+        self.assertEqual(self.prod["needs"], ["resolve", "release-staging"])
+        for staging_result, expected in [("success", True), ("failure", False), ("cancelled", False), ("skipped", False)]:
+            context = {**self.manual("prod"), "needs": {"resolve": {"result": "success"}, "release-staging": {"result": staging_result}}}
+            self.assertEqual(job_runs(self.prod["if"], context), expected, staging_result)
+
+    def test_the_state_is_confirmed_with_aws_before_a_server_is_skipped_or_deployed(self):
+        names = [step["name"] for step in self.host["steps"]]
+        confirm = names.index("Confirm with AWS that the server exists, or that it is absent")
+        self.assertGreater(confirm, names.index("Read the server and settings from remote state"))
+        self.assertLess(confirm, names.index("Say that the environment is off"))
+        script = self.host["steps"][confirm]["run"]
+        # Only a NotFoundException counts as absent; any other AWS answer stops the run, and a disagreement with the state does too.
+        self.assertIn("NotFoundException", script)
+        self.assertIn("could not say whether", script)
+        self.assertEqual(script.count("exit 1"), 3)
+
+    def test_a_missing_server_fails_only_the_run_of_the_environment_a_person_asked_for(self):
+        for job, context, expected in [("release-staging", self.manual("staging"), True), ("release-staging", self.manual("prod"), False),
+                                       ("release-staging", self.automatic(), False), ("release-prod", self.manual("prod"), True)]:
+            value = self.jobs[job]["with"]["fail_when_off"]
+            asked = interpolate(value, context) if isinstance(value, str) else value
+            self.assertIs(asked in (True, "true"), expected, (job, context["github"]["event_name"]))
+        fail = next(step for step in self.host["steps"] if step["name"] == "Fail when a person asked for an environment that has no server")
+        self.assertTrue(runs(fail["if"], {"steps": {"host": {"outputs": {"active": "false"}}}, "inputs": {"fail_when_off": True}}))
+        self.assertFalse(runs(fail["if"], {"steps": {"host": {"outputs": {"active": "false"}}}, "inputs": {"fail_when_off": False}}))
+        self.assertFalse(runs(fail["if"], {"steps": {"host": {"outputs": {"active": "true"}}}, "inputs": {"fail_when_off": True}}))
 
     def test_an_automatic_run_deploys_the_release_of_the_attempt_that_completed_and_never_the_newest_or_latest_one(self):
         """Releases are immutable per attempt, so a rerun that finishes while CD runs cannot change what this run deploys."""
@@ -685,7 +715,7 @@ class TestCdWorkflow(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(output, "")
                 self.assertIn("::error::", result.stdout)
-        # A failing check is final: it never falls back to the immutability rule, which is only for history that is gone.
+        # A failing check is final, immutable release or not.
         result, _, _ = self.verify(attempt=self.attempt(conclusion="failure"), immutable=True)
         self.assertNotEqual(result.returncode, 0)
 
@@ -696,37 +726,20 @@ class TestCdWorkflow(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(output, "")
 
-    def test_a_release_whose_actions_history_is_gone_is_deployed_only_when_github_enforces_its_immutability(self):
-        """Never accepted unchecked: refused unless immutable, so rollback stays possible exactly as long as GitHub guarantees the record."""
-        result, output, _ = self.verify(attempt=self.GONE, immutable=False)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(output, "")
-        self.assertIn("::error::", result.stdout)
-        result, output, _ = self.verify(attempt=self.GONE, immutable=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("::warning::", result.stdout)
-        self.assertIn("image=ghcr.io/owner/repo@sha256:", output)
-        # Even then the record itself must still be valid.
-        self.assertNotEqual(self.verify(record=self.record(build_attempt=3), attempt=self.GONE, immutable=True)[0].returncode, 0)
-
-    def test_only_a_missing_attempt_selects_the_immutability_rule_and_every_other_failed_request_stops_the_deploy_even_for_an_immutable_release(self):
-        """Permission errors, rate limits, server errors and network failures do not mean the history is gone: the authorization was not checked, so nothing is deployed."""
-        for name, error in [("no permission", "gh: Forbidden (HTTP 403)"), ("a bad credential", "gh: Bad credentials (HTTP 401)"), ("a rate limit", "gh: API rate limit exceeded (HTTP 429)"),
-                            ("a server error", "gh: Internal Server Error (HTTP 500)"), ("a gateway error", "gh: Bad Gateway (HTTP 502)"),
-                            ("a network failure", "error connecting to api.github.com"), ("an unprocessable request", "gh: Unprocessable Entity (HTTP 422)")]:
+    def test_an_authorization_that_cannot_be_verified_stops_the_deploy_whatever_the_reason(self):
+        """A missing attempt (404), no permission, rate limit, server or network error: nothing is deployed, and immutability never substitutes for the check."""
+        for name, error in [("a missing attempt", "gh: Not Found (HTTP 404)"), ("no permission", "gh: Forbidden (HTTP 403)"), ("a bad credential", "gh: Bad credentials (HTTP 401)"),
+                            ("a rate limit", "gh: API rate limit exceeded (HTTP 429)"), ("a server error", "gh: Internal Server Error (HTTP 500)"),
+                            ("a network failure", "error connecting to api.github.com")]:
             for immutable in (False, True):
                 with self.subTest(name, immutable=immutable):
                     result, output, _ = self.verify(attempt={"__error__": error}, immutable=immutable)
                     self.assertNotEqual(result.returncode, 0)
                     self.assertEqual(output, "")
-                    self.assertIn("::error::", result.stdout)
-                    self.assertNotIn("::warning::", result.stdout)
-
-    def test_immutability_alone_never_replaces_a_failed_authorization_check(self):
-        for change in ({"conclusion": "failure"}, {"head_sha": "c" * 40}, {"event": "pull_request"}):
-            with self.subTest(change):
-                self.assertNotEqual(self.verify(attempt=self.attempt(**change), immutable=True)[0].returncode, 0)
-        self.assertNotEqual(self.verify(record=self.record(build_attempt=3), attempt=self.GONE, immutable=True)[0].returncode, 0)
+                    self.assertIn("could not be verified", result.stdout)
+        result, output, _ = self.verify(attempt=self.GONE, immutable=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(output, "")
 
     def test_staging_and_prod_get_the_very_same_image_pair_from_this_one_job(self):
         for key in ("image", "nginx_image", "revision"):
@@ -735,12 +748,12 @@ class TestCdWorkflow(unittest.TestCase):
         self.assertEqual(self.resolve["outputs"].keys(), {"image", "nginx_image", "revision"})
         self.assertEqual([name for name, job in {**self.jobs, **self.rjobs}.items() if any(step["name"] == "Verify Release" for step in job.get("steps", []))], ["resolve"])
 
-    def test_the_two_releases_are_the_same_workflow_and_prod_does_not_wait_for_staging(self):
+    def test_the_two_releases_are_the_same_workflow_and_prod_waits_for_staging(self):
         """Structural only: GitHub's reusable-workflow calls and job graph cannot be run locally."""
         self.assertEqual(self.staging["uses"], "./.github/workflows/release-environment.yml")
         self.assertEqual(self.staging["uses"], self.prod["uses"])
         self.assertEqual(needs_of(self.staging), ["resolve"])
-        self.assertEqual(needs_of(self.prod), ["resolve"])
+        self.assertEqual(needs_of(self.prod), ["resolve", "release-staging"])
         for job in (self.staging, self.prod):
             self.assertEqual(job["permissions"], {"contents": "read", "id-token": "write", "packages": "read"})
         self.assertNotIn("outputs", self.reusable_trigger["workflow_call"])
@@ -799,16 +812,16 @@ class TestCdWorkflow(unittest.TestCase):
                 self.assertNotIn("continue-on-error", step, step["name"])
         self.assertNotIn("terraform -chdir", yaml.safe_dump(self.deploy))
 
-    def test_a_missing_server_is_skipped_green_after_ci_and_fails_a_manual_run(self):
+    def test_a_missing_server_is_skipped_green_unless_the_environment_was_asked_for(self):
         self.assertNotIn("outputs", self.deploy)
         self.assertNotIn("if", self.deploy["steps"][-1])  # runs only when every step before it succeeded
         self.assertIn("needs.host.outputs.active", self.deploy["if"])
         for output in ("active", "instance", "region", "address", "dns_managed", "configuration"):
             self.assertIn(output, self.host["outputs"])
-        fail = next(step for step in self.host["steps"] if step["name"] == "Fail a manual run when there is no server")
-        for event, expected in [("workflow_run", False), ("workflow_dispatch", True)]:
-            context = {"steps": {"host": {"outputs": {"active": "false"}}}, "github": {"event_name": event}}
-            self.assertEqual(runs(fail["if"], context), expected, event)
+        fail = next(step for step in self.host["steps"] if step["name"] == "Fail when a person asked for an environment that has no server")
+        for asked, expected in [(False, False), (True, True)]:
+            context = {"steps": {"host": {"outputs": {"active": "false"}}}, "inputs": {"fail_when_off": asked}}
+            self.assertEqual(runs(fail["if"], context), expected, asked)
 
     def test_the_registry_token_reaches_only_the_steps_that_talk_to_the_registry(self):
         self.assertNotIn("GHCR_TOKEN", self.deploy.get("env", {}))

@@ -73,7 +73,7 @@ class TestDeploySteps(unittest.TestCase):
         script = "\n".join(line for line in (ROOT / "scripts/ci/server_diagnostics.sh").read_text().splitlines() if not line.lstrip().startswith("#"))
         for forbidden in ("inspect", ".deploy/environment", "printenv", "compose", ".env", "credentials", "GHCR"):
             self.assertNotIn(forbidden, script)
-        self.assertIn(".deploy/deploy.lock", script)
+        self.assertIn("/run/lock/bmh-forms-app.lock", script)
         self.assertIn("fuser", script)
         remote = script.split("<<'REMOTE'")[1]
         before_logs, logs = remote.split('if [ "$1" = true ]; then')

@@ -12,6 +12,8 @@
       expand_argument_vars: false
   vars:
     bmh_source: "{{ playbook_dir }}/../.."
+    # The release folder of the selected commit; releases are never changed once published (tasks/source.yml), and `current` points at the active one.
+    bmh_release: "{{ bmh_root }}/releases/{{ bmh_commit }}"
   pre_tasks:
     - name: Check the target identity
       ansible.builtin.import_tasks: tasks/validate.yml
@@ -37,29 +39,71 @@
           - lookup('ansible.builtin.env', 'GHCR_TOKEN') | length > 0
         fail_msg: Set GHCR_USERNAME and GHCR_TOKEN (CD passes github.actor and github.token).
 
-    - name: Verify the runner checkout matches the selected commit
+    # The revision to deploy (a rollback deploys an earlier one with this checkout's playbooks) must be a commit this checkout has.
+    - name: Verify the selected commit is in the runner checkout
       ansible.builtin.command:
-        argv: [git, -C, "{{ bmh_source }}", rev-parse, HEAD]
+        argv: [git, -C, "{{ bmh_source }}", cat-file, -e, "{{ bmh_commit }}^{commit}"]
       delegate_to: localhost
       become: false
       changed_when: false
-      register: bmh_runner_commit
-      failed_when: bmh_runner_commit.stdout != bmh_commit
   tasks:
-    - name: Copy the release files and sign in to GHCR
+    - name: Put the release folder on the host
       ansible.builtin.import_tasks: tasks/source.yml
 
-    - name: Deploy and verify the application
-      ansible.builtin.import_tasks: tasks/release.yml
+    # The registry login lives in a folder made for this run alone (never ~/.docker), and is removed as root whatever happens.
+    # /run/bmh-docker is created by systemd-tmpfiles (sticky, group docker); a folder older than a day is a leftover of a run that died.
+    - name: Find registry credential folders left by runs that died
+      ansible.builtin.find:
+        paths: "{{ bmh_docker_login_dir | default('/run/bmh-docker') }}"
+        file_type: directory
+        age: 1d
+      register: bmh_stale_logins
 
-    - name: Configure application HTTPS
-      ansible.builtin.import_tasks: tasks/https.yml
-      when: bmh_dns_managed
+    - name: Remove them
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: absent
+      loop: "{{ bmh_stale_logins.files }}"
+      loop_control:
+        label: "{{ item.path }}"
+      become_user: root
 
-    - name: Say that the placeholder certificate stays
-      ansible.builtin.debug:
-        msg: Keeping the placeholder certificate until this environment manages its DNS record.
-      when: not bmh_dns_managed
+    - name: Make a private folder for the registry credentials
+      ansible.builtin.tempfile:
+        state: directory
+        path: "{{ bmh_docker_login_dir | default('/run/bmh-docker') }}"
+        prefix: login-
+      register: bmh_docker_config
+
+    - name: Deploy with the registry credentials, then remove them
+      environment:
+        DOCKER_CONFIG: "{{ bmh_docker_config.path }}"
+      block:
+        # The token goes in on stdin, never in an argument or a log.
+        - name: Sign in to the private container registry
+          ansible.builtin.command:
+            argv: [docker, login, ghcr.io, --username, "{{ lookup('ansible.builtin.env', 'GHCR_USERNAME') }}", --password-stdin]
+            stdin: "{{ lookup('ansible.builtin.env', 'GHCR_TOKEN') }}"
+          no_log: true
+          changed_when: false
+
+        - name: Deploy and verify the application
+          ansible.builtin.import_tasks: tasks/release.yml
+
+        - name: Configure application HTTPS
+          ansible.builtin.import_tasks: tasks/https.yml
+          when: bmh_dns_managed
+
+        - name: Say that the placeholder certificate stays
+          ansible.builtin.debug:
+            msg: Keeping the placeholder certificate until this environment manages its DNS record.
+          when: not bmh_dns_managed
+      always:
+        - name: Remove the registry credentials
+          ansible.builtin.file:
+            path: "{{ bmh_docker_config.path }}"
+            state: absent
+          become_user: root
 
     - name: Set up the scheduled jobs after the database starts
       ansible.builtin.import_tasks: tasks/timers.yml

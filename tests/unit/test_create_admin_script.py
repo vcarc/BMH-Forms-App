@@ -32,6 +32,7 @@ class TestCreateAdminScript(unittest.TestCase):
         (self.root / "docker-compose.prod.yml").write_text("services: {}\n")
         self.script = self.root / "scripts/create_admin.sh"
         shutil.copy(ROOT / "scripts/create_admin.sh", self.script)
+        shutil.copy(ROOT / "scripts/lib.sh", self.root / "scripts/lib.sh")
         self.stub(
             "docker",
             """import json, os, sys
@@ -79,8 +80,8 @@ if 'ps' in sys.argv and not os.getenv('BMH_NO_WEB'):
         self.assertNotIn(CPF, result.stdout + result.stderr)
         self.assertEqual(
             self.commands()[-1]["args"],
-            ["compose", "-f", "docker-compose.prod.yml", "--env-file", "versions.env", "--env-file", ".env",
-             "run", "--rm", "--no-deps", "-T", "web",
+            ["compose", "--project-directory", str(self.root), "--env-file", str(self.root / "versions.env"),
+             "--env-file", str(self.root / ".env"), "run", "--rm", "--no-deps", "-T", "web",
              "flask", "create-admin", "--email", EMAIL, "--name", NAME, "--cpf", CPF, "--cvs-member"],
         )
 

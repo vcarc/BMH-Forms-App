@@ -106,8 +106,8 @@ class TestRateLimitProxy(unittest.TestCase):
 
     def test_nginx_overwrites_forwarded_ip_in_both_environments(self):
         root = Path(__file__).resolve().parents[2]
-        for environment in ('dev', 'prod'):
-            config = (root / 'nginx' / environment / 'nginx.conf').read_text()
+        for path in ('dev/nginx.conf', 'prod/templates/default.conf.template'):
+            config = (root / 'nginx' / path).read_text()
             self.assertNotIn('$proxy_add_x_forwarded_for', config)
             self.assertIn('proxy_set_header X-Forwarded-For $remote_addr;', config)
 

@@ -3,7 +3,9 @@
 # Flow: read the GitHub Release that CI created after every job passed → check its record against the CI run (revision and workflow) → release the environment (release-environment.yml) with the recorded image digests.
 # A release is permanent: it stays as long as it is not deleted, so a rollback is the deploy of an earlier release from the Releases page. The images it names must still exist in the registry.
 # Staging is off most of the time: with no server an automatic run deploys nothing and ends green. Create it by hand with Infra - Terraform (Apply).
-# Prod is never released automatically. A manual run deploys the release that was chosen.
+# Prod is never released automatically. A manual run deploys the release that was chosen, staging first: staging's state is read from Terraform's remote state on every run,
+# so a staging that exists is deployed (and accepted) with that same release before prod; prod starts only when staging succeeded, or when staging is intentionally
+# absent (no server: nothing to deploy, the job ends green and says so). A failed, cancelled or skipped staging deploy never lets prod through.
 # Prerequisites: the GitHub Environment, the bmh-<environment>-plan/apply/deploy roles from infra/bootstrap (applied by hand), the hand-made Parameter Store values (docs/AWS_SETUP.md) and a server created by Infra - Terraform.
 #   Infra - Terraform and the deploy job share the <environment>-host concurrency group, so they never overlap. This workflow has no lock of its own: a CI run that failed would still start a CD run
 #   (it ends skipped) and, sharing a lock, could replace a waiting release.
@@ -56,15 +58,17 @@ jobs:
     # Only the CI workflow creates these releases, as the GitHub Actions bot, and only after every one of its jobs passed.
     - name: Read Release
       run: |
-        gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isImmutable,author > "$RUNNER_TEMP/meta.json"
+        gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,author > "$RUNNER_TEMP/meta.json"
         jq -e --arg tag "$TAG" '.tagName == $tag and .isDraft == false and .author.login == "github-actions[bot]"' "$RUNNER_TEMP/meta.json" > /dev/null \
           || { echo "::error::$TAG is not a published release created by CI."; exit 1; }
         gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern release.json --output "$RUNNER_TEMP/release.json"
 
-    # The record must belong to the tag, name only this repository's images by digest, come from a build attempt that is not later than the authorizing one,
-    # and (after a CI run) carry the revision of that run. The authorizing attempt itself must be a successful push-to-main attempt of ci.yml.
-    # Only when GitHub answers that the attempt does not exist (HTTP 404) is the release trusted on its immutability alone, which protects the record from change but cannot prove the CI authorization;
-    # any other answer (no permission, rate limit, server or network error) stops the deploy, and a failed check is never bypassed.
+    # Two questions, each answered by plain checks that say which one failed:
+    #   1. Is the record (release.json) the one of this tag, and does it name only this repository's images, by digest?
+    #   2. Did CI really authorize it? The record names the CI run attempt that created the release; GitHub must still have that attempt, and it must be a successful
+    #      push to main of ci.yml for the recorded revision. When GitHub cannot answer (the attempt is gone, no permission, rate limit, server or network error) the
+    #      authorization is unverified and nothing is deployed: a failed check is never bypassed.
+    # After a CI run the record must also carry the revision of that run (TRIGGER_REVISION).
     - name: Verify Release
       id: release
       env:
@@ -72,56 +76,71 @@ jobs:
       run: |
         repo="ghcr.io/${GITHUB_REPOSITORY,,}"
         record="$RUNNER_TEMP/release.json"
-        jq -e --arg tag "$TAG" --arg repo "$repo" --arg trigger "$TRIGGER_REVISION" '
-          "release-\(.run_id)-\(.run_attempt)" == $tag and (.revision | test("^[0-9a-f]{40}$")) and ($trigger == "" or .revision == $trigger)
-          and (.build_attempt | . == floor and . >= 1) and .build_attempt <= .run_attempt
-          and (.image | test("^[a-z0-9./_-]+@sha256:[0-9a-f]{64}$") and startswith($repo + "@"))
-          and (.nginx_image | test("^[a-z0-9./_-]+@sha256:[0-9a-f]{64}$") and startswith($repo + "-nginx@"))' "$record" > /dev/null \
-          || { echo "::error::The record of release $TAG is not valid."; exit 1; }
+        digest='^[a-z0-9./_-]+@sha256:[0-9a-f]{64}$'
+
+        # check_record "what must hold" 'jq test on the record'
+        check_record() {
+          jq -e --arg tag "$TAG" --arg repo "$repo" --arg trigger "$TRIGGER_REVISION" --arg digest "$digest" "$2" "$record" > /dev/null \
+            || { echo "::error::The record of release $TAG is not valid: $1."; exit 1; }
+        }
+        check_record 'it is not JSON'                              '.'
+        check_record 'run_id and run_attempt do not match the tag' '"release-\(.run_id)-\(.run_attempt)" == $tag'
+        check_record 'revision is not a full commit hash'          '.revision | test("^[0-9a-f]{40}$")'
+        check_record 'revision is not the one of the CI run'       '$trigger == "" or .revision == $trigger'
+        check_record 'build_attempt is not a whole number from 1 to the authorizing attempt' '(.build_attempt | . == floor and . >= 1) and .build_attempt <= .run_attempt'
+        check_record 'image is not this repository by digest'      '.image | test($digest) and startswith($repo + "@")'
+        check_record 'nginx_image is not this repository by digest' '.nginx_image | test($digest) and startswith($repo + "-nginx@")'
+
         run_id=$(jq -r .run_id "$record")
         attempt=$(jq -r .run_attempt "$record")
-        if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/attempts/$attempt" > "$RUNNER_TEMP/attempt.json" 2> "$RUNNER_TEMP/attempt.err"; then
-          jq -e --arg repo "$GITHUB_REPOSITORY" --arg revision "$(jq -r .revision "$record")" --argjson attempt "$attempt" '
-            .path == ".github/workflows/ci.yml" and .event == "push" and .head_branch == "main" and .conclusion == "success"
-            and .run_attempt == $attempt and .head_sha == $revision and .head_repository.full_name == $repo' "$RUNNER_TEMP/attempt.json" > /dev/null \
-            || { echo "::error::Attempt $attempt of CI run $run_id is not a successful push to main of ci.yml for the recorded revision."; exit 1; }
-        elif grep -q 'HTTP 404' "$RUNNER_TEMP/attempt.err"; then
-          jq -e '.isImmutable == true' "$RUNNER_TEMP/meta.json" > /dev/null \
-            || { echo "::error::GitHub no longer has attempt $attempt of CI run $run_id and release $TAG is not immutable, so its record cannot be trusted."; exit 1; }
-          echo "::warning::GitHub no longer has attempt $attempt of CI run $run_id: $TAG is deployed because it is immutable (the record is protected from change; the CI authorization can no longer be re-checked)."
-        else
-          echo "::error::GitHub could not be asked about attempt $attempt of CI run $run_id, so $TAG was not checked: $(cat "$RUNNER_TEMP/attempt.err")"
-          exit 1
-        fi
+        revision=$(jq -r .revision "$record")
+        attempt_file="$RUNNER_TEMP/attempt.json"
+        gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/attempts/$attempt" > "$attempt_file" 2> "$RUNNER_TEMP/attempt.err" \
+          || { echo "::error::The authorization of $TAG could not be verified: GitHub gave no attempt $attempt of CI run $run_id: $(cat "$RUNNER_TEMP/attempt.err")"; exit 1; }
+        # check_attempt "what must hold" 'jq test on the CI attempt'
+        check_attempt() {
+          jq -e --arg repo "$GITHUB_REPOSITORY" --arg revision "$revision" --argjson attempt "$attempt" "$2" "$attempt_file" > /dev/null \
+            || { echo "::error::Attempt $attempt of CI run $run_id did not authorize $TAG: $1."; exit 1; }
+        }
+        check_attempt 'it is not ci.yml'                '.path == ".github/workflows/ci.yml"'
+        check_attempt 'it is not a push'                '.event == "push"'
+        check_attempt 'it is not on main'               '.head_branch == "main"'
+        check_attempt 'it did not succeed'              '.conclusion == "success"'
+        check_attempt 'it is another attempt'           '.run_attempt == $attempt'
+        check_attempt 'it is another revision'          '.head_sha == $revision'
+        check_attempt 'it is from another repository'   '.head_repository.full_name == $repo'
         jq -r '"image=\(.image)", "nginx_image=\(.nginx_image)", "revision=\(.revision)"' "$record" >> "$GITHUB_OUTPUT"
 
-  # Staging: every automatic run, or a manual run for staging; it deploys only when staging has a server.
+  # Staging: every automatic run and every manual run (for staging, or as the first step of a prod release); it deploys only when staging has a server.
+  # Only a manual run for staging itself fails when there is no server: a prod release goes on without it.
   release-staging:
     name: Release Staging
     needs: resolve
-    if: ${{ !cancelled() && needs.resolve.result == 'success' && (github.event_name == 'workflow_run' || inputs.environment == 'staging') }}
+    if: ${{ !cancelled() && needs.resolve.result == 'success' }}
     uses: ./.github/workflows/release-environment.yml
     with:
       environment: staging
       image: ${{ needs.resolve.outputs.image }}
       nginx_image: ${{ needs.resolve.outputs.nginx_image }}
       revision: ${{ needs.resolve.outputs.revision }}
+      fail_when_off: ${{ github.event_name == 'workflow_dispatch' && inputs.environment == 'staging' }}
     permissions:
       contents: read
       id-token: write
       packages: read
 
-  # Prod: only a manual run. Its infrastructure is changed by hand with Infra - Terraform, never here.
+  # Prod: only a manual run, and only after staging succeeded (or has no server). Its infrastructure is changed by hand with Infra - Terraform, never here.
   release-prod:
     name: Release Prod
-    needs: resolve
-    if: ${{ !cancelled() && needs.resolve.result == 'success' && github.event_name == 'workflow_dispatch' && inputs.environment == 'prod' }}
+    needs: [resolve, release-staging]
+    if: ${{ !cancelled() && needs.resolve.result == 'success' && needs.release-staging.result == 'success' && github.event_name == 'workflow_dispatch' && inputs.environment == 'prod' }}
     uses: ./.github/workflows/release-environment.yml
     with:
       environment: prod
       image: ${{ needs.resolve.outputs.image }}
       nginx_image: ${{ needs.resolve.outputs.nginx_image }}
       revision: ${{ needs.resolve.outputs.revision }}
+      fail_when_off: true
     permissions:
       contents: read
       id-token: write

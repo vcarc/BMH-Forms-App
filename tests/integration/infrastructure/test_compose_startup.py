@@ -59,6 +59,7 @@ class TestComposeStartup(unittest.TestCase):
         self.environment.update(
             DOMAIN="synthetic.example.test",
             DB_USER="bmh_user",
+            BMH_RELEASE_DIR=str(self.root),
             **dict.fromkeys(APP_SECRETS, "synthetic"),
         )
 
@@ -124,11 +125,11 @@ class TestComposeStartup(unittest.TestCase):
         services = self.services()
         for name in ("web", "scheduler"):
             self.assertIs(services[name].get("init"), True, name)
-        for name in ("db", "redis", "nginx", "phpmyadmin", "certbot"):
+        for name in ("db", "redis", "nginx", "phpmyadmin"):
             self.assertNotIn("init", services[name], name)
 
     def test_required_host_variables_fail_before_startup(self):
-        for name in ("DOMAIN", "DB_USER", *APP_SECRETS):
+        for name in ("DOMAIN", "DB_USER", "BMH_RELEASE_DIR", *APP_SECRETS):
             saved = self.environment.pop(name)
             try:
                 with self.subTest(name=name):

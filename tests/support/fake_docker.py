@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 
 APP_SERVICES = ('web', 'scheduler')
-ALL_SERVICES = ('db', 'redis', 'web', 'scheduler', 'nginx', 'certbot', 'phpmyadmin')
+ALL_SERVICES = ('db', 'redis', 'web', 'scheduler', 'nginx', 'phpmyadmin')
 # Third-party service: image name and the versions.env key that selects its tag.
 VERSIONED = {'db': ('mysql', 'DB_VERSION'), 'redis': ('redis', 'REDIS_VERSION'),
              'phpmyadmin': ('phpmyadmin/phpmyadmin', 'PHPMYADMIN_VERSION'),
@@ -107,7 +107,7 @@ def init_database(state, rest):
 
 
 def compose(state, args):
-    while args and args[0] in ('-f', '--env-file'):
+    while args and args[0] in ('-f', '--env-file', '--project-directory'):
         args = args[2:]
     command, rest = args[0], args[1:]
     flags = {a for a in rest if a.startswith('-')}

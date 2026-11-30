@@ -5,11 +5,16 @@
 #   deploy_rolling                 a new web container starts beside the old one; no downtime.
 #   deploy_with_maintenance_page   the application stops while MySQL/Redis change or a migration runs.
 # On failure, recover_from_failure cleans up what the reached phase left half done and says what to do next.
+# The release folder (RELEASE) holds this script and the Compose file; ROOT holds the state every release shares; see scripts/lib.sh.
+# The whole run is one critical section under the host lock, including the pre-migration backup, the migration, the rollback and the retention
+# of old releases; `current` is switched to this release only after the new release answers over HTTPS.
 # Usage: bash scripts/deploy.sh IMAGE [--maintenance]   (see usage below)
 set -euo pipefail
+# shellcheck source=scripts/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 # Shared state. Each variable is set by the function named on its line and read by later steps and by recovery.
-ROOT='' STATE='' DOMAIN=''                    # prepare_environment
+RELEASE='' ROOT='' STATE='' DOMAIN=''         # bmh_locate (lib.sh), prepare_environment
 image='' maintenance=false                    # parse_arguments
 release='' compose_config=''                  # prepare_images
 old_web=''                                    # check_server_is_ready: the running web container, if any
@@ -38,10 +43,6 @@ Rollback: run this script with an older image.
 EOF
 }
 
-die() { echo "$*" >&2; exit 1; }
-
-dc() { docker compose --env-file versions.env --env-file .env "$@"; }
-
 parse_arguments() {
     local argument
     for argument in "$@"; do
@@ -58,21 +59,26 @@ parse_arguments() {
 prepare_environment() {
     # A dropped SSH session must not kill a deploy half way.
     trap '' HUP PIPE
-    ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+    bmh_locate
     cd "$ROOT"
-    STATE=$ROOT/.deploy
     [ -f .env ] || die 'Missing .env: the server is not configured. Run the Configure step first.'
-    # One deploy at a time. The backup timer and restore.sh lock this file too; backup.sh itself takes no lock, so
-    # the one this script starts cannot deadlock. The kernel releases the lock when the script ends, even killed.
+    # One deploy at a time, and none beside a backup, a restore, a certificate publication or the weekly update.
+    acquire_host_lock 0
     mkdir -p "$STATE/routing" "$STATE/assets"
     chmod 755 "$STATE/routing" "$STATE/assets"
-    exec 9> "$STATE/deploy.lock"
-    flock -n 9 || die 'Another deploy or the daily backup is running (.deploy/deploy.lock is held); wait for it to finish and run this again.'
-    # Compose reads .env itself; versions.env holds the image versions.
-    export COMPOSE_FILE=docker-compose.prod.yml
-    [ ! -f "$STATE/compose.logging.yml" ] || COMPOSE_FILE+=:.deploy/compose.logging.yml
+    # Nginx includes this file: it exists before Nginx first starts, and names the web service until a deploy names a container.
+    if [ ! -f "$STATE/routing/web.conf" ]; then
+        printf 'server web:5000;\n' > "$STATE/routing/web.conf.new"
+        chmod 644 "$STATE/routing/web.conf.new"
+        mv "$STATE/routing/web.conf.new" "$STATE/routing/web.conf"
+    fi
+    bmh_compose_files
     DOMAIN=$(sed -n "s/^DOMAIN=[\"']\{0,1\}\([A-Za-z0-9.-]*\)[\"']\{0,1\}$/\1/p" .env)
     [ -n "$DOMAIN" ] || die 'DOMAIN is missing from .env.'
+    # A restore that did not finish leaves the application stopped on purpose: only the documented --maintenance deploy continues it.
+    if [ -e "$STATE/restore-in-progress" ] && [ "$maintenance" != true ]; then
+        die 'A database restore did not finish (.deploy/restore-in-progress): the application stays stopped. Check the database, then run: scripts/deploy.sh IMAGE --maintenance'
+    fi
 }
 
 # ---- Docker and Compose queries ----
@@ -206,18 +212,15 @@ check_server_is_ready() {
     heading 'Checking the server'
     old_web=$(dc ps -q web)
     if [ "$(printf '%s\n' "$old_web" | grep -c .)" -gt 1 ]; then
-        die 'More than one web container is running; inspect "docker compose ps" first.'
+        die 'More than one web container is running; inspect "scripts/compose.sh ps" first.'
     fi
-    # Certificates belong to Ansible. A symlink counts as present: on a server the pair links into Certbot's
-    # root-only live/ and archive/ folders, which this user cannot read (Nginx reads them as root).
-    local file
-    for file in nginx/ssl/cert.pem nginx/ssl/key.pem; do
-        if [ ! -e "$file" ] && [ ! -L "$file" ]; then
-            die 'No certificate for Nginx (nginx/ssl/cert.pem and key.pem): run the deploy playbook (infra/ansible/deploy.yml), which creates a placeholder until Certbot issues the real one.'
-        fi
-    done
+    # The certificate belongs to Ansible and scripts/renew-certificate.sh: one bundle (chain and key) in nginx/tls, which Certbot's
+    # container (root) may have written, so it is only tested for, never read, here.
+    if [ ! -e nginx/tls/bundle.pem ]; then
+        die 'No certificate for Nginx (nginx/tls/bundle.pem): run the deploy playbook (infra/ansible/deploy.yml), which creates a placeholder until Certbot issues the real one.'
+    fi
     # While only the placeholder certificate exists, the smoke check cannot verify the certificate.
-    if [ -f nginx/ssl/.placeholder ]; then
+    if [ -f nginx/tls/.placeholder ]; then
         export BMH_SMOKE_INSECURE=1
     fi
 }
@@ -250,7 +253,7 @@ check_database_root_password() {
 # then uses that container's own root password (backup.sh), the data services are recreated with the files, and the second call creates the account.
 ensure_backup_account() {
     heading 'Checking the database backup account'
-    BMH_DB_CONTAINER=$(dc ps -q db) bash scripts/database-accounts.sh
+    BMH_DB_CONTAINER=$(dc ps -q db) bash "$RELEASE/scripts/database-accounts.sh"
 }
 
 release_is_running_and_healthy() {
@@ -305,7 +308,7 @@ back_up_database_if_needed() {
         # shellcheck source=/dev/null
         . "$ROOT/.deploy/environment"
         set +a
-        BMH_DB_CONTAINER=$database bash scripts/backup.sh pre-migration
+        BMH_DB_CONTAINER=$database bash "$RELEASE/scripts/backup.sh" pre-migration
     )
 }
 
@@ -337,15 +340,15 @@ update_data_services() {
     phase=data_services
     # `up` reported an error but both look healthy now: nothing is known to be broken, so nothing is replaced.
     [ -n "$failed" ] ||
-        die 'Compose reported an error while starting MySQL or Redis, although both look healthy now. Nothing was replaced. Inspect: docker compose ps; docker compose logs db redis. The application stays stopped.'
+        die 'Compose reported an error while starting MySQL or Redis, although both look healthy now. Nothing was replaced. Inspect: scripts/compose.sh ps; scripts/compose.sh logs db redis. The application stays stopped.'
     case "$failed" in
         *' db'*)
             dbid=$(dc ps -a -q db)
-            [ -n "$dbid" ] || die 'The MySQL container is missing after the restart. Inspect: docker compose ps -a; docker compose logs db. The application stays stopped.'
+            [ -n "$dbid" ] || die 'The MySQL container is missing after the restart. Inspect: scripts/compose.sh ps -a; scripts/compose.sh logs db. The application stays stopped.'
             state=$(docker inspect -f '{{.State.Status}}' "$dbid" 2>/dev/null || echo unknown)
             # Still starting or recovering: replacing it now could corrupt the data.
             [ "$state" = exited ] ||
-                die "The new MySQL did not become healthy but is not stopped (state: $state; it may be recovering). Inspect the MySQL logs: docker compose logs db. The application stays stopped." ;;
+                die "The new MySQL did not become healthy but is not stopped (state: $state; it may be recovering). Inspect the MySQL logs: scripts/compose.sh logs db. The application stays stopped." ;;
     esac
     case "$failed" in *' db'*) [ "$restore_db" = true ] ||
         die 'MySQL did not become healthy with the new image or configuration, and the previous one cannot be started by itself: a different MySQL series may have upgraded the data, and a settings change has no previous definition on disk. Do not start the old MySQL by hand; the pre-update backup is in S3 (mysql/pre-migration/). The settings come from docker-compose.prod.yml, versions.env and Parameter Store (rendered into .env by Configure): never edit .env by hand. The application stays stopped.' ;; esac
@@ -433,7 +436,7 @@ update_other_services() {
     heading 'Updating the other services'
     local pma_before
     pma_before=$(dc ps -q phpmyadmin)
-    dc up -d --no-deps nginx phpmyadmin certbot
+    dc up -d --no-deps nginx phpmyadmin
     # Nginx resolves phpMyAdmin when it loads its configuration: reload after phpMyAdmin was recreated.
     if [ "$(dc ps -q phpmyadmin)" != "$pma_before" ]; then
         reload_nginx || echo 'WARNING: nginx could not be reloaded; check /admin/phpmyadmin.' >&2
@@ -446,7 +449,7 @@ check_public_https() {
     local smoke_options smoke_ok proxy_image
     proxy_image=$(running_image nginx)
     if [ "$proxy_image" != "$BMH_NGINX_IMAGE" ]; then
-        die "Nginx runs $proxy_image, not $BMH_NGINX_IMAGE. Inspect: docker compose ps nginx; then deploy again."
+        die "Nginx runs $proxy_image, not $BMH_NGINX_IMAGE. Inspect: scripts/compose.sh ps nginx; then deploy again."
     fi
     smoke_options=(--fail --silent --show-error --connect-timeout 3 --max-time 10)
     [ "${BMH_SMOKE_INSECURE:-}" != 1 ] || smoke_options+=(--insecure)
@@ -481,12 +484,45 @@ remove_old_images_and_assets() {
     rm -rf -- "$STATE"/assets/.extract.*
 }
 
+# The release becomes the active one only now, after it answered over HTTPS: `current` (what the systemd units and an operator use) is switched
+# atomically (rename over the link), and the release it replaces is remembered as the one to roll back to. Nothing to do in a plain checkout.
+activate_release() {
+    [ "$RELEASE" != "$ROOT" ] || return 0
+    local name previous
+    name=$(basename "$RELEASE")
+    previous=$(readlink "$ROOT/current" 2>/dev/null || true)
+    [ "$previous" != "releases/$name" ] || return 0
+    if [ -n "$previous" ]; then
+        printf '%s\n' "${previous#releases/}" > "$STATE/previous-release.new"
+        mv "$STATE/previous-release.new" "$STATE/previous-release"
+    fi
+    ln -sfn "releases/$name" "$ROOT/current.new"
+    mv -T "$ROOT/current.new" "$ROOT/current"
+    echo "Release $name is now the active release (current)."
+}
+
+# Release folders are kept for a rollback: the active one, the one before it, this one and the newest few; older ones and the leftovers of an
+# interrupted preparation go. Runs inside the deploy's critical section, so no other release is being activated meanwhile.
+prune_releases() {
+    [ "$RELEASE" != "$ROOT" ] || return 0
+    local protected directory
+    protected="|$(readlink "$ROOT/current" 2>/dev/null | sed 's#^releases/##')|$(cat "$STATE/previous-release" 2>/dev/null || true)|$(basename "$RELEASE")|"
+    { ls -1dt "$ROOT"/releases/*/ 2>/dev/null || true; } | tail -n +5 | while IFS= read -r directory; do
+        case "$protected" in *"|$(basename "$directory")|"*) continue ;; esac
+        chmod -R u+w "$directory"
+        rm -rf -- "$directory"
+    done
+    find "$ROOT/releases" -maxdepth 1 -name '.prepare-*' -mmin +1440 -exec chmod -R u+w {} + -exec rm -rf -- {} + 2>/dev/null || true
+}
+
 # ---- Failure recovery ----
 on_exit() {
     local status=$?
     trap - EXIT INT TERM
     if [ "$status" -ne 0 ]; then
         recover_from_failure
+        # The release that took traffic is the one running: `current` says so until CD (or an operator) deploys another. Otherwise it stays on the old release.
+        if [ -e "$STATE/$MARKER" ]; then activate_release || echo 'WARNING: could not switch current to the release that is running.' >&2; fi
         echo 'Deployment FAILED.' >&2
     fi
     exit "$status"
@@ -509,7 +545,7 @@ recover_from_failure() {
             echo "$app_stopped_message" >&2
             ;;
         data_services)
-            echo 'The application is stopped because MySQL or Redis did not start. Do not redeploy the old image. Inspect: docker compose ps; docker compose logs db redis. Then put docker-compose.prod.yml and versions.env back to the previous commit (or restore the previous Parameter Store value and run Configure) and run scripts/deploy.sh <image> again.' >&2
+            echo 'The application is stopped because MySQL or Redis did not start. Do not redeploy the old image. Inspect: scripts/compose.sh ps; scripts/compose.sh logs db redis. Then put docker-compose.prod.yml and versions.env back to the previous commit (or restore the previous Parameter Store value and run Configure) and run scripts/deploy.sh <image> again.' >&2
             ;;
         migrating)
             if [ "$path" = maintenance ]; then
@@ -521,7 +557,7 @@ recover_from_failure() {
                     echo 'The scheduler is still stopped.' >&2
                 fi
             fi
-            echo "Inspect: .deploy/migrations.log, then: COMPOSE_FILE=docker-compose.prod.yml BMH_APP_IMAGE=$image docker compose --env-file versions.env --env-file .env run --rm --no-deps -T web flask --app app.database:create_migration_app db current" >&2
+            echo "Inspect: .deploy/migrations.log, then: BMH_APP_IMAGE=$image scripts/compose.sh run --rm --no-deps -T web flask --app app.database:create_migration_app db current" >&2
             ;;
         scheduler_stopped | live)
             if [ "$scheduler_stopped" = true ]; then
@@ -571,6 +607,7 @@ deploy_with_maintenance_page() {
     heading 'Stopping the application (visitors see the maintenance page)'
     phase=app_stopped
     dc stop web scheduler
+    bmh_route_to_maintenance
     if [ "$db_changed" = true ] || [ "$redis_changed" = true ]; then
         update_data_services
     fi
@@ -662,10 +699,14 @@ main() {
     ensure_backup_account
     update_other_services
     check_public_https
+    activate_release
     if [ -n "$path" ]; then
         remove_old_images_and_assets
     fi
+    prune_releases
     rm -f "$STATE/$MARKER"
+    # A deploy that follows a restore ends the restore: the application runs again.
+    rm -f "$STATE/restore-in-progress"
     echo "Deployed release $release ($image)."
 }
 

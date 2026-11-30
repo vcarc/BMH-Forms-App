@@ -1,29 +1,58 @@
 ---
-# Imported by deploy.yml after the release: the systemd units that run by themselves.
-#   bmh-backup@    daily database backup at 06:00 UTC (scripts/backup.sh)
-#   bmh-maintenance-*@    weekly updates on Wednesday 03:30 Sao Paulo, and a health check after every boot (scripts/server-maintenance.sh)
-# The unit files come from the checkout the deploy just updated. Ansible runs as root here, so no sudo is needed.
+# Imported by deploy.yml after the release, as root (the only root part of a deploy): the systemd units that run by themselves.
+#   bmh-backup@           daily database backup at 06:00 UTC (scripts/backup.sh)
+#   bmh-certificate@      certificate issue, renewal and publication, twice a day (scripts/renew-certificate.sh)
+#   bmh-maintenance-*@    weekly updates on Wednesday 03:30 Sao Paulo, and a health check after every boot
+# Everything root reads comes from the CD runner's checkout of the revision (copied from the controller, not from the folders on the server that the
+# deployment user can write): the unit files, and the one script root runs, /usr/local/sbin/bmh-server-update (scripts/server-update.sh), with its settings.
+# The user units run the active release (`current`), which deploy.sh switches after the new release works.
 # Nothing runs now: the first backup is at the next 06:00 UTC, the first update at the next Wednesday, the first check at the next boot.
-- name: Install the backup and server maintenance units
+- name: Install the backup, certificate and server maintenance units
   ansible.builtin.copy:
-    src: "{{ bmh_root }}/deploy/systemd/{{ item }}"
+    src: "{{ bmh_source }}/deploy/systemd/{{ item }}"
     dest: "/etc/systemd/system/{{ item }}"
-    remote_src: true
     owner: root
     group: root
     mode: '0644'
-  loop: [bmh-backup@.service, bmh-backup@.timer, bmh-maintenance-update@.service, bmh-maintenance-update@.timer, bmh-maintenance-check@.service]
+  loop:
+    - bmh-backup@.service
+    - bmh-backup@.timer
+    - bmh-certificate@.service
+    - bmh-certificate@.timer
+    - bmh-certificate-alert@.service
+    - bmh-maintenance-update@.service
+    - bmh-maintenance-update@.timer
+    - bmh-maintenance-check@.service
+
+- name: Install the one script root runs, and its settings
+  ansible.builtin.copy:
+    src: "{{ bmh_source }}/scripts/server-update.sh"
+    dest: /usr/local/sbin/bmh-server-update
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Write the settings of the update script
+  ansible.builtin.copy:
+    dest: /etc/bmh/maintenance.env
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      BMH_USER={{ bmh_user }}
+      BMH_ROOT={{ bmh_root }}
 
 - name: Reload systemd so it sees the unit files
   ansible.builtin.systemd_service:
     daemon_reload: true
 
-- name: Enable the backup and weekly update timers
+- name: Enable the backup, certificate and weekly update timers
   ansible.builtin.systemd_service:
     name: "{{ item }}@{{ bmh_user }}.timer"
     enabled: true
     state: started
-  loop: [bmh-backup, bmh-maintenance-update]
+  # No certificate timer where this environment does not manage its DNS record: there is nothing to issue.
+  loop: "{{ ['bmh-backup', 'bmh-maintenance-update'] + (['bmh-certificate'] if bmh_dns_managed else []) }}"
 
 # Enabled, not started: it runs after the next boot, and a deploy does not wait for it.
 - name: Enable the health check after boot

@@ -2,7 +2,8 @@
 # Trigger: called by cd.yml only (workflow_call), once per environment; never run on its own.
 # Flow: read the server and its settings from the Terraform state (no server: say so in the summary and stop green) → Ansible configure and deploy (temporary SSH and HTTPS access,
 #   secrets check, deploy by image digest, live-site check, previous release put back on failure, access closed).
-# No server: the environment is off. A push deploys nothing and stays green; a manual run for it fails, because the person asked for that environment. Create an environment with Infra - Terraform (Apply).
+# No server: the environment is off. It is read from Terraform's state on every run and confirmed with AWS (Lightsail); a disagreement or an AWS error stops the run, it never skips a deploy. Without fail_when_off the run deploys nothing and stays green (a push, or staging as the first step of a prod
+# release); with it, it fails, because the person asked for that environment. Create an environment with Infra - Terraform (Apply).
 # Lock: the deploy job and Infra - Terraform both take the <environment>-host group, so a deploy never overlaps a plan, an apply or a destroy.
 name: CD - Release Environment
 
@@ -28,6 +29,11 @@ name: CD - Release Environment
         required: false
         default: ''
         description: The full 40-character commit on main that the images were built from.
+      fail_when_off:
+        type: boolean
+        required: false
+        default: false
+        description: Fail when the environment has no server (a person asked for this environment); otherwise say so and finish green.
 
 permissions:
   contents: read
@@ -93,13 +99,36 @@ jobs:
           echo "configuration=$(jq -c '.host_configuration.value + {bmh_domain: (.domain.value | rtrimstr("."))}' "$RUNNER_TEMP/outputs.json")"
         } >> "$GITHUB_OUTPUT"
 
+    # Terraform's state alone never decides that an environment is off: AWS is asked too. Only "the state lists no server and AWS has none" skips a deploy;
+    # a server the state lacks, a server the state lists that AWS lacks, and any AWS error (permission, throttling, network) stop the run.
+    - name: Confirm with AWS that the server exists, or that it is absent
+      run: |
+        name=$(jq -r '.instance_name.value // empty' "$RUNNER_TEMP/outputs.json")
+        expected=${name:-bmh-$ENVIRONMENT}
+        if aws lightsail get-instance --instance-name "$expected" --region "$AWS_REGION" > /dev/null 2> "$RUNNER_TEMP/aws.err"; then
+          exists=true
+        elif grep -q 'NotFoundException' "$RUNNER_TEMP/aws.err"; then
+          exists=false
+        else
+          echo "::error::AWS could not say whether $expected exists, so nothing is skipped or deployed: $(head -c 300 "$RUNNER_TEMP/aws.err")"
+          exit 1
+        fi
+        if [ "${{ steps.host.outputs.active }}" = true ] && [ "$exists" = false ]; then
+          echo "::error::Terraform's state lists $expected but AWS has no such server. Fix the state or the environment (Infra - Terraform); nothing was deployed."
+          exit 1
+        fi
+        if [ "${{ steps.host.outputs.active }}" != true ] && [ "$exists" = true ]; then
+          echo "::error::AWS has a server $expected that Terraform's state does not list, so the environment is not off. Fix the state (Infra - Terraform); nothing was deployed or skipped."
+          exit 1
+        fi
+
     - name: Say that the environment is off
       if: ${{ steps.host.outputs.active != 'true' }}
       run: |
         echo "$ENVIRONMENT is off: nothing deployed. Run Infra - Terraform with the action Apply to create it." >> "$GITHUB_STEP_SUMMARY"
 
-    - name: Fail a manual run when there is no server
-      if: ${{ steps.host.outputs.active != 'true' && github.event_name == 'workflow_dispatch' }}
+    - name: Fail when a person asked for an environment that has no server
+      if: ${{ steps.host.outputs.active != 'true' && inputs.fail_when_off }}
       run: |
         echo "::error::$ENVIRONMENT has no server. Run Infra - Terraform with the action Apply to create it, then run CD again."
         exit 1

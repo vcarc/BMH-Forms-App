@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Puts the previous release back after a failed deploy or a failed acceptance check, once the new release may have taken traffic.
+# Puts the previous release back after a failed deploy or a failed acceptance check, once the new release may have taken traffic: its images and, when
+# the server recorded it, the same release folder (the earlier commit's files, still on the server), so the Compose definition, scripts and units are the
+# ones that ran with those images. Without a recorded revision it is the previous images with the new release's files.
 # Interface (environment variables; run it from any folder, it changes into the release folder itself):
 #   DEPLOY_OUTCOME     outcome of the deploy step: failure, success or skipped (the acceptance step failed when it is not failure).
-#   RUNNER_TEMP        folder with release.json (the release settings) and previous-images.json (the image digests that were running before the deploy).
+#   RUNNER_TEMP        folder with release.json (the release settings) and previous-images.json (the image digests, and the release revision, that were running before the deploy).
 #   BMH_SSH_CONFIG     the ssh configuration written by the ssh-access action (host bmh-target).
 #   GHCR_USERNAME, GHCR_TOKEN   registry sign-in for the playbook (the server pulls the older digests).
 #   ANSIBLE_CONFIG, ANSIBLE_INVENTORY  set by ssh-access (from the checkout of main, not the release folder).
@@ -26,5 +28,12 @@ digest='^ghcr\.io/[a-z0-9_./-]+@sha256:[0-9a-f]{64}$'
 [[ "$image" =~ $digest && "$nginx" =~ $digest ]] || { echo "::warning::No previous release by digest was recorded (first deploy?); the site stays on the new release."; exit 0; }
 
 cd "$RUNNER_TEMP/release"
-ansible-playbook infra/ansible/deploy.yml --extra-vars "@$RUNNER_TEMP/release.json" --extra-vars "bmh_image=$image bmh_nginx_image=$nginx" \
+revision=$(jq -r '.revision // ""' "$RUNNER_TEMP/previous-images.json")
+options=(--extra-vars "bmh_image=$image bmh_nginx_image=$nginx")
+if [[ "$revision" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$revision^{commit}" 2> /dev/null; then
+  options+=(--extra-vars "bmh_commit=$revision")
+else
+  echo "::notice::No earlier release folder was recorded; the previous images are put back with the files of the new release."
+fi
+ansible-playbook infra/ansible/deploy.yml --extra-vars "@$RUNNER_TEMP/release.json" "${options[@]}" \
   || { echo "::error::Putting the previous release back failed; the site may still run the new release. Check the server."; exit 1; }

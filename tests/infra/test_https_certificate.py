@@ -1,173 +1,199 @@
-"""The shell of infra/ansible/tasks/https.yml against a recording docker stub, never real Docker or Certbot.
+"""scripts/renew-certificate.sh (and the deploy step that runs it) against a recording docker stub, never real Docker, Certbot or Nginx.
 
-Run from the repo root with `python -m unittest discover -s tests/infra -t .` in a venv with infra/ansible/requirements.txt, as root for the host tests.
+The stub plays Certbot's containers (issue, publish, restore) and Nginx (`nginx -t`, reload) and an `openssl` that reports the fingerprint of the certificate
+Nginx currently serves; a reload makes it serve the published one unless RELOAD_APPLIES=0.
+Run from the repo root with `python -m unittest discover -s tests/infra -t .` in a venv with infra/ansible/requirements.txt.
 """
 
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
-import textwrap
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
+OLD = ':'.join(['AA'] * 32)
+NEW = ':'.join(['BB'] * 32)
+
+DOCKER = """import json, os, sys
+from pathlib import Path
+state = Path(os.environ['BMH_STATE'])
+args = sys.argv[1:]
+with open(os.environ['BMH_COMMAND_LOG'], 'a') as output:
+    output.write(json.dumps(args) + '\\n')
+while args[:1] == ['compose'] or args[:1] and args[0] in ('--project-directory', '--env-file'):
+    args = args[1:] if args[0] == 'compose' else args[2:]
+command = args[0]
+if command == 'run':
+    text = ' '.join(args)
+    if '.bundle.restore' in text:
+        sys.exit(int(os.environ.get('RESTORE_RC', '0')))
+    if '.good.new' in text:
+        sys.exit(0)
+    if '--entrypoint sh' in text:
+        if os.environ.get('PUBLISH_RC', '0') != '0':
+            print('The certificate expires within a day.', file=sys.stderr)
+            sys.exit(int(os.environ['PUBLISH_RC']))
+        (state / 'trust').write_text(args[-1])
+        print(os.environ.get('PUBLISH_RESULT', 'published'))
+        print(os.environ.get('PUBLISH_FP', '%(new)s'))
+        sys.exit(0)
+    sys.exit(int(os.environ.get('CERTBOT_RC', '0')))
+if command == 'exec' and 'nginx' in args:
+    if '-t' in args:
+        sys.exit(int(os.environ.get('NGINX_T_RC', '0')))
+    if '-s' in args:
+        if os.environ.get('RELOAD_APPLIES', '1') == '1':
+            (state / 'served').write_text(os.environ.get('PUBLISH_FP', '%(new)s'))
+        sys.exit(0)
+sys.exit(0)
+""" % {'new': NEW}
+
+OPENSSL = """import os, sys
+from pathlib import Path
+if sys.argv[1] == 's_client':
+    sys.exit(0)
+served = Path(os.environ['BMH_STATE']) / 'served'
+if not served.exists():
+    sys.exit(1)
+print('sha256 Fingerprint=' + served.read_text())
+"""
 
 
-class TestHttpsCertificate(unittest.TestCase):
+class TestRenewCertificate(unittest.TestCase):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix="bmh-certificate-test-")
+        self.temporary = tempfile.TemporaryDirectory(prefix='bmh-certificate-test-')
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name).resolve()
-        self.bin = self.root / "bin"
-        self.bin.mkdir()
-        self.log = self.root / "commands.jsonl"
-        self.environment = dict(
-            os.environ,
-            PATH=str(self.bin) + os.pathsep + os.environ["PATH"],
-            BMH_COMMAND_LOG=str(self.log),
-        )
-        self.stub(
-            "docker",
-            """import json, os, sys
-with open(os.environ['BMH_COMMAND_LOG'], 'a') as output:
-    output.write(json.dumps({'args': sys.argv[1:], 'cwd': os.getcwd()}) + '\\n')
-if os.getenv('BMH_FAIL_COMMAND') and os.environ['BMH_FAIL_COMMAND'] in ' '.join(sys.argv):
-    sys.exit(19)
-if 'bmh-certificates' in sys.argv:
-    import subprocess
-    from pathlib import Path
-    args = sys.argv[sys.argv.index('-ec') + 1:]
-    args[2] = str(Path.cwd() / 'nginx/ssl')
-    sys.exit(subprocess.run(['sh', '-ec', *args]).returncode)
-""",
-        )
+        for folder in ('scripts', 'bin', '.deploy', 'nginx/tls', 'state'):
+            (self.root / folder).mkdir(parents=True)
+        for name in ('renew-certificate.sh', 'lib.sh'):
+            shutil.copy(ROOT / 'scripts' / name, self.root / 'scripts' / name)
+        (self.root / '.env').write_text("DOMAIN='staging.example.test'\n")
+        (self.root / '.deploy/environment').write_text('BMH_DOMAIN=staging.example.test\n')
+        (self.root / 'nginx/tls/.placeholder').touch()
+        (self.root / 'host.lock').touch()
+        (self.root / 'state/served').write_text(OLD)
+        self.log = self.root / 'commands.jsonl'
+        self.environment = dict(os.environ, PATH=str(self.root / 'bin') + os.pathsep + os.environ['PATH'], BMH_COMMAND_LOG=str(self.log),
+                                BMH_STATE=str(self.root / 'state'), BMH_LOCK_FILE=str(self.root / 'host.lock'))
+        self.environment.pop('BMH_LOCK_HELD', None)
+        self.environment.pop('BMH_ACME_SERVER', None)
+        self.stub('docker', DOCKER)
+        self.stub('openssl', OPENSSL)
+        self.stub('sleep', 'pass\n')
 
     def stub(self, name, source):
-        path = self.bin / name
-        path.write_text(f"#!{sys.executable}\n" + source)
+        path = self.root / 'bin' / name
+        path.write_text(f'#!{sys.executable}\n' + source)
         path.chmod(0o755)
 
-    def run_script(self, path, *args):
-        return subprocess.run(
-            ["bash", str(path), *args],
-            cwd=self.bin,
-            env=self.environment,
-            text=True,
-            capture_output=True,
-            timeout=15,
-        )
+    def run_script(self, **variables):
+        return subprocess.run(['bash', str(self.root / 'scripts/renew-certificate.sh')], env=dict(self.environment, **variables),
+                              text=True, capture_output=True, timeout=60)
 
-    def certificate_task(self):
-        task = (ROOT / 'infra/ansible/tasks/https.yml').read_text()
-        program = textwrap.dedent(task.split('  ansible.builtin.shell: |\n', 1)[1].split('  args:', 1)[0])
-        script = self.root / 'certificate-task.sh'
-        script.write_text('cd "' + str(self.root) + '"\nDOMAIN=${DOMAIN-synthetic.example.test}\n' + program)
-        return script
+    def calls(self):
+        return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
 
-    def commands(self):
-        return (
-            [json.loads(line) for line in self.log.read_text().splitlines()]
-            if self.log.exists()
-            else []
-        )
+    def ran(self, *words):
+        return [i for i, call in enumerate(self.calls()) if all(word in ' '.join(call) for word in words)]
 
-    def test_issued_certificate_replaces_the_placeholder_and_renewal_preserves_symlinks(self):
-        script = self.certificate_task()
-        self.stub(
-            "docker",
-            """import json, os, sys
-from pathlib import Path
-with open(os.environ['BMH_COMMAND_LOG'], 'a') as output:
-    output.write(json.dumps({'args': sys.argv[1:], 'cwd': os.getcwd()}) + '\\n')
-if 'bmh-certificates' in sys.argv:
-    import subprocess
-    args = sys.argv[sys.argv.index('-ec') + 1:]
-    args[2] = str(Path.cwd() / 'nginx/ssl')
-    sys.exit(subprocess.run(['sh', '-ec', *args]).returncode)
-if 'certonly' in sys.argv:
-    assert Path('nginx/ssl/cert.pem').is_file()
-    assert Path('nginx/ssl/key.pem').is_file()
-    target = Path('nginx/ssl/live/synthetic.example.test')
-    target.mkdir(parents=True, exist_ok=True)
-    for name in ('fullchain.pem', 'privkey.pem'):
-        (target / name).write_text('synthetic issued certificate')
-""",
-        )
-        # The deploy playbook leaves the placeholder pair and its marker before Certbot runs.
-        (self.root / "nginx/ssl").mkdir(parents=True, exist_ok=True)
-        for name in ("cert.pem", "key.pem", ".placeholder"):
-            (self.root / "nginx/ssl" / name).write_text("")
-        for _ in range(2):
-            result = self.run_script(script, "synthetic.example.test")
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            for name, target in (
-                ("cert.pem", "fullchain.pem"),
-                ("key.pem", "privkey.pem"),
-            ):
-                path = self.root / "nginx/ssl" / name
-                self.assertEqual(
-                    os.readlink(path), "live/synthetic.example.test/" + target
-                )
-                self.assertEqual(path.read_text(), "synthetic issued certificate")
-        self.assertTrue(all(item["cwd"] == str(self.root) for item in self.commands()))
-        calls = [item["args"] for item in self.commands()]
-        self.assertFalse(any("up" in args for args in calls))
-        self.assertFalse(any("restart" in args for args in calls))
-        checks = [i for i, args in enumerate(calls) if args[-3:] == ["nginx", "nginx", "-t"]]
-        reloads = [i for i, args in enumerate(calls) if args[-2:] == ["-s", "reload"]]
-        self.assertEqual(len(checks), 2)
-        self.assertEqual(len(reloads), 2)
-        self.assertTrue(all(check < reload for check, reload in zip(checks, reloads)))
-        self.assertEqual(result.returncode, 0)
-        self.assertNotIn("/health", result.stdout)
-        # Installing the real certificate ends the placeholder state that deploy.sh remembers.
-        self.assertFalse((self.root / "nginx/ssl/.placeholder").exists())
+    def test_a_new_certificate_is_obtained_published_served_and_ends_the_placeholder(self):
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('The certificate bundle is published.', result.stdout)
+        # Certbot runs first (no lock held during ACME), then the bundle is published, then Nginx is checked and reloaded.
+        obtain, publish, check, reload = (self.ran(*words)[0] for words in (('certonly',), ('--entrypoint sh',), ('nginx -t',), ('nginx -s reload',)))
+        self.assertLess(obtain, publish)
+        self.assertLess(publish, check)
+        self.assertLess(check, reload)
+        options = self.calls()[obtain]
+        self.assertIn('--keep-until-expiring', options)
+        self.assertIn('--cert-name', options)
+        self.assertEqual((self.root / 'state/trust').read_text(), 'yes')
+        self.assertFalse((self.root / 'nginx/tls/.placeholder').exists())
+        # Only after Nginx served it does the bundle become the known-good one to fall back to.
+        self.assertGreater(self.ran('.good.new')[0], self.ran('nginx -s reload')[0])
 
-    def test_missing_issued_pair_fails_without_reload(self):
-        ssl = self.root / "nginx/ssl"
-        ssl.mkdir(parents=True)
-        for name in ("cert.pem", "key.pem"):
-            (ssl / name).write_text("existing bootstrap pair")
-        result = self.run_script(self.certificate_task(), "synthetic.example.test")
-        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("Certbot returned without", result.stderr)
-        self.assertFalse(any("reload" in call["args"] for call in self.commands()))
+    def test_an_unchanged_bundle_that_is_already_served_does_nothing_more(self):
+        (self.root / 'state/served').write_text(NEW)
+        result = self.run_script(PUBLISH_RESULT='unchanged')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('The certificate bundle is unchanged.', result.stdout)
+        self.assertEqual(self.ran('nginx -s reload'), [])
 
-    def test_invalid_certificate_domain_is_refused_before_docker(self):
-        for domain in ("-bad.example.test", "bad..example.test", "bad;touch-x"):
-            with self.subTest(domain=domain):
-                self.environment["DOMAIN"] = domain
-                result = self.run_script(self.certificate_task())
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn("Invalid certificate domain", result.stderr)
-                self.assertEqual(self.commands(), [])
+    def test_an_earlier_failed_reload_is_repaired_even_though_nothing_new_was_issued(self):
+        # Certbot reports nothing due and the bundle is already published, but Nginx still serves the old certificate.
+        result = self.run_script(PUBLISH_RESULT='unchanged')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.ran('nginx -s reload')), 1)
+        self.assertEqual((self.root / 'state/served').read_text(), NEW)
 
-    def test_invalid_nginx_config_prevents_certificate_reload(self):
-        target = self.root / "nginx/ssl/live/synthetic.example.test"
-        target.mkdir(parents=True)
-        for name in ("fullchain.pem", "privkey.pem"):
-            (target / name).write_text("existing synthetic certificate")
-        self.environment["BMH_FAIL_COMMAND"] = "exec -T nginx nginx -t"
-        result = self.run_script(
-            self.certificate_task(), "synthetic.example.test"
-        )
-        self.assertEqual(result.returncode, 19, result.stdout + result.stderr)
-        self.assertFalse(any("reload" in item["args"] for item in self.commands()))
-        self.assertFalse(any("restart" in item["args"] for item in self.commands()))
-        self.assertNotIn("SSL setup completed", result.stdout)
+    def test_a_reload_that_does_not_serve_the_new_certificate_puts_the_previous_bundle_back_and_fails(self):
+        result = self.run_script(RELOAD_APPLIES='0')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('did not serve the new certificate bundle', result.stderr)
+        self.assertTrue(self.ran('.bundle.restore'), 'the last known-good bundle is put back')
+        self.assertEqual(self.ran('.good.new'), [], 'an unverified bundle never becomes the known-good one')
+        self.assertGreaterEqual(len(self.ran('nginx -s reload')), 2, 'and Nginx reloads it')
+        self.assertTrue((self.root / 'nginx/tls/.placeholder').exists(), 'a real certificate was never served')
 
-    def test_failed_certificate_request_never_restarts_nginx_or_claims_success(self):
-        ssl = self.root / "nginx/ssl"
-        ssl.mkdir(parents=True)
-        for name in ("cert.pem", "key.pem"):
-            (ssl / name).write_text("synthetic existing certificate")
-        self.environment["BMH_FAIL_COMMAND"] = "certonly"
-        result = self.run_script(
-            self.certificate_task(), "synthetic.example.test"
-        )
-        self.assertEqual(result.returncode, 19, result.stdout + result.stderr)
-        self.assertFalse(any("restart" in item["args"] for item in self.commands()))
-        self.assertFalse(any("reload" in item["args"] for item in self.commands()))
-        self.assertNotIn("SSL setup completed", result.stdout)
+    def test_a_configuration_that_does_not_validate_is_never_reloaded(self):
+        result = self.run_script(NGINX_T_RC='1')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.ran('nginx -s reload'), [])
+        self.assertTrue(self.ran('.bundle.restore'))
+
+    def test_a_certificate_that_fails_validation_is_not_published_or_loaded(self):
+        result = self.run_script(PUBLISH_RC='1')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('expires within a day', result.stderr)
+        self.assertEqual(self.ran('nginx -t'), [])
+        self.assertTrue((self.root / 'nginx/tls/.placeholder').exists())
+
+    def test_a_failed_issue_stops_before_anything_is_published(self):
+        result = self.run_script(CERTBOT_RC='1')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.ran('--entrypoint sh'), [])
+        self.assertEqual(self.ran('nginx'), [])
+
+    def test_publication_waits_for_the_host_lock_and_fails_without_publishing_when_it_is_held(self):
+        (self.root / 'bin/flock').write_text('#!/bin/sh\nexit 1\n')
+        (self.root / 'bin/flock').chmod(0o755)
+        result = self.run_script()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('holds the host lock', result.stderr)
+        self.assertTrue(self.ran('certonly'), 'ACME ran without the lock')
+        self.assertEqual(self.ran('--entrypoint sh'), [])
+
+    def test_a_test_ca_is_passed_on_and_its_certificate_never_counts_as_trusted(self):
+        result = self.run_script(BMH_ACME_SERVER='https://localhost:14000/dir')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('--server', self.calls()[self.ran('certonly')[0]])
+        self.assertEqual((self.root / 'state/trust').read_text(), 'no')
+        self.assertTrue((self.root / 'nginx/tls/.placeholder').exists(), 'the strict HTTPS check stays off the test certificate')
+
+    def test_an_invalid_domain_is_refused_before_docker(self):
+        (self.root / '.deploy/environment').write_text('BMH_DOMAIN=bad_domain\n')
+        result = self.run_script()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('Invalid certificate domain', result.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_the_container_is_hardened_the_way_the_compose_service_is(self):
+        compose = (ROOT / 'docker-compose.prod.yml').read_text()
+        service = compose[compose.index('  certbot:'):compose.index('secrets:\n  app_db_password')]
+        for setting in ('profiles: [certificates]', 'read_only: true', 'cap_drop: [ALL]', 'no-new-privileges:true', './.deploy/letsencrypt:/etc/letsencrypt'):
+            self.assertIn(setting, service)
+        self.assertNotIn('restart:', service, 'no loop: systemd starts it')
+        # Nginx gets only the published folder, never Certbot's account key and archive.
+        nginx = compose[compose.index('  nginx:'):compose.index('  # Run the app, allowing')]
+        self.assertIn('./nginx/tls:/etc/nginx/tls:ro', nginx)
+        self.assertNotIn('letsencrypt', nginx)
+
+
+if __name__ == '__main__':
+    unittest.main()

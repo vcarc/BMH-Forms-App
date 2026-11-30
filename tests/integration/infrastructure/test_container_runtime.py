@@ -69,8 +69,9 @@ class TestContainerRuntime(unittest.TestCase):
         cls.temporary = tempfile.TemporaryDirectory(prefix='bmh-container-smoke-')
         cls.root = Path(cls.temporary.name)
         cls.addClassCleanup(cls.cleanup)
-        for directory in ('ssl', 'challenge/.well-known/acme-challenge'):
+        for directory in ('tls', 'routing', 'challenge/.well-known/acme-challenge'):
             (cls.root / directory).mkdir(parents=True)
+        (cls.root / 'routing/web.conf').write_text('server web:5000;\n')
         (cls.root / 'challenge/.well-known/acme-challenge/probe').write_text('synthetic-acme-probe')
         (cls.root / 'synthetic_app.py').write_text('''import time
 
@@ -87,11 +88,32 @@ def create_app():
         cls.issue_certificate(2)
         docker('network', 'create', cls.network)
         cls.start_web()
-        docker('run', '--detach', '--name', cls.nginx, '--network', cls.network,
-               '--mount', f'type=bind,source={cls.root}/ssl,target=/etc/nginx/ssl,readonly',
+        cls.start_nginx(cls.nginx, cls.root / 'tls', alias=cls.domain)
+        eventually(lambda: 'ready for start up' in docker('logs', cls.nginx))
+
+    domain = 'synthetic.example.test'
+
+    @classmethod
+    def start_nginx(cls, name, tls, alias=None):
+        """Nginx as docker-compose.prod.yml runs it: read-only, the official image's start-up, only DOMAIN, the bundle folder mounted read-only."""
+        options = ['--network-alias', alias] if alias else []
+        docker('run', '--detach', '--name', name, '--network', cls.network, *options,
+               '--read-only', '--tmpfs', '/etc/nginx/conf.d', '--tmpfs', '/var/cache/nginx', '--tmpfs', '/var/run', '--tmpfs', '/tmp',
+               '--cap-drop', 'ALL', '--cap-add', 'CHOWN', '--cap-add', 'SETUID', '--cap-add', 'SETGID', '--cap-add', 'NET_BIND_SERVICE',
+               '--security-opt', 'no-new-privileges:true',
+               '--mount', f'type=bind,source={tls},target=/etc/nginx/tls,readonly',
+               '--mount', f'type=bind,source={cls.root}/routing,target=/etc/nginx/routing,readonly',
                '--mount', f'type=bind,source={cls.root}/challenge,target=/var/www/certbot,readonly',
-               '--env', 'DOMAIN=synthetic.example.test', '--env', 'SSL_MODE=production', cls.nginx_image)
-        eventually(lambda: 'Starting nginx...' in docker('logs', cls.nginx))
+               '--env', 'DOMAIN=' + cls.domain, cls.nginx_image)
+
+    @classmethod
+    def served_certificate(cls, host=None):
+        """SHA-256 of the certificate Nginx answers with for the domain, from a client on the same network."""
+        probe = ("import hashlib, socket, ssl, sys\n"
+                 "context = ssl.create_default_context(); context.check_hostname = False; context.verify_mode = ssl.CERT_NONE\n"
+                 "with socket.create_connection((sys.argv[1], 443), timeout=5) as raw, context.wrap_socket(raw, server_hostname=sys.argv[2]) as tls:\n"
+                 "    print(hashlib.sha256(tls.getpeercert(binary_form=True)).hexdigest(), tls.version(), tls.cipher()[0])")
+        return docker('run', '--rm', '--network', cls.network, '--entrypoint', 'python', cls.web_image, '-c', probe, host or cls.nginx, cls.domain).split()
 
     @classmethod
     def start_web(cls):
@@ -105,13 +127,14 @@ def create_app():
 
     @classmethod
     def issue_certificate(cls, days, directory=None, key='rsa:2048'):
-        directory = directory or cls.root / 'ssl'
+        """A self-signed certificate (made with the host's openssl: the Nginx image has none) published as one bundle, replaced by a rename."""
+        directory = Path(directory or cls.root / 'tls')
         options = ['-pkeyopt', 'ec_paramgen_curve:prime256v1'] if key == 'ec' else []
-        docker('run', '--rm', '--entrypoint', 'openssl',
-               '--mount', f'type=bind,source={directory},target=/fixture', cls.nginx_image,
-               'req', '-x509', '-nodes', '-newkey', key, *options, '-days', str(days),
-               '-keyout', '/fixture/key.pem', '-out', '/fixture/cert.pem',
-               '-subj', '/CN=synthetic.example.test')
+        subprocess.run(['openssl', 'req', '-x509', '-nodes', '-newkey', key, *options, '-days', str(days), '-keyout', str(directory / '.key.pem'),
+                        '-out', str(directory / '.cert.pem'), '-subj', '/CN=' + cls.domain], check=True, capture_output=True)
+        (directory / '.bundle.new').write_bytes((directory / '.cert.pem').read_bytes() + (directory / '.key.pem').read_bytes())
+        (directory / '.bundle.new').chmod(0o644)
+        (directory / '.bundle.new').replace(directory / 'bundle.pem')
 
     @classmethod
     def cleanup(cls):
@@ -122,9 +145,43 @@ def create_app():
 
     def test_nginx_configuration_and_acme_challenge(self):
         docker('exec', self.nginx, 'nginx', '-t')
-        challenge = docker('exec', self.nginx, 'wget', '-qO-',
+        # The configured name gets the challenge; the same request for any other name, or by address, is closed without an answer.
+        challenge = docker('exec', self.nginx, 'wget', '-qO-', '--header', 'Host: ' + self.domain,
                            'http://127.0.0.1/.well-known/acme-challenge/probe')
         self.assertEqual(challenge, 'synthetic-acme-probe')
+        for header in ('Host: other.example.test', 'Host: 127.0.0.1'):
+            refused = subprocess.run(['docker', 'exec', self.nginx, 'wget', '-qO-', '--header', header,
+                                      'http://127.0.0.1/.well-known/acme-challenge/probe'], capture_output=True, text=True)
+            self.assertNotEqual(refused.returncode, 0, header)
+        # The redirect goes to the configured domain, whatever the client wrote as the Host header's port or case.
+        probe = ("import http.client, sys\n"
+                 "connection = http.client.HTTPConnection(sys.argv[1], 80, timeout=5)\n"
+                 "connection.request('GET', '/login?next=1', headers={'Host': sys.argv[2]})\n"
+                 "response = connection.getresponse()\n"
+                 "print(response.status, response.getheader('Location'))")
+        status = docker('run', '--rm', '--network', self.network, '--entrypoint', 'python', self.web_image, '-c', probe, self.nginx, self.domain)
+        self.assertEqual(status, '301 https://' + self.domain + '/login?next=1')
+
+    def test_the_server_configuration_is_what_nginx_runs_and_the_filesystem_is_read_only(self):
+        # `nginx -t` and `nginx -s reload` need no -c: they check the file Nginx runs, rendered from the template with DOMAIN only.
+        rendered = docker('exec', self.nginx, 'cat', '/etc/nginx/conf.d/default.conf')
+        self.assertIn('server_name ' + self.domain + ';', rendered)
+        self.assertNotIn('${', rendered)
+        self.assertIn('$request_uri', rendered)
+        self.assertEqual(docker('exec', self.nginx, 'sh', '-c', 'touch /etc/nginx/nginx.conf 2>&1 || echo read-only').splitlines()[-1], 'read-only')
+        self.assertIn('nginx: master process', docker('exec', self.nginx, 'sh', '-c', 'cat /proc/1/cmdline | tr "\\0" " "'))
+
+    def test_a_request_for_another_name_gets_no_certificate_and_no_answer(self):
+        probe = ("import socket, ssl, sys\n"
+                 "context = ssl.create_default_context(); context.check_hostname = False; context.verify_mode = ssl.CERT_NONE\n"
+                 "try:\n"
+                 "    with socket.create_connection((sys.argv[1], 443), timeout=5) as raw: context.wrap_socket(raw, server_hostname=sys.argv[2])\n"
+                 "    print('connected')\n"
+                 "except ssl.SSLError as error:\n"
+                 "    print('refused')")
+        for name in ('other.example.test', '127.0.0.1'):
+            result = docker('run', '--rm', '--network', self.network, '--entrypoint', 'python', self.web_image, '-c', probe, self.nginx, name)
+            self.assertEqual(result, 'refused', name)
 
     def test_production_rate_limit_rejects_excess_requests(self):
         # A concurrent burst exceeds the configured allowance even on a slow runner.
@@ -145,37 +202,43 @@ with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
 print(json.dumps(dict(accepted=statuses.count(200), rejected=statuses.count(429))))
 """
         result = json.loads(docker('run', '--rm', '--network', self.network, '--entrypoint', 'python',
-                                  self.web_image, '-c', probe, 'https://' + self.nginx + '/login'))
+                                  self.web_image, '-c', probe, 'https://' + self.domain + '/login'))
         self.assertGreater(result['accepted'], 0, result)
         self.assertGreater(result['rejected'], 0, result)
         self.assertIn('by zone "general"', docker('logs', self.nginx))
 
     def test_tls_1_2_only_client_connects_with_rsa_and_ecdsa_certificates(self):
         # Certbot issues ECDSA certificates: a cipher list without ECDSA suites fails every TLS 1.2 handshake.
-        def handshake(container):
-            eventually(lambda: subprocess.run(['docker', 'exec', container, 'nc', '-z', '127.0.0.1', '443']).returncode == 0)
-            return subprocess.run(
-                ['docker', 'exec', container, 'sh', '-c', 'openssl s_client -tls1_2 -connect 127.0.0.1:443 </dev/null'],
-                capture_output=True, text=True)
-
+        probe = ("import socket, ssl, sys\n"
+                 "context = ssl.create_default_context(); context.check_hostname = False; context.verify_mode = ssl.CERT_NONE\n"
+                 "context.maximum_version = ssl.TLSVersion.TLSv1_2\n"
+                 "with socket.create_connection((sys.argv[1], 443), timeout=5) as raw, context.wrap_socket(raw, server_hostname=sys.argv[2]) as tls:\n"
+                 "    print(tls.version(), tls.cipher()[0])")
         ecdsa = self.nginx + '-ec'
-        (self.root / 'ssl-ec').mkdir()
-        self.issue_certificate(2, self.root / 'ssl-ec', key='ec')
-        docker('run', '--detach', '--name', ecdsa, '--network', self.network,
-               '--mount', f'type=bind,source={self.root}/ssl-ec,target=/etc/nginx/ssl,readonly',
-               '--env', 'DOMAIN=synthetic.example.test', '--env', 'SSL_MODE=production', self.nginx_image)
+        (self.root / 'tls-ec').mkdir()
+        self.issue_certificate(2, self.root / 'tls-ec', key='ec')
+        self.start_nginx(ecdsa, self.root / 'tls-ec')
         for container, suite in ((self.nginx, 'ECDHE-RSA'), (ecdsa, 'ECDHE-ECDSA')):
             with self.subTest(suite=suite):
-                result = handshake(container)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertRegex(result.stdout, rf'TLSv1\.2, Cipher is {suite}-')
+                eventually(lambda: subprocess.run(['docker', 'exec', container, 'nc', '-z', '127.0.0.1', '443']).returncode == 0)
+                result = docker('run', '--rm', '--network', self.network, '--entrypoint', 'python', self.web_image, '-c', probe, container, self.domain)
+                self.assertRegex(result, rf'TLSv1\.2 {suite}-')
 
-    def test_replaced_certificate_triggers_automatic_reload(self):
-        # Allow the watcher to record the first certificate, then replace it.
-        time.sleep(1)
+    def test_a_replaced_bundle_is_served_after_a_validated_graceful_reload_and_a_broken_one_is_refused(self):
+        before = self.served_certificate()[0]
         self.issue_certificate(3)
-        eventually(lambda: 'Certificate changed' in docker('logs', self.nginx), timeout=90)
+        self.assertEqual(self.served_certificate()[0], before, 'a new bundle changes nothing until Nginx is reloaded')
         docker('exec', self.nginx, 'nginx', '-t')
+        docker('exec', self.nginx, 'nginx', '-s', 'reload')
+        eventually(lambda: self.served_certificate()[0] != before, timeout=30)
+        after = self.served_certificate()[0]
+        # A bundle that is not a certificate fails the test before the reload, and the running workers keep the good one.
+        (self.root / 'tls/.bundle.new').write_text('not a certificate')
+        (self.root / 'tls/.bundle.new').replace(self.root / 'tls/bundle.pem')
+        refused = subprocess.run(['docker', 'exec', self.nginx, 'nginx', '-t'], capture_output=True, text=True)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertEqual(self.served_certificate()[0], after)
+        self.issue_certificate(3)
 
     def test_z_gunicorn_finishes_request_during_docker_shutdown(self):
         self.assertIn('docker-init', docker('exec', self.web, 'cat', '/proc/1/cmdline'))

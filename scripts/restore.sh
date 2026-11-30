@@ -1,35 +1,39 @@
 #!/usr/bin/env bash
 # Restore one dump into the EMPTY production database: a backup from S3, or a local file.
 #
-# Run on the server by an operator, as the user that owns .deploy (it takes the deploy lock there), never by the
-# server's backup credentials (they cannot read S3).
-# The database must have no tables and no web, scheduler or phpMyAdmin container may be running: this script never overwrites data. To restore over a damaged
-# database, an operator empties it first, on purpose.
-# Usage: AWS_PROFILE=<restore profile> scripts/restore.sh mysql/<kind>/<name>.sql.gz   (S3 key; needs
-#        BMH_BACKUP_BUCKET and BMH_BACKUP_REGION too)
+# Run on the server by an operator, as the deployment user (the one in the docker group), never by the server's backup credentials (they cannot read S3).
+# The database must have no tables: this script never overwrites data. To restore over a damaged database, an operator empties it first, on purpose.
+# The restore is an explicit maintenance window, in three commands; the existing maintenance page (Nginx answers 503 while the web service is stopped) is
+# what visitors see throughout:
+#   1. scripts/restore.sh maintenance-on     takes the host lock, writes .deploy/restore-in-progress and stops web, scheduler and phpMyAdmin.
+#                                            No deploy (it refuses while the marker exists), backup-triggered start or timer brings the application back.
+#   2. Empty the database as MySQL root:  DROP DATABASE bmh_db; CREATE DATABASE bmh_db   (the grants survive)
+#      scripts/restore.sh KEY|/full/path/dump.sql.gz
+#                                            needs the marker and no running writer; refuses a database that has tables. If the import fails,
+#                                            the database is partly restored and the application STAYS stopped: empty it and restore again.
+#   3. bash scripts/deploy.sh <image> --maintenance
+#                                            starts the application: it backs up the restored data, migrates an older schema, checks, and only
+#                                            then removes the marker. (Aborting before step 2 is the same command.)
+# Usage: AWS_PROFILE=<restore profile> scripts/restore.sh mysql/<kind>/<name>.sql.gz   (S3 key; needs BMH_BACKUP_BUCKET and BMH_BACKUP_REGION too)
 #        scripts/restore.sh /full/path/dump.sql.gz   (a local file, read in place; no AWS needed)
-# Optional BMH_DB_CONTAINER, otherwise the container is found by Compose labels.
-# Self-contained on purpose: scripts/backup.sh has the same in_database and find_database_container.
+#        scripts/restore.sh maintenance-on
+# Optional BMH_DB_CONTAINER, otherwise the container is found by Compose labels. Logs in to MySQL as root through the container's option file.
 #
 # Moving the data from another server (patient data: keep the dump private and delete it afterwards):
-#   1. Freeze writes on the old site, then stream a dump (or download a backup key instead):
-#        ssh <old> '<mysqldump bmh_db --single-transaction ... | gzip>' | ssh <new> 'umask 077; cat > /var/tmp/bmh-move.sql.gz'
-#   2. Stop the app:  docker compose -f docker-compose.prod.yml --env-file versions.env --env-file .env stop web scheduler phpmyadmin
-#   3. Empty the database as MySQL root:  DROP DATABASE bmh_db; CREATE DATABASE bmh_db   (the grants survive)
-#   4. scripts/restore.sh /var/tmp/bmh-move.sql.gz
-#   5. bash scripts/deploy.sh <image> --maintenance   (web is stopped, so it takes the maintenance path: backs up the
-#      moved data, migrates an older schema, starts the app)
-#   6. Delete /var/tmp/bmh-move.sql.gz.
+#   Freeze writes on the old site, stream a dump (or download a backup key instead) to /var/tmp/bmh-move.sql.gz with umask 077, run the three
+#   steps above with that file, and delete it afterwards.
 set -euo pipefail
+# shellcheck source=scripts/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+bmh_locate
 
 DATABASE=bmh_db
 work=''        # temporary directory of an S3 download; global because the exit trap runs after main has returned
 container=''   # database container, set by find_database_container and used by in_database
 
-die() { echo "$*" >&2; exit 1; }
-
 usage() {
-    echo 'Usage: AWS_PROFILE=<restore profile> scripts/restore.sh mysql/<kind>/<name>.sql.gz' >&2
+    echo 'Usage: scripts/restore.sh maintenance-on' >&2
+    echo '       AWS_PROFILE=<restore profile> scripts/restore.sh mysql/<kind>/<name>.sql.gz' >&2
     echo '       scripts/restore.sh /full/path/dump.sql.gz' >&2
     exit 2
 }
@@ -42,12 +46,6 @@ in_database() {
     docker exec -i "$container" "$command" --defaults-extra-file=/run/secrets/mysql_root_cnf "$@"
 }
 
-# Compose writes the project label in lower case.
-compose_project() {
-    local project=${COMPOSE_PROJECT_NAME:-$(basename "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)")}
-    printf '%s' "$project" | tr '[:upper:]' '[:lower:]'
-}
-
 find_database_container() {
     if [ -n "${BMH_DB_CONTAINER:-}" ]; then
         container=$BMH_DB_CONTAINER
@@ -55,7 +53,7 @@ find_database_container() {
     fi
 
     local project
-    project=$(compose_project)
+    project=$(bmh_project)
     container=$(docker ps --quiet \
         --filter "label=com.docker.compose.project=$project" \
         --filter 'label=com.docker.compose.service=db')
@@ -70,10 +68,25 @@ find_database_container() {
 # A restore into a database somebody else is writing would mix their rows into it.
 refuse_while_the_application_runs() {
     local project running
-    project=$(compose_project)
+    project=$(bmh_project)
     running=$(docker ps --filter "label=com.docker.compose.project=$project" --format '{{.Label "com.docker.compose.service"}}' |
         grep -xE 'web|scheduler|phpmyadmin' | sort -u | paste -sd, -) || true
-    [ -z "$running" ] || die "Stop the application first: still running: $running. (docker compose stop web scheduler phpmyadmin)"
+    [ -z "$running" ] || die "The application is still running ($running): run scripts/restore.sh maintenance-on first."
+}
+
+# Maintenance entry. The marker comes first, so nothing can start the application again between the lock and the stop; it is removed only by a
+# successful deploy --maintenance, never by this script, so a failed restore or validation keeps the maintenance page up.
+enter_maintenance() {
+    acquire_host_lock 0
+    [ -f "$ROOT/.env" ] || die 'Missing .env: the server is not configured. Run the Configure step first.'
+    bmh_compose_files
+    mkdir -p "$STATE"
+    : > "$STATE/restore-in-progress"
+    echo 'Stopping the application: visitors see the maintenance page until deploy.sh --maintenance starts it again.'
+    dc stop web scheduler phpmyadmin
+    bmh_route_to_maintenance
+    refuse_while_the_application_runs
+    echo 'Maintenance is on. Empty the database on purpose, then run scripts/restore.sh with the backup, then deploy.sh IMAGE --maintenance.'
 }
 
 # Prints the number of tables. Called as tables=$(count_tables) and never inside a condition, so that a
@@ -98,7 +111,7 @@ check_dump() {
 import_dump() {
     # --binary-mode keeps binary session data intact.
     gzip -dc "$1" | in_database mysql --binary-mode=1 "$DATABASE" ||
-        die 'The import failed; the database is partly restored. Empty it before trying again.'
+        die 'The import failed; the database is partly restored and the application stays stopped (maintenance is still on). Empty the database and restore again.'
 }
 
 # Only keys the backup script writes; this also rules out "..". Two shapes: the current
@@ -112,7 +125,11 @@ check_key() {
 
 main() {
     [ "$#" -eq 1 ] || usage
-    local source=$1 dump tables state
+    if [ "$1" = maintenance-on ]; then
+        enter_maintenance
+        return
+    fi
+    local source=$1 dump tables
 
     # An S3 key never starts with a slash, so a leading slash means a local file.
     case "$source" in
@@ -123,18 +140,9 @@ main() {
            : "${BMH_BACKUP_BUCKET:?}" "${BMH_BACKUP_REGION:?}" "${AWS_PROFILE:?Set AWS_PROFILE to the restore profile.}" ;;
     esac
 
-    # The lock deploy.sh and the daily backup hold: a deploy during a restore would migrate a half-restored database.
-    state=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/.deploy
-    mkdir -p "$state"
-    exec 9> "$state/deploy.lock"
-    local lock_status=0
-    flock -n 9 || lock_status=$?
-    case "$lock_status" in
-        0) ;;
-        1) die 'A deploy or backup is running: wait and try again.' ;;
-        *) die "Could not take the deploy lock (flock exit status $lock_status). Is flock installed?" ;;
-    esac
-
+    # The host lock deploy.sh and the daily backup take: a deploy during a restore would migrate a half-restored database.
+    acquire_host_lock 0
+    [ -e "$STATE/restore-in-progress" ] || die 'Run scripts/restore.sh maintenance-on first: a restore needs the application stopped on purpose.'
     refuse_while_the_application_runs
     find_database_container
     tables=$(count_tables)
@@ -154,7 +162,7 @@ main() {
 
     echo "Restoring into $DATABASE."
     import_dump "$dump"
-    echo 'Restore complete.'
+    echo 'Restore complete. The application is still stopped: run  bash scripts/deploy.sh <image> --maintenance  to check, migrate and start it.'
 }
 
 main "$@"

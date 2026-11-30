@@ -20,9 +20,10 @@ step 'container resources'; docker stats --no-stream --format 'table {{.Name}}\t
 step .deploy; ls -la .deploy || true
 # Read-only: fuser/lsof only list the processes holding the file open. Testing it with flock would
 # take the lock for a moment and could make a deploy starting right then fail.
-step 'deploy and backup lock (.deploy/deploy.lock, flock: held by a deploy or by the daily backup; a deploy stops at once, a backup waits up to 30 minutes)'
-if [ ! -e .deploy/deploy.lock ]; then echo 'no lock file'
-elif holders=$(fuser .deploy/deploy.lock 2> /dev/null) || holders=$(lsof -t .deploy/deploy.lock 2> /dev/null); then echo "held by pid: $holders"
+step 'host lock (/run/lock/bmh-forms-app.lock, flock: held by a deploy, a backup, a restore, a certificate publication or the weekly update; a deploy stops at once, the others wait)'
+step 'active release and restore marker'; readlink current || true; ls -la releases .deploy/restore-in-progress 2>&1 | head -n 12 || true
+if [ ! -e /run/lock/bmh-forms-app.lock ]; then echo 'no lock file'
+elif holders=$(fuser /run/lock/bmh-forms-app.lock 2> /dev/null) || holders=$(lsof -t /run/lock/bmh-forms-app.lock 2> /dev/null); then echo "held by pid: $holders"
 elif command -v fuser > /dev/null || command -v lsof > /dev/null; then echo 'not held'
 else echo 'cannot tell: neither fuser nor lsof is installed'; fi
 step 'backup services'; systemctl list-units 'bmh-backup*' --all --no-pager 2>&1 | head -n 12 || true

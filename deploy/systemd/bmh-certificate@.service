@@ -1,0 +1,26 @@
+# Installed by Ansible (infra/ansible/tasks/timers.yml) together with bmh-certificate@.timer; the timer starts this unit twice a day.
+# The instance is the deployment user (in the docker group). Certbot runs as a one-shot container: issues or renews when due, publishes the certificate
+# as one bundle for Nginx, reloads Nginx and checks which certificate it serves (scripts/renew-certificate.sh). Nothing runs between the runs.
+[Unit]
+Description=BMH certificate issue, renewal and publication (%i)
+Wants=network-online.target docker.service
+After=network-online.target docker.service
+# A third failure within the window is final: the alert unit tells the operator once (the 21-day expiry check in bmh-maintenance-check is the safety net).
+OnFailure=bmh-certificate-alert@%i.service
+StartLimitIntervalSec=12h
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+User=%i
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Environment=AWS_SHARED_CREDENTIALS_FILE=/home/%i/.aws/credentials
+ExecStart=/opt/bmh-forms-app/current/scripts/renew-certificate.sh
+# Bounded: ACME and the lock wait, then the reload checks. An interrupted run must not leave its Certbot container behind.
+TimeoutStartSec=20min
+ExecStopPost=-/usr/bin/docker rm -f bmh-certbot
+Restart=on-failure
+RestartSec=1h
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=bmh-certificate-%i
