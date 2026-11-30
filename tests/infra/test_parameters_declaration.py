@@ -3,6 +3,7 @@
 Run from the repo root with `python -m tests.infra` in a venv with infra/ansible/requirements.txt, as root for the host tests.
 """
 import ast
+import re
 from pathlib import Path
 import unittest
 
@@ -28,6 +29,13 @@ def declared():
     return yaml.safe_load((ROOT / 'infra/parameters.yml').read_text())
 
 
+def stored_key_users():
+    """The IAM users whose access key is stored in Parameter Store: every service user bootstrap creates, except the restore operator's.
+    Read from Terraform, so a user cannot be declared here without existing there (or the other way round)."""
+    kinds = set(re.findall(r'kind = "([a-z]+)"', (ROOT / 'infra/bootstrap/provisioning.tf').read_text()))
+    return kinds - {'restore'}  # the restore key is held by the operator, never stored in SSM or put on a server
+
+
 def walk(tasks):
     for task in tasks:
         yield task
@@ -51,9 +59,19 @@ class TestParametersDeclaration(unittest.TestCase):
             self.assertIn(entry['type'], ('String', 'SecureString'))
             self.assertIn(entry['creator'], ('person', 'terraform', 'generated', 'iam-key'))
             if entry['creator'] == 'iam-key':
-                self.assertIn(entry['user'], ('server', 'logs', 'email'))
+                self.assertIn(entry['user'], stored_key_users())
             self.assertNotIn((entry['path'], entry['name']), seen)
             seen.add((entry['path'], entry['name']))
+
+    def test_every_iam_user_with_a_stored_key_is_declared_with_exactly_one_pair(self):
+        users = {entry['user'] for entry in declared() if entry['creator'] == 'iam-key'}
+        self.assertEqual(users, stored_key_users())
+        for user in users:
+            names = sorted(entry['name'] for entry in declared() if entry.get('user') == user)
+            self.assertEqual(len(names), 2, user)
+        # Each service has its own pair of parameters: the agent's key is never the server's.
+        self.assertEqual({e['name'] for e in declared() if e.get('user') == 'logs'}, {'logs-access-key', 'logs-secret-key'})
+        self.assertEqual({e['name'] for e in declared() if e.get('user') == 'server'}, {'server-access-key', 'server-secret-key'})
 
     def test_the_server_files_render_from_the_declared_parameters_and_hold_every_app_secret(self):
         # Only the declared parameters exist: a name a template reads but nobody declares fails with StrictUndefined.
