@@ -299,3 +299,16 @@ run "a_dns_record_produces_its_dns_policy" {
     error_message = "A dns_record in the environment's inputs produces its DNS policy."
   }
 }
+
+run "only_staging_may_delete_its_logs_alarms_and_alert_topic" {
+  command = plan
+  variables {
+    github_repository = "synthetic-owner/synthetic-repo"
+    environments      = { staging = {}, prod = {} }
+  }
+  assert {
+    condition     = alltrue([for action in ["logs:DeleteLogGroup", "logs:DeleteRetentionPolicy", "logs:DeleteMetricFilter", "cloudwatch:DeleteAlarms", "sns:DeleteTopic"] : !strcontains(aws_iam_policy.infrastructure["prod"].policy, action) && !strcontains(aws_iam_policy.infrastructure["staging"].policy, action) && strcontains(aws_iam_role_policy.staging_destroy["staging"].policy, action)])
+    error_message = "Deleting an environment's log groups, alarms and alert topic is a destroy grant: staging's destroy policy only, never the shared policy that prod's apply role holds."
+  }
+}
+
