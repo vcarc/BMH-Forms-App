@@ -74,43 +74,44 @@ jobs:
       env:
         TRIGGER_REVISION: ${{ github.event.workflow_run.head_sha }}
       run: |
-        # The jq programs are single-quoted on purpose: $name inside them is jq's, not the shell's.
-        # shellcheck disable=SC2016
-        repo="ghcr.io/${GITHUB_REPOSITORY,,}"
+        # The jq programs read what they compare with from the environment (env.NAME), so they hold no shell-looking $variables.
+        export REPO_IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
+        export DIGEST='^[a-z0-9./_-]+@sha256:[0-9a-f]{64}$'
         record="$RUNNER_TEMP/release.json"
-        digest='^[a-z0-9./_-]+@sha256:[0-9a-f]{64}$'
 
         # check_record "what must hold" 'jq test on the record'
         check_record() {
-          jq -e --arg tag "$TAG" --arg repo "$repo" --arg trigger "$TRIGGER_REVISION" --arg digest "$digest" "$2" "$record" > /dev/null \
+          jq -e "$2" "$record" > /dev/null \
             || { echo "::error::The record of release $TAG is not valid: $1."; exit 1; }
         }
         check_record 'it is not JSON'                              '.'
-        check_record 'run_id and run_attempt do not match the tag' '"release-\(.run_id)-\(.run_attempt)" == $tag'
+        check_record 'run_id and run_attempt do not match the tag' '"release-\(.run_id)-\(.run_attempt)" == env.TAG'
         check_record 'revision is not a full commit hash'          '.revision | test("^[0-9a-f]{40}$")'
-        check_record 'revision is not the one of the CI run'       '$trigger == "" or .revision == $trigger'
+        check_record 'revision is not the one of the CI run'       'env.TRIGGER_REVISION == "" or .revision == env.TRIGGER_REVISION'
         check_record 'build_attempt is not a whole number from 1 to the authorizing attempt' '(.build_attempt | . == floor and . >= 1) and .build_attempt <= .run_attempt'
-        check_record 'image is not this repository by digest'      '.image | test($digest) and startswith($repo + "@")'
-        check_record 'nginx_image is not this repository by digest' '.nginx_image | test($digest) and startswith($repo + "-nginx@")'
+        check_record 'image is not this repository by digest'      '.image | test(env.DIGEST) and startswith(env.REPO_IMAGE + "@")'
+        check_record 'nginx_image is not this repository by digest' '.nginx_image | test(env.DIGEST) and startswith(env.REPO_IMAGE + "-nginx@")'
 
         run_id=$(jq -r .run_id "$record")
         attempt=$(jq -r .run_attempt "$record")
-        revision=$(jq -r .revision "$record")
+        export REVISION ATTEMPT
+        REVISION=$(jq -r .revision "$record")
+        ATTEMPT=$attempt
         attempt_file="$RUNNER_TEMP/attempt.json"
         gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/attempts/$attempt" > "$attempt_file" 2> "$RUNNER_TEMP/attempt.err" \
           || { echo "::error::The authorization of $TAG could not be verified: GitHub gave no attempt $attempt of CI run $run_id: $(cat "$RUNNER_TEMP/attempt.err")"; exit 1; }
         # check_attempt "what must hold" 'jq test on the CI attempt'
         check_attempt() {
-          jq -e --arg repo "$GITHUB_REPOSITORY" --arg revision "$revision" --argjson attempt "$attempt" "$2" "$attempt_file" > /dev/null \
+          jq -e "$2" "$attempt_file" > /dev/null \
             || { echo "::error::Attempt $attempt of CI run $run_id did not authorize $TAG: $1."; exit 1; }
         }
         check_attempt 'it is not ci.yml'                '.path == ".github/workflows/ci.yml"'
         check_attempt 'it is not a push'                '.event == "push"'
         check_attempt 'it is not on main'               '.head_branch == "main"'
         check_attempt 'it did not succeed'              '.conclusion == "success"'
-        check_attempt 'it is another attempt'           '.run_attempt == $attempt'
-        check_attempt 'it is another revision'          '.head_sha == $revision'
-        check_attempt 'it is from another repository'   '.head_repository.full_name == $repo'
+        check_attempt 'it is another attempt'           '.run_attempt == (env.ATTEMPT | tonumber)'
+        check_attempt 'it is another revision'          '.head_sha == env.REVISION'
+        check_attempt 'it is from another repository'   '.head_repository.full_name == env.GITHUB_REPOSITORY'
         jq -r '"image=\(.image)", "nginx_image=\(.nginx_image)", "revision=\(.revision)"' "$record" >> "$GITHUB_OUTPUT"
 
   # Staging: every automatic run and every manual run (for staging, or as the first step of a prod release); it deploys only when staging has a server.
