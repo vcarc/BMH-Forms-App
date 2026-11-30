@@ -67,7 +67,7 @@ class TestInfrastructureWorkflow(unittest.TestCase):
     def test_it_runs_on_pull_requests_and_by_hand_only_so_cd_cannot_call_it(self):
         self.assertEqual(set(self.trigger), {"pull_request", "workflow_dispatch"})
         self.assertNotIn("infra.yml", (ROOT / ".github/workflows/cd.yml").read_text())
-        self.assertNotIn("infra.yml", (ROOT / ".github/workflows/release-environment.yml").read_text())
+        self.assertNotIn("infra.yml", (ROOT / ".github/workflows/deploy-environment.yml").read_text())
 
     def test_the_oidc_token_is_granted_per_job_only(self):
         """Structural only: token permissions exist only on GitHub's runners; this guards the least-privilege rule."""
@@ -85,7 +85,7 @@ class TestInfrastructureWorkflow(unittest.TestCase):
         self.assertNotIn(" apply ", json.dumps(plan))
 
     def test_every_job_sets_terraform_up_before_it_uses_it(self):
-        for name, jobs in (("infra.yml", ("plan", "apply")), ("release-environment.yml", ("host",))):
+        for name, jobs in (("infra.yml", ("plan", "apply")), ("deploy-environment.yml", ("host",))):
             workflow, _ = load_workflow(name)
             for job_name in jobs:
                 steps = workflow["jobs"][job_name]["steps"]
@@ -233,7 +233,7 @@ class TestInfrastructureWorkflow(unittest.TestCase):
 
     def test_pull_request_plans_never_wait_for_a_deploy_and_manual_runs_share_the_deploy_lock(self):
         group, cancel = self.workflow["concurrency"]["group"], self.workflow["concurrency"]["cancel-in-progress"]
-        deploy = load_workflow("release-environment.yml")[0]["jobs"]["deploy"]["concurrency"]
+        deploy = load_workflow("deploy-environment.yml")[0]["jobs"]["deploy"]["concurrency"]
         pull_request = {"github": {"event_name": "pull_request", "event": {"pull_request": {"number": 7}}}, "inputs": {}}
         self.assertEqual(interpolate(group, pull_request), "plan-pr-7")
         self.assertIs(interpolate(cancel, pull_request), True)
@@ -471,7 +471,7 @@ class TestCiWorkflow(unittest.TestCase):
     def test_every_bake_target_a_workflow_asks_for_is_defined(self):
         defined = set(re.findall(r'^(?:target|group) "(\w+)"', (ROOT / "docker-bake.hcl").read_text(), re.M))
         asked = set()
-        for name in ("ci.yml", "update-screenshots.yml"):
+        for name in ("ci.yml", "update-visual-baselines.yml"):
             workflow, _ = load_workflow(name)
             for job in workflow["jobs"].values():
                 asked |= {step["with"]["targets"] for step in job["steps"] if step.get("uses") == "./.github/actions/bake"}
@@ -486,10 +486,10 @@ class TestCiWorkflow(unittest.TestCase):
 
 
 class TestUpdateScreenshotsWorkflow(unittest.TestCase):
-    """update-screenshots.yml is manual only and ends by starting ci.yml on the branch it pushed."""
+    """update-visual-baselines.yml is manual only and ends by starting ci.yml on the branch it pushed."""
 
     def setUp(self):
-        self.workflow, self.trigger = load_workflow("update-screenshots.yml")
+        self.workflow, self.trigger = load_workflow("update-visual-baselines.yml")
         self.job = self.workflow["jobs"]["screenshots"]
 
     def test_permissions_are_minimal(self):
@@ -520,7 +520,7 @@ class TestCdWorkflow(unittest.TestCase):
     def setUp(self):
         self.workflow, self.trigger = load_workflow("cd.yml")
         self.jobs = self.workflow["jobs"]
-        self.reusable, self.reusable_trigger = load_workflow("release-environment.yml")
+        self.reusable, self.reusable_trigger = load_workflow("deploy-environment.yml")
         self.rjobs = self.reusable["jobs"]
         self.deploy = self.rjobs["deploy"]
         self.host = self.rjobs["host"]
@@ -542,7 +542,7 @@ class TestCdWorkflow(unittest.TestCase):
 
     def test_cd_never_builds_publishes_or_provisions(self):
         """Structural only: CD deploys the digests CI recorded and Terraform runs only in Infra - Terraform."""
-        for workflow in ("cd.yml", "release-environment.yml"):
+        for workflow in ("cd.yml", "deploy-environment.yml"):
             text = (ROOT / ".github/workflows" / workflow).read_text()
             for forbidden in (r"actions/bake", r"docker/bake-action", r"docker build(?!x)", r"docker push", r"docker tag", r"terraform apply", r"infra\.yml"):
                 self.assertIsNone(re.search(forbidden, text), f"{workflow} must not use {forbidden}")
@@ -750,7 +750,7 @@ class TestCdWorkflow(unittest.TestCase):
 
     def test_the_two_releases_are_the_same_workflow_and_prod_waits_for_staging(self):
         """Structural only: GitHub's reusable-workflow calls and job graph cannot be run locally."""
-        self.assertEqual(self.staging["uses"], "./.github/workflows/release-environment.yml")
+        self.assertEqual(self.staging["uses"], "./.github/workflows/deploy-environment.yml")
         self.assertEqual(self.staging["uses"], self.prod["uses"])
         self.assertEqual(needs_of(self.staging), ["resolve"])
         self.assertEqual(needs_of(self.prod), ["resolve", "release-staging"])
@@ -767,7 +767,7 @@ class TestCdWorkflow(unittest.TestCase):
                 self.assertNotIn(job.get("environment"), ("staging", "prod"), name)
         self.assertEqual(self.staging["with"]["environment"], "staging")
         self.assertEqual(self.prod["with"]["environment"], "prod")
-        text = (ROOT / ".github/workflows/release-environment.yml").read_text()
+        text = (ROOT / ".github/workflows/deploy-environment.yml").read_text()
         code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
         self.assertNotRegex(code, r"\b(staging|prod)\b")
 
@@ -835,7 +835,7 @@ class TestCdWorkflow(unittest.TestCase):
 
 class TestReleaseEnvironmentDeployJob(unittest.TestCase):
     def setUp(self):
-        workflow, _ = load_workflow("release-environment.yml")
+        workflow, _ = load_workflow("deploy-environment.yml")
         self.job = workflow["jobs"]["deploy"]
         self.names = [step["name"] for step in self.job["steps"]]
 
@@ -874,7 +874,7 @@ class TestHostStep(unittest.TestCase):
     """The host job's step that reads the server from the Terraform state, without AWS; Terraform is a stub that prints the outputs."""
 
     def run_step(self, outputs):
-        workflow, _ = load_workflow("release-environment.yml")
+        workflow, _ = load_workflow("deploy-environment.yml")
         step = next(s for s in workflow["jobs"]["host"]["steps"] if s["name"] == "Read the server and settings from remote state")
         with tempfile.TemporaryDirectory(prefix="host-step-") as directory:
             temp = Path(directory)

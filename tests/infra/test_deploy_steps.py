@@ -1,4 +1,4 @@
-"""Run the shell of the release-environment.yml deploy job's steps (Require main, Write the release settings) on fixtures; no AWS or network.
+"""Run the shell of the deploy-environment.yml deploy job's steps (Require main, Write the release settings) on fixtures; no AWS or network.
 
 Run from the repo root with `python -m unittest discover -s tests/infra -t .` in a venv with infra/ansible/requirements.txt, as root for the host tests.
 """
@@ -16,7 +16,7 @@ APP_DIGEST, NGINX_DIGEST = "sha256:" + "1" * 64, "sha256:" + "2" * 64
 
 
 def deploy_step(name):
-    workflow = yaml.safe_load((ROOT / ".github/workflows/release-environment.yml").read_text())
+    workflow = yaml.safe_load((ROOT / ".github/workflows/deploy-environment.yml").read_text())
     return next(step for step in workflow["jobs"]["deploy"]["steps"] if step.get("name") == name)
 
 
@@ -231,7 +231,7 @@ class TestSshSteps(unittest.TestCase):
 
 class TestHostJobOutput(unittest.TestCase):
     def test_the_configuration_output_has_no_account_id_but_the_release_still_gets_the_bucket(self):
-        workflow = yaml.safe_load((ROOT / ".github/workflows/release-environment.yml").read_text())
+        workflow = yaml.safe_load((ROOT / ".github/workflows/deploy-environment.yml").read_text())
         host_step = next(step for step in workflow["jobs"]["host"]["steps"] if step.get("name") == "Read the server and settings from remote state")
         with tempfile.TemporaryDirectory(prefix="host-job-") as directory:
             temp = Path(directory)

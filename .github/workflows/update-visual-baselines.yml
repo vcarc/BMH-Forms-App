@@ -1,13 +1,13 @@
 # Manual only: regenerate the approved screenshots in the pinned ARM64 environment and open a PR with them.
 # The last step starts ci.yml on the new branch, because PRs opened with the Actions token start no checks.
-name: Update Screenshots
-run-name: "${{ github.ref_name }}: Update Screenshots"
+name: Update Visual Baselines
+run-name: "${{ github.ref_name }}: Update Visual Baselines"
 'on':
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: update-screenshots-${{ github.ref }}
+  group: update-visual-baselines-${{ github.ref }}
   cancel-in-progress: false
 defaults:
   run:

@@ -5,7 +5,7 @@
 # No server: the environment is off. It is read from Terraform's state on every run and confirmed with AWS (Lightsail); a disagreement or an AWS error stops the run, it never skips a deploy. Without fail_when_off the run deploys nothing and stays green (a push, or staging as the first step of a prod
 # release); with it, it fails, because the person asked for that environment. Create an environment with Infra - Terraform (Apply).
 # Lock: the deploy job and Infra - Terraform both take the <environment>-host group, so a deploy never overlaps a plan, an apply or a destroy.
-name: CD - Release Environment
+name: Reusable - Deploy Environment
 
 'on':
   workflow_call:
@@ -49,7 +49,7 @@ env:
 jobs:
   # Terraform reads the remote state in S3 (plan role): is there a server, its address, domain, settings and certificate bucket. Nothing is deployed here.
   host:
-    name: Terraform Reads S3 Remote State
+    name: Resolve Environment
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -135,7 +135,7 @@ jobs:
 
   # Deploy the published image digests of the revision to the existing server with the deploy role, then check HTTPS, page assets and the running version.
   deploy:
-    name: Ansible Configure Server & Deploy App
+    name: Configure & Deploy
     needs: host
     if: ${{ needs.host.outputs.active == 'true' }}
     runs-on: ubuntu-24.04
