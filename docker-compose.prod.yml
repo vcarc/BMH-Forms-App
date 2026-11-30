@@ -21,8 +21,17 @@ x-app-environment: &app-environment
   MAIL_PASSWORD: ${MAIL_PASSWORD:?Set MAIL_PASSWORD in .env}
   MAIL_DEFAULT_SENDER: ${MAIL_DEFAULT_SENDER:?Set MAIL_DEFAULT_SENDER in .env}
   DB_USER: ${DB_USER:?Set DB_USER in .env}
-  DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
-  REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
+  # The database and Redis passwords are mounted files (the secrets below), not environment values: config.py reads NAME_FILE.
+  DB_PASSWORD_FILE: /run/secrets/db_password
+  REDIS_PASSWORD_FILE: /run/secrets/redis_password
+
+# Outside Swarm, Compose mounts a secret as a bind mount of the host file, so the host file's owner and mode decide who can read it
+# (Compose ignores uid, gid and mode here). The Configure step writes each file in .deploy/secrets owned by the id of the one container user
+# that reads it, mode 0400: the application user 10001 (fixed in the Dockerfile), mysql 999:999 and redis 999:1000 (their official images).
+# Each consumer has its own file for that reason; the target name is the same everywhere, so every container sees /run/secrets/db_password.
+x-app-secrets: &app-secrets
+  - {source: app_db_password, target: db_password}
+  - {source: app_redis_password, target: redis_password}
 
 services:
   # Send public requests to the active application version.
@@ -65,6 +74,17 @@ services:
     environment:
       <<: *app-environment
       SCHEDULER_ENABLED: "false"  # The scheduler service runs the scheduled tasks
+    # Only web renders PDFs. Chromium keeps its own sandbox: it needs the user namespaces and clone calls that Docker's default
+    # seccomp profile blocks, plus SYS_CHROOT; nothing else (no privileged mode, SYS_ADMIN, host IPC or unconfined seccomp).
+    # deploy/seccomp/chromium.json is Playwright's profile (https://playwright.dev/docs/docker), copied from
+    # https://raw.githubusercontent.com/microsoft/playwright/main/utils/docker/seccomp_profile.json on 2026-11-29.
+    # When Docker or Playwright is updated, diff the new upstream profile against this file and replace it after reviewing the difference.
+    cap_drop: [ALL]
+    cap_add: [SYS_CHROOT]
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=./deploy/seccomp/chromium.json
+    secrets: *app-secrets
     depends_on:
       db:
         condition: service_healthy
@@ -90,6 +110,10 @@ services:
     environment:
       <<: *app-environment
       SCHEDULER_ENABLED: "true"
+    # The scheduler never renders PDFs (pdf_utils is imported only by the results routes): no capabilities, Docker's default seccomp profile.
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    secrets: *app-secrets
     depends_on:
       db:
         condition: service_healthy
@@ -112,21 +136,34 @@ services:
   # Store application data in MySQL.
   db:
     image: mysql:${DB_VERSION:?Load versions.env}
+    # Start as the mysql user (the data volume is already owned by it), so the entrypoint's root step and its capabilities are not needed.
+    # Measured on the pinned image with a new volume and a restart over existing data. read_only is not set yet: it waits for
+    # migration, backup and restore tests on a real volume.
+    user: mysql
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
     # Give MySQL time to flush and shut down cleanly before Docker kills it.
     stop_grace_period: 120s
     environment:
-      # Rendered into .env by the Configure step.
+      # Rendered into .env by the Configure step; the two passwords are the files MySQL's own _FILE variables name.
       MYSQL_DATABASE: bmh_db
-      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?Set DB_ROOT_PASSWORD in .env}
+      MYSQL_ROOT_PASSWORD_FILE: /run/secrets/db_root_password
       MYSQL_USER: ${DB_USER:?Set DB_USER in .env}
-      MYSQL_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      MYSQL_PASSWORD_FILE: /run/secrets/db_password
+    # The *_cnf files are MySQL client option files (--defaults-extra-file) for the health check, backups and restores: no password in a command line.
+    secrets:
+      - db_root_password
+      - {source: mysql_db_password, target: db_password}
+      - mysql_root_cnf
+      - mysql_app_cnf
+      - mysql_backup_cnf
     volumes:
       - db_data:/var/lib/mysql
     restart: unless-stopped
     healthcheck:
       # Query over TCP with the application account: mysqladmin ping can succeed
       # against MySQL's temporary initialization server before it accepts clients.
-      test: ["CMD-SHELL", 'MYSQL_PWD="$${MYSQL_PASSWORD}" mysql --protocol=TCP -h127.0.0.1 -u"$${MYSQL_USER}" "$${MYSQL_DATABASE}" -e "SELECT 1"']
+      test: ["CMD", "mysql", "--defaults-extra-file=/run/secrets/mysql_app_cnf", "--protocol=TCP", "-h127.0.0.1", "bmh_db", "-e", "SELECT 1"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -143,16 +180,22 @@ services:
   # Run the shared cache and rate-limit counters.
   redis:
     image: redis:${REDIS_VERSION:?Load versions.env}
-    environment:
-      # Rendered into .env by the Configure step.
-      - REDIS_PASSWORD=${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
+    # Start as the redis user (the /data volume is already owned by it). With the image's root start, a restart over existing data
+    # needs DAC_READ_SEARCH to walk appendonlydir; as redis it needs no capability. Measured with new and existing volumes and a restart.
+    user: redis
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    # The users file holds only the password's hash: default is off, health may only PING, bmh is the application (templates/redis.acl.j2).
+    secrets:
+      - redis_acl
     volumes:
       - redis_data:/data
     restart: unless-stopped
     command:
       - redis-server
-      - --requirepass
-      - ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
+      - --aclfile
+      - /run/secrets/redis_acl
       - --appendonly
       - "yes"
       - --appendfsync
@@ -173,7 +216,8 @@ services:
       - --databases
       - "16"
     healthcheck:
-      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      # health has no password: the check passes only when the answer is exactly PONG (not on redis-cli's exit status).
+      test: ["CMD-SHELL", 'test "$$(redis-cli --user health --pass none --no-auth-warning ping)" = PONG']
       interval: 10s
       timeout: 5s
       retries: 5
@@ -185,6 +229,11 @@ services:
   # Provide database administration behind the Nginx login.
   phpmyadmin:
     image: phpmyadmin/phpmyadmin:${PHPMYADMIN_VERSION:?Load versions.env}
+    # Apache starts as root and drops to www-data; the entrypoint writes /etc/phpmyadmin. These five capabilities gave a clean start with the
+    # login page answering (measured, 5.2.3). read_only is not set: the entrypoint writes there. Login and queries still need the staging check.
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID, NET_BIND_SERVICE, CHOWN, DAC_OVERRIDE]
+    security_opt: [no-new-privileges:true]
     environment:
       PMA_HOST: db
       PMA_PORT: 3306
@@ -226,6 +275,16 @@ services:
     networks:
       - bmh-network
     logging: *default-logging
+
+secrets:
+  app_db_password: {file: ./.deploy/secrets/app-db-password}
+  app_redis_password: {file: ./.deploy/secrets/app-redis-password}
+  mysql_db_password: {file: ./.deploy/secrets/mysql-db-password}
+  db_root_password: {file: ./.deploy/secrets/db-root-password}
+  redis_acl: {file: ./.deploy/secrets/redis.acl}
+  mysql_root_cnf: {file: ./.deploy/secrets/mysql-root.cnf}
+  mysql_app_cnf: {file: ./.deploy/secrets/mysql-app.cnf}
+  mysql_backup_cnf: {file: ./.deploy/secrets/mysql-backup.cnf}
 
 volumes:
   db_data:

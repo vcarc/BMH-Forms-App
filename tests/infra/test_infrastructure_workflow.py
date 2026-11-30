@@ -879,7 +879,7 @@ class TestHostStep(unittest.TestCase):
 
     def host(self, address="203.0.113.20", dns_managed=True):
         return {"instance_name": {"value": "bmh-staging"}, "domain": {"value": "staging.example.test."},
-                "host_configuration": {"value": {"bmh_environment": "staging", "bmh_account_id": "123456789012", "bmh_region": "us-east-1",
+                "host_configuration": {"value": {"bmh_environment": "staging", "bmh_region": "us-east-1",
                                                  "bmh_address": address, "bmh_dns_managed": dns_managed}}}
 
     def test_an_environment_without_outputs_has_no_host(self):

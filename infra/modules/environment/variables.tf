@@ -70,6 +70,15 @@ variable "metric_server" {
   description = "Server name used as the Server dimension of backup metrics and alarms."
   type        = string
 }
+variable "domain" {
+  description = "Public DNS name of the environment, written once here: it becomes the domain parameter and, with dns_record, the A record. Null while the environment has none."
+  type        = string
+  default     = null
+  validation {
+    condition     = var.domain == null ? true : can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", var.domain))
+    error_message = "Use a lowercase DNS name without wildcards or a trailing dot."
+  }
+}
 # Relative application parameter names only. Never put secret values here.
 variable "app_parameters" {
   description = "Non-secret application settings written to Parameter Store, by relative name. Never put secret values here."
@@ -77,7 +86,7 @@ variable "app_parameters" {
   default     = {}
   validation {
     condition = alltrue([for name in keys(var.app_parameters) : contains([
-      "db-user", "domain"
+      "db-user"
     ], name)])
     error_message = "Only the documented non-secret application parameters are allowed."
   }
@@ -105,17 +114,13 @@ variable "force_destroy" {
 }
 
 variable "dns_record" {
-  description = "Optional A record in an existing public Route 53 zone. Import an existing record before enabling it."
+  description = "Optional A record for var.domain in an existing public Route 53 zone. Import an existing record before enabling it."
   type = object({
     zone_id = string
-    name    = string
   })
   default = null
   validation {
-    condition = var.dns_record == null ? true : (
-      can(regex("^Z[A-Z0-9]+$", var.dns_record.zone_id)) &&
-      can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", var.dns_record.name))
-    )
-    error_message = "Use a hosted zone ID and a lowercase DNS name without wildcards or a trailing dot."
+    condition     = var.dns_record == null ? true : (can(regex("^Z[A-Z0-9]+$", var.dns_record.zone_id)) && var.domain != null)
+    error_message = "Use a hosted zone ID, and set domain: the record is the domain's."
   }
 }

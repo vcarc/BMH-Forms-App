@@ -57,6 +57,9 @@ class DeployHarness(unittest.TestCase):
         (self.root / 'scripts/backup.sh').write_text(
             'printf \'{"args": ["backup", "%s", "%s", "%s", "%s"]}\\n\' "$1" "$BMH_DB_CONTAINER" "$BMH_ENVIRONMENT" "${BMH_BACKUP_BUCKET:-}" >> "$BMH_COMMAND_LOG"\n'
             '[ -z "${BMH_FAIL_BACKUP:-}" ]\n')
+        # database-accounts.sh is a recorder too: it only has to be called, with the database container, on every deploy.
+        (self.root / 'scripts/database-accounts.sh').write_text(
+            'printf \'{"args": ["database-accounts", "%s"]}\\n\' "$BMH_DB_CONTAINER" >> "$BMH_COMMAND_LOG"\n')
         self.stub('curl', """import json, os, sys
 state = json.load(open(os.environ['BMH_FAKE_STATE']))
 with open(os.environ['BMH_COMMAND_LOG'], 'a') as log:
@@ -118,7 +121,7 @@ open(sys.argv[sys.argv.index('-D') + 1], 'w').write(f'HTTP/2 200\\r\\nx-bmh-rele
         return self.index(lambda a: a[:1] == ['backup'])
 
     def migrate_index(self):
-        return self.index(lambda a: 'scripts/init_database.py' in a and '--check' not in a)
+        return self.index(lambda a: 'app.database' in a and '--check' not in a)
 
     def ran(self, predicate):
         return any(predicate(a) for a in self.calls())

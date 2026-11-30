@@ -19,7 +19,7 @@ except ImportError:
     pass
 
 ROOT = Path(__file__).resolve().parents[3]
-# What Compose must hand the app besides DB_USER, DB_PASSWORD and REDIS_PASSWORD. Kept here, not imported from
+# What Compose must hand the app besides DB_USER (its database and Redis passwords are mounted files). Kept here, not imported from
 # config.py, so this check stays independent of the app and runs without its dependencies.
 APP_SECRETS = (
     "SECRET_KEY",
@@ -58,10 +58,7 @@ class TestComposeStartup(unittest.TestCase):
             self.environment.pop(name, None)
         self.environment.update(
             DOMAIN="synthetic.example.test",
-            DB_ROOT_PASSWORD="synthetic-root",
-            DB_PASSWORD="synthetic-db",
             DB_USER="bmh_user",
-            REDIS_PASSWORD="synthetic @:/#%+ $password",
             **dict.fromkeys(APP_SECRETS, "synthetic"),
         )
 
@@ -104,6 +101,12 @@ class TestComposeStartup(unittest.TestCase):
             for secret in APP_SECRETS:
                 self.assertEqual(environment[secret], "synthetic")
             self.assertNotIn("DB_ROOT_PASSWORD", environment)
+            # The passwords are files (/run/secrets), never values in the container's environment.
+            self.assertEqual(environment["DB_PASSWORD_FILE"], "/run/secrets/db_password")
+            self.assertEqual(environment["REDIS_PASSWORD_FILE"], "/run/secrets/redis_password")
+            self.assertNotIn("DB_PASSWORD", environment)
+            self.assertNotIn("REDIS_PASSWORD", environment)
+            self.assertEqual({secret["target"] for secret in services[name]["secrets"]}, {"db_password", "redis_password"})
             self.assertNotIn("build", services[name])
         self.assertEqual(services["web"]["environment"]["SCHEDULER_ENABLED"], "false")
         self.assertEqual(
@@ -125,7 +128,7 @@ class TestComposeStartup(unittest.TestCase):
             self.assertNotIn("init", services[name], name)
 
     def test_required_host_variables_fail_before_startup(self):
-        for name in ("DOMAIN", "DB_USER", "DB_ROOT_PASSWORD", "DB_PASSWORD", "REDIS_PASSWORD", *APP_SECRETS):
+        for name in ("DOMAIN", "DB_USER", *APP_SECRETS):
             saved = self.environment.pop(name)
             try:
                 with self.subTest(name=name):
@@ -135,12 +138,28 @@ class TestComposeStartup(unittest.TestCase):
             finally:
                 self.environment[name] = saved
 
-    def test_redis_password_is_one_argument(self):
-        command = self.services()["redis"]["command"]
-        self.assertEqual(
-            command[command.index("--requirepass") + 1],
-            self.environment["REDIS_PASSWORD"],
-        )
+    def test_no_password_is_in_the_environment_or_a_command_of_the_data_services(self):
+        services = self.services()
+        redis_command = services["redis"]["command"]
+        self.assertEqual(redis_command[redis_command.index("--aclfile") + 1], "/run/secrets/redis_acl")
+        self.assertNotIn("--requirepass", redis_command)
+        database = services["db"]["environment"]
+        self.assertEqual(database["MYSQL_ROOT_PASSWORD_FILE"], "/run/secrets/db_root_password")
+        self.assertEqual(database["MYSQL_PASSWORD_FILE"], "/run/secrets/db_password")
+        for name in ("MYSQL_ROOT_PASSWORD", "MYSQL_PASSWORD"):
+            self.assertNotIn(name, database)
+        self.assertNotIn("environment", services["redis"])
+        # The health checks authenticate through option files or a password-less PING user, not a password in the command.
+        self.assertIn("--defaults-extra-file=/run/secrets/mysql_app_cnf", services["db"]["healthcheck"]["test"])
+        self.assertNotIn("-a", services["redis"]["healthcheck"]["test"])
+
+    def test_every_secret_has_one_host_file_under_deploy_secrets(self):
+        rendered = json.loads(self.render().stdout.replace("$$", "$"))
+        for name, secret in rendered["secrets"].items():
+            self.assertRegex(secret["file"], r"/\.deploy/secrets/[a-z0-9.-]+$", name)
+        for name in ("web", "scheduler", "db", "redis"):
+            for secret in rendered["services"][name]["secrets"]:
+                self.assertIn(secret["source"], rendered["secrets"])
 
     def test_local_defaults_initialize_before_web_and_capture_email(self):
         services = self.services(production=False)

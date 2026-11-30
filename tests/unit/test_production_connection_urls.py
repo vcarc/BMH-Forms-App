@@ -53,6 +53,7 @@ class TestProductionConnectionURLs(unittest.TestCase):
                     ("RATELIMIT_STORAGE_URI", 1),
                 ):
                     redis = parse_url(app.config[key])
+                    self.assertEqual(redis["username"], "bmh")
                     self.assertEqual(redis["password"], password)
                     self.assertEqual(redis["host"], "redis")
                     self.assertEqual(redis["port"], 6379)
@@ -68,6 +69,38 @@ class TestProductionConnectionURLs(unittest.TestCase):
                     options = backend.cache._read_client.connection_pool.connection_kwargs
                     self.assertEqual(options["socket_timeout"], 1)
                     self.assertEqual(options["socket_connect_timeout"], 1)
+
+    def test_a_secret_can_come_from_a_mounted_file_which_wins_over_the_variable(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            database = os.path.join(folder, "db")
+            redis = os.path.join(folder, "redis")
+            with open(database, "w", encoding="utf-8") as handle:
+                handle.write("from file:with@odd/chars\n")
+            with open(redis, "w", encoding="utf-8") as handle:
+                handle.write("redis file secret")
+            app = SimpleNamespace(config={})
+            environment = secrets(DB_PASSWORD="variable value")
+            del environment["REDIS_PASSWORD"]
+            environment.update(DB_PASSWORD_FILE=database, REDIS_PASSWORD_FILE=redis)
+            with patch.dict(os.environ, environment, clear=True):
+                ProductionConfig.init_app(app)
+            self.assertEqual(make_url(app.config["SQLALCHEMY_DATABASE_URI"]).password, "from file:with@odd/chars")
+            self.assertEqual(app.config["REDIS_PASSWORD"], "redis file secret")
+
+    def test_an_unreadable_or_empty_secret_file_stops_startup_without_printing_a_value(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            empty = os.path.join(folder, "empty")
+            open(empty, "w").close()
+            for path in (os.path.join(folder, "missing"), empty):
+                with self.subTest(path=os.path.basename(path)):
+                    environment = secrets(DB_PASSWORD_FILE=path)
+                    with patch.dict(os.environ, environment, clear=True):
+                        with self.assertRaises(RuntimeError) as raised:
+                            ProductionConfig.init_app(SimpleNamespace(config={}))
+                    self.assertIn("DB_PASSWORD", str(raised.exception))
+                    self.assertNotIn("test-placeholder", str(raised.exception))
 
     def test_application_configuration_never_loads_database_root_password(self):
         from flask import Flask

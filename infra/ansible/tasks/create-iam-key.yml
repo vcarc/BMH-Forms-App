@@ -1,12 +1,12 @@
 ---
 # Included by create-secrets.yml, once per IAM user that holds an access key (item is its `user` in infra/parameters.yml).
-# Runs on the operator's machine and needs bmh_region, bmh_environment, bmh_wanted and bmh_existing_names from that play.
+# Runs on the operator's machine and needs bmh_ssm_region, bmh_environment, bmh_wanted and bmh_existing_names from that play.
 # server: the key itself is stored. email: the SES SMTP login is stored, which is the key id plus a password derived from the secret.
 # Nothing that exists is ever changed or deleted, on any environment: the pair is created only when neither half is in Parameter Store,
 # and the only key this ever deletes is the one it created in the same run, when storing it fails.
 - name: Work out the user and the two parameter names
   ansible.builtin.set_fact:
-    bmh_user: "bmh-{{ item }}-{{ bmh_environment }}"
+    bmh_iam_user: "bmh-{{ item }}-{{ bmh_environment }}"
     bmh_access_name: "/bmh/{{ bmh_environment }}/{{ {'server': 'server-access-key', 'email': 'mail-username'}[item] }}"
     bmh_secret_name: "/bmh/{{ bmh_environment }}/{{ {'server': 'server-secret-key', 'email': 'mail-password'}[item] }}"
     bmh_created: {}
@@ -15,35 +15,38 @@
 - name: Stop when only one half of the pair is in Parameter Store
   ansible.builtin.assert:
     that: (bmh_access_name in bmh_existing_names) == (bmh_secret_name in bmh_existing_names)
-    fail_msg: "Only one of {{ bmh_access_name }} and {{ bmh_secret_name }} exists. Recover the pair by hand; nothing was changed for {{ bmh_user }}."
+    fail_msg: "Only one of {{ bmh_access_name }} and {{ bmh_secret_name }} exists. Recover the pair by hand; nothing was changed for {{ bmh_iam_user }}."
 
 - name: Create the key and store both halves, only when SSM has neither
   when: bmh_access_name not in bmh_existing_names
   block:
     - name: List the existing access keys of the user
-      ansible.builtin.command: "aws iam list-access-keys --user-name {{ bmh_user }} --query AccessKeyMetadata[].AccessKeyId --output text"
+      ansible.builtin.command:
+        argv: [aws, iam, list-access-keys, --user-name, "{{ bmh_iam_user }}", --query, "AccessKeyMetadata[].AccessKeyId", --output, text]
       register: bmh_keys
       changed_when: false
 
     - name: Stop when the user already has a key that is not in Parameter Store
       ansible.builtin.assert:
         that: bmh_keys.stdout | trim == ''
-        fail_msg: "{{ bmh_user }} already has an access key that is not the one stored in SSM. Recover it by hand (store it or delete it); it is never replaced automatically."
+        fail_msg: "{{ bmh_iam_user }} already has an access key that is not the one stored in SSM. Recover it by hand (store it or delete it); it is never replaced automatically."
 
     - name: Read the SES region from the mail server, before any key exists
-      ansible.builtin.command: "aws ssm get-parameter --region {{ bmh_region }} --name /bmh/{{ bmh_environment }}/mail-server --query Parameter.Value --output text"
+      ansible.builtin.command:
+        argv: [aws, ssm, get-parameter, --region, "{{ bmh_ssm_region }}", --name, "/bmh/{{ bmh_environment }}/mail-server", --query, Parameter.Value, --output, text]
       register: bmh_mail_server
       changed_when: false
       when: item == 'email'
 
     - name: Stop when the mail server is not an SES SMTP endpoint
       ansible.builtin.assert:
-        that: bmh_mail_server.stdout | trim == 'email-smtp.' ~ bmh_region ~ '.amazonaws.com'
-        fail_msg: "/bmh/{{ bmh_environment }}/mail-server must be email-smtp.{{ bmh_region }}.amazonaws.com; the SMTP password depends on the SES region, which is the Parameter Store region."
+        that: bmh_mail_server.stdout | trim == 'email-smtp.' ~ bmh_ssm_region ~ '.amazonaws.com'
+        fail_msg: "/bmh/{{ bmh_environment }}/mail-server must be email-smtp.{{ bmh_ssm_region }}.amazonaws.com; the SMTP password depends on the SES region, which is the Parameter Store region."
       when: item == 'email'
 
     - name: Create the access key
-      ansible.builtin.command: "aws iam create-access-key --user-name {{ bmh_user }} --output json"
+      ansible.builtin.command:
+        argv: [aws, iam, create-access-key, --user-name, "{{ bmh_iam_user }}", --output, json]
       register: bmh_created
       changed_when: true
       no_log: true
@@ -60,7 +63,7 @@
             for message in ['11111111', sys.argv[1], 'ses', 'aws4_request', 'SendRawEmail']:
                 signature = hmac.new(signature, message.encode(), hashlib.sha256).digest()
             print(base64.b64encode(b'\x04' + signature).decode())
-          - "{{ bmh_region }}"
+          - "{{ bmh_ssm_region }}"
         stdin: "{{ (bmh_created.stdout | from_json).AccessKey.SecretAccessKey }}"
         stdin_add_newline: false  # a newline would change the derived password
       register: bmh_smtp
@@ -78,16 +81,22 @@
     - name: Store both halves
       ansible.builtin.include_tasks: store-parameters.yml
   rescue:
-    - name: Remove the half-stored parameters and the new key, only when a key was created
-      ansible.builtin.shell: |
-        aws ssm delete-parameters --region {{ bmh_region }} --names {{ bmh_access_name }} {{ bmh_secret_name }}
-        parameters=$?
-        aws iam delete-access-key --user-name {{ bmh_user }} --access-key-id {{ (bmh_created.stdout | from_json).AccessKey.AccessKeyId }}
-        key=$?
-        [ $parameters = 0 ] && [ $key = 0 ]
-      register: bmh_removed
+    # Both removals are tried even when the first fails; only a key created in this run is ever removed.
+    - name: Remove the half-stored parameters, only when a key was created
+      ansible.builtin.command:
+        argv: [aws, ssm, delete-parameters, --region, "{{ bmh_ssm_region }}", --names, "{{ bmh_access_name }}", "{{ bmh_secret_name }}"]
+      register: bmh_removed_parameters
       failed_when: false
-      changed_when: true
+      changed_when: bmh_removed_parameters.rc == 0
+      when: bmh_created.rc | default(1) == 0
+      no_log: true
+
+    - name: Remove the new access key, only when it was created
+      ansible.builtin.command:
+        argv: [aws, iam, delete-access-key, --user-name, "{{ bmh_iam_user }}", --access-key-id, "{{ (bmh_created.stdout | from_json).AccessKey.AccessKeyId }}"]
+      register: bmh_removed_key
+      failed_when: false
+      changed_when: bmh_removed_key.rc == 0
       when: bmh_created.rc | default(1) == 0
       no_log: true
 
@@ -95,5 +104,5 @@
       ansible.builtin.fail:
         msg: >-
           {{ ansible_failed_result.msg | default('A step failed') }}
-          {% if bmh_removed.rc is defined and bmh_removed.rc == 0 %}The new key and the stored parameters were removed.
-          {% elif bmh_removed.rc is defined %}Cleanup FAILED: delete by hand {{ bmh_access_name }}, {{ bmh_secret_name }} and the newest access key of {{ bmh_user }}.{% endif %}
+          {% if bmh_removed_parameters.rc is defined and bmh_removed_parameters.rc == 0 and bmh_removed_key.rc == 0 %}The new key and the stored parameters were removed.
+          {% elif bmh_removed_parameters.rc is defined %}Cleanup FAILED: delete by hand {{ bmh_access_name }}, {{ bmh_secret_name }} and the newest access key of {{ bmh_iam_user }}.{% endif %}

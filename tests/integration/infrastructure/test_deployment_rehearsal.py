@@ -114,9 +114,24 @@ class TestDeploymentRehearsal(unittest.TestCase):
                                 if line and not line.startswith('#'))
         # The settings Ansible Configure writes on a real server; no live host credentials.
         (self.work / '.env').write_text(''.join(f"{name}='{self.environment[name]}'\n" for name in (
-            'DOMAIN', 'DB_USER', 'DB_PASSWORD', 'DB_ROOT_PASSWORD', 'REDIS_PASSWORD',
+            'DOMAIN', 'DB_USER',
             'SECRET_KEY', 'RECAPTCHA_SITE_KEY', 'RECAPTCHA_SECRET_KEY', 'MAIL_SERVER', 'MAIL_USERNAME',
             'MAIL_PASSWORD', 'MAIL_DEFAULT_SENDER')))
+        # The password files Configure writes. On a server each is owned by the one container user that reads it; here the files are synthetic and
+        # world-readable, because the user running this test cannot own them for uids 999 and 10001.
+        secrets = self.work / '.deploy/secrets'
+        secrets.mkdir(parents=True)
+        secrets.chmod(0o755)
+        client = lambda user, password: f'[client]\nuser={user}\npassword="{password}"\n'
+        for name, content in {
+                'app-db-password': 'synthetic-test-user', 'mysql-db-password': 'synthetic-test-user',
+                'app-redis-password': 'synthetic-test-redis', 'db-root-password': 'synthetic-test-root',
+                'db-backup-password': 'syntheticbackuppassword0123',
+                'mysql-root.cnf': client('root', 'synthetic-test-root'), 'mysql-app.cnf': client('bmh_test', 'synthetic-test-user'),
+                'mysql-backup.cnf': client('bmh_backup', 'syntheticbackuppassword0123'),
+                'redis.acl': (ROOT / 'tests/stack/redis.acl').read_text()}.items():
+            (secrets / name).write_text(content)
+            (secrets / name).chmod(0o444)
         # The host settings Ansible Configure writes; backup.sh reads the bucket and region from here.
         (self.work / '.deploy/environment').write_text(
             'BMH_ENVIRONMENT=staging\nBMH_BACKUP_BUCKET=synthetic-backups\nBMH_BACKUP_REGION=us-east-1\n')
@@ -338,7 +353,7 @@ with app.app_context():
         # A new MySQL flag and a new Redis flag, with no image change.
         changed = volume_text.replace('--collation-server=utf8mb4_unicode_ci]', '--collation-server=utf8mb4_unicode_ci, --max-connections=77]')
         changed = changed.replace('  redis:\n    volumes: !reset []\n', '  redis:\n    volumes: !reset []\n'
-            '    command: !override [redis-server, --requirepass, synthetic-test-redis, --maxmemory, 64mb]\n', 1)
+            '    command: !override [redis-server, --aclfile, /run/secrets/redis_acl, --maxmemory, 64mb]\n', 1)
         self.assertEqual(changed.count('max-connections=77') + changed.count('64mb'), 2)
         override.write_text(changed)
         self.deploy(self.images[0])
@@ -347,10 +362,11 @@ with app.app_context():
             self.assertNotEqual(second[service], first[service], service)
         for service in services[2:]:
             self.assertEqual(second[service], first[service], service)
-        self.assertEqual(self.docker('exec', second['db'], 'mysql', '-uroot', '-psynthetic-test-root', '-N',
+        self.assertEqual(self.docker('exec', second['db'], 'mysql', '--defaults-extra-file=/run/secrets/mysql_root_cnf', '-N',
                                      '-e', 'SELECT @@max_connections'), '77')
-        self.assertEqual(self.docker('exec', second['redis'], 'redis-cli', '-a', 'synthetic-test-redis', '--no-auth-warning',
-                                     'config', 'get', 'maxmemory').split()[-1], str(64 * 1024 * 1024))
+        # The application user cannot CONFIG GET; INFO shows the limit it runs under.
+        memory = self.docker('exec', second['redis'], 'redis-cli', '--user', 'bmh', '--pass', 'synthetic-test-redis', '--no-auth-warning', 'info', 'memory')
+        self.assertIn(f'maxmemory:{64 * 1024 * 1024}', memory.split())
         self.assertEqual(self.running_image(), self.images[0])
         self.deploy(self.images[0])
         self.assertEqual(containers(), second)

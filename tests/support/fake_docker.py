@@ -83,7 +83,7 @@ def create(state, service):
 
 
 def init_database(state, rest):
-    """scripts/init_database.py: --check exits 0/10/11/13/1, --check --rollback 0/12, otherwise migrate.
+    """python -m app.database: --check exits 0/10/11/13/1, --check --rollback 0/12, otherwise migrate.
 
     A migrate run applies the schema only when the risk rules allow: a risky image needs --allow-risky.
     """
@@ -162,7 +162,7 @@ def compose(state, args):
             for c in service_containers(state, service):
                 c['running'] = False
     elif command == 'run':
-        if 'scripts/init_database.py' in rest:
+        if 'app.database' in rest:
             return init_database(state, rest)
     elif command == 'exec':
         if not service_containers(state, services[0]):

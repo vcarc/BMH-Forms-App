@@ -25,7 +25,7 @@ class TestMaintenanceAndDataServices(DeployHarness):
         self.state['registry'][R2] = image('r2')
         self.assertEqual(self.deploy(R2, '--maintenance').returncode, 0)
         self.assertLess(self.backup_index(), self.compose_index('stop', 'web', 'scheduler'))
-        self.assertFalse(self.ran(lambda a: 'scripts/init_database.py' in a and '--check' not in a))
+        self.assertFalse(self.ran(lambda a: 'app.database' in a and '--check' not in a))
 
     def test_database_image_change_backs_up_then_restarts_behind_the_maintenance_page(self):
         self.live(R2)

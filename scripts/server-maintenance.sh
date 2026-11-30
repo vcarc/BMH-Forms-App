@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Keeps the server patched and tells the operator when it is not healthy. Run by systemd (see deploy/systemd/bmh-maintenance-*), as root.
+# Keeps the server patched and tells the operator when it is not healthy. Run by systemd (see deploy/systemd/bmh-maintenance-*): update as root, check as the deployment user.
 #   update  Wednesday 03:30 Sao Paulo: wait for any deploy or backup, install Ubuntu security updates, reboot if one is pending.
 #   check   after every boot (and at the end of update): containers healthy, the site answers over HTTPS, the certificate is not about to expire.
 # Silent when everything works. A failure sends one email through the alert topic and fails the unit, so it shows in the journal too.
@@ -83,9 +83,15 @@ update() {
   fi
   echo "Installing the Ubuntu updates."
   export DEBIAN_FRONTEND=noninteractive
-  apt-get -o DPkg::Lock::Timeout=1800 update -qq
+  # A failed update must not hide an unhealthy site or an expiring certificate: the check below runs either way, but nothing reboots.
+  local failed=0
   # Docker is not upgraded here: its version is pinned in infra/ansible/configure.yml and changes only through a pull request.
-  unattended-upgrade
+  { apt-get -o DPkg::Lock::Timeout=1800 update -qq && unattended-upgrade; } || failed=$?
+  if [ "$failed" -ne 0 ]; then
+    alert "The Ubuntu update failed with exit code $failed. The health check still ran." "weekly update failed"
+    check || true
+    return "$failed"
+  fi
   if [ -f "${BMH_REBOOT_FLAG:-/var/run/reboot-required}" ]; then
     echo "A reboot is pending: rebooting. bmh-maintenance-check runs after the boot."
     systemctl reboot

@@ -51,6 +51,7 @@ for directory in paths:
 browser = pathlib.Path('/ms-playwright')
 assert os.access(browser, os.R_OK | os.X_OK)
 assert any(browser.iterdir())
+assert not os.access(browser, os.W_OK), 'Chromium must not be writable by the application user'
 print(json.dumps({'uid': os.geteuid(), 'writable': paths}))
 '''))
         self.assertGreater(result['uid'], 0)

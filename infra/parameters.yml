@@ -7,6 +7,7 @@
 - {name: secret-key, path: app, type: SecureString, creator: generated}
 - {name: db-password, path: app, type: SecureString, creator: generated}
 - {name: db-root-password, path: app, type: SecureString, creator: generated}
+- {name: db-backup-password, path: app, type: SecureString, creator: generated}
 - {name: redis-password, path: app, type: SecureString, creator: generated}
 - {name: mail-username, path: app, type: SecureString, creator: iam-key, user: email}
 - {name: mail-password, path: app, type: SecureString, creator: iam-key, user: email}

@@ -23,7 +23,7 @@ class TestRollingDeploy(DeployHarness):
         self.assertEqual(self.running('nginx')[0]['id'], 'nginx-old')
         self.assertEqual(sorted(self.state['images']), [NGINX, R1, R2])
         self.assertFalse(self.ran(lambda a: a[:1] == ['backup']))
-        self.assertFalse(self.ran(lambda a: 'scripts/init_database.py' in a and '--check' not in a))
+        self.assertFalse(self.ran(lambda a: 'app.database' in a and '--check' not in a))
         scale = self.index(lambda a: '--scale' in a)
         health = self.index(lambda a: a[:1] == ['exec'] and any(x.endswith('/health') for x in a))
         first_reload = self.index(lambda a: a[-2:] == ['-s', 'reload'])
@@ -49,7 +49,7 @@ class TestRollingDeploy(DeployHarness):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('already running', result.stdout)
         self.assertEqual(self.state['containers'], before)
-        self.assertFalse(self.ran(lambda a: '--scale' in a or a[:1] == ['backup'] or 'scripts/init_database.py' in a))
+        self.assertFalse(self.ran(lambda a: '--scale' in a or a[:1] == ['backup'] or 'app.database' in a))
         self.assertFalse(self.ran(lambda a: a[-2:] == ['-s', 'reload']))
 
     def test_unhealthy_candidate_is_removed_and_old_release_keeps_serving(self):
@@ -201,7 +201,7 @@ class TestSchema(DeployHarness):
         self.assertEqual(result.returncode, 1)
         self.assertIn('risky migration', result.stderr)
         self.assertFalse(self.ran(lambda a: a[:1] == ['backup'] or compose_command(a)[:1] in (['stop'], ['up'])))
-        self.assertFalse(self.ran(lambda a: 'scripts/init_database.py' in a and '--check' not in a))
+        self.assertFalse(self.ran(lambda a: 'app.database' in a and '--check' not in a))
         self.assertEqual(self.web_images(), [R1])
         self.assertEqual(self.running('scheduler')[0]['image'], R1)
 
@@ -213,7 +213,7 @@ class TestSchema(DeployHarness):
         self.assertTrue(self.ran(lambda a: '--check' in a and '--rollback' in a))
         self.assertEqual(self.web_images(), [R1])
         self.assertEqual(self.state['schema'], 2)
-        self.assertFalse(self.ran(lambda a: a[:1] == ['backup'] or ('scripts/init_database.py' in a and '--check' not in a)))
+        self.assertFalse(self.ran(lambda a: a[:1] == ['backup'] or ('app.database' in a and '--check' not in a)))
 
     def test_older_image_that_needs_missing_columns_is_refused(self):
         self.live(R2, schema=2)
@@ -238,10 +238,10 @@ class TestSchema(DeployHarness):
     def test_a_root_password_that_does_not_open_the_database_stops_before_any_change(self):
         self.live(R1)
         self.state['registry'][R2] = image('r2', schema=2)
-        self.env['BMH_FAIL'] = '--user=root'
+        self.env['BMH_FAIL'] = '--defaults-extra-file=/run/secrets/mysql_root_cnf'
         result = self.deploy(R2)
         self.assertEqual(result.returncode, 1)
-        self.assertIn('MySQL root password in .env does not open the running database', result.stderr)
+        self.assertIn('MySQL root password in .deploy/secrets does not open the running database', result.stderr)
         self.assertEqual(self.web_images(), [R1])
         self.assertFalse(self.ran(lambda a: a[:1] == ['backup'] or compose_command(a)[:1] in (['stop'], ['up'])))
 
@@ -250,7 +250,7 @@ class TestSchema(DeployHarness):
         self.state['registry'][R2] = image('r2', schema=2)
         self.env['BMH_FAIL_BACKUP'] = '1'
         self.assertNotEqual(self.deploy(R2).returncode, 0)
-        self.assertFalse(self.ran(lambda a: 'scripts/init_database.py' in a and '--check' not in a))
+        self.assertFalse(self.ran(lambda a: 'app.database' in a and '--check' not in a))
         self.assertEqual(self.web_images(), [R1])
 
     def test_failed_migration_leaves_the_old_web_serving_and_restarts_nothing(self):
@@ -445,7 +445,7 @@ class TestReviewedBehaviour(DeployHarness):
         result = self.deploy(R2)
         self.assertEqual(result.returncode, 1)
         self.assertIn('one-off container', result.stderr)
-        self.assertFalse(self.ran(lambda a: 'scripts/init_database.py' in a and '--check' not in a))
+        self.assertFalse(self.ran(lambda a: 'app.database' in a and '--check' not in a))
 
     def test_a_dropped_ssh_session_does_not_stop_the_deploy(self):
         self.live(R1)

@@ -38,29 +38,56 @@ class TestBackupRestore(unittest.TestCase):
         return result
 
     def sql(self, schema, sql):
-        return self.docker("exec", "-i", self.container, "mysql", "-uroot",
-                           "-psynthetic-test-root", "--batch", "--skip-column-names", schema,
-                           input=sql).stdout
+        return self.docker("exec", "-i", self.container, "mysql", "--defaults-extra-file=/run/secrets/mysql_root_cnf",
+                           "--batch", "--skip-column-names", schema, input=sql).stdout
+
+    def start_database_like_production(self, versions):
+        """MySQL as docker-compose.prod.yml runs it: its own user, no capabilities, passwords as mounted files owned by that user."""
+        image = "mysql:" + versions["DB_VERSION"]
+        volume = self.container + "-secrets"
+        self.docker("volume", "create", volume)
+        self.addCleanup(self.docker, "volume", "rm", "-f", volume)
+        files = {
+            "db_root_password": "synthetic-test-root", "db_password": "synthetic-test-user",
+            "mysql_root_cnf": '[client]\nuser=root\npassword="synthetic-test-root"\n',
+            "mysql_app_cnf": '[client]\nuser=bmh_test\npassword="synthetic-test-user"\n',
+            "mysql_backup_cnf": '[client]\nuser=bmh_backup\npassword="syntheticbackuppassword0123"\n',
+        }
+        script = "cd /s && " + " && ".join(f"printf '%b' '{content}' > {name}" for name, content in files.items()) + \
+            " && chown 999:999 * && chmod 400 *"
+        self.docker("run", "--rm", "--user", "root", "--entrypoint", "sh", "-v", volume + ":/s", image, "-c", script)
+        self.docker("run", "-d", "--name", self.container, "--network", "none", "--user", "mysql", "--cap-drop", "ALL",
+                    "--security-opt", "no-new-privileges:true",
+                    "--label", "com.docker.compose.project=" + self.container,
+                    "--label", "com.docker.compose.service=db",
+                    "--tmpfs", "/var/lib/mysql:uid=999,gid=999", "-v", volume + ":/run/secrets:ro",
+                    "-e", "MYSQL_ROOT_PASSWORD_FILE=/run/secrets/db_root_password",
+                    "-e", "MYSQL_DATABASE=bmh_db", "-e", "MYSQL_USER=bmh_test",
+                    "-e", "MYSQL_PASSWORD_FILE=/run/secrets/db_password", image)
+        self.addCleanup(self.docker, "rm", "-fv", self.container)
 
     def test_dump_restores_schema_data_sessions_and_database_objects(self):
         versions = dict(line.split('=', 1) for line in (ROOT / 'versions.env').read_text().splitlines() if line and not line.startswith('#'))
         self.container = "bmh-restore-test-" + uuid.uuid4().hex[:12]
-        self.docker("run", "-d", "--name", self.container, "--network", "none",
-                    "--label", "com.docker.compose.project=" + self.container,
-                    "--label", "com.docker.compose.service=db",
-                    "--tmpfs", "/var/lib/mysql", "-e", "MYSQL_ROOT_PASSWORD=synthetic-test-root",
-                    "-e", "MYSQL_DATABASE=bmh_db", "-e", "MYSQL_USER=bmh_test",
-                    "-e", "MYSQL_PASSWORD=synthetic-test-user", "mysql:" + versions["DB_VERSION"])
-        self.addCleanup(self.docker, "rm", "-f", self.container)
+        self.start_database_like_production(versions)
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
-            ready = self.docker("exec", self.container, "mysql", "-ubmh_test",
-                                "-psynthetic-test-user", "bmh_db", "-e", "SELECT 1", check=False)
+            ready = self.docker("exec", self.container, "mysql", "--defaults-extra-file=/run/secrets/mysql_app_cnf",
+                                "--protocol=TCP", "-h127.0.0.1", "bmh_db", "-e", "SELECT 1", check=False)
             if ready.returncode == 0:
                 break
             time.sleep(1)
         else:
             self.fail("Disposable MySQL did not become ready")
+
+        # The backup account does not exist yet in a database that was initialized without it: the deploy creates it, and a second run changes nothing.
+        secrets = tempfile.TemporaryDirectory(prefix="bmh-secrets-")
+        self.addCleanup(secrets.cleanup)
+        (Path(secrets.name) / "db-backup-password").write_text("syntheticbackuppassword0123")
+        for _ in range(2):
+            accounts = subprocess.run(["bash", str(ROOT / "scripts/database-accounts.sh")], capture_output=True, text=True, timeout=60,
+                                      env=dict(os.environ, BMH_DB_CONTAINER=self.container, BMH_SECRETS_DIR=secrets.name))
+            self.assertEqual(accounts.returncode, 0, accounts.stderr)
 
         # A fresh install has nothing to protect: a pre-migration backup of a database without tables does nothing.
         skipped = subprocess.run(["bash", str(ROOT / "scripts/backup.sh"), "pre-migration"],
@@ -114,8 +141,8 @@ CREATE EVENT restore_disabled_event ON SCHEDULE EVERY 1 DAY DISABLE
 DO INSERT INTO restore_audit VALUES ('event-fired');
 """)
         # Compare every table definition and row, including Alembic and binary sessions. As backup.sh does, leave out the GTID counter: it grows with every transaction.
-        source_snapshot = self.docker("exec", self.container, "mysqldump", "-uroot",
-            "-psynthetic-test-root", "--skip-comments", "--hex-blob",
+        source_snapshot = self.docker("exec", self.container, "mysqldump", "--defaults-extra-file=/run/secrets/mysql_root_cnf",
+            "--skip-comments", "--hex-blob", "--skip-masking-policies",
             "--skip-triggers", "--set-gtid-purged=OFF", "bmh_db").stdout
 
         with tempfile.TemporaryDirectory(prefix="bmh-backup-") as temporary:
@@ -144,6 +171,13 @@ DO INSERT INTO restore_audit VALUES ('event-fired');
             self.assertIn("cloudwatch", calls[1])
             self.assertEqual(list(work.glob("bmh-*")), [])
 
+            # The dump ran as bmh_backup: it can read what a dump needs and change nothing.
+            for statement in ("INSERT INTO user (email, cpf, full_name) VALUES ('x@example.test', '000.000.000-00', 'X')", "DELETE FROM user",
+                              "DROP TABLE restore_audit", "CREATE TABLE denied (i INT)", "CREATE USER 'denied'@'localhost'"):
+                denied = self.docker("exec", self.container, "mysql", "--defaults-extra-file=/run/secrets/mysql_backup_cnf", "bmh_db", "-e", statement, check=False)
+                self.assertNotEqual(denied.returncode, 0, statement)
+                self.assertIn("denied", denied.stderr, statement)
+
             # A database that still has tables is never overwritten.
             refused = script("restore.sh", str(key), AWS_PROFILE="synthetic-restore")
             self.assertEqual(refused.returncode, 1)
@@ -153,8 +187,8 @@ DO INSERT INTO restore_audit VALUES ('event-fired');
             self.sql("mysql", "DROP DATABASE bmh_db; CREATE DATABASE bmh_db;")
             restored = script("restore.sh", str(key), AWS_PROFILE="synthetic-restore")
             self.assertEqual(restored.returncode, 0, restored.stderr)
-            after = self.docker("exec", self.container, "mysqldump", "-uroot",
-                                "-psynthetic-test-root", "--skip-comments", "--hex-blob",
+            after = self.docker("exec", self.container, "mysqldump", "--defaults-extra-file=/run/secrets/mysql_root_cnf",
+                                "--skip-comments", "--hex-blob", "--skip-masking-policies",
                                 "--skip-triggers", "--set-gtid-purged=OFF", "bmh_db").stdout
             self.assertEqual(source_snapshot, after)
             self.assertEqual(self.sql("bmh_db", "CALL restore_probe();").strip(), "routine-restored")

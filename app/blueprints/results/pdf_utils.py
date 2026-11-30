@@ -37,6 +37,10 @@ def run_playwright_in_process(url):
     import os
     
     print(f"[PLAYWRIGHT] Starting PDF generation for URL: {url}")
+
+    # Chromium's own sandbox stays on. Only a development container that runs as root can turn it off
+    # (BMH_CHROMIUM_SANDBOX=false in docker-compose.yml): Chromium refuses to sandbox as root.
+    sandbox = os.environ.get("BMH_CHROMIUM_SANDBOX", "true").lower() != "false"
     
     # Create a temporary file for the PDF
     with tempfile.NamedTemporaryFile(suffix='.pdf', delete=False) as temp_pdf:
@@ -55,18 +59,15 @@ async def generate_pdf():
         print("[PLAYWRIGHT] Starting PDF generation...")
         
         async with async_playwright() as p:
-            # Launch Chromium browser
+            # Launch Chromium with its sandbox: Playwright turns it off unless chromium_sandbox=True.
             browser = await p.chromium.launch(
                 headless=True,
+                chromium_sandbox={sandbox!r},
                 args=[
-                    "--no-sandbox",
-                    "--disable-setuid-sandbox",
                     "--disable-dev-shm-usage",
                     "--disable-gpu",
                     "--disable-software-rasterizer",
                     "--disable-extensions",
-                    "--single-process",
-                    "--no-zygote",
                     "--disable-background-timer-throttling",
                     "--disable-background-networking",
                     "--disable-default-apps",

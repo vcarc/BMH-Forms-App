@@ -29,7 +29,7 @@ class TestConfiguration(unittest.TestCase):
         self.assertFalse(app.debug)
         self.assertTrue(app.config["SESSION_COOKIE_SECURE"])
         self.assertEqual(
-            app.config["RATELIMIT_STORAGE_URI"], "redis://:synthetic-value@redis:6379/1"
+            app.config["RATELIMIT_STORAGE_URI"], "redis://bmh:synthetic-value@redis:6379/1"
         )
 
     def test_missing_or_unknown_environment_fails_before_secret_loading(self):

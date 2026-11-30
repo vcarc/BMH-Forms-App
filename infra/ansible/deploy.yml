@@ -3,7 +3,13 @@
 # The order below is the order it runs: checks, source, release, HTTPS, scheduled jobs.
 - name: Deploy the BMH application
   hosts: all
+  # Every task runs as the deployment user through sudo (so a freshly added docker group applies); only the systemd units need root (timers.yml).
   become: true
+  become_user: "{{ bmh_user }}"
+  # Arguments are passed to the commands as given: no $VAR expansion by Ansible.
+  module_defaults:
+    ansible.builtin.command:
+      expand_argument_vars: false
   vars:
     bmh_source: "{{ playbook_dir }}/../.."
   pre_tasks:
@@ -48,12 +54,13 @@
 
     - name: Configure application HTTPS
       ansible.builtin.import_tasks: tasks/https.yml
-      when: bmh_dns_managed | default(true)
+      when: bmh_dns_managed
 
     - name: Say that the placeholder certificate stays
       ansible.builtin.debug:
         msg: Keeping the placeholder certificate until this environment manages its DNS record.
-      when: not (bmh_dns_managed | default(true))
+      when: not bmh_dns_managed
 
     - name: Set up the scheduled jobs after the database starts
       ansible.builtin.import_tasks: tasks/timers.yml
+      become_user: root

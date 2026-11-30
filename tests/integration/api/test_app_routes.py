@@ -20,6 +20,16 @@ class TestHealthRoute:
         assert response.mimetype == "application/json"
         assert data.get("environment") == "testing"
 
+    def test_a_failed_dependency_gives_503_without_the_exception_text(self, app, client):
+        app.config["TESTING"] = False
+        try:
+            with patch.object(db.session, "execute", side_effect=RuntimeError("mysql://user@db-host/secret")):
+                response = client.get("/health")
+        finally:
+            app.config["TESTING"] = True
+        assert response.status_code == 503
+        assert response.get_json()["status"] == "unhealthy"
+        assert "db-host" not in response.get_data(as_text=True)
 
 
 class TestTimezoneApiRoute:

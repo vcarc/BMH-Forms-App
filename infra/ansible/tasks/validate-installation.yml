@@ -35,7 +35,7 @@
     that: bmh_existing_environment.stat.isreg | default(false)
     fail_msg: >-
       .deploy/environment is not a regular file written by Configure: this server was never configured, or the file was replaced by a link.
-      Run CD (Build & Deploy or Deploy Existing Image), which runs configure.yml before the deploy.
+      Run CD for this environment: it runs configure.yml before the deploy.
   when: bmh_existing_environment.stat.exists or (bmh_require_existing_configuration | default(false) | bool)
 
 - name: Read existing environment selection

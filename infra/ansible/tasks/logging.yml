@@ -12,19 +12,14 @@
   block:
     - name: Download the pinned CloudWatch agent
       ansible.builtin.get_url:
-        url: "https://amazoncloudwatch-agent.s3.amazonaws.com/ubuntu/{{ 'amd64' if ansible_facts.architecture == 'x86_64' else 'arm64' }}/{{ bmh_cloudwatch_version }}/amazon-cloudwatch-agent.deb"
-        dest: /var/tmp/bmh-cloudwatch-agent.deb
+        url: "https://amazoncloudwatch-agent.s3.amazonaws.com/ubuntu/{{ bmh_apt_arch }}/{{ bmh_cloudwatch_version }}/amazon-cloudwatch-agent.deb"
+        dest: "{{ bmh_downloads.path }}/amazon-cloudwatch-agent.deb"
         checksum: "sha256:{{ bmh_cloudwatch_sha256[ansible_facts.architecture] }}"
         mode: '0600'
 
     - name: Install the CloudWatch agent
       ansible.builtin.apt:
-        deb: /var/tmp/bmh-cloudwatch-agent.deb
-  always:
-    - name: Remove the agent package after installation
-      ansible.builtin.file:
-        path: /var/tmp/bmh-cloudwatch-agent.deb
-        state: absent
+        deb: "{{ bmh_downloads.path }}/amazon-cloudwatch-agent.deb"
 
 - name: Prepare collector and journald configuration directories
   ansible.builtin.file:

@@ -15,7 +15,7 @@
     owner: "{{ bmh_user }}"
     group: "{{ bmh_user }}"
     mode: '0755'
-  loop: [.deploy, logs, nginx/ssl, nginx/certbot]
+  loop: [.deploy, nginx/ssl, nginx/certbot]
 
 - name: Create the AWS credentials directory
   ansible.builtin.file:
@@ -40,13 +40,14 @@
   no_log: true
   notify: Load CloudWatch configuration
 
-- name: Verify the server profile and account
+# The key must belong to this environment's server user (bmh-server-<env>): the account alone would accept another environment's key or another user's.
+- name: Verify the server profile is the IAM user of this environment
   ansible.builtin.command:
-    argv: [aws, --profile, "bmh-server-{{ bmh_environment }}", --region, "{{ bmh_ssm_region }}", sts, get-caller-identity, --query, Account, --output, text]
+    argv: [aws, --profile, "bmh-server-{{ bmh_environment }}", --region, "{{ bmh_ssm_region }}", sts, get-caller-identity, --query, Arn, --output, text]
   become_user: "{{ bmh_user }}"
   register: bmh_identity
   changed_when: false
-  failed_when: bmh_identity.stdout | trim != bmh_account_id
+  failed_when: bmh_identity.stdout | trim != 'arn:aws:iam::' ~ bmh_account_id ~ ':user/bmh-server-' ~ bmh_environment
 
 - name: Write the Compose settings
   ansible.builtin.template:
@@ -55,6 +56,73 @@
     owner: "{{ bmh_user }}"
     group: "{{ bmh_user }}"
     mode: '0600'
+  no_log: true
+
+# The database and Redis passwords are files, not environment: Docker Compose mounts each one into the containers that need it
+# (docker-compose.prod.yml). They are written by this play from Parameter Store and owned by the deployment user.
+# The backup account's password goes into SQL text, so it is limited to letters and digits (create-secrets.yml makes it so).
+- name: Check the passwords fit the files they go into
+  ansible.builtin.assert:
+    that:
+      - "bmh_ssm['/bmh/' ~ bmh_environment ~ '/' ~ item].Value is not search('[\\r\\n]')"
+      - bmh_ssm['/bmh/' ~ bmh_environment ~ '/db-backup-password'].Value is match('^[A-Za-z0-9]{20,}$')
+    fail_msg: A database or Redis password has a line break, or db-backup-password is not at least 20 letters and digits. Fix it in Parameter Store.
+  loop: [db-password, db-root-password, db-backup-password, redis-password]
+  no_log: true
+
+- name: Create the secrets directory
+  ansible.builtin.file:
+    path: "{{ bmh_root }}/.deploy/secrets"
+    state: directory
+    owner: "{{ bmh_user }}"
+    group: "{{ bmh_user }}"
+    mode: '0700'
+
+# Compose bind-mounts these files into the containers (docker-compose.prod.yml), so each is owned by the one user that reads it, readable by it alone:
+# the application user (10001, Dockerfile), mysql (999:999) and redis (999:1000), the ids of their official images.
+# Only db-backup-password stays with the deployment user: scripts/database-accounts.sh on the host reads it.
+- name: Write the password files
+  ansible.builtin.copy:
+    dest: "{{ bmh_root }}/.deploy/secrets/{{ item.file }}"
+    content: "{{ item.value }}"
+    owner: "{{ item.owner | default(bmh_user) }}"
+    group: "{{ item.group | default(item.owner | default(bmh_user)) }}"
+    mode: "{{ '0400' if item.owner is defined else '0600' }}"
+  loop:
+    - {file: app-db-password, owner: "10001", value: "{{ bmh_ssm['/bmh/' ~ bmh_environment ~ '/db-password'].Value }}"}
+    - {file: app-redis-password, owner: "10001", value: "{{ bmh_ssm['/bmh/' ~ bmh_environment ~ '/redis-password'].Value }}"}
+    - {file: mysql-db-password, owner: "999", value: "{{ bmh_ssm['/bmh/' ~ bmh_environment ~ '/db-password'].Value }}"}
+    - {file: db-root-password, owner: "999", value: "{{ bmh_ssm['/bmh/' ~ bmh_environment ~ '/db-root-password'].Value }}"}
+    - {file: db-backup-password, value: "{{ bmh_ssm['/bmh/' ~ bmh_environment ~ '/db-backup-password'].Value }}"}
+  loop_control: {label: "{{ item.file }}"}
+  no_log: true
+
+# MySQL's protected client option files: the commands that talk to MySQL name one (--defaults-extra-file), so no password is in a command line.
+# Inside the quotes of an option file, backslash and double quote need a backslash.
+- name: Write the MySQL client option files
+  ansible.builtin.copy:
+    dest: "{{ bmh_root }}/.deploy/secrets/{{ item.file }}"
+    content: |
+      [client]
+      user={{ item.user }}
+      password="{{ item.password | replace('\\', '\\\\') | replace('"', '\\"') }}"
+    owner: "999"
+    group: "999"
+    mode: '0400'
+  loop:
+    - {file: mysql-root.cnf, user: root, password: "{{ bmh_ssm['/bmh/' ~ bmh_environment ~ '/db-root-password'].Value }}"}
+    - {file: mysql-app.cnf, user: "{{ bmh_ssm['/bmh/' ~ bmh_environment ~ '/db-user'].Value }}", password: "{{ bmh_ssm['/bmh/' ~ bmh_environment ~ '/db-password'].Value }}"}
+    - {file: mysql-backup.cnf, user: bmh_backup, password: "{{ bmh_ssm['/bmh/' ~ bmh_environment ~ '/db-backup-password'].Value }}"}
+  loop_control: {label: "{{ item.file }}"}
+  no_log: true
+
+- name: Write the Redis users file
+  ansible.builtin.template:
+    src: redis.acl.j2
+    dest: "{{ bmh_root }}/.deploy/secrets/redis.acl"
+    owner: "999"
+    group: "1000"
+    mode: '0400'
   no_log: true
 
 - name: Validate the backup settings that deploy.sh sources

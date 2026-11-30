@@ -8,5 +8,6 @@ all:
       ansible_user: ubuntu
       ansible_python_interpreter: /usr/bin/python3
       bmh_root: /opt/bmh-forms-app
-      bmh_user: ubuntu
-      bmh_home: /home/ubuntu
+      # The user that owns the installation is the user Ansible connects as; bmh_home is that user's home on Ubuntu.
+      bmh_user: "{{ ansible_user }}"
+      bmh_home: "/home/{{ bmh_user }}"

@@ -1,32 +1,84 @@
 ---
-# Imported by configure.yml: a 2 GiB swapfile, like production. Skipped when the host already has swap, so it is safe to re-run.
-- name: Add a swapfile when the host has no swap
-  when: ansible_facts.swaptotal_mb == 0
+# Imported by configure.yml: a 2 GiB swapfile, like production. Each step checks its own state, so a run that stopped half way
+# (file made but not formatted, formatted but not on, on but not in fstab) is finished by the next run, and a finished one changes nothing.
+# Never touched: another swap that is already on (it is used as it is), a swapfile that is already on, and a file that is not a plain
+# file or already holds something other than swap. Nothing is resized or reformatted.
+# bmh_swap_file, bmh_swap_size_mb and bmh_fstab are variables only so the tests can use other paths.
+- name: Look at the swapfile without following a link
+  ansible.builtin.stat:
+    path: "{{ bmh_swap_file | default('/swapfile') }}"
+    follow: false
+  register: bmh_swap_stat
+
+- name: Stop when the swapfile path is a link, a folder or another kind of file
+  ansible.builtin.assert:
+    that: not bmh_swap_stat.stat.exists or bmh_swap_stat.stat.isreg
+    fail_msg: "{{ bmh_swap_file | default('/swapfile') }} exists but is not a plain file. Move it away by hand; nothing was changed."
+
+- name: List the swap that is on
+  ansible.builtin.command:
+    argv: [swapon, --show=NAME, --noheadings, --raw]
+  register: bmh_swap_on
+  changed_when: false
+
+- name: Decide what is needed
+  ansible.builtin.set_fact:
+    bmh_swap_active: "{{ (bmh_swap_file | default('/swapfile')) in bmh_swap_on.stdout_lines }}"
+    bmh_swap_foreign: "{{ bmh_swap_on.stdout_lines | length > 0 and (bmh_swap_file | default('/swapfile')) not in bmh_swap_on.stdout_lines }}"
+
+- name: Say that other swap is used as it is
+  ansible.builtin.debug:
+    msg: "Swap is already on ({{ bmh_swap_on.stdout_lines | join(', ') }}), so no swapfile is added."
+  when: bmh_swap_foreign
+
+- name: Say when the swapfile has another size than planned
+  ansible.builtin.debug:
+    msg: "{{ bmh_swap_file | default('/swapfile') }} is {{ bmh_swap_stat.stat.size // 1048576 }} MiB, not {{ bmh_swap_size_mb | default(2048) }} MiB. It is kept as it is: resize it by hand."
+  when: bmh_swap_stat.stat.exists and bmh_swap_stat.stat.size != (bmh_swap_size_mb | default(2048)) * 1048576
+
+- name: Add a swapfile when no swap is on
+  when: not bmh_swap_active and not bmh_swap_foreign
   block:
     - name: Create the swapfile
       ansible.builtin.command:
-        cmd: fallocate -l 2G /swapfile
-        creates: /swapfile
+        argv: [fallocate, -l, "{{ bmh_swap_size_mb | default(2048) }}M", "{{ bmh_swap_file | default('/swapfile') }}"]
+        creates: "{{ bmh_swap_file | default('/swapfile') }}"
 
     - name: Restrict the swapfile to root
       ansible.builtin.file:
-        path: /swapfile
+        path: "{{ bmh_swap_file | default('/swapfile') }}"
         owner: root
         group: root
         mode: '0600'
 
-    - name: Format the swapfile
+    # blkid -p reads the file itself: 0 with a TYPE when it holds a signature, 2 when it holds none, anything else is a failed check.
+    - name: Look for a signature in the swapfile
       ansible.builtin.command:
-        cmd: mkswap /swapfile
+        argv: [blkid, -p, -o, value, -s, TYPE, "{{ bmh_swap_file | default('/swapfile') }}"]
+      register: bmh_swap_signature
+      changed_when: false
+      failed_when: bmh_swap_signature.rc not in [0, 2]
+
+    - name: Stop when the swapfile holds something other than swap
+      ansible.builtin.assert:
+        that: bmh_swap_signature.rc == 2 or bmh_swap_signature.stdout | trim == 'swap'
+        fail_msg: "{{ bmh_swap_file | default('/swapfile') }} already holds a {{ bmh_swap_signature.stdout | trim }} signature, so it is not formatted. Move it away by hand."
+
+    - name: Format the swapfile when it has no signature
+      ansible.builtin.command:
+        argv: [mkswap, "{{ bmh_swap_file | default('/swapfile') }}"]
+      when: bmh_swap_signature.rc == 2
       changed_when: true
 
     - name: Turn the swapfile on
       ansible.builtin.command:
-        cmd: swapon /swapfile
+        argv: [swapon, "{{ bmh_swap_file | default('/swapfile') }}"]
       changed_when: true
 
-    - name: Keep the swapfile across reboots
-      ansible.builtin.lineinfile:
-        path: /etc/fstab
-        regexp: '^/swapfile\s'
-        line: /swapfile none swap sw 0 0
+# Also repairs a run that turned the swap on and stopped before fstab: the line is only for a swapfile that is on.
+- name: Keep the swapfile across reboots
+  ansible.builtin.lineinfile:
+    path: "{{ bmh_fstab | default('/etc/fstab') }}"
+    regexp: '^{{ (bmh_swap_file | default("/swapfile")) | regex_escape }}\s'
+    line: "{{ bmh_swap_file | default('/swapfile') }} none swap sw 0 0"
+  when: bmh_swap_active or not bmh_swap_foreign

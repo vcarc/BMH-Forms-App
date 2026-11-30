@@ -1,0 +1,7 @@
+{# Written by tasks/configuration.yml to .deploy/secrets/redis.acl, which Redis loads (--aclfile). Only the SHA-256 of the password is stored.
+   default is off: nothing logs in without a name. health may only PING (the container health check). bmh is the application: keys and the
+   commands the cache, the rate limiter (its Lua scripts) and the cache statistics use, measured with redis-py 5, Flask-Caching 2.1 and
+   limits 5.8 on Redis 7.4; no CONFIG, FLUSH*, DEBUG, SHUTDOWN, ACL, EVAL, MODULE, replication or Pub/Sub. #}
+user default off
+user health on nopass resetkeys resetchannels -@all +ping
+user bmh on #{{ bmh_ssm['/bmh/' ~ bmh_environment ~ '/redis-password'].Value | hash('sha256') }} ~* resetchannels -@all +auth +client|setinfo +client|setname +select +ping +get +mget +set +setnx +setex +del +exists +expire +pexpire +ttl +pttl +incrby +scan +keys +info +script|load +evalsha

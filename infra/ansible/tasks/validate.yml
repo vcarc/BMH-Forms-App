@@ -12,6 +12,8 @@
       - bmh_root == '/opt/bmh-forms-app'
       - bmh_region is match('^[a-z]{2}(-[a-z]+)+-[0-9]+$')
       - bmh_ssm_region is match('^[a-z]{2}(-[a-z]+)+-[0-9]+$')
-      # Optional: Terraform says whether this environment manages its DNS record (deploy.yml then runs Certbot).
-      - bmh_dns_managed is not defined or bmh_dns_managed is boolean
+      - bmh_account_id is match('^[0-9]{12}$')
+      - bmh_domain is match('^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$')
+      # Terraform says whether this environment manages its DNS record (deploy.yml then runs Certbot): required, never assumed.
+      - bmh_dns_managed is defined and bmh_dns_managed is boolean
     fail_msg: Use the commissioned Ubuntu host and environment.

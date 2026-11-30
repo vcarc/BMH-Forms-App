@@ -238,13 +238,19 @@ detect_data_service_changes() {
     if data_service_changed redis "$redis_hash_before" "$redis_hash_planned"; then redis_changed=true; fi
 }
 
-# The one-off container gets the password Compose will give MySQL; the password never appears in a command line.
+# The one-off container gets the root option file Compose mounts for MySQL; the password never appears in a command line.
 check_database_root_password() {
     heading 'Checking the MySQL root password'
-    # shellcheck disable=SC2016
-    dc run --rm --no-deps -T --entrypoint sh db -c \
-        'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql --protocol=TCP --host=db --user=root --batch --execute="SELECT 1"' >/dev/null ||
-        die 'The MySQL root password in .env does not open the running database. MySQL keeps the password it was created with: put the previous db-root-password back in Parameter Store and run Configure, or change it in MySQL first.'
+    dc run --rm --no-deps -T --entrypoint mysql db --defaults-extra-file=/run/secrets/mysql_root_cnf \
+        --protocol=TCP --host=db --batch --execute='SELECT 1' >/dev/null ||
+        die 'The MySQL root password in .deploy/secrets does not open the running database. MySQL keeps the password it was created with: put the previous db-root-password back in Parameter Store and run Configure, or change it in MySQL first.'
+}
+
+# Skipped quietly while the running db container predates the password files (deploy of the first release with them): the pre-migration backup
+# then uses that container's own root password (backup.sh), the data services are recreated with the files, and the second call creates the account.
+ensure_backup_account() {
+    heading 'Checking the database backup account'
+    BMH_DB_CONTAINER=$(dc ps -q db) bash scripts/database-accounts.sh
 }
 
 release_is_running_and_healthy() {
@@ -262,7 +268,7 @@ release_is_running_and_healthy() {
 check_schema() {
     heading 'Checking the database schema'
     local code=0
-    BMH_APP_IMAGE=$image dc run --rm --no-deps -T web python scripts/init_database.py --check || code=$?
+    BMH_APP_IMAGE=$image dc run --rm --no-deps -T web python -m app.database --check || code=$?
     pending=false
     case $code in
         0) echo 'The database already matches this release.' ;;
@@ -272,7 +278,7 @@ check_schema() {
             pending=true ;;
         # 13: the database is newer than this image (an older image is deployed). Any other 1 is an error.
         13) code=0
-            BMH_APP_IMAGE=$image dc run --rm --no-deps -T web python scripts/init_database.py --check --rollback || code=$?
+            BMH_APP_IMAGE=$image dc run --rm --no-deps -T web python -m app.database --check --rollback || code=$?
             case $code in
                 0) echo 'Older image on a newer database: it works with the current tables; no migration.' ;;
                 12) die 'Refused: this image needs tables or columns the database lacks.' ;;
@@ -377,7 +383,7 @@ migrate_database() {
     phase=migrating
     touch "$STATE/migrations.log"
     chmod 600 "$STATE/migrations.log"
-    BMH_APP_IMAGE=$image dc run --rm --no-deps -T web python scripts/init_database.py "${risky[@]}" 2>&1 | tee "$STATE/migrations.log"
+    BMH_APP_IMAGE=$image dc run --rm --no-deps -T web python -m app.database "${risky[@]}" 2>&1 | tee "$STATE/migrations.log"
     phase=$phase_before
 }
 
@@ -629,6 +635,7 @@ main() {
     check_server_is_ready
     detect_data_service_changes
     check_database_root_password
+    ensure_backup_account
 
     if release_is_running_and_healthy; then
         echo 'This release is already running and healthy; checking the other services.'
@@ -651,6 +658,8 @@ main() {
         wait_healthy "$(dc ps -q scheduler)"
     fi
 
+    # The data services may have been recreated above, with the password files.
+    ensure_backup_account
     update_other_services
     check_public_https
     if [ -n "$path" ]; then

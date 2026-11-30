@@ -240,7 +240,8 @@ jobs:
       # Real PDF rendering in the production image, as its application user; only the tests are mounted.
       - name: Test PDF Rendering
         run: |
-          docker run --rm --network none -e BMH_TEST_PDF_RUNTIME=1 -e BMH_PDF_ARTIFACTS=/artifacts/pdf -e PYTHONDONTWRITEBYTECODE=1 \
+          docker run --rm --network none --cap-drop ALL --cap-add SYS_CHROOT --security-opt no-new-privileges:true --security-opt seccomp=deploy/seccomp/chromium.json \
+            -e BMH_TEST_PDF_RUNTIME=1 -e BMH_PDF_ARTIFACTS=/artifacts/pdf -e PYTHONDONTWRITEBYTECODE=1 \
             -v "$PWD/tests:/app/tests:ro" -v "$PWD/test-artifacts/verification:/artifacts" -w /app \
             "$BMH_TEST_APP_IMAGE" python -m unittest tests.integration.infrastructure.test_pdf_runtime -v
 

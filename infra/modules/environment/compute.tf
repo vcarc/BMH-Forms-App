@@ -47,15 +47,9 @@ resource "aws_lightsail_instance_public_ports" "app" {
 resource "aws_route53_record" "app" {
   count           = var.dns_record == null ? 0 : 1
   zone_id         = var.dns_record.zone_id
-  name            = var.dns_record.name
+  name            = var.domain
   type            = "A"
   ttl             = 300
   records         = [local.public_address]
   allow_overwrite = false
-  lifecycle {
-    precondition {
-      condition     = try(var.app_parameters["domain"], "") == var.dns_record.name
-      error_message = "The managed DNS record must match the application's domain parameter."
-    }
-  }
 }

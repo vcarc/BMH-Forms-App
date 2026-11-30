@@ -90,7 +90,7 @@ jobs:
           echo "region=$(jq -r .host_configuration.value.bmh_region "$RUNNER_TEMP/outputs.json")"
           echo "address=$(jq -r .host_configuration.value.bmh_address "$RUNNER_TEMP/outputs.json")"
           echo "dns_managed=$(jq -r .host_configuration.value.bmh_dns_managed "$RUNNER_TEMP/outputs.json")"
-          echo "configuration=$(jq -c '.host_configuration.value + {bmh_domain: (.domain.value | rtrimstr("."))} | del(.bmh_account_id)' "$RUNNER_TEMP/outputs.json")"
+          echo "configuration=$(jq -c '.host_configuration.value + {bmh_domain: (.domain.value | rtrimstr("."))}' "$RUNNER_TEMP/outputs.json")"
         } >> "$GITHUB_OUTPUT"
 
     - name: Say that the environment is off

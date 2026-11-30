@@ -91,6 +91,14 @@ class TestServerCare(unittest.TestCase):
         self.assertEqual(len(self.alerts()), 1)
         self.assertNotIn('systemctl reboot', self.calls.read_text())
 
+    def test_a_failed_update_still_runs_the_health_check(self):
+        result = self.run_script('update', APT_RC='100', CURL_RC='22')
+        self.assertEqual(result.returncode, 100)
+        subjects = [alert for alert in self.alerts()]
+        self.assertEqual(len(subjects), 2)
+        self.assertTrue(any('weekly update failed' in alert for alert in subjects))
+        self.assertTrue(any('health check failed' in alert for alert in subjects))
+
     def test_update_waits_for_a_running_deploy_and_gives_up_with_one_alert(self):
         # Hold the lock for the whole run; the script's 30-minute wait is shortened by a stub flock.
         (self.bin / 'flock').write_text('#!/bin/sh\nexit 1\n')

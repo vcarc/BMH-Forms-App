@@ -54,6 +54,5 @@
   environment:
     BMH_NGINX_IMAGE: "{{ bmh_nginx_image }}"
     DOMAIN: "{{ bmh_domain }}"
-  become_user: "{{ bmh_user }}"
   # --keep-until-expiring renews only when due, so a run reports no change.
   changed_when: false

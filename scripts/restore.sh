@@ -3,7 +3,7 @@
 #
 # Run on the server by an operator, as the user that owns .deploy (it takes the deploy lock there), never by the
 # server's backup credentials (they cannot read S3).
-# The database must have no tables: this script never overwrites data. To restore over a damaged
+# The database must have no tables and no web, scheduler or phpMyAdmin container may be running: this script never overwrites data. To restore over a damaged
 # database, an operator empties it first, on purpose.
 # Usage: AWS_PROFILE=<restore profile> scripts/restore.sh mysql/<kind>/<name>.sql.gz   (S3 key; needs
 #        BMH_BACKUP_BUCKET and BMH_BACKUP_REGION too)
@@ -14,7 +14,7 @@
 # Moving the data from another server (patient data: keep the dump private and delete it afterwards):
 #   1. Freeze writes on the old site, then stream a dump (or download a backup key instead):
 #        ssh <old> '<mysqldump bmh_db --single-transaction ... | gzip>' | ssh <new> 'umask 077; cat > /var/tmp/bmh-move.sql.gz'
-#   2. Stop the app:  docker compose -f docker-compose.prod.yml --env-file versions.env --env-file .env stop web scheduler
+#   2. Stop the app:  docker compose -f docker-compose.prod.yml --env-file versions.env --env-file .env stop web scheduler phpmyadmin
 #   3. Empty the database as MySQL root:  DROP DATABASE bmh_db; CREATE DATABASE bmh_db   (the grants survive)
 #   4. scripts/restore.sh /var/tmp/bmh-move.sql.gz
 #   5. bash scripts/deploy.sh <image> --maintenance   (web is stopped, so it takes the maintenance path: backs up the
@@ -34,8 +34,18 @@ usage() {
     exit 2
 }
 
+# Run a MySQL client in the database container as root: its option file is a Compose secret (docker-compose.prod.yml), so the password is never
+# in a process list. A restore creates tables, triggers, routines and events, which the read-only backup account cannot.
 in_database() {
-    docker exec -i "$container" sh -c 'MYSQL_PWD=${MYSQL_ROOT_PASSWORD:?Database root password is unavailable} exec "$@"' sh "$@"
+    local command=$1
+    shift
+    docker exec -i "$container" "$command" --defaults-extra-file=/run/secrets/mysql_root_cnf "$@"
+}
+
+# Compose writes the project label in lower case.
+compose_project() {
+    local project=${COMPOSE_PROJECT_NAME:-$(basename "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)")}
+    printf '%s' "$project" | tr '[:upper:]' '[:lower:]'
 }
 
 find_database_container() {
@@ -44,9 +54,8 @@ find_database_container() {
         return
     fi
 
-    local project=${COMPOSE_PROJECT_NAME:-$(basename "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)")}
-    # Compose writes the project label in lower case.
-    project=$(printf '%s' "$project" | tr '[:upper:]' '[:lower:]')
+    local project
+    project=$(compose_project)
     container=$(docker ps --quiet \
         --filter "label=com.docker.compose.project=$project" \
         --filter 'label=com.docker.compose.service=db')
@@ -56,10 +65,21 @@ find_database_container() {
     esac
 }
 
+# Everything that writes to the database: every web container (replicas, a candidate of a rolling deploy and one-off
+# `compose run web` commands such as create_admin all carry the web label), the scheduler, and phpMyAdmin.
+# A restore into a database somebody else is writing would mix their rows into it.
+refuse_while_the_application_runs() {
+    local project running
+    project=$(compose_project)
+    running=$(docker ps --filter "label=com.docker.compose.project=$project" --format '{{.Label "com.docker.compose.service"}}' |
+        grep -xE 'web|scheduler|phpmyadmin' | sort -u | paste -sd, -) || true
+    [ -z "$running" ] || die "Stop the application first: still running: $running. (docker compose stop web scheduler phpmyadmin)"
+}
+
 # Prints the number of tables. Called as tables=$(count_tables) and never inside a condition, so that a
 # failing query stops the script (set -e is ignored in a function used as an if condition).
 count_tables() {
-    in_database mysql --user=root --batch --skip-column-names --execute \
+    in_database mysql --batch --skip-column-names --execute \
         "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$DATABASE'"
 }
 
@@ -77,7 +97,7 @@ check_dump() {
 
 import_dump() {
     # --binary-mode keeps binary session data intact.
-    gzip -dc "$1" | in_database mysql --user=root --binary-mode=1 "$DATABASE" ||
+    gzip -dc "$1" | in_database mysql --binary-mode=1 "$DATABASE" ||
         die 'The import failed; the database is partly restored. Empty it before trying again.'
 }
 
@@ -107,8 +127,15 @@ main() {
     state=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/.deploy
     mkdir -p "$state"
     exec 9> "$state/deploy.lock"
-    flock -n 9 || die 'A deploy or backup is running: wait and try again.'
+    local lock_status=0
+    flock -n 9 || lock_status=$?
+    case "$lock_status" in
+        0) ;;
+        1) die 'A deploy or backup is running: wait and try again.' ;;
+        *) die "Could not take the deploy lock (flock exit status $lock_status). Is flock installed?" ;;
+    esac
 
+    refuse_while_the_application_runs
     find_database_container
     tables=$(count_tables)
     [[ $tables =~ ^[0-9]+$ ]] || die 'Could not count the tables in the database.'
