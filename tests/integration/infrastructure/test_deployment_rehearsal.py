@@ -81,6 +81,8 @@ class TestDeploymentRehearsal(unittest.TestCase):
         shutil.copytree(ROOT / 'scripts', self.work / 'scripts')
         shutil.copytree(ROOT / 'tests/stack', self.work / 'support')
         shutil.copy(ROOT / 'docker-compose.prod.yml', self.work)
+        # The seccomp profile docker-compose.prod.yml gives web: part of the release, next to the Compose file.
+        shutil.copytree(ROOT / 'deploy/seccomp', self.work / 'deploy/seccomp')
         shutil.copy(ROOT / 'versions.env', self.work)
         (self.work / 'support/sitecustomize.py').write_text(
             'from application import configure_test_secrets\nconfigure_test_secrets()\n')
