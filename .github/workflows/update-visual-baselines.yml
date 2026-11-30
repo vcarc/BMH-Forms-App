@@ -40,9 +40,13 @@ jobs:
           --css /app/app/static/dist/css/output.css --extra-states
         tests/visual/run_screenshot_tool.sh --compare-only --output /artifacts/visual --baseline tests/visual/baseline || test "$?" = 1
 
+    # The new screenshots are checked before any approved one is removed: a failed or empty capture must not leave the baseline half replaced.
     - name: Replace approved screenshots with the new ones
       working-directory: test-artifacts/visual
       run: |
+        test "$(jq length report.json)" -gt 0
+        jq -r '.[].image' report.json | while read -r image; do test -s "$image"; done
+        test -s environment.json
         find ../../tests/visual/baseline -maxdepth 1 -name '*.png' -delete
         jq -r '.[].image' report.json | xargs cp -t ../../tests/visual/baseline
         cp environment.json report.json ../../tests/visual/baseline
@@ -69,10 +73,9 @@ jobs:
         git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
         git add tests/visual/baseline
         git commit -m 'Update reviewed screenshot references'
-        # The token is given to this one command through git's environment (not its command line), never stored in .git/config where the screenshot containers could read it.
-        GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader \
-          GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" \
-          git push origin "$branch"
+        # The screenshot containers have finished. The helper goes in the runner user's global git config (never the repository's .git/config, which the containers could read) and reads the token from GH_TOKEN only while git runs.
+        gh auth setup-git --hostname github.com
+        git push origin "$branch"
         gh pr create --base "$BASE_BRANCH" --head "$branch" --title 'Review updated screenshot references' \
           --body "Generated in the pinned ARM64 rendering environment. Review the visual artifacts from workflow run $GITHUB_RUN_ID before merging."
         gh workflow run ci.yml --ref "$branch"

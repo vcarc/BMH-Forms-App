@@ -434,7 +434,8 @@ def compare_captures(output, baseline, allow_subset=False):
                 (output / filename.replace('.png', '-diff.png')).unlink(missing_ok=True)
             item.update(diff)
         browser.close()
-    (output / 'report.json').write_text(json.dumps(report, indent=2))
+    # report.json stays the plain list of captured images (the baseline inventory); the comparison results go to their own file.
+    (output / 'comparison.json').write_text(json.dumps(report, indent=2))
     failures = [item for item in report if
                 (item.get('changed') and not item.get('roundingOnly')) or item.get('sameSize') is False]
     print(json.dumps({'screenshots': len(report), 'different': len(failures), 'rounding_only_screenshots': sum(bool(item.get('roundingOnly')) for item in report), 'antialiased_screenshots': sum(bool(item.get('antialiased')) for item in report), 'details': failures}, indent=2))
@@ -444,7 +445,7 @@ def compare_captures(output, baseline, allow_subset=False):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, default=Path('test-artifacts/visual'))
-    parser.add_argument('--css', type=Path, required=True)
+    parser.add_argument('--css', type=Path, help='Compiled stylesheet to render with; not used by --compare-only')
     parser.add_argument('--baseline', type=Path)
     parser.add_argument('--pages', nargs='+', help='Optional subset for diagnosing a failed comparison')
     parser.add_argument('--extra-states', action='store_true', help='Also expose the confirmation modal and registration panels')
@@ -454,6 +455,8 @@ if __name__ == '__main__':
         if not args.baseline:
             parser.error('--compare-only requires --baseline')
         raise SystemExit(compare_captures(args.output, args.baseline))
+    if not args.css:
+        parser.error('--css is required unless --compare-only is used')
     reset_artifacts(args.output, protected=[args.baseline] if args.baseline else [])
     render_pages(args.output)
     raise SystemExit(capture(args.output, args.css, args.baseline, args.pages, args.extra_states))
