@@ -83,7 +83,7 @@ run "backup_security_and_alert_contract" {
     error_message = "Host setup must receive Terraform's regional settings."
   }
   variables {
-    app_parameters = { domain = "staging.example.test" }
+    domain = "staging.example.test"
   }
   assert {
     condition     = aws_s3_bucket.backups.bucket == "bmh-staging-backups-000000000000-us-east-1-an" && aws_sns_topic.backups.name == "bmh-staging-backup-alerts" && aws_cloudwatch_metric_alarm.backup.alarm_name == "bmh-staging-backup-health"
@@ -156,21 +156,33 @@ run "production_log_isolation" {
 run "staging_dns_record" {
   command = plan
   variables {
-    dns_record     = { zone_id = "ZSYNTHETIC", name = "staging.example.test" }
-    app_parameters = { domain = "staging.example.test" }
+    domain     = "staging.example.test"
+    dns_record = { zone_id = "ZSYNTHETIC" }
   }
   assert {
     condition     = aws_route53_record.app[0].type == "A" && aws_route53_record.app[0].name == "staging.example.test" && !aws_route53_record.app[0].allow_overwrite
     error_message = "DNS must create only the chosen A record and refuse to overwrite existing records."
   }
 }
-run "reject_dns_domain_mismatch" {
+run "reject_a_dns_record_without_a_domain" {
   command = plan
   variables {
-    dns_record     = { zone_id = "ZSYNTHETIC", name = "staging.example.test" }
-    app_parameters = { domain = "production.example.test" }
+    dns_record = { zone_id = "ZSYNTHETIC" }
   }
-  expect_failures = [aws_route53_record.app]
+  expect_failures = [var.dns_record]
+}
+run "reject_a_domain_in_the_plain_parameter_map" {
+  command = plan
+  variables { app_parameters = { domain = "staging.example.test" } }
+  expect_failures = [var.app_parameters]
+}
+run "the_domain_becomes_its_parameter" {
+  command = plan
+  variables { domain = "staging.example.test" }
+  assert {
+    condition     = aws_ssm_parameter.app["domain"].value == "staging.example.test" && output.domain == "staging.example.test"
+    error_message = "The one domain input must become the domain parameter and the output."
+  }
 }
 
 run "prod_attaches_no_static_ip_until_one_is_named" {
@@ -186,8 +198,8 @@ run "naming_a_static_ip_attaches_it_and_points_dns_at_it" {
   variables {
     environment    = "prod"
     static_ip_name = "synthetic-prod"
-    dns_record     = { zone_id = "ZSYNTHETIC", name = "prod.example.test" }
-    app_parameters = { domain = "prod.example.test" }
+    domain     = "prod.example.test"
+    dns_record = { zone_id = "ZSYNTHETIC" }
   }
   assert {
     condition     = output.host_configuration.bmh_dns_managed && output.host_configuration.bmh_address == "203.0.113.30" && aws_route53_record.app[0].records == toset(["203.0.113.30"])
@@ -201,8 +213,8 @@ run "naming_a_static_ip_attaches_it_and_points_dns_at_it" {
 run "staging_without_a_static_ip_publishes_the_instance_address" {
   command = plan
   variables {
-    dns_record     = { zone_id = "ZSYNTHETIC", name = "staging.example.test" }
-    app_parameters = { domain = "staging.example.test" }
+    domain     = "staging.example.test"
+    dns_record = { zone_id = "ZSYNTHETIC" }
   }
   assert {
     condition     = length(aws_lightsail_static_ip_attachment.app) == 0 && length(aws_route53_record.app) == 1

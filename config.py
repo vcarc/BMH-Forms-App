@@ -1,7 +1,7 @@
 """Flask configuration selected explicitly at application startup.
 
 Environment values are read when a configuration instance is created.
-Production secrets come from the environment and are checked before extensions initialize.
+Production secrets come from the environment, or from the file named by NAME_FILE (a mounted Docker secret), and are checked before extensions initialize.
 """
 
 import os
@@ -24,6 +24,23 @@ PRODUCTION_SECRETS = (
     "DB_PASSWORD",
     "REDIS_PASSWORD",
 )
+
+
+# The Redis user the application logs in as; the server's ACL (infra/ansible/templates/redis.acl.j2) defines it and disables the default user.
+REDIS_USER = "bmh"
+
+
+def read_secret(name):
+    """The secret NAME: the content of the file named by NAME_FILE when that is set (a mounted secret), else the variable NAME."""
+    path = os.environ.get(name + "_FILE")
+    if not path:
+        return os.environ.get(name, "")
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return handle.read().rstrip("\r\n")
+    except OSError as error:
+        # Name the variable and the kind of failure, never the content.
+        raise RuntimeError(f"{name}_FILE cannot be read ({type(error).__name__})") from None
 
 
 class BaseConfig:
@@ -150,7 +167,7 @@ class ProductionConfig(BaseConfig):
     @staticmethod
     def init_app(app):
         """Apply validated production secrets before initializing extensions."""
-        values = {name: os.environ.get(name, "") for name in PRODUCTION_SECRETS}
+        values = {name: read_secret(name) for name in PRODUCTION_SECRETS}
         missing = [name for name, value in values.items() if not value.strip()]
         if missing:
             raise RuntimeError("Missing or empty environment variables: " + ", ".join(missing))
@@ -168,9 +185,9 @@ class ProductionConfig(BaseConfig):
             SQLALCHEMY_DATABASE_URI=database_url,
             # Flask-Caching 2.1 constructs its Redis client directly from this URL;
             # CACHE_OPTIONS does not reach that client's socket settings.
-            CACHE_REDIS_URL=(f"redis://:{encoded_redis_password}@redis:6379/0"
+            CACHE_REDIS_URL=(f"redis://{REDIS_USER}:{encoded_redis_password}@redis:6379/0"
                              "?socket_connect_timeout=1&socket_timeout=1"),
-            RATELIMIT_STORAGE_URI=f"redis://:{encoded_redis_password}@redis:6379/1",
+            RATELIMIT_STORAGE_URI=f"redis://{REDIS_USER}:{encoded_redis_password}@redis:6379/1",
         )
 
     def __init__(self):

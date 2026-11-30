@@ -6,7 +6,6 @@ output "host_configuration" {
   description = "Nonsecret host settings that Ansible reads to configure the server."
   value = {
     bmh_environment = var.environment
-    bmh_account_id  = data.aws_caller_identity.current.account_id
     bmh_region      = var.aws_region
     bmh_ssm_region  = var.ssm_region
     bmh_server      = var.metric_server
@@ -17,5 +16,5 @@ output "host_configuration" {
 
 output "domain" {
   description = "Public DNS name of the environment, or null when none is configured."
-  value       = try(aws_route53_record.app[0].fqdn, var.app_parameters["domain"], null)
+  value       = try(aws_route53_record.app[0].fqdn, var.domain, null)
 }

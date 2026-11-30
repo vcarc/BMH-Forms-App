@@ -15,8 +15,8 @@ module "environment" {
   ssh_cidrs                = []
   https_cidrs              = ["0.0.0.0/0"]
   metric_server            = "bmh-prod"
+  domain                   = "forms.casadosinsights.com.br"
   app_parameters = {
-    domain    = "forms.casadosinsights.com.br"
     "db-user" = "bmh-db"
   }
 }

@@ -18,7 +18,8 @@ FROM python:${PYTHON_VERSION} AS base
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 FLASK_DEBUG=0 \
     FLASK_APP=app:create_app FLASK_SKIP_DOTENV=1 PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 WORKDIR /app
-RUN apt-get update && apt-get install -y \
+# --no-install-recommends: only what is listed (each Chromium library below is named on purpose).
+RUN apt-get update && apt-get install -y --no-install-recommends \
     shared-mime-info \
     fonts-liberation \
     curl \
@@ -70,13 +71,13 @@ CMD ["flask", "run", "--host=0.0.0.0"]
 
 # Package the app for deployment and run it without root privileges.
 FROM base AS prod
-RUN groupadd -r appuser && useradd -r -g appuser appuser \
+# Chromium in /ms-playwright stays owned by root and read-only for the application user.
+# The fixed IDs let docker-compose.prod.yml hand the database and Redis passwords to this user alone (Compose secrets are owned by a numeric uid).
+RUN groupadd -r -g 10001 appuser && useradd -r -u 10001 -g appuser appuser \
     && mkdir -p logs app/static/tmp \
-    && chown -R appuser:appuser /app /ms-playwright \
-    && chmod -R 750 /ms-playwright
+    && chown appuser:appuser /app logs app/static/tmp
 COPY --chown=appuser:appuser app/ ./app/
 COPY --chown=appuser:appuser config.py gunicorn.conf.py run_scheduler.py ./
-COPY --chown=appuser:appuser scripts/init_database.py ./scripts/init_database.py
 COPY --chown=appuser:appuser migrations/ ./migrations/
 COPY --from=css-builder --chown=appuser:appuser /build/app/static/dist/css ./app/static/dist/css
 ARG BMH_VERSION=dev

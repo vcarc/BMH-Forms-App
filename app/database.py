@@ -338,3 +338,7 @@ def main(argv=None):
                 db.engine.dispose()
     print("Database schema validated against this release.")
     return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

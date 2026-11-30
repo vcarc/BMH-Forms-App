@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 ANSIBLE = ROOT / 'infra/ansible'
 
 # A task that touches one of these handles a secret value, so its output must not reach the log.
-SECRET_MARKERS = ('get-parameters', 'bmh_ssm_json', 'src: env.j2', 'aws_secret_access_key', 'create-access-key',
+SECRET_MARKERS = ('get-parameters', 'bmh_ssm:', 'src: env.j2', 'aws_secret_access_key', 'create-access-key',
                   'bmh_created.stdout', 'bmh_smtp', 'ansible.builtin.password', 'entry.1.value')
 
 
@@ -62,7 +62,13 @@ class TestParametersDeclaration(unittest.TestCase):
         values = dict(bmh_ssm=parameters, bmh_environment='staging', bmh_server='server', bmh_region='us-east-1', bmh_account_id='1', bmh_domain='x')
         engine.get_template('environment.j2').render(**values)
         keys = {line.split('=', 1)[0] for line in engine.get_template('env.j2').render(**values).splitlines()}
-        self.assertLessEqual(set(production_secrets()), keys)
+        # The database and Redis passwords are mounted files (config.py reads NAME_FILE), so they are not .env keys.
+        files = {'DB_PASSWORD', 'REDIS_PASSWORD'}
+        self.assertLessEqual(set(production_secrets()) - files, keys)
+        self.assertFalse(files & keys)
+        compose = (ROOT / 'docker-compose.prod.yml').read_text()
+        for name in files:
+            self.assertIn(name + '_FILE: /run/secrets/', compose)
 
     def test_tasks_that_handle_secret_values_do_not_log_them(self):
         checked = 0

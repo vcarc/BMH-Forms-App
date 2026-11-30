@@ -1,11 +1,21 @@
 ---
 # Imported by configure.yml: installs Docker, the AWS CLI and the other host prerequisites.
+# Ubuntu's base image already has python3, sudo and util-linux (Ansible and become need them to get this far).
+# install_recommends is off, so every package the stack needs is named: apparmor is the one Docker recommends (its default container profile).
 - name: Install system prerequisites
   ansible.builtin.apt:
-    name: [ca-certificates, curl, git, openssl, python3, sudo, unzip, util-linux, psmisc, unattended-upgrades]
+    name: [apparmor, ca-certificates, curl, git, openssl, unzip, psmisc, unattended-upgrades]
     state: present
+    install_recommends: false
     update_cache: true
     cache_valid_time: 3600
+
+# One private folder for both installers (the AWS CLI here, the CloudWatch agent in logging.yml); configure.yml removes it at the end.
+- name: Make a private folder for the installer downloads
+  ansible.builtin.tempfile:
+    state: directory
+    prefix: bmh-installers-
+  register: bmh_downloads
 
 # Ubuntu security updates are installed by unattended-upgrades; the weekly bmh-maintenance-update job also runs it and decides about the reboot.
 # Rebooting stays off here so that a reboot never happens in the middle of a deploy or a backup.
@@ -17,12 +27,6 @@
       APT::Periodic::Update-Package-Lists "1";
       APT::Periodic::Unattended-Upgrade "1";
 
-- name: Create the APT key directory
-  ansible.builtin.file:
-    path: /etc/apt/keyrings
-    state: directory
-    mode: '0755'
-
 - name: Install Docker's repository signing key
   ansible.builtin.get_url:
     url: https://download.docker.com/linux/ubuntu/gpg
@@ -32,7 +36,7 @@
 
 - name: Configure the Docker package repository
   ansible.builtin.apt_repository:
-    repo: "deb [arch={{ 'amd64' if ansible_facts.architecture == 'x86_64' else 'arm64' }} signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu {{ ansible_facts.distribution_release }} stable"
+    repo: "deb [arch={{ bmh_apt_arch }} signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu {{ ansible_facts.distribution_release }} stable"
     filename: docker
     state: present
 
@@ -47,7 +51,31 @@
       - "docker-buildx-plugin={{ bmh_buildx_version }}{{ bmh_docker_suffix }}"
       - "docker-compose-plugin={{ bmh_compose_version }}{{ bmh_docker_suffix }}"
     state: present
+    install_recommends: false
     allow_downgrade: true
+
+# live-restore keeps running containers alive while the Docker daemon restarts (a daemon restart no longer stops the site). Other daemon settings are kept.
+# Docker validates the file before it replaces the old one, and a reload (not a restart) applies it, as Docker documents.
+- name: Look for an existing Docker daemon configuration
+  ansible.builtin.stat:
+    path: /etc/docker/daemon.json
+  register: bmh_daemon_file
+
+- name: Read the Docker daemon configuration
+  ansible.builtin.slurp:
+    src: /etc/docker/daemon.json
+  register: bmh_daemon_config
+  when: bmh_daemon_file.stat.exists
+
+- name: Enable Docker live-restore
+  ansible.builtin.copy:
+    dest: /etc/docker/daemon.json
+    owner: root
+    group: root
+    mode: '0644'
+    content: "{{ (((bmh_daemon_config.content | default('') | b64decode | trim) or '{}') | from_json) | combine({'live-restore': true}) | to_nice_json }}\n"
+    validate: /usr/bin/dockerd --validate --config-file=%s
+  notify: Reload Docker
 
 - name: Enable the Docker daemon
   ansible.builtin.systemd_service:
@@ -77,23 +105,18 @@
   block:
     - name: Download the AWS CLI installer
       ansible.builtin.get_url:
-        url: "https://awscli.amazonaws.com/awscli-exe-linux-{{ 'x86_64' if ansible_facts.architecture == 'x86_64' else 'aarch64' }}-{{ bmh_awscli_version }}.zip"
-        dest: /var/tmp/bmh-awscli.zip
+        url: "https://awscli.amazonaws.com/awscli-exe-linux-{{ ansible_facts.architecture }}-{{ bmh_awscli_version }}.zip"
+        dest: "{{ bmh_downloads.path }}/awscli.zip"
         checksum: "sha256:{{ bmh_awscli_sha256[ansible_facts.architecture] }}"
         mode: '0600'
 
     - name: Extract the AWS CLI installer
       ansible.builtin.unarchive:
-        src: /var/tmp/bmh-awscli.zip
-        dest: /var/tmp
+        src: "{{ bmh_downloads.path }}/awscli.zip"
+        dest: "{{ bmh_downloads.path }}"
         remote_src: true
 
     - name: Install AWS CLI v2
-      ansible.builtin.command: /var/tmp/aws/install --update
+      ansible.builtin.command:
+        argv: ["{{ bmh_downloads.path }}/aws/install", --update]
       changed_when: true
-  always:
-    - name: Remove the downloaded installer
-      ansible.builtin.file:
-        path: "{{ item }}"
-        state: absent
-      loop: [/var/tmp/bmh-awscli.zip, /var/tmp/aws]

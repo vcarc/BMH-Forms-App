@@ -61,10 +61,12 @@ def fake_systemd(folder):
 
 DOMAIN = 'staging.example.test'
 SYNTHETIC_PARAMETERS = {'/bmh/staging/' + name: {'Type': 'String', 'Value': 'synthetic-' + name} for name in [
-    'server-access-key', 'server-secret-key', 'db-user', 'db-password', 'db-root-password', 'redis-password',
+    'server-access-key', 'server-secret-key', 'db-user', 'db-password', 'db-root-password', 'db-backup-password', 'redis-password',
     'secret-key', 'recaptcha-site-key', 'recaptcha-secret-key', 'mail-server', 'mail-username', 'mail-password', 'mail-sender']}
 # Configure stops when the domain parameter is not the domain Terraform manages.
 SYNTHETIC_PARAMETERS['/bmh/staging/domain'] = {'Type': 'String', 'Value': DOMAIN}
+# The backup account's password goes into SQL: letters and digits only.
+SYNTHETIC_PARAMETERS['/bmh/staging/db-backup-password'] = {'Type': 'SecureString', 'Value': 'syntheticbackuppassword0123'}
 BACKUP_PARAMETERS = {'/bmh/backup/staging/' + name: {'Type': 'String', 'Value': 'synthetic-backup-' + name} for name in [
     'bucket']}
 # Configure checks the backup region's format before writing it, so it must look like a real region.
@@ -75,6 +77,7 @@ class TestHostConfiguration(unittest.TestCase):
     def setUp(self):
         # trim_blocks is what Ansible's template module uses: a tag on its own line leaves no blank line.
         self.engine = Environment(loader=FileSystemLoader(str(ANSIBLE / 'templates')), undefined=StrictUndefined, trim_blocks=True)
+        self.engine.filters['hash'] = lambda value, algorithm: __import__('hashlib').new(algorithm, value.encode()).hexdigest()  # Ansible's filter
         self.values = dict(bmh_ssm=dict(SYNTHETIC_PARAMETERS, **BACKUP_PARAMETERS), bmh_environment='staging', bmh_server='synthetic-staging',
                           bmh_user='ubuntu', bmh_home='/home/ubuntu', bmh_domain=DOMAIN,
                           bmh_region='us-east-1', bmh_ssm_region='sa-east-1',
@@ -135,12 +138,15 @@ class TestHostConfiguration(unittest.TestCase):
 
     def test_compose_settings_hold_every_value_compose_and_the_app_need(self):
         values = dict(line.split('=', 1) for line in self.render('env.j2').splitlines() if line)
-        for name in ['DB_USER', 'DB_PASSWORD', 'DB_ROOT_PASSWORD', 'REDIS_PASSWORD', 'DOMAIN', 'BMH_ENVIRONMENT',
+        for name in ['DB_USER', 'DOMAIN', 'BMH_ENVIRONMENT',
                      'SECRET_KEY', 'RECAPTCHA_SITE_KEY', 'RECAPTCHA_SECRET_KEY', 'MAIL_SERVER', 'MAIL_USERNAME',
                      'MAIL_PASSWORD', 'MAIL_DEFAULT_SENDER']:
             self.assertIn(name, values)
-        self.assertEqual(values['DB_PASSWORD'], "'synthetic-db-password'")
+        self.assertEqual(values['MAIL_PASSWORD'], "'synthetic-mail-password'")
         self.assertEqual(values['MAIL_DEFAULT_SENDER'], "'synthetic-mail-sender'")
+        # The database and Redis passwords are files in .deploy/secrets (docker-compose.prod.yml mounts them), never .env values.
+        for name in ['DB_PASSWORD', 'DB_ROOT_PASSWORD', 'REDIS_PASSWORD']:
+            self.assertNotIn(name, values)
         # The server and the app never read Parameter Store: no AWS settings in .env.
         for name in ['AWS_REGION', 'AWS_PROFILE', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'SSM_PARAMETER_PREFIX']:
             self.assertNotIn(name, values)
@@ -153,9 +159,9 @@ class TestHostConfiguration(unittest.TestCase):
                  "it's $x": '"it\'s \\$x"', 'a\'b"c\\d': '"a\'b\\"c\\\\d"'}
         for value, expected in cases.items():
             self.values['bmh_ssm'] = dict(SYNTHETIC_PARAMETERS, **{
-                '/bmh/staging/db-password': {'Type': 'SecureString', 'Value': value}})
-            lines = [line for line in self.render('env.j2').splitlines() if line.startswith('DB_PASSWORD=')]
-            self.assertEqual(lines, ['DB_PASSWORD=' + expected], value)
+                '/bmh/staging/mail-password': {'Type': 'SecureString', 'Value': value}})
+            lines = [line for line in self.render('env.j2').splitlines() if line.startswith('MAIL_PASSWORD=')]
+            self.assertEqual(lines, ['MAIL_PASSWORD=' + expected], value)
 
     def test_deploy_script_reads_the_domain_from_the_rendered_settings_without_running_them(self):
         # The script does not source .env (a value with a quote and a backtick would run as a command).
@@ -173,10 +179,10 @@ class TestHostConfiguration(unittest.TestCase):
     def test_compose_settings_refuse_a_line_break_without_printing_the_value(self):
         from jinja2.exceptions import UndefinedError
         self.values['bmh_ssm'] = dict(SYNTHETIC_PARAMETERS, **{
-            '/bmh/staging/db-password': {'Type': 'SecureString', 'Value': 'secret\nvalue'}})
+            '/bmh/staging/mail-password': {'Type': 'SecureString', 'Value': 'secret\nvalue'}})
         with self.assertRaises(UndefinedError) as raised:
             self.render('env.j2')
-        self.assertIn('DB_PASSWORD', str(raised.exception))
+        self.assertIn('MAIL_PASSWORD', str(raised.exception))
         self.assertNotIn('secret', str(raised.exception))
 
     def test_agent_collects_only_the_logs_of_its_environment(self):
@@ -252,12 +258,54 @@ class TestHostConfiguration(unittest.TestCase):
             self.assertEqual([line for line in lines if line.startswith('systemctl')], timers)
             self.assertEqual(sorted(p.name for p in units.iterdir()), sorted(p.name for p in (ROOT / 'deploy/systemd').iterdir()))
 
-            # By default Certbot issues the real certificate after deploy.sh starts Nginx, then the timers are set up.
-            lines, _ = run()
+            # When Terraform says DNS is managed, Certbot issues the real certificate after deploy.sh starts Nginx, then the timers are set up.
+            lines, _ = run(bmh_dns_managed=True)
             first = lambda text: next(i for i, line in enumerate(lines) if text in line)
             self.assertLess(first('deploy.sh ' + image), first('certonly'))
             self.assertLess(first('certonly'), first('systemctl'))
             self.assertFalse(placeholder.exists())
+
+    def test_mysql_option_files_escape_a_password_the_way_mysql_reads_it_back(self):
+        # Checked against MySQL 9.7's own parser (my_print_defaults --show) for these passwords: inside the quotes only \ and " need a backslash.
+        task = next(t for t in yaml.safe_load((ANSIBLE / 'tasks/configuration.yml').read_text()) if t['name'] == 'Write the MySQL client option files')
+        engine = Environment(undefined=StrictUndefined, keep_trailing_newline=True)  # as Ansible renders content
+        template = engine.from_string(task['ansible.builtin.copy']['content'])
+        for password, written in {'plain': 'plain', 'a"b\\c#d e': 'a\\"b\\\\c#d e', 'trail\\': 'trail\\\\'}.items():
+            self.assertEqual(template.render(item={'user': 'bmh', 'password': password}), f'[client]\nuser=bmh\npassword="{written}"\n', password)
+
+    def test_redis_users_file_stores_only_the_hash_and_gives_the_application_no_admin_commands(self):
+        import hashlib
+        acl = self.render('redis.acl.j2')
+        self.assertNotIn('synthetic-redis-password', acl)
+        self.assertIn('user default off', acl.splitlines())
+        self.assertIn('#' + hashlib.sha256(b'synthetic-redis-password').hexdigest(), acl)
+        health = next(line for line in acl.splitlines() if line.startswith('user health '))
+        self.assertIn('nopass', health)
+        self.assertTrue(health.endswith('-@all +ping'))
+        application = next(line for line in acl.splitlines() if line.startswith('user bmh '))
+        for allowed in ('+get', '+setex', '+del', '+scan', '+keys', '+info', '+evalsha', '+script|load', '+incrby'):
+            self.assertIn(allowed, application.split())
+        for forbidden in ('+@all', '+@admin', '+@dangerous', '+config', '+flushall', '+flushdb', '+eval', '+debug', '+shutdown', '+acl', '+subscribe'):
+            self.assertNotIn(forbidden, application.split())
+
+    def test_docker_live_restore_is_enabled_in_the_daemon_file_without_dropping_other_settings(self):
+        import base64
+        tasks = {task['name']: task for task in yaml.safe_load((ANSIBLE / 'tasks/packages.yml').read_text())}
+        task = tasks['Enable Docker live-restore']['ansible.builtin.copy']
+        # Docker validates the whole file first and a reload applies it; both names must exist in the play.
+        self.assertEqual(task['validate'], '/usr/bin/dockerd --validate --config-file=%s')
+        self.assertEqual(tasks['Enable Docker live-restore']['notify'], 'Reload Docker')
+        handlers = {handler['name']: handler for handler in yaml.safe_load((ANSIBLE / 'configure.yml').read_text())[1]['handlers']}
+        self.assertEqual(handlers['Reload Docker']['ansible.builtin.systemd_service'], {'name': 'docker', 'state': 'reloaded'})
+        engine = Environment(undefined=StrictUndefined)
+        engine.filters.update(b64decode=lambda value: base64.b64decode(value).decode(), from_json=json.loads,
+                              to_nice_json=lambda value: json.dumps(value, indent=4, sort_keys=True),
+                              combine=lambda left, right: {**left, **right})
+        template = engine.from_string(task['content'])
+        existing = base64.b64encode(b'{"log-driver": "journald", "live-restore": false}').decode()
+        self.assertEqual(json.loads(template.render(bmh_daemon_config={'content': existing})), {'log-driver': 'journald', 'live-restore': True})
+        for absent in ({}, {'content': base64.b64encode(b'  \n').decode()}):
+            self.assertEqual(json.loads(template.render(bmh_daemon_config=absent)), {'live-restore': True})
 
     def test_every_download_is_checked_against_a_sha256(self):
         def tasks(items):
@@ -372,7 +420,7 @@ class TestHostConfiguration(unittest.TestCase):
             git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-m', 'synthetic fixture')
             for name, body in [('aws', '# Like the real CLI, a profile must exist in the credentials file.\n'
                                  'grep -q "^\\[$2\\]" "$FAKE_AWS_HOME/.aws/credentials" 2>/dev/null || { echo "The config profile ($2) could not be found" >&2; exit 255; }\n'
-                                 'echo 000000000000'), ('docker', 'cat >/dev/null')]:
+                                 'echo arn:aws:iam::000000000000:user/bmh-server-staging'), ('docker', 'cat >/dev/null')]:
                 path = tools / name
                 path.write_text('#!/bin/sh\n' + body + '\n')
                 path.chmod(0o755)
@@ -412,11 +460,28 @@ class TestHostConfiguration(unittest.TestCase):
             # A release cannot commission an empty host or change its environment.
             refused = run(success=False)
             self.assertIn('never configured', refused)
-            self.assertIn('which runs configure.yml before the deploy', refused)
+            self.assertIn('it runs configure.yml before the deploy', refused)
             self.assertFalse((target / '.git').exists())
             run(configure)
             self.assertFalse((target / '.git').exists())
             self.assertFalse((target / 'application.txt').exists())
+            # The passwords are files, each owned by the one container user that reads it (Compose bind-mounts them as they are).
+            secrets = target / '.deploy/secrets'
+            self.assertEqual(secrets.stat().st_mode & 0o777, 0o700)
+            expected = {'app-db-password': ('synthetic-db-password', 10001, 0o400), 'app-redis-password': ('synthetic-redis-password', 10001, 0o400),
+                        'mysql-db-password': ('synthetic-db-password', 999, 0o400), 'db-root-password': ('synthetic-db-root-password', 999, 0o400),
+                        'db-backup-password': ('syntheticbackuppassword0123', os.getuid(), 0o600),
+                        'mysql-root.cnf': ('[client]\nuser=root\npassword="synthetic-db-root-password"\n', 999, 0o400),
+                        'mysql-app.cnf': ('[client]\nuser=synthetic-db-user\npassword="synthetic-db-password"\n', 999, 0o400),
+                        'mysql-backup.cnf': ('[client]\nuser=bmh_backup\npassword="syntheticbackuppassword0123"\n', 999, 0o400)}
+            for name, (content, owner, mode) in expected.items():
+                self.assertEqual((secrets / name).read_text(), content, name)
+                self.assertEqual((secrets / name).stat().st_uid, owner, name)
+                self.assertEqual((secrets / name).stat().st_mode & 0o777, mode, name)
+            self.assertEqual((secrets / 'redis.acl').stat().st_uid, 999)
+            self.assertEqual((secrets / 'redis.acl').stat().st_gid, 1000)
+            self.assertNotIn('synthetic-redis-password', (secrets / 'redis.acl').read_text())
+            self.assertNotIn('PASSWORD', (target / '.env').read_text().replace('MAIL_PASSWORD', ''))
             # A domain parameter that is not the domain Terraform manages stops Configure, naming both.
             mismatch = run(configure, False, '-e', 'bmh_domain=other.example.test')
             self.assertIn('is ' + DOMAIN + ', but Terraform manages other.example.test', mismatch)

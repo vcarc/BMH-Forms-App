@@ -237,7 +237,7 @@ class TestHostJobOutput(unittest.TestCase):
             temp = Path(directory)
             (temp / "bin").mkdir()
             outputs = {"instance_name": {"value": "i"}, "domain": {"value": "s.example.test."},
-                       "host_configuration": {"value": {"bmh_environment": "staging", "bmh_account_id": "123456789012", "bmh_region": "eu-west-1",
+                       "host_configuration": {"value": {"bmh_environment": "staging", "bmh_region": "eu-west-1",
                                                     "bmh_address": "203.0.113.20", "bmh_dns_managed": True}}}
             (temp / "fixture.json").write_text(json.dumps(outputs))
             terraform = temp / "bin/terraform"

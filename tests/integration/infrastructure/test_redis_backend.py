@@ -26,7 +26,7 @@ except ImportError:
 class TestRedisBackend(unittest.TestCase):
     def setUp(self):
         port = int(os.environ['BMH_TEST_REDIS_PORT'])
-        self.url = f'redis://:synthetic-test-redis@127.0.0.1:{port}/15'
+        self.url = f'redis://bmh:synthetic-test-redis@127.0.0.1:{port}/15'
         self.client = Redis.from_url(self.url, socket_connect_timeout=1, socket_timeout=1)
         self.prefix = 'bmh-test-' + uuid4().hex + ':'
         self.addCleanup(self.cleanup)

@@ -158,9 +158,9 @@ def create_app(test_config=None):
             return jsonify(payload), 200
         except Exception as e:
             app.logger.error(f'Health check failed: {str(e)}')
+            # The reason stays in the log: exception text can name hosts or SQL.
             return jsonify({
                 'status': 'unhealthy',
-                'error': str(e),
                 'timestamp': datetime.now().isoformat()
             }), 503
     

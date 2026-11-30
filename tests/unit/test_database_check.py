@@ -215,5 +215,30 @@ class CheckExitCodeTests(unittest.TestCase):
             upgrade.assert_called_once()
 
 
+
+class ModuleEntryPointTests(unittest.TestCase):
+    """`python -m app.database` is how deploy.sh and the dev stack run the initializer."""
+
+    def run_module(self, *args):
+        import os
+        import subprocess
+        import sys
+
+        environment = dict(os.environ, DB_HOST="127.0.0.1", DB_PORT="1")
+        return subprocess.run([sys.executable, "-m", "app.database", *args], cwd=Path(database.MIGRATIONS).parent,
+                              env=environment, capture_output=True, text=True, timeout=60)
+
+    def test_a_usage_error_exits_2(self):
+        result = self.run_module("--rollback")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--rollback needs --check", result.stderr)
+
+    def test_a_failure_exits_1_without_a_stack_trace(self):
+        result = self.run_module("--check")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Database initialization failed", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

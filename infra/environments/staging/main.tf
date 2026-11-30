@@ -25,12 +25,11 @@ module "environment" {
   ssh_cidrs                = local.allowed_cidrs
   https_cidrs              = local.allowed_cidrs
   metric_server            = "bmh-staging"
+  domain                   = "staging-forms.casadosinsights.com.br"
   dns_record = {
     zone_id = "Z040567839JI8VB7FWVGY"
-    name    = "staging-forms.casadosinsights.com.br"
   }
   app_parameters = {
-    domain    = "staging-forms.casadosinsights.com.br"
     "db-user" = "bmh_user"
   }
 }

@@ -28,12 +28,10 @@
       ansible.builtin.command:
         argv: [git, init, "{{ bmh_root }}"]
         creates: "{{ bmh_root }}/.git"
-      become_user: "{{ bmh_user }}"
 
     - name: Refuse to overwrite local tracked changes
       ansible.builtin.command:
         argv: [git, -C, "{{ bmh_root }}", status, --porcelain, --untracked-files=no]
-      become_user: "{{ bmh_user }}"
       register: bmh_dirty
       changed_when: false
       failed_when: bmh_dirty.stdout | length > 0
@@ -41,13 +39,11 @@
     - name: Import the bundle into the host repository
       ansible.builtin.command:
         argv: [git, -C, "{{ bmh_root }}", fetch, /var/tmp/bmh-source.bundle, HEAD]
-      become_user: "{{ bmh_user }}"
       changed_when: false
 
     - name: Read the current source revision
       ansible.builtin.command:
         argv: [git, -C, "{{ bmh_root }}", rev-parse, --verify, HEAD]
-      become_user: "{{ bmh_user }}"
       register: bmh_current_commit
       changed_when: false
       failed_when: false
@@ -55,7 +51,6 @@
     - name: Check out the selected source commit
       ansible.builtin.command:
         argv: [git, -C, "{{ bmh_root }}", checkout, --detach, "{{ bmh_commit }}"]
-      become_user: "{{ bmh_user }}"
       when: bmh_current_commit.stdout != bmh_commit
       changed_when: true
   always:
@@ -76,7 +71,6 @@
   ansible.builtin.command:
     argv: [docker, login, ghcr.io, --username, "{{ lookup('ansible.builtin.env', 'GHCR_USERNAME') }}", --password-stdin]
     stdin: "{{ lookup('ansible.builtin.env', 'GHCR_TOKEN') }}"
-  become_user: "{{ bmh_user }}"
   no_log: true
   changed_when: false
 

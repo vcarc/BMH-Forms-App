@@ -78,10 +78,32 @@ class BackupScriptTests(unittest.TestCase):
     def test_the_dump_uses_every_consistency_option(self):
         self.run_script("backup.sh", "manual")
         [dump] = [c for c in self.calls("docker") if "mysqldump" in c]
-        for option in ("--user=root", "--single-transaction", "--quick", "--routines", "--triggers", "--events",
+        for option in ("--defaults-extra-file=/run/secrets/mysql_backup_cnf", "--skip-masking-policies", "--single-transaction", "--quick", "--routines", "--triggers", "--events",
                        "--hex-blob", "--no-tablespaces", "--set-gtid-purged=OFF", "--default-character-set=utf8mb4"):
             self.assertIn(option, dump)
         self.assertEqual(dump[-1], "bmh_db")
+
+    def test_backup_logs_in_with_its_own_option_file_and_restore_with_the_root_one_and_no_password_is_in_a_command(self):
+        self.run_script("backup.sh", "manual")
+        (self.work / "s3/mysql/manual").mkdir(parents=True, exist_ok=True)
+        key = [p for p in self.uploaded()][0]
+        self.run_script("restore.sh", str(key), FAKE_TABLES="0", AWS_PROFILE="operator-restore")
+        commands = [c for c in self.calls("docker") if c[0] == "exec" and c[2] != "test"]
+        self.assertTrue(commands)
+        backup_calls = [c for c in commands if "--defaults-extra-file=/run/secrets/mysql_backup_cnf" in c]
+        restore_calls = [c for c in commands if "--defaults-extra-file=/run/secrets/mysql_root_cnf" in c]
+        self.assertTrue(backup_calls and restore_calls)
+        self.assertEqual(len(backup_calls) + len(restore_calls), len(commands))
+        for call in commands:
+            self.assertFalse([a for a in call if a.startswith(("--password", "-p", "--user")) or "MYSQL_PWD" in a], call)
+
+    def test_a_database_container_that_predates_the_password_files_is_still_backed_up_with_its_own_root_password(self):
+        result = self.run_script("backup.sh", "manual", FAKE_NO_SECRETS="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.uploaded()), 1)
+        [dump] = [c for c in self.calls("docker") if "mysqldump" in c]
+        self.assertIn("--user=root", dump)
+        self.assertFalse([a for a in dump if "--password" in a or a.startswith("-p")])
 
     def test_a_failed_table_count_stops_a_pre_migration_backup_instead_of_skipping_it(self):
         result = self.run_script("backup.sh", "pre-migration", FAKE_QUERY_FAIL="1")
@@ -290,6 +312,33 @@ class BackupScriptTests(unittest.TestCase):
         self.assertIn("not empty", result.stderr)
         self.assertFalse((self.work / "imported.sql").exists())
 
+    def test_restore_refuses_while_anything_that_writes_to_the_database_runs(self):
+        for services in ("web", "scheduler", "phpmyadmin", "db,redis,web,nginx"):
+            with self.subTest(services):
+                result = self.run_script("restore.sh", self.local_dump(), FAKE_TABLES="0", FAKE_RUNNING_SERVICES=services)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("Stop the application first", result.stderr)
+                self.assertFalse((self.work / "imported.sql").exists())
+
+    def test_restore_ignores_the_services_that_do_not_write(self):
+        result = self.run_script("restore.sh", self.local_dump(), FAKE_TABLES="0", FAKE_RUNNING_SERVICES="db,redis,nginx")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_a_flock_that_cannot_run_is_not_reported_as_a_running_deploy(self):
+        (self.work / "bin/flock").write_text("#!/bin/sh\nexit 127\n")
+        (self.work / "bin/flock").chmod(0o755)
+        result = self.run_script("restore.sh", self.local_dump(), FAKE_TABLES="0")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Could not take the deploy lock", result.stderr)
+        self.assertNotIn("A deploy or backup is running", result.stderr)
+
+    def test_a_metric_failure_after_the_upload_keeps_the_backup_and_exits_70(self):
+        result = self.run_script("backup.sh", "daily", FAKE_METRIC_FAIL="1", BMH_METRIC_RETRY_DELAY="0")
+        self.assertEqual(result.returncode, 70)
+        self.assertEqual(len(self.uploaded()), 1)
+        self.assertIn("could not be published", result.stderr)
+        self.assertEqual(sum("cloudwatch" in call for call in self.calls("aws")), 3)
+
     def test_restore_refuses_while_a_deploy_holds_the_lock(self):
         state = self.work / "repo/.deploy"
         state.mkdir()
@@ -325,6 +374,10 @@ class BackupUnitTests(unittest.TestCase):
         self.assertEqual(service["EnvironmentFile"], "/opt/bmh-forms-app/.deploy/environment")
         # 30 minutes of waiting for a deploy plus the 45 minutes the dump had before.
         self.assertEqual(service["TimeoutStartSec"], "75min")
+        # Docker restarting must fail the dump and let Restart= retry it, not stop the unit; a stored backup is never dumped again.
+        self.assertIn("docker.service", self.unit["Unit"]["Wants"].split())
+        self.assertNotIn("Requires", self.unit["Unit"])
+        self.assertEqual(service["RestartPreventExitStatus"], "70")
 
 
 if __name__ == "__main__":

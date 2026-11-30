@@ -23,22 +23,18 @@
         that: bmh_read.results | map(attribute='rc') | select('ne', 0) | list | length == 0
         fail_msg: "Parameter Store could not be read in {{ bmh_ssm_region }} (check the role and the region): {{ bmh_read.results | map(attribute='stderr') | join(' ') | truncate(300) }}"
 
+    # The parameters by full name, each with its Type and Value (and the other fields AWS returns).
     - name: Keep the values for the server files
       ansible.builtin.set_fact:
-        bmh_ssm_json: >-
-          {%- set out = {} -%}
-          {%- for r in bmh_read.results -%}
-            {%- for p in (r.stdout | from_json).Parameters -%}
-              {%- set _ = out.update({p.Name: {'Type': p.Type, 'Value': p.Value}}) -%}
-            {%- endfor -%}
-          {%- endfor -%}
-          {{ out | to_json }}
+        bmh_ssm: "{{ dict(bmh_parameters | map(attribute='Name') | zip(bmh_parameters)) }}"
+      vars:
+        bmh_parameters: "{{ bmh_read.results | map(attribute='stdout') | map('from_json') | map(attribute='Parameters') | flatten }}"
       no_log: true
 
     - name: List everything missing, of the wrong type or empty
       ansible.builtin.set_fact:
         bmh_problems: >-
-          {%- set found = bmh_ssm_json | from_json -%}
+          {%- set found = bmh_ssm -%}
           {%- set out = [] -%}
           {%- for p in bmh_wanted -%}
             {%- if p.full not in found -%}
@@ -62,8 +58,12 @@
   hosts: all
   become: true
   gather_facts: false
+  # Arguments are passed to the commands as given: no $VAR expansion by Ansible.
+  module_defaults:
+    ansible.builtin.command:
+      expand_argument_vars: false
   vars:
-    bmh_ssm: "{{ hostvars['localhost'].bmh_ssm_json | from_json }}"
+    bmh_ssm: "{{ hostvars['localhost'].bmh_ssm }}"
     # Every download is pinned by version and checked against a SHA-256 taken from the vendor file. Change both together.
     bmh_awscli_version: 2.31.0
     bmh_awscli_sha256:
@@ -81,6 +81,8 @@
     bmh_buildx_version: "0.38.1-1"
     bmh_compose_version: "5.7.0-1"
     bmh_docker_suffix: "~ubuntu.{{ ansible_facts.distribution_version }}~{{ ansible_facts.distribution_release }}"
+    # Debian's name for the CPU, used by the apt repository and the CloudWatch agent download (the AWS CLI uses the architecture fact as it is).
+    bmh_apt_arch: "{{ 'amd64' if ansible_facts.architecture == 'x86_64' else 'arm64' }}"
     bmh_docker_key_sha256: 1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570
   pre_tasks:
     - name: Wait for SSH to become available
@@ -101,17 +103,25 @@
     - name: Check the installation paths and the environment already installed
       ansible.builtin.import_tasks: tasks/validate-installation.yml
   tasks:
-    - name: Install host dependencies
-      ansible.builtin.import_tasks: tasks/packages.yml
+    - name: Install and configure the server
+      block:
+        - name: Install host dependencies
+          ansible.builtin.import_tasks: tasks/packages.yml
 
-    - name: Add swap
-      ansible.builtin.import_tasks: tasks/swap.yml
+        - name: Add swap
+          ansible.builtin.import_tasks: tasks/swap.yml
 
-    - name: Configure directories and environment settings
-      ansible.builtin.import_tasks: tasks/configuration.yml
+        - name: Configure directories and environment settings
+          ansible.builtin.import_tasks: tasks/configuration.yml
 
-    - name: Configure log collection
-      ansible.builtin.import_tasks: tasks/logging.yml
+        - name: Configure log collection
+          ansible.builtin.import_tasks: tasks/logging.yml
+      always:
+        - name: Remove the installer downloads
+          ansible.builtin.file:
+            path: "{{ bmh_downloads.path }}"
+            state: absent
+          when: bmh_downloads is defined
   handlers:
     - name: Load CloudWatch configuration
       ansible.builtin.command:
@@ -125,6 +135,11 @@
           - -c
           - file:/etc/bmh/cloudwatch.json
       changed_when: true
+
+    - name: Reload Docker
+      ansible.builtin.systemd_service:
+        name: docker
+        state: reloaded
 
     - name: Restart system journal
       ansible.builtin.systemd_service:

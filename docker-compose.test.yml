@@ -40,9 +40,10 @@ services:
   # Start Redis with a test password and no saved data.
   redis:
     image: redis:${REDIS_VERSION:?Load versions.env}
-    command: [redis-server, --requirepass, synthetic-test-redis, --save, '', --appendonly, 'no']
+    volumes: [./tests/stack/redis.acl:/etc/redis/users.acl:ro]
+    command: [redis-server, --aclfile, /etc/redis/users.acl, --save, '', --appendonly, 'no']
     healthcheck:
-      test: [CMD, redis-cli, -a, synthetic-test-redis, ping]
+      test: [CMD-SHELL, 'test "$$(redis-cli --user health --pass none --no-auth-warning ping)" = PONG']
       interval: 2s
       timeout: 2s
       retries: 20
@@ -81,6 +82,10 @@ services:
     init: true
     expose: ['5000']
     tmpfs: ['/tmp:rw,exec,size=256m']
+    # Same Chromium permissions as production web (docker-compose.prod.yml explains them).
+    cap_drop: [ALL]
+    cap_add: [SYS_CHROOT]
+    security_opt: [no-new-privileges:true, seccomp=./deploy/seccomp/chromium.json]
     command: [gunicorn, --config, gunicorn.conf.py, 'application:create_stack_app()']
     depends_on:
       seed: {condition: service_completed_successfully}

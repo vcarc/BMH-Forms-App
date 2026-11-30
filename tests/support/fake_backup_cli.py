@@ -4,7 +4,7 @@ Install one with install(directory, name): a wrapper named `aws` or `docker` tha
 Every call is appended to $FAKE_LOG as one JSON line. Nothing here touches the network.
 
 aws    `s3 cp` copies between a local file and the folder $FAKE_S3; `cloudwatch put-metric-data` only logs.
-docker `ps` prints one container id; `exec` plays MySQL: the number of tables is $FAKE_TABLES, mysqldump
+docker `ps` prints one container id (with --format, the services in $FAKE_RUNNING_SERVICES, comma separated); `exec` plays MySQL: the number of tables is $FAKE_TABLES, mysqldump
        prints a dump chosen by $FAKE_DUMP (good, truncated, no-tables, fail, fail-after-output), and an import is saved to $FAKE_IMPORT.
        $FAKE_QUERY_FAIL makes a table count fail and $FAKE_IMPORT_FAIL makes the import fail.
 """
@@ -33,7 +33,7 @@ def log(entry):
 
 def fake_aws(args):
     log({"tool": "aws", "args": args})
-    if os.environ.get("FAKE_AWS_FAIL"):
+    if os.environ.get("FAKE_AWS_FAIL") or (os.environ.get("FAKE_METRIC_FAIL") and "cloudwatch" in args):
         sys.exit(1)
     if "s3" in args:
         source, target = args[args.index("cp") + 1:args.index("cp") + 3]
@@ -49,10 +49,20 @@ def fake_aws(args):
 def fake_docker(args):
     log({"tool": "docker", "args": args})
     if args[0] == "ps":
-        print("fakecontainer")
+        if "--format" in args:  # the services of the other running containers of the project, one per line
+            print(os.environ.get("FAKE_RUNNING_SERVICES", "").replace(",", "\n"), end="")
+        else:
+            print("fakecontainer")
         return
-    # `docker exec [-i] CONTAINER sh -c SCRIPT sh COMMAND...`
-    command = args[args.index("sh", args.index("-c")) + 1:] if "-c" in args else args
+    # `docker exec [-i] CONTAINER COMMAND --defaults-extra-file=... ARGS...`
+    rest = args[1:]
+    if rest and rest[0] == "-i":
+        rest = rest[1:]
+    command = rest[1:]
+    if command[:2] == ["sh", "-c"]:  # sh -c SCRIPT sh COMMAND...: the root password of a container that predates the password files
+        command = command[4:]
+    elif command[:1] == ["test"]:  # test -r /run/secrets/...: FAKE_NO_SECRETS plays a container that predates the password files
+        sys.exit(1 if os.environ.get("FAKE_NO_SECRETS") else 0)
     if command[0] == "mysql" and "--execute" in command:
         if os.environ.get("FAKE_QUERY_FAIL"):
             sys.exit(1)

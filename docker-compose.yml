@@ -23,6 +23,9 @@ x-development-app: &development-app
     - APP_ENV=development
     - FLASK_SKIP_DOTENV=1  # Development config loads .env after environment selection
     - FLASK_DEBUG=1
+    # Chromium cannot sandbox itself as root, and this dev container runs as root on purpose: it bind-mounts the source (.:/app) owned by the host user,
+    # and a fixed non-root UID would need per-host UID mapping. Production and CI run the app as appuser with the sandbox and have no such switch.
+    - BMH_CHROMIUM_SANDBOX=false
     - SCHEDULER_TIMEZONE=UTC
     - REDIS_URL=redis://redis:6379/0  # Override with password-less Redis for development
     - AWS_EC2_METADATA_DISABLED=true
@@ -54,7 +57,7 @@ services:
   # Create database tables and sample data before starting the app.
   init:
     <<: *development-app
-    command: [sh, -ec, 'python scripts/init_database.py && flask seed-dev']
+    command: [sh, -ec, 'python -m app.database && flask seed-dev']
     depends_on:
       db: {condition: service_healthy}
       redis: {condition: service_healthy}

@@ -3,7 +3,8 @@
 [Unit]
 Description=BMH daily MySQL backup to S3 (%i)
 Wants=network-online.target
-Requires=docker.service
+# Wants, not Requires: a Requires= unit is stopped (not restarted) when Docker restarts, which would end the run silently. With Wants a Docker outage fails the dump and Restart= retries it.
+Wants=docker.service
 After=network-online.target docker.service
 StartLimitIntervalSec=4h
 StartLimitBurst=3
@@ -22,6 +23,8 @@ UMask=0077
 # dumping a database that is being migrated. backup.sh takes no lock itself.
 ExecStart=/usr/bin/flock -w 1800 /opt/bmh-forms-app/.deploy/deploy.lock /opt/bmh-forms-app/scripts/backup.sh daily
 Restart=on-failure
+# backup.sh exits 70 when the backup is stored but its metric could not be published: repeating the dump would not help.
+RestartPreventExitStatus=70
 RestartSec=15min
 # Up to 30 minutes waiting for a deploy, then up to 45 minutes of dump and upload.
 TimeoutStartSec=75min

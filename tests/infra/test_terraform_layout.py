@@ -65,12 +65,12 @@ class TestEnvironmentRoots(unittest.TestCase):
     def test_staging_declares_the_same_dns_record_as_the_bootstrap_grants(self):
         """The record is written twice (the root creates it, the bootstrap lets the apply role change it); a drift would deny the apply."""
         root = read(ENVIRONMENTS, "staging/main.tf")
-        declared = re.search(r'dns_record = \{\s*zone_id = "([^"]+)"\s*name\s*=\s*"([^"]+)"', root)
+        declared = re.search(r'domain\s*=\s*"([^"]+)"\s*dns_record = \{\s*zone_id = "([^"]+)"', root)
         granted = re.search(r'staging = \{\s*dns_record = \{ zone_id = "([^"]+)", name = "([^"]+)" \}', read(BOOTSTRAP, "terraform.tfvars"))
         self.assertIsNotNone(declared)
         self.assertIsNotNone(granted)
-        self.assertEqual(declared.groups(), granted.groups())
-        self.assertIn(f'domain    = "{declared.group(2)}"', root)
+        # The root declares (domain, zone); the bootstrap grants (zone, name): the same two values.
+        self.assertEqual((declared.group(2), declared.group(1)), granted.groups())
 
 
 class TestStagingCanBeDestroyedAndProdCannot(unittest.TestCase):
@@ -151,7 +151,7 @@ class TestBootstrapInputs(unittest.TestCase):
     def test_the_create_secrets_playbook_uses_the_same_account_and_region_as_the_roots(self):
         playbook = read(INFRA, "ansible/create-secrets.yml")
         account = re.search(r"bmh_account_id: '(\d{12})'", playbook).group(1)
-        region = re.search(r"bmh_region: (\S+)", playbook).group(1)
+        region = re.search(r"bmh_ssm_region: (\S+)", playbook).group(1)
         self.assertIn(f'allowed_account_ids = ["{account}"]', read(ENVIRONMENTS, "prod/providers.tf"))
         self.assertIn(f'region              = "{region}"', read(ENVIRONMENTS, "prod/providers.tf"))
 
