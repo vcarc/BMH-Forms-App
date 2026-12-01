@@ -6,7 +6,7 @@
 # A fixable CRITICAL finding, or a scanner error, fails the run. HIGH findings and unfixed CRITICAL findings are counted in the run summary and saved
 # as JSON reports (7 days, like the CI reports). Most HIGH findings have no fix yet: failing on them would only block releases until upstream rebuilds.
 
-name: Scan Images
+name: Scan Images - Trivy
 run-name: "${{ github.event_name == 'pull_request' && format('PR #{0}', github.event.pull_request.number) || 'main' }}: Scan Runtime Images"
 
 'on':
