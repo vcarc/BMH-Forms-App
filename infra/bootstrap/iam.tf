@@ -36,10 +36,9 @@ resource "aws_iam_user_policy_attachment" "restore" {
   lifecycle { create_before_destroy = true }
 }
 
-# The identity of the server's own scripts: backup upload, backup metric and the alert email. It can read and list nothing.
-# TEMPORARY: it still carries PublishApplicationLogs, because the CloudWatch agent signed in with this identity before it got its own (bmh-logs-<env>,
-# below). Remove that statement once the agent runs as cwagent with the logs key on staging and logs are flowing, so no running server loses its logs.
-# The description below is the original one: AWS cannot edit a policy description, so changing it would replace the policy.
+# The identity of the server's own scripts: backup upload, backup metric and the alert email. It can read and list nothing, and it cannot write logs:
+# those belong to the CloudWatch agent's own identity below.
+# The description below is the original one (it still mentions logs): AWS cannot edit a policy description, so changing it would replace the policy.
 resource "aws_iam_policy" "server" {
   for_each    = var.environments
   name        = local.names[each.key].server_policy
@@ -57,12 +56,6 @@ resource "aws_iam_policy" "server" {
       Action    = "cloudwatch:PutMetricData"
       Resource  = "*"
       Condition = { StringEquals = { "cloudwatch:namespace" = "BMH/Backups", "aws:RequestedRegion" = var.aws_region } }
-    },
-    {
-      Sid      = "PublishApplicationLogs"
-      Effect   = "Allow"
-      Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
-      Resource = [for service in ["app", "nginx", "backup"] : "arn:aws:logs:${var.aws_region}:${var.aws_account_id}:log-group:/bmh/${each.key}/${service}:log-stream:*"]
     },
     {
       Sid      = "SendServerAlerts"
