@@ -141,12 +141,12 @@ run "service_policies_are_static_least_privilege" {
     error_message = "The restore operator must stay read-only and prefix-restricted."
   }
   assert {
-    condition     = [for s in jsondecode(aws_iam_policy.server["staging"].policy).Statement : s.Sid] == ["S3BackupUpload", "PublishBackupHealth", "PublishApplicationLogs", "SendServerAlerts"] && toset(jsondecode(aws_iam_policy.server["staging"].policy).Statement[0].Action) == toset(["s3:PutObject", "s3:AbortMultipartUpload"]) && jsondecode(aws_iam_policy.server["staging"].policy).Statement[0].Resource == "arn:aws:s3:::bmh-staging-backups-000000000000-us-east-1-an/mysql/*"
-    error_message = "The server identity uploads backups only under mysql/, publishes the metric and writes logs (until the log agent's own identity replaces that)."
+    condition     = [for s in jsondecode(aws_iam_policy.server["staging"].policy).Statement : s.Sid] == ["S3BackupUpload", "PublishBackupHealth", "SendServerAlerts"] && toset(jsondecode(aws_iam_policy.server["staging"].policy).Statement[0].Action) == toset(["s3:PutObject", "s3:AbortMultipartUpload"]) && jsondecode(aws_iam_policy.server["staging"].policy).Statement[0].Resource == "arn:aws:s3:::bmh-staging-backups-000000000000-us-east-1-an/mysql/*"
+    error_message = "The server identity uploads backups only under mysql/ and publishes the backup metric and alerts; it does not write logs."
   }
   assert {
-    condition     = !strcontains(aws_iam_policy.server["staging"].policy, "ssm:") && !strcontains(aws_iam_policy.server["staging"].policy, "s3:Get") && !strcontains(aws_iam_policy.server["staging"].policy, "s3:List") && !strcontains(aws_iam_policy.server["staging"].policy, "s3:Delete") && alltrue([for arn in jsondecode(aws_iam_policy.server["staging"].policy).Statement[2].Resource : startswith(arn, "arn:aws:logs:us-east-1:000000000000:log-group:/bmh/staging/")])
-    error_message = "The server identity cannot read parameters or read, list or delete S3, and its logs stay in this environment."
+    condition     = !strcontains(aws_iam_policy.server["staging"].policy, "ssm:") && !strcontains(aws_iam_policy.server["staging"].policy, "s3:Get") && !strcontains(aws_iam_policy.server["staging"].policy, "s3:List") && !strcontains(aws_iam_policy.server["staging"].policy, "s3:Delete")
+    error_message = "The server identity cannot read parameters or read, list or delete S3."
   }
   assert {
     condition     = jsondecode(aws_iam_policy.email["staging"].policy).Statement[0].Action == "ses:SendRawEmail" && jsondecode(aws_iam_policy.email["staging"].policy).Statement[0].Condition.StringEquals["aws:RequestedRegion"] == "sa-east-1"
@@ -325,6 +325,10 @@ run "the_log_agent_has_its_own_identity_that_only_writes_its_environments_logs" 
   assert {
     condition     = toset(flatten([for s in jsondecode(aws_iam_policy.logs["staging"].policy).Statement : s.Action])) == toset(["logs:CreateLogStream", "logs:PutLogEvents"]) && alltrue([for resource in flatten([for s in jsondecode(aws_iam_policy.logs["staging"].policy).Statement : s.Resource]) : startswith(resource, "arn:aws:logs:us-east-1:000000000000:log-group:/bmh/staging/") && endswith(resource, ":log-stream:*")])
     error_message = "The log agent may only create streams and put events, in this environment's three log groups."
+  }
+  assert {
+    condition     = !strcontains(aws_iam_policy.server["staging"].policy, "logs:") && !strcontains(aws_iam_policy.email["staging"].policy, "logs:") && !strcontains(aws_iam_policy.restore["staging"].policy, "logs:") && length(setintersection(toset(flatten([for s in jsondecode(aws_iam_policy.server["staging"].policy).Statement : try(tolist(s.Action), [s.Action])])), toset(jsondecode(aws_iam_policy.logs["staging"].policy).Statement[0].Action))) == 0
+    error_message = "Log publishing belongs only to the log agent's identity: the server, email and restore identities hold no logs permission, and share none with it."
   }
   assert {
     condition     = !strcontains(aws_iam_policy.logs["staging"].policy, "s3:") && !strcontains(aws_iam_policy.logs["staging"].policy, "sns:") && !strcontains(aws_iam_policy.logs["staging"].policy, "cloudwatch:")
