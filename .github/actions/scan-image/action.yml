@@ -3,7 +3,7 @@ description: Save every HIGH and CRITICAL finding of one image as a JSON report,
 # Trivy runs from a signed, digest-pinned container (TRIVY_VERSION in versions.env, loaded into the job environment by the caller). One scan saves the
 # report; the table printed from that file keeps unfixed findings visible; a second scan fails the step (exit code 10) only for CRITICAL findings that
 # have a fix. Any other non-zero exit code is a scanner error and fails the step too. Used by CI (images built in the job, named by ID) and by
-# Scan Images (published and third-party images, named by reference).
+# Scan Images - Trivy (published and third-party images, named by reference).
 inputs:
   image:
     description: The image to scan, as a reference or as the ID of an image in the local Docker.
