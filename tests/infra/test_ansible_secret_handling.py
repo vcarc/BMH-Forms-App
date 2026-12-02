@@ -137,7 +137,7 @@ def shown_text(task):
 
 # Tasks that show data from a no_log task on purpose, and why. A new entry needs a reason a reviewer can accept.
 SHOWN_ON_PURPOSE = {
-    'Stop when Parameter Store could not be read': 'the AWS CLI error text says why; it never contains a parameter value',
+    'Stop when Parameter Store could not be read': 'only the AWS error codes, cut out of the error text by a pattern in a no_log task',
     'Fail once with the full list': 'the list holds parameter names and what is wrong (missing, wrong type, empty), never a value',
     'Stop with the AWS error code of each parameter that was not stored': 'the parameter name and the AWS error code only; the error text is cut to the code',
     'Check the domain parameter is the domain Terraform manages': 'the domain is a public host name, and the mismatch is what the message must say',
