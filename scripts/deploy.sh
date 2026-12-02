@@ -253,7 +253,8 @@ check_database_root_password() {
 # then uses that container's own root password (backup.sh), the data services are recreated with the files, and the second call creates the account.
 ensure_backup_account() {
     heading 'Checking the database backup account'
-    BMH_DB_CONTAINER=$(dc ps -q db) bash "$RELEASE/scripts/database-accounts.sh"
+    # The script finds secrets next to itself by default, which is the release folder; they are in the state every release shares.
+    BMH_SECRETS_DIR=$STATE/secrets BMH_DB_CONTAINER=$(dc ps -q db) bash "$RELEASE/scripts/database-accounts.sh"
 }
 
 release_is_running_and_healthy() {
