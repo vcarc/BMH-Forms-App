@@ -39,7 +39,15 @@
       "matchDepNames": [
         "python"
       ],
+      "matchCurrentValue": "/^3\\.12-/",
       "allowedVersions": "/^3\\.12-/"
+    },
+    {
+      "matchDepNames": [
+        "python"
+      ],
+      "matchCurrentValue": "/^3\\.13-/",
+      "allowedVersions": "/^3\\.13-/"
     },
     {
       "matchDepNames": [

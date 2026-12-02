@@ -38,11 +38,17 @@ set -a
 source "$project_root/versions.env"
 set +a
 
-docker run --rm \
-  --mount "type=bind,source=${lock_dir},target=/workspace" \
-  --workdir /workspace \
-  --env "LOCK_UPGRADE=$upgrade" \
-  "python:$PYTHON_VERSION" sh -c '
+# The application locks resolve on the application's Python. The Ansible locks resolve on the infrastructure tooling's Python
+# (INFRA_PYTHON_VERSION), the one CI installs for Ansible, and use the application's base lock as a constraint.
+lock_in_python() {
+  docker run --rm \
+    --mount "type=bind,source=${lock_dir},target=/workspace" \
+    --workdir /workspace \
+    --env "LOCK_UPGRADE=$upgrade" \
+    "python:$1" sh -c "$2"
+}
+
+lock_in_python "$PYTHON_VERSION" '
     set -e
     pip install --no-cache-dir pip==25.2 pip-tools==7.5.2
     set --
@@ -51,7 +57,13 @@ docker run --rm \
     CUSTOM_COMPILE_COMMAND="scripts/lock_requirements.sh" pip-compile "$@" --generate-hashes --no-emit-index-url --index-url https://pypi.org/simple -o base.txt base.in
     CUSTOM_COMPILE_COMMAND="scripts/lock_requirements.sh" pip-compile "$@" --generate-hashes --no-emit-index-url --index-url https://pypi.org/simple -c base.txt -o dev.txt dev.in
     CUSTOM_COMPILE_COMMAND="scripts/lock_requirements.sh" pip-compile "$@" --generate-hashes --no-emit-index-url --index-url https://pypi.org/simple -c base.txt -o prod.txt prod.in
-    cd ../infra/ansible
+  '
+lock_in_python "$INFRA_PYTHON_VERSION" '
+    set -e
+    pip install --no-cache-dir pip==25.2 pip-tools==7.5.2
+    set --
+    if [ "$LOCK_UPGRADE" = 1 ]; then set -- --upgrade; fi
+    cd infra/ansible
     CUSTOM_COMPILE_COMMAND="scripts/lock_requirements.sh" pip-compile "$@" --generate-hashes --no-emit-index-url --index-url https://pypi.org/simple -o requirements.txt requirements.in
     CUSTOM_COMPILE_COMMAND="scripts/lock_requirements.sh" pip-compile "$@" --generate-hashes --no-emit-index-url --index-url https://pypi.org/simple -o lint.txt lint.in
   '

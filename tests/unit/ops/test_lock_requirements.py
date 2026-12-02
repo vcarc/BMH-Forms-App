@@ -20,7 +20,7 @@ class TestLockRequirements(unittest.TestCase):
         (self.root / "scripts").mkdir()
         (self.root / "requirements").mkdir()
         (self.root / 'infra/ansible').mkdir(parents=True)
-        (self.root / 'infra/ansible/requirements.in').write_text('-c ../../requirements/base.txt\nansible-core==2.19.3\n')
+        (self.root / 'infra/ansible/requirements.in').write_text('-c ../../requirements/base.txt\nansible-core==2.22.1\n')
         (self.root / 'infra/ansible/requirements.txt').write_text('original-ansible')
         (self.root / 'infra/ansible/lint.in').write_text('-c requirements.txt\nansible-lint==1\n')
         (self.root / 'infra/ansible/lint.txt').write_text('original-lint')
@@ -32,16 +32,19 @@ class TestLockRequirements(unittest.TestCase):
             (self.root / "requirements" / (target + ".txt")).write_text("original-" + target)
         shutil.copy(ROOT / "versions.env", self.root / "versions.env")
         self.log = self.root / "commands.jsonl"
-        python_version = dict(line.split("=", 1) for line in (ROOT / "versions.env").read_text().splitlines()
-                              if "=" in line)["PYTHON_VERSION"]
+        versions = dict(line.split("=", 1) for line in (ROOT / "versions.env").read_text().splitlines() if "=" in line)
         self.environment = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ["PATH"],
-                                BMH_LOCK_LOG=str(self.log), TMPDIR=str(self.root), EXPECTED_PYTHON=python_version)
+                                BMH_LOCK_LOG=str(self.log), TMPDIR=str(self.root),
+                                EXPECTED_APP_PYTHON=versions["PYTHON_VERSION"], EXPECTED_INFRA_PYTHON=versions["INFRA_PYTHON_VERSION"])
         self.stub("pip", "pass\n")
         self.stub("pip-compile", '''import json, os, sys
 from pathlib import Path
 with open(os.environ['BMH_LOCK_LOG'], 'a') as log:
     log.write(json.dumps(sys.argv[1:]) + '\\n')
 output = sys.argv[sys.argv.index('-o') + 1]
+# The application locks resolve on the application's Python, the Ansible locks on the infrastructure tooling's Python.
+expected = os.environ['EXPECTED_INFRA_PYTHON'] if output in ('requirements.txt', 'lint.txt') else os.environ['EXPECTED_APP_PYTHON']
+assert os.environ['BMH_IMAGE'] == 'python:' + expected, (output, os.environ['BMH_IMAGE'])
 if output == 'requirements.txt':
     assert '-c ../../requirements/base.txt' in Path('requirements.in').read_text()
     assert Path('../../requirements/base.txt').read_text() == 'generated-base.txt'
@@ -54,10 +57,12 @@ if os.getenv('BMH_FAIL_LOCK') == output:
         # Execute the actual embedded shell with fake pip/pip-compile commands.
         self.stub("docker", '''import os, subprocess, sys
 args = sys.argv[1:]
-assert 'python:' + os.environ['EXPECTED_PYTHON'] in args
+image = next(arg for arg in args if arg.startswith('python:'))
+assert image in ('python:' + os.environ['EXPECTED_APP_PYTHON'], 'python:' + os.environ['EXPECTED_INFRA_PYTHON']), image
 mount = args[args.index('--mount') + 1]
 directory = mount.split('source=', 1)[1].split(',target=', 1)[0]
 environment = os.environ.copy()
+environment['BMH_IMAGE'] = image
 for i, arg in enumerate(args):
     if arg == '--env':
         key, value = args[i+1].split('=', 1)
