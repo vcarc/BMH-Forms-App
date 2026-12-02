@@ -104,13 +104,13 @@
                   else 'network' if bmh_registry_error is search('timeout|timed out|no such host|connection refused|connection reset|unreachable|tls|eof|temporary failure')
                   else 'other' }}
               vars:
-                bmh_registry_error: "{{ (bmh_registry_login.stderr | default('')) | lower }}"
+                bmh_registry_error: "{{ ((bmh_registry_login | default({})).stderr | default('')) | string | lower }}"
               no_log: true
 
             - name: Stop the deploy, saying only the return code and the class
               ansible.builtin.fail:
                 msg: >-
-                  Signing in to ghcr.io failed (return code {{ bmh_registry_login.rc | default('none') }}, class {{ bmh_registry_failure }}).
+                  Signing in to ghcr.io failed (return code {{ (bmh_registry_login | default({})).rc | default('none') }}, class {{ bmh_registry_failure }}).
                   The error text is not shown because the task handles the token.
 
         - name: Deploy and verify the application

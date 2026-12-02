@@ -272,22 +272,26 @@ class TestHostConfiguration(unittest.TestCase):
         user = getpass.getuser()
         commit = 'a' * 40
         # What Docker prints on a failed login, with a synthetic secret that must never reach the output (the token itself is on stdin).
-        failures = {
-            'unauthorized': 'Error response from daemon: Get "https://ghcr.io/v2/": denied: SYNTHETIC-LEAK',
-            'daemon-permission': 'permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock SYNTHETIC-LEAK',
-            'daemon-unavailable': 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running? SYNTHETIC-LEAK',
-            'local-permission': 'error: open /run/bmh-docker/login-x/config.json: permission denied SYNTHETIC-LEAK',
-            'credential-store': 'Error saving credentials: error storing credentials SYNTHETIC-LEAK',
-            'rate-limited': 'toomanyrequests: too many failed login attempts SYNTHETIC-LEAK',
-            'network': 'Get "https://ghcr.io/v2/": dial tcp: lookup ghcr.io: no such host SYNTHETIC-LEAK',
-            'other': 'something nobody expected SYNTHETIC-LEAK',
-        }
+        failures = [
+            ('unauthorized', 'Error response from daemon: Get "https://ghcr.io/v2/": denied: SYNTHETIC-LEAK', False),
+            ('daemon-permission', 'permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock SYNTHETIC-LEAK', False),
+            ('daemon-unavailable', 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running? SYNTHETIC-LEAK', False),
+            ('local-permission', 'error: open /run/bmh-docker/login-x/config.json: permission denied SYNTHETIC-LEAK', False),
+            ('credential-store', 'Error saving credentials: error storing credentials SYNTHETIC-LEAK', False),
+            ('rate-limited', 'toomanyrequests: too many failed login attempts SYNTHETIC-LEAK', False),
+            ('network', 'Get "https://ghcr.io/v2/": dial tcp: lookup ghcr.io: no such host SYNTHETIC-LEAK', False),
+            ('other', 'something nobody expected SYNTHETIC-LEAK', False),
+            # No error text at all, and a login that repeats the token it was given: both are unknown, and neither may be shown.
+            ('other', '', False),
+            ('other', '', True),
+        ]
         with tempfile.TemporaryDirectory(prefix='bmh-login-failure-') as temporary:
             folder = Path(temporary)
             tools, calls = folder / 'bin', folder / 'calls'
             for path in (tools, folder / 'login'):
                 path.mkdir()
-            (tools / 'docker').write_text('#!/bin/sh\nprintf "docker %s\\n" "$*" >> "$CALL_LOG"\ncat > /dev/null\nprintf "%s\\n" "$FAKE_LOGIN_ERROR" >&2\nexit 1\n')
+            (tools / 'docker').write_text('#!/bin/sh\nprintf "docker %s\\n" "$*" >> "$CALL_LOG"\nif [ -n "${FAKE_LOGIN_ECHO:-}" ]; then cat >&2; else cat > /dev/null; fi\n'
+                                          '[ -z "$FAKE_LOGIN_ERROR" ] || printf "%s\\n" "$FAKE_LOGIN_ERROR" >&2\nexit 1\n')
             (tools / 'docker').chmod(0o755)
             play = folder / 'login.yml'
             play.write_text(yaml.safe_dump([dict(
@@ -297,11 +301,12 @@ class TestHostConfiguration(unittest.TestCase):
                           bmh_nginx_image='ghcr.io/example/app-nginx@sha256:' + '2' * 64, bmh_dns_managed=False),
                 environment=dict(PATH=str(tools) + ':' + os.environ['PATH'], CALL_LOG=str(calls)),
                 tasks=list(deploy_steps('tasks', skip=['tasks/source.yml'])))]))
-            for expected, error in failures.items():
-                with self.subTest(expected):
+            for expected, error, echo in failures:
+                with self.subTest(expected + (' (token repeated)' if echo else '') + (' (no text)' if not error else '')):
                     calls.unlink(missing_ok=True)
                     env = dict(os.environ, ANSIBLE_LOCAL_TEMP=str(folder / 'local'), ANSIBLE_REMOTE_TEMP=str(folder / 'remote'), RUNNER_TEMP=str(folder),
-                               GHCR_USERNAME='synthetic', GHCR_TOKEN='synthetic-token-do-not-print', FAKE_LOGIN_ERROR=error)
+                               GHCR_USERNAME='synthetic', GHCR_TOKEN='synthetic-token-do-not-print', FAKE_LOGIN_ERROR=error,
+                               FAKE_LOGIN_ECHO='1' if echo else '')
                     result = subprocess.run(['ansible-playbook', '-i', 'localhost,', '-c', 'local', str(play)], env=env, capture_output=True, text=True, timeout=90)
                     output = result.stdout + result.stderr
                     # The original semantics hold: a failed login fails the run, before anything is deployed.
