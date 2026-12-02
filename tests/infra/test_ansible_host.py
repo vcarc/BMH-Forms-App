@@ -268,6 +268,52 @@ class TestHostConfiguration(unittest.TestCase):
             self.assertIn('systemctl enable --now bmh-certificate@' + user + '.timer', lines)
             self.assertFalse(placeholder.exists())
 
+    def test_a_failed_registry_login_stops_the_deploy_and_says_only_its_return_code_and_class(self):
+        user = getpass.getuser()
+        commit = 'a' * 40
+        # What Docker prints on a failed login, with a synthetic secret that must never reach the output (the token itself is on stdin).
+        failures = {
+            'unauthorized': 'Error response from daemon: Get "https://ghcr.io/v2/": denied: SYNTHETIC-LEAK',
+            'daemon-permission': 'permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock SYNTHETIC-LEAK',
+            'daemon-unavailable': 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running? SYNTHETIC-LEAK',
+            'local-permission': 'error: open /run/bmh-docker/login-x/config.json: permission denied SYNTHETIC-LEAK',
+            'credential-store': 'Error saving credentials: error storing credentials SYNTHETIC-LEAK',
+            'rate-limited': 'toomanyrequests: too many failed login attempts SYNTHETIC-LEAK',
+            'network': 'Get "https://ghcr.io/v2/": dial tcp: lookup ghcr.io: no such host SYNTHETIC-LEAK',
+            'other': 'something nobody expected SYNTHETIC-LEAK',
+        }
+        with tempfile.TemporaryDirectory(prefix='bmh-login-failure-') as temporary:
+            folder = Path(temporary)
+            tools, calls = folder / 'bin', folder / 'calls'
+            for path in (tools, folder / 'login'):
+                path.mkdir()
+            (tools / 'docker').write_text('#!/bin/sh\nprintf "docker %s\\n" "$*" >> "$CALL_LOG"\ncat > /dev/null\nprintf "%s\\n" "$FAKE_LOGIN_ERROR" >&2\nexit 1\n')
+            (tools / 'docker').chmod(0o755)
+            play = folder / 'login.yml'
+            play.write_text(yaml.safe_dump([dict(
+                name='Registry login failure', hosts='localhost', gather_facts=False,
+                vars=dict(bmh_root=str(folder / 'app'), bmh_user=user, bmh_environment='staging', bmh_commit=commit,
+                          bmh_docker_login_dir=str(folder / 'login'), bmh_image='ghcr.io/example/app@sha256:' + '1' * 64,
+                          bmh_nginx_image='ghcr.io/example/app-nginx@sha256:' + '2' * 64, bmh_dns_managed=False),
+                environment=dict(PATH=str(tools) + ':' + os.environ['PATH'], CALL_LOG=str(calls)),
+                tasks=list(deploy_steps('tasks', skip=['tasks/source.yml'])))]))
+            for expected, error in failures.items():
+                with self.subTest(expected):
+                    calls.unlink(missing_ok=True)
+                    env = dict(os.environ, ANSIBLE_LOCAL_TEMP=str(folder / 'local'), ANSIBLE_REMOTE_TEMP=str(folder / 'remote'), RUNNER_TEMP=str(folder),
+                               GHCR_USERNAME='synthetic', GHCR_TOKEN='synthetic-token-do-not-print', FAKE_LOGIN_ERROR=error)
+                    result = subprocess.run(['ansible-playbook', '-i', 'localhost,', '-c', 'local', str(play)], env=env, capture_output=True, text=True, timeout=90)
+                    output = result.stdout + result.stderr
+                    # The original semantics hold: a failed login fails the run, before anything is deployed.
+                    self.assertNotEqual(result.returncode, 0, output)
+                    self.assertEqual(calls.read_text().splitlines(), ['docker login ghcr.io --username synthetic --password-stdin'])
+                    # Only the return code and the class are said; nothing Docker printed, no credential, no registered result.
+                    self.assertIn(f'(return code 1, class {expected})', output)
+                    for hidden in ('SYNTHETIC-LEAK', 'synthetic-token-do-not-print', 'dial tcp', 'docker.sock', 'no such host'):
+                        self.assertNotIn(hidden, output, hidden)
+                    # The folder with the login is gone after a failure too.
+                    self.assertEqual(list((folder / 'login').iterdir()), [])
+
     def test_mysql_option_files_escape_a_password_the_way_mysql_reads_it_back(self):
         # Checked against MySQL 9.7's own parser (my_print_defaults --show) for these passwords: inside the quotes only \ and " need a backslash.
         task = next(t for t in yaml.safe_load((ANSIBLE / 'tasks/configuration.yml').read_text()) if t['name'] == 'Write the MySQL client option files')

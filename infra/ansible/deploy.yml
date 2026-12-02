@@ -79,13 +79,39 @@
       environment:
         DOCKER_CONFIG: "{{ bmh_docker_config.path }}"
       block:
-        # The token goes in on stdin, never in an argument or a log.
+        # The token goes in on stdin, never in an argument or a log. The result of the login is never shown: when it fails, only its return code
+        # and one class from the fixed list below are, enough to tell a rejected token from a missing Docker permission or a network problem.
+        # The failure still stops the deploy, and the folder with the login is removed below either way.
         - name: Sign in to the private container registry
-          ansible.builtin.command:
-            argv: [docker, login, ghcr.io, --username, "{{ lookup('ansible.builtin.env', 'GHCR_USERNAME') }}", --password-stdin]
-            stdin: "{{ lookup('ansible.builtin.env', 'GHCR_TOKEN') }}"
-          no_log: true
-          changed_when: false
+          block:
+            - name: Sign in to ghcr.io
+              ansible.builtin.command:
+                argv: [docker, login, ghcr.io, --username, "{{ lookup('ansible.builtin.env', 'GHCR_USERNAME') }}", --password-stdin]
+                stdin: "{{ lookup('ansible.builtin.env', 'GHCR_TOKEN') }}"
+              register: bmh_registry_login
+              no_log: true
+              changed_when: false
+          rescue:
+            - name: Classify the failed sign-in
+              ansible.builtin.set_fact:
+                bmh_registry_failure: >-
+                  {{ 'daemon-permission' if bmh_registry_error is search('permission denied.*docker[.]sock')
+                  else 'daemon-unavailable' if bmh_registry_error is search('cannot connect to the docker daemon|is the docker daemon running')
+                  else 'local-permission' if bmh_registry_error is search('permission denied')
+                  else 'credential-store' if bmh_registry_error is search('error saving credentials|error storing credentials')
+                  else 'rate-limited' if bmh_registry_error is search('toomanyrequests|too many requests')
+                  else 'unauthorized' if bmh_registry_error is search('unauthorized|denied|incorrect|not authorized|401|403')
+                  else 'network' if bmh_registry_error is search('timeout|timed out|no such host|connection refused|connection reset|unreachable|tls|eof|temporary failure')
+                  else 'other' }}
+              vars:
+                bmh_registry_error: "{{ (bmh_registry_login.stderr | default('')) | lower }}"
+              no_log: true
+
+            - name: Stop the deploy, saying only the return code and the class
+              ansible.builtin.fail:
+                msg: >-
+                  Signing in to ghcr.io failed (return code {{ bmh_registry_login.rc | default('none') }}, class {{ bmh_registry_failure }}).
+                  The error text is not shown because the task handles the token.
 
         - name: Deploy and verify the application
           ansible.builtin.import_tasks: tasks/release.yml
