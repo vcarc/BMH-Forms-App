@@ -143,7 +143,7 @@ SHOWN_ON_PURPOSE = {
     'Check the domain parameter is the domain Terraform manages': 'the domain is a public host name, and the mismatch is what the message must say',
     'Stop the deploy, saying only the return code and the class': 'a number and one word from a fixed list, whatever Docker printed',
 }
-HARMLESS_ATTRIBUTES = re.compile(r'\.(rc|changed|failed|skipped)\b')
+HARMLESS_ATTRIBUTES = r'\.(rc|changed|failed|skipped)\b'
 
 
 class TestPlaybooksKeepCredentialsOutOfWhatTheyShow(unittest.TestCase):
@@ -164,8 +164,10 @@ class TestPlaybooksKeepCredentialsOutOfWhatTheyShow(unittest.TestCase):
         self.assertIn('bmh_created', names, 'the rule found no secret-bearing results: the playbooks changed shape, update this test')
         found = []
         for path, task in all_tasks():
-            text = HARMLESS_ATTRIBUTES.sub('', shown_text(task))
-            shown = sorted(name for name in names if re.search(rf'\b{re.escape(name)}\b', text))
+            text = shown_text(task)
+            # Reading a result's return code, or whether it changed or failed, shows nothing of it: drop `name.rc` as a whole, not just `.rc`.
+            shown = sorted(name for name in names
+                           if re.search(rf'\b{re.escape(name)}\b', re.sub(rf'\b{re.escape(name)}{HARMLESS_ATTRIBUTES}', '', text)))
             if shown and task.get('name') not in SHOWN_ON_PURPOSE:
                 found.append(f'{path}: "{task.get("name")}" shows {shown}')
         self.assertEqual(found, [], 'A name, label or message must not show data from a no_log task: ' + '; '.join(found))
