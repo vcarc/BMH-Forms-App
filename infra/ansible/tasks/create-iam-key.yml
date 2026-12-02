@@ -100,9 +100,11 @@
       when: bmh_created.rc | default(1) == 0
       no_log: true
 
-    - name: Stop with the original reason, and say what was removed or must be deleted by hand
+    # The failed step is named, never its result: a failed task's message can repeat what the task was given. A step that says why on purpose
+    # (the asserts, the AWS error code of a failed store) shows that itself, before this runs.
+    - name: Stop with the failed step, and say what was removed or must be deleted by hand
       ansible.builtin.fail:
         msg: >-
-          {{ ansible_failed_result.msg | default('A step failed') }}
+          The step "{{ ansible_failed_task.name | default('unknown') }}" for {{ bmh_iam_user }} failed.
           {% if bmh_removed_parameters.rc is defined and bmh_removed_parameters.rc == 0 and bmh_removed_key.rc == 0 %}The new key and the stored parameters were removed.
           {% elif bmh_removed_parameters.rc is defined %}Cleanup FAILED: delete by hand {{ bmh_access_name }}, {{ bmh_secret_name }} and the newest access key of {{ bmh_iam_user }}.{% endif %}
