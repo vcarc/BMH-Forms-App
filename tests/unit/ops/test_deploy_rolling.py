@@ -301,6 +301,20 @@ class TestReleaseFolders(DeployHarness):
         os.utime(folder, (age, age))
         return folder
 
+    def test_the_database_accounts_script_is_given_the_shared_secrets_folder_not_the_one_in_the_release(self):
+        # The script's own default is the folder above it, which in this layout is the release; Configure writes the secrets to the shared state.
+        old, new = '1' * 40, '2' * 40
+        self.install(old, 1000)
+        folder = self.install(new, 5000)
+        (self.root / 'current').symlink_to('releases/' + old)
+        self.state['registry'][R1] = image('r1')
+        result = self.deploy(R1, script=folder / 'scripts/deploy.sh')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        accounts = [a for a in self.calls() if a[:1] == ['database-accounts']]
+        self.assertEqual(len(accounts), 1)
+        self.assertEqual(accounts[0][2], str(self.root / '.deploy/secrets'))
+        self.assertNotEqual(accounts[0][2], str(folder / '.deploy/secrets'))
+
     def test_a_successful_deploy_switches_current_to_its_release_remembers_the_previous_one_and_keeps_the_newest_few(self):
         old, new = '1' * 40, '2' * 40
         self.install(old, 1000)

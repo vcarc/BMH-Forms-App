@@ -64,9 +64,9 @@ class DeployHarness(unittest.TestCase):
         (self.root / 'scripts/backup.sh').write_text(
             'printf \'{"args": ["backup", "%s", "%s", "%s", "%s"]}\\n\' "$1" "$BMH_DB_CONTAINER" "$BMH_ENVIRONMENT" "${BMH_BACKUP_BUCKET:-}" >> "$BMH_COMMAND_LOG"\n'
             '[ -z "${BMH_FAIL_BACKUP:-}" ]\n')
-        # database-accounts.sh is a recorder too: it only has to be called, with the database container, on every deploy.
+        # database-accounts.sh is a recorder too: it only has to be called on every deploy, with the database container and the folder it reads secrets from.
         (self.root / 'scripts/database-accounts.sh').write_text(
-            'printf \'{"args": ["database-accounts", "%s"]}\\n\' "$BMH_DB_CONTAINER" >> "$BMH_COMMAND_LOG"\n')
+            'printf \'{"args": ["database-accounts", "%s", "%s"]}\\n\' "$BMH_DB_CONTAINER" "${BMH_SECRETS_DIR:-}" >> "$BMH_COMMAND_LOG"\n')
         self.stub('curl', """import json, os, sys
 state = json.load(open(os.environ['BMH_FAKE_STATE']))
 with open(os.environ['BMH_COMMAND_LOG'], 'a') as log:
