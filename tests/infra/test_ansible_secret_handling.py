@@ -60,8 +60,8 @@ class TestFailuresDoNotPrintCredentials(unittest.TestCase):
 ''')
         self.assert_failed_without_the_secret(result, calls)
 
-    def test_a_failure_handled_in_a_rescue_that_repeats_its_message_prints_nothing_of_the_credential(self):
-        # The shape of create-iam-key.yml: a secret-bearing command fails, a rescue stops with the failed task's own message.
+    def test_a_failure_handled_in_a_rescue_that_names_the_failed_step_prints_nothing_of_the_credential(self):
+        # The shape of create-iam-key.yml: a secret-bearing command fails, a rescue stops naming the failed step (never its result).
         result, calls = self.run_play(f'''
     - block:
         - name: Run a command with a credential on stdin
@@ -73,7 +73,7 @@ class TestFailuresDoNotPrintCredentials(unittest.TestCase):
       rescue:
         - name: Stop with the original reason
           ansible.builtin.fail:
-            msg: "{{{{ ansible_failed_result.msg | default('A step failed') }}}}"
+            msg: "The step {{{{ ansible_failed_task.name | default('unknown') }}}} failed."
 ''')
         self.assert_failed_without_the_secret(result, calls)
 
@@ -141,8 +141,7 @@ SHOWN_ON_PURPOSE = {
     'Fail once with the full list': 'the list holds parameter names and what is wrong (missing, wrong type, empty), never a value',
     'Stop with the AWS error code of each parameter that was not stored': 'the parameter name and the AWS error code only; the error text is cut to the code',
     'Check the domain parameter is the domain Terraform manages': 'the domain is a public host name, and the mismatch is what the message must say',
-    'Stop with the original reason, and say what was removed or must be deleted by hand':
-        "only the failed task's message and what was cleaned up; test_a_failure_handled_in_a_rescue... runs this shape",
+    'Stop the deploy, saying only the return code and the class': 'a number and one word from a fixed list, whatever Docker printed',
 }
 HARMLESS_ATTRIBUTES = re.compile(r'\.(rc|changed|failed|skipped)\b')
 
