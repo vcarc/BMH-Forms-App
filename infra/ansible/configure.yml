@@ -18,10 +18,16 @@
       failed_when: false
       no_log: true
 
+    # Only the AWS error codes (such as AccessDeniedException) are kept from the CLI's error text; the text itself is never shown.
+    - name: Keep the AWS error codes of a failed read
+      ansible.builtin.set_fact:
+        bmh_read_errors: "{{ bmh_read.results | map(attribute='stderr') | map('regex_findall', 'An error occurred \\(([A-Za-z]+)\\)') | flatten | unique | join(', ') }}"
+      no_log: true
+
     - name: Stop when Parameter Store could not be read
       ansible.builtin.assert:
         that: bmh_read.results | map(attribute='rc') | select('ne', 0) | list | length == 0
-        fail_msg: "Parameter Store could not be read in {{ bmh_ssm_region }} (check the role and the region): {{ bmh_read.results | map(attribute='stderr') | join(' ') | truncate(300) }}"
+        fail_msg: "Parameter Store could not be read in {{ bmh_ssm_region }} (check the role and the region). AWS error: {{ bmh_read_errors | default('', true) or 'no AWS error code' }}"
 
     # The parameters by full name, each with its Type and Value (and the other fields AWS returns).
     - name: Keep the values for the server files
