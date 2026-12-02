@@ -311,9 +311,10 @@ class TestReleaseFolders(DeployHarness):
         result = self.deploy(R1, script=folder / 'scripts/deploy.sh')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         accounts = [a for a in self.calls() if a[:1] == ['database-accounts']]
-        self.assertEqual(len(accounts), 1)
-        self.assertEqual(accounts[0][2], str(self.root / '.deploy/secrets'))
-        self.assertNotEqual(accounts[0][2], str(folder / '.deploy/secrets'))
+        # A deploy checks the account more than once (before the backup and after the data services restart); every call gets the shared folder.
+        self.assertTrue(accounts)
+        self.assertEqual({a[2] for a in accounts}, {str(self.root / '.deploy/secrets')})
+        self.assertNotIn(str(folder / '.deploy/secrets'), {a[2] for a in accounts})
 
     def test_a_successful_deploy_switches_current_to_its_release_remembers_the_previous_one_and_keeps_the_newest_few(self):
         old, new = '1' * 40, '2' * 40
