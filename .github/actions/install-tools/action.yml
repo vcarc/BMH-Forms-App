@@ -3,6 +3,17 @@ description: Install the pinned Python packages (Ansible and Playwright) and Chr
 runs:
   using: composite
   steps:
+    # ansible-core 2.22 needs Python 3.13; the runner's own python3 is older. The version is the one the locks are resolved on.
+    - name: Read the Python version of the infrastructure tools
+      id: python
+      shell: bash
+      run: echo "version=$(sed -n 's/^INFRA_PYTHON_VERSION=\([0-9]*\.[0-9]*\)-.*/\1/p' versions.env)" >> "$GITHUB_OUTPUT"
+
+    - name: Set up Python for the infrastructure tools
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: ${{ steps.python.outputs.version }}
+
     - name: Install the packages with their hashes checked
       shell: bash
       run: |

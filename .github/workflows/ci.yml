@@ -85,6 +85,16 @@ jobs:
             terraform -chdir="$root" test
           done
 
+      # ansible-core 2.22 needs Python 3.13; the runner's own python3 is older. The version is the one the locks are resolved on.
+      - name: Read the Python version of the infrastructure tools
+        id: tools-python
+        run: echo "version=$(sed -n 's/^INFRA_PYTHON_VERSION=\([0-9]*\.[0-9]*\)-.*/\1/p' versions.env)" >> "$GITHUB_OUTPUT"
+
+      - name: Set Up Python for the Infrastructure Tools
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ steps.tools-python.outputs.version }}
+
       - name: Install Ansible Tools
         run: |
           python3 -m venv "$RUNNER_TEMP/ansible"
