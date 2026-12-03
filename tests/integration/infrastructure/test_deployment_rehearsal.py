@@ -13,7 +13,9 @@ What the fixture still replaces, and what that leaves for staging (each is neede
 - web and scheduler get a read-only test-support mount and BMH_DISPOSABLE_STACK, which load synthetic application secrets (no Parameter Store).
   Not validated: the real values of the application's secrets.
 - Only `aws` is a double (backups go to a folder). Not validated: IAM, S3, SNS, CloudWatch.
-- The Certbot-style publication is made with Certbot's image and a self-signed certificate. Not validated: public ACME issuance.
+- `certbot certonly` (the ACME call) is answered by the docker double, and BMH_ACME_SERVER makes scripts/renew-certificate.sh treat the certificate as
+  untrusted, as for a test CA; the certificate in Certbot's folder is self-signed. The rest of the real script runs: publication by the hardened Certbot
+  service, the reload, the served-certificate check and the known-good copy. Not validated: public ACME issuance and the real trust chain.
 - `.env` and `.deploy/environment` are written by the test with synthetic values; the rest of what Configure writes is not run here.
 Everything else is the production configuration: capabilities, users, read-only filesystems, mounts, health checks and file ownership are not overridden.
 """
@@ -67,24 +69,6 @@ class TestDeploymentRehearsal(unittest.TestCase):
     def compose(self, *args):
         return self.run_command(self.compose_command + list(args), env=self.environment,
                                 cwd=self.work)
-
-    def install_certificate_like_a_server(self):
-        """What scripts/renew-certificate.sh leaves: ONE bundle (chain and key) written by Certbot's container as root, mode 0600, which the deploy user cannot read."""
-        domain = 'synthetic.example.test'
-        # The image the server runs these commands in.
-        certbot = 'certbot/certbot:' + re.search(r'^CERTBOT_VERSION=(.+)$', (ROOT / 'versions.env').read_text(), re.M).group(1)
-        issued = Path(tempfile.mkdtemp(prefix=self.project + '-issued-'))
-        self.addCleanup(shutil.rmtree, issued, ignore_errors=True)
-        self.run_command(['openssl', 'req', '-x509', '-nodes', '-newkey', 'rsa:2048', '-days', '1',
-            '-keyout', str(issued / 'privkey.pem'), '-out', str(issued / 'fullchain.pem'), '-subj', '/CN=' + domain])
-        tls_folder = self.work / 'nginx/tls'
-        # Root made this file: the same container removes it, or the temporary folder cannot be deleted.
-        self.addCleanup(lambda: subprocess.run([self.engine, 'run', '--rm', '--user', '0', '--entrypoint', 'sh', '-v', f'{tls_folder}:/tls',
-            certbot, '-c', 'rm -f /tls/bundle.pem'], capture_output=True, check=False))
-        self.docker('run', '--rm', '--user', '0', '--entrypoint', 'sh', '-v', f'{tls_folder}:/tls', '-v', f'{issued}:/in:ro', certbot,
-            '-ec', 'umask 077; cat /in/fullchain.pem /in/privkey.pem > /tls/.bundle.new; mv -f /tls/.bundle.new /tls/bundle.pem')
-        self.assertTrue(os.path.lexists(tls_folder / 'bundle.pem'))
-        self.assertFalse(os.access(tls_folder / 'bundle.pem', os.R_OK), 'the deploy user cannot read the published bundle')
 
     def setUp(self):
         self.assertNotEqual(os.geteuid(), 0, 'the deploy user is not root')
@@ -143,7 +127,8 @@ class TestDeploymentRehearsal(unittest.TestCase):
         self.provision_secrets()
         # The host settings Ansible Configure writes; backup.sh reads the bucket and region from here.
         (self.work / '.deploy/environment').write_text(
-            'BMH_ENVIRONMENT=staging\nBMH_BACKUP_BUCKET=synthetic-backups\nBMH_BACKUP_REGION=us-east-1\n')
+            'BMH_ENVIRONMENT=staging\nBMH_DOMAIN=synthetic.example.test\nBMH_BACKUP_BUCKET=synthetic-backups\nBMH_BACKUP_REGION=us-east-1\n'
+            'BMH_BACKUP_SERVER=synthetic-server\nBMH_BACKUP_METRIC_REGION=us-east-1\nBMH_ALERT_TOPIC_ARN=arn:aws:sns:us-east-1:000000000000:synthetic\n')
         override = self.work / 'rehearsal.yml'
         override.write_text("""services:
   db:
@@ -190,6 +175,8 @@ if args[:1] == ['compose'] and '-f' not in args:
         os.environ['COMPOSE_FILE'] += ':' + {str(override)!r}
     else:
         args = ['compose', '-f', {str(self.releases[0] / 'docker-compose.prod.yml')!r}, '-f', {str(override)!r}, *args[1:]]
+if 'certonly' in args:
+    sys.exit(0)  # scripts/renew-certificate.sh asking Certbot to issue: the one call that needs the public ACME service
 if args[:2] == ['image', 'ls']:
     sys.exit(subprocess.call([{self.engine!r}, *args, {self.project + ':*'!r}]))
 os.execv({self.engine!r}, [{self.engine!r}, *args])
@@ -209,6 +196,17 @@ with open({str(self.work / 'curl-debug.log')!r}, 'a') as stream:
 sys.stdout.write(result.stdout)
 sys.stderr.write(result.stderr)
 sys.exit(result.returncode)
+""")
+
+        # Same translation for the script that asks which certificate Nginx serves on port 443 (`openssl s_client`); every other openssl call is real.
+        real_openssl = shutil.which('openssl')
+        self.stub('openssl', f"""import os, subprocess, sys
+args = sys.argv[1:]
+if args[:1] == ['s_client']:
+    command = {self.compose_command!r} + ['port', 'nginx', '443']
+    port = subprocess.check_output(command, text=True).strip().rsplit(':', 1)[1]
+    args = [a.replace('127.0.0.1:443', '127.0.0.1:' + port) for a in args]
+os.execv({real_openssl!r}, [{real_openssl!r}, *args])
 """)
 
     DOMAIN = 'synthetic.example.test'
@@ -291,7 +289,7 @@ sys.exit(result.returncode)
                       '/bmh/staging/db-root-password': value('synthetic-test-root'), '/bmh/staging/db-backup-password': value('syntheticbackuppassword0123'),
                       '/bmh/staging/redis-password': value('synthetic-test-redis')}
         self.ansible(self.tasks('tasks/configuration.yml', 'Create operational directories without changing their contents',
-                                'Create the secrets directory', 'Write the password files', 'Write the MySQL client option files',
+                                "Create Certbot's private folder", 'Create the secrets directory', 'Write the password files', 'Write the MySQL client option files',
                                 'Write the Redis users file'), bmh_ssm=parameters)
         # The files are owned by uids 999 and 10001: only root can remove them.
         self.addCleanup(lambda: subprocess.run(['sudo', '-n', 'rm', '-rf', str(self.work / '.deploy/secrets'), str(self.work / 'nginx/tls')],
@@ -302,6 +300,79 @@ sys.exit(result.returncode)
         output = self.ansible(self.tasks('tasks/release.yml', 'Make sure Nginx has a certificate to start with') +
                               [{'ansible.builtin.debug': {'msg': 'OUTCOME {{ bmh_placeholder.stdout }}'}}], become_user=getpass.getuser())
         return re.search(r'OUTCOME ([^"\n]*)', output)[1]
+
+    def lineage(self, days):
+        """A self-signed certificate in Certbot's own folder, made by the production Certbot service (root, its capabilities, read-only filesystem)."""
+        domain = self.DOMAIN
+        self.compose('run', '--rm', '--no-deps', '-T', '--entrypoint', 'sh', 'certbot', '-ec',
+                     f'mkdir -p /etc/letsencrypt/live/{domain} && cd /etc/letsencrypt/live/{domain} && '
+                     f'openssl req -x509 -nodes -newkey rsa:2048 -days {days} -keyout privkey.pem -out fullchain.pem '
+                     f'-subj /CN={domain} -addext subjectAltName=DNS:{domain} > /dev/null 2>&1')
+
+    def host_environment(self):
+        """What systemd hands the units: the settings Ansible wrote to .deploy/environment."""
+        lines = (self.work / '.deploy/environment').read_text().splitlines()
+        return dict(line.split('=', 1) for line in lines if '=' in line)
+
+    def run_through_current(self, script, *args, **environment):
+        """A script of the active release started the way a unit starts it: through the `current` link, as the deploy user."""
+        return subprocess.run(['bash', str(self.work / 'current/scripts' / script), *args], cwd=self.work, capture_output=True, text=True, timeout=300,
+                              env=dict(self.environment, **self.host_environment(), **environment))
+
+    def publish_with_the_real_script(self):
+        """scripts/renew-certificate.sh as the timer runs it, with the real Certbot service and the real reload; only the ACME call is answered by a double."""
+        acme = {'BMH_ACME_SERVER': 'https://acme.invalid/directory'}
+        before = self.bundle_fingerprint()
+        # A certificate that expires within a day (a synthetic one-day certificate) is refused before anything is published.
+        self.lineage(1)
+        refused = self.run_through_current('renew-certificate.sh', **acme)
+        self.assertNotEqual(refused.returncode, 0, refused.stdout)
+        self.assertIn('The certificate expires within a day', refused.stderr)
+        self.assertEqual(self.bundle_fingerprint(), before)
+        # A good one is published by Certbot's container (root, 0600), served after the reload, and becomes the known-good copy.
+        self.lineage(30)
+        result = self.run_through_current('renew-certificate.sh', **acme)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('The certificate bundle is published', result.stdout)
+        self.assertIn('Nginx serves the published certificate', result.stdout)
+        self.assertNotEqual(self.bundle_fingerprint(), before)
+        self.assertEqual(self.served_fingerprint(), self.bundle_fingerprint())
+        for name in ('bundle.pem', 'bundle.pem.good'):
+            self.assertEqual(self.owner_and_mode(self.work / 'nginx/tls' / name), (0, '0o600'), name)
+        self.assertFalse(os.access(self.work / 'nginx/tls/bundle.pem', os.R_OK), 'the deploy user cannot read the published bundle')
+        good = subprocess.run(['sudo', '-n', 'openssl', 'x509', '-noout', '-fingerprint', '-sha256', '-in', str(self.work / 'nginx/tls/bundle.pem.good')],
+                              capture_output=True, text=True, check=True).stdout.strip().split('=', 1)[1].replace(':', '').lower()
+        self.assertEqual(good, self.bundle_fingerprint())
+        # The same certificate again changes nothing.
+        again = self.run_through_current('renew-certificate.sh', **acme)
+        self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+        self.assertIn('The certificate bundle is unchanged', again.stdout)
+
+    def operational_scripts_work_through_current(self):
+        """The backup and the health check against the deployed stack: its real database and backup account, its real secret files, no AWS."""
+        import gzip
+        uploaded = lambda: {p for p in (self.work / 's3').rglob('*.sql.gz')}
+        before = uploaded()
+        result = self.run_through_current('backup.sh', 'daily')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        new = uploaded() - before
+        self.assertEqual(len(new), 1, new)
+        (dump,) = new
+        self.assertRegex(str(dump.relative_to(self.work / 's3')), r'^mysql/daily/bmh-staging-\d{4}(-\d{2}){4}-[a-f0-9]{8}\.sql\.gz$')
+        with gzip.open(dump, 'rt', errors='replace') as stream:
+            text = stream.read()
+        # A real dump of the migrated database, not an empty file the double accepted.
+        self.assertIn('CREATE TABLE `alembic_version`', text)
+        self.assertIn('CREATE TABLE `form_result`', text)
+        self.assertIn('put-metric-data', (self.work / 'fake-calls.jsonl').read_text())
+        # The weekly and boot-time check: containers, HTTPS and the certificate's remaining days. The served certificate is self-signed, so curl is told to trust it.
+        port = int(self.compose('port', 'nginx', '443').rsplit(':', 1)[1])
+        with socket.create_connection(('127.0.0.1', port), timeout=10) as connection:
+            with ssl._create_unverified_context().wrap_socket(connection, server_hostname=self.DOMAIN) as tls:
+                (self.work / 'served.pem').write_text(ssl.DER_cert_to_PEM_cert(tls.getpeercert(binary_form=True)))
+        checked = self.run_through_current('server-maintenance.sh', 'check', CURL_CA_BUNDLE=str(self.work / 'served.pem'))
+        self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+        self.assertNotIn('ALERT', checked.stderr)
 
     def leave_a_placeholder_to_the_deploy_user(self):
         """What the task did before it ran as root: a one-day self-signed bundle written by the deploy user with umask 077, plus the marker."""
@@ -337,6 +408,8 @@ sys.exit(result.returncode)
         # A fresh server: no active release and no certificate yet. Ansible's own task makes the placeholder Nginx starts with; the hardened Nginx
         # (no DAC_OVERRIDE) must read it, and the deploy establishes `current` itself.
         self.assertFalse(os.path.lexists(self.work / 'current'))
+        # Ansible's own journald logging override, which deploy.sh adds to the Compose files when it is there.
+        self.ansible(self.tasks('tasks/logging.yml', 'Configure container logging for the next deployment'))
         self.assertEqual(self.provision_placeholder(), 'created the placeholder certificate')
         self.assertEqual(self.owner_and_mode(self.work / 'nginx/tls/bundle.pem'), (0, '0o600'))
         self.assertEqual(self.provision_placeholder(), 'kept the existing certificate')
@@ -347,6 +420,10 @@ sys.exit(result.returncode)
         self.assertFalse(os.access(self.releases[0] / 'REVISION', os.W_OK))
         self.assertFalse((self.releases[0] / '.deploy').exists())
         self.assertEqual(self.served_fingerprint(), self.bundle_fingerprint())
+        # The generated override reached the containers: the production Compose file accepts it, and the three services log to the journal with their tags.
+        logging = lambda service: self.docker('inspect', '-f', '{{.HostConfig.LogConfig.Type}} {{index .HostConfig.LogConfig.Config "tag"}}',
+                                              self.compose('ps', '-q', service))
+        self.assertEqual([logging(service) for service in ('nginx', 'web', 'scheduler')], ['journald bmh-nginx', 'journald bmh-app', 'journald bmh-app'])
         # Build the next candidate only after initial deployment cleanup, just as
         # a registry candidate is pulled immediately before its own deployment.
         recipe = self.work / 'Dockerfile.rehearsal'
@@ -464,7 +541,10 @@ with app.app_context():
         text = override.read_text()
         # Keep the database files through the restart, as the server's volume does.
         volume_text = text.replace('    volumes: !reset []\n    tmpfs: [/var/lib/mysql]\n', '    volumes: !override [db_data:/var/lib/mysql]\n', 1)
+        # Keep Redis's volume as well: it starts as the redis user, without capabilities and read-only, over data that is already there.
+        volume_text = volume_text.replace('  redis:\n    volumes: !reset []\n', '', 1)
         self.assertNotEqual(volume_text, text)
+        self.assertNotIn('  redis:', volume_text)
         override.write_text(volume_text)
         services = ('db', 'redis', 'nginx', 'phpmyadmin')
         containers = lambda: {service: self.compose('ps', '-q', service) for service in services}
@@ -482,11 +562,27 @@ with app.app_context():
         self.assertEqual(self.owner_and_mode(self.work / 'nginx/tls/bundle.pem'), (0, '0o600'))
         self.deploy(self.images[0])
         self.assertEqual(self.served_fingerprint(), self.bundle_fingerprint())
-        # What Certbot's container publishes (root, 0600, replaced in place) is kept by the task, and Nginx still starts with a bundle only root reads.
-        self.install_certificate_like_a_server()
+        # The renewal script as the timer runs it: it refuses an expiring certificate, publishes a good one through the production Certbot service,
+        # reloads Nginx, checks what is served and keeps the known-good copy. The task keeps what Certbot published, and only root can read it.
+        self.publish_with_the_real_script()
         published = self.bundle_fingerprint()
         self.assertEqual(self.provision_placeholder(), 'kept the existing certificate')
         self.assertEqual(self.bundle_fingerprint(), published)
+        # The backup and the health check, started through `current` against this stack.
+        self.operational_scripts_work_through_current()
+        # Redis restarts over its existing data with the production user, capabilities, read-only filesystem and volume: what was stored is still there.
+        redis = lambda *args: self.docker('exec', self.compose('ps', '-q', 'redis'), 'redis-cli', '--user', 'bmh', '--pass', 'synthetic-test-redis',
+                                          '--no-auth-warning', *args)
+        self.assertEqual(redis('set', 'bmh:rehearsal:persisted', 'synthetic-value'), 'OK')
+        before_recreation = self.compose('ps', '-q', 'redis')
+        self.compose('up', '-d', '--no-deps', '--force-recreate', 'redis')
+        recreated = self.compose('ps', '-q', 'redis')
+        self.assertNotEqual(recreated, before_recreation)
+        deadline = time.monotonic() + 60
+        while self.docker('inspect', '-f', '{{.State.Health.Status}}', recreated) != 'healthy':
+            self.assertLess(time.monotonic(), deadline, 'Redis did not become healthy over its existing data')
+            time.sleep(1)
+        self.assertEqual(redis('get', 'bmh:rehearsal:persisted'), 'synthetic-value')
         first = containers()
         self.assertTrue(all(first.values()), first)
         # The same definition again: Compose's hash matches, so no service is recreated.
@@ -495,8 +591,8 @@ with app.app_context():
 
         # A new MySQL flag and a new Redis flag, with no image change.
         changed = volume_text.replace('--collation-server=utf8mb4_unicode_ci]', '--collation-server=utf8mb4_unicode_ci, --max-connections=77]')
-        changed = changed.replace('  redis:\n    volumes: !reset []\n', '  redis:\n    volumes: !reset []\n'
-            '    command: !override [redis-server, --aclfile, /run/secrets/redis_acl, --maxmemory, 64mb]\n', 1)
+        changed = changed.replace('  web: &test-app\n', '  redis:\n    command: !override [redis-server, --aclfile, /run/secrets/redis_acl, --maxmemory, 64mb]\n'
+            '  web: &test-app\n', 1)
         self.assertEqual(changed.count('max-connections=77') + changed.count('64mb'), 2)
         override.write_text(changed)
         self.deploy(self.images[0])
