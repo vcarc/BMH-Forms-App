@@ -201,7 +201,7 @@ class TestHostConfiguration(unittest.TestCase):
             folder = Path(temporary)
             target, tools, units, calls = folder / 'app', folder / 'bin', folder / 'systemd', folder / 'calls'
             release = target / 'releases' / commit
-            for path in (release / 'scripts', target / '.deploy', tools, units, folder / 'login'):
+            for path in (release / 'scripts', target / '.deploy', target / 'nginx/tls', tools, units, folder / 'login'):  # Configure makes nginx/tls
                 path.mkdir(parents=True)
             # deploy.sh must get the image and nothing else (no migration flag); the certificate script runs from the same release folder.
             (release / 'scripts/deploy.sh').write_text('#!/bin/bash\nset -eu\nprintf "deploy.sh %s %s\\n" "$(basename "$(dirname "$(dirname "$0")")")" "$*" >> "$CALL_LOG"\n'
@@ -383,10 +383,10 @@ class TestHostConfiguration(unittest.TestCase):
             folder = Path(temporary)
             root = folder / 'app'
             ssl = root / 'nginx/tls'
-            root.mkdir()  # Configure creates the installation directory
+            ssl.mkdir(parents=True)  # Configure creates the installation directory and nginx/tls, owned by the deploy user
             play = folder / 'placeholder.yml'
             play.write_text(yaml.safe_dump([dict(
-                name='Placeholder rehearsal', hosts='localhost', gather_facts=False,
+                name='Placeholder rehearsal', hosts='localhost', gather_facts=False, become=True,
                 vars=dict(bmh_root=str(root), bmh_user=getpass.getuser(), bmh_domain='staging.example.test'),
                 tasks=[task, {'ansible.builtin.debug': {'msg': 'OUTCOME {{ bmh_placeholder.changed }}|{{ bmh_placeholder.stdout }}'}}])]))
             env = dict(os.environ, ANSIBLE_LOCAL_TEMP=str(folder / 'local'), ANSIBLE_REMOTE_TEMP=str(folder / 'remote'))
@@ -407,6 +407,7 @@ class TestHostConfiguration(unittest.TestCase):
                 subprocess.run(['openssl', 'x509', '-req', '-in', request, '-signkey', key, '-days', '0',
                                 '-out', certificate], check=True, capture_output=True)
                 (ssl / 'bundle.pem').write_text(Path(certificate).read_text() + Path(key).read_text())
+                (ssl / 'bundle.pem').chmod(0o600)
 
             def expires(path):
                 return subprocess.run(['openssl', 'x509', '-checkend', '3600', '-noout', '-in', str(path)],
@@ -416,12 +417,39 @@ class TestHostConfiguration(unittest.TestCase):
             self.assertTrue((ssl / '.placeholder').is_file())
             self.assertEqual((ssl / 'bundle.pem.good').read_text(), (ssl / 'bundle.pem').read_text())
             self.assertEqual(oct((ssl / 'bundle.pem').stat().st_mode & 0o777), '0o600')
+            # Nginx runs as root without DAC_OVERRIDE, so the placeholder must belong to root, as the bundle Certbot publishes does.
+            owned_by_root = lambda *names: all((ssl / name).lstat().st_uid == 0 for name in names)
+            self.assertTrue(owned_by_root('bundle.pem', 'bundle.pem.good', '.placeholder'))
             self.assertIn('DNS:staging.example.test', subprocess.check_output(
                 ['openssl', 'x509', '-in', str(ssl / 'bundle.pem'), '-noout', '-ext', 'subjectAltName'], text=True))
             first = (ssl / 'bundle.pem').read_text()
             # A retry while the placeholder is valid changes nothing.
             self.assertEqual(run(), (False, 'kept the existing certificate'))
             self.assertEqual((ssl / 'bundle.pem').read_text(), first)
+
+            # A placeholder an older version left to another owner, or with another mode, is repaired once and then kept.
+            os.chown(ssl / 'bundle.pem', 12345, 12345)
+            changed, output = run()
+            self.assertTrue(changed)
+            self.assertTrue(output.startswith('repaired the placeholder certificate'), output)
+            self.assertTrue(owned_by_root('bundle.pem'))
+            (ssl / 'bundle.pem').chmod(0o644)
+            self.assertTrue(run()[0])
+            self.assertEqual(oct((ssl / 'bundle.pem').stat().st_mode & 0o777), '0o600')
+            self.assertEqual(run(), (False, 'kept the existing certificate'))
+
+            # A link where the bundle or the known-good copy belongs is replaced, never followed: what it pointed at is not touched.
+            victims = {name: folder / ('victim-' + name) for name in ('bundle', 'good', 'marker')}
+            for victim in victims.values():
+                victim.write_text('not a certificate')
+            for name, victim in (('bundle.pem', victims['bundle']), ('bundle.pem.good', victims['good']), ('.placeholder', victims['marker'])):
+                (ssl / name).unlink()
+                (ssl / name).symlink_to(victim)
+            self.assertTrue(run()[0])
+            self.assertEqual({name: victim.read_text() for name, victim in victims.items()}, {name: 'not a certificate' for name in victims})
+            for name in ('bundle.pem', 'bundle.pem.good', '.placeholder'):
+                self.assertTrue((ssl / name).is_file() and not (ssl / name).is_symlink(), name)
+            self.assertTrue(owned_by_root('bundle.pem', 'bundle.pem.good', '.placeholder'))
 
             # An expired placeholder is replaced: it is never silently served.
             expired_bundle('old')
@@ -437,6 +465,22 @@ class TestHostConfiguration(unittest.TestCase):
             self.assertEqual(run(), (False, 'kept the existing certificate'))
             self.assertEqual((ssl / 'bundle.pem').read_text(), real)
             self.assertFalse((ssl / '.placeholder').exists())
+
+            # A folder that is a link is refused, so nothing is written where the link points.
+            elsewhere = folder / 'elsewhere'
+            elsewhere.mkdir()
+            shutil.rmtree(ssl)
+            ssl.symlink_to(elsewhere)
+            self.assertIn('must be a folder of its own', run(success=False))
+            self.assertEqual(list(elsewhere.iterdir()), [])
+
+            # So is a link higher up: the folders above belong to the deployment user, and the task works only in the real installation folder.
+            ssl.unlink()
+            (root / 'nginx').rename(root / 'nginx-real')
+            (root / 'nginx-real/tls').mkdir()
+            (root / 'nginx').symlink_to(root / 'nginx-real')
+            self.assertIn('must be a folder of its own', run(success=False))
+            self.assertEqual(list((root / 'nginx-real/tls').iterdir()), [])
 
     def test_source_delivery_and_rerun_preserve_runtime_state(self):
         # Real Git bundle transfer and real Ansible file operations. Only external
