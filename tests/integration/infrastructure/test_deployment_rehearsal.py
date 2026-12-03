@@ -38,8 +38,6 @@ import urllib.error
 from unittest import mock
 from uuid import uuid4
 
-import yaml
-
 # Keep direct unittest execution available on hosts without pytest.
 try:
     import pytest
@@ -262,6 +260,7 @@ sys.exit(result.returncode)
 
     def ansible(self, tasks, become_user=None, **variables):
         """Run Ansible tasks on this machine as a play of the real playbooks does: the deploy user's sudo, the same variables, nothing else replaced."""
+        import yaml  # only the runs that provision with Ansible have PyYAML; the module must import without it, as the other test images lack it
         folder = self.work / 'ansible'
         folder.mkdir(exist_ok=True)
         if not (folder / 'templates').exists():
@@ -281,6 +280,7 @@ sys.exit(result.returncode)
 
     @staticmethod
     def tasks(file, *names):
+        import yaml
         tasks = {task['name']: task for task in yaml.safe_load((ANSIBLE / file).read_text())}
         return [tasks[name] for name in names]
 
