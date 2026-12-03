@@ -295,10 +295,26 @@ jobs:
       - name: Test Backup & Restore
         run: BMH_TEST_BACKUP_RESTORE=1 python3 -m unittest tests.integration.database.test_backup_restore -v
 
+      # The deployment test runs the real Ansible tasks that provision the secrets and the certificate (through sudo, as on a server), so it needs
+      # the same pinned Ansible as the infrastructure tests.
+      - name: Read the Python Version of the Infrastructure Tools
+        id: tools-python
+        run: echo "version=$(sed -n 's/^INFRA_PYTHON_VERSION=\([0-9]*\.[0-9]*\)-.*/\1/p' versions.env)" >> "$GITHUB_OUTPUT"
+
+      - name: Set Up Python for the Infrastructure Tools
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ steps.tools-python.outputs.version }}
+
+      - name: Install Ansible for the Deployment Test
+        run: |
+          python3 -m venv "$RUNNER_TEMP/ansible"
+          "$RUNNER_TEMP/ansible/bin/pip" install --quiet --require-hashes -r infra/ansible/requirements.txt
+
       - name: Test Deployment & Rollback
         run: |
-          BMH_TEST_DEPLOYMENT_REHEARSAL=1 BMH_REHEARSAL_WEB_IMAGE="$BMH_TEST_APP_IMAGE" BMH_REHEARSAL_NGINX_IMAGE="$BMH_TEST_NGINX_IMAGE" \
-            python3 -m unittest tests.integration.infrastructure.test_deployment_rehearsal -v
+          PATH="$RUNNER_TEMP/ansible/bin:$PATH" BMH_TEST_DEPLOYMENT_REHEARSAL=1 BMH_REHEARSAL_WEB_IMAGE="$BMH_TEST_APP_IMAGE" \
+            BMH_REHEARSAL_NGINX_IMAGE="$BMH_TEST_NGINX_IMAGE" python -m unittest tests.integration.infrastructure.test_deployment_rehearsal -v
 
       - name: Upload Test Reports
         if: ${{ always() }}

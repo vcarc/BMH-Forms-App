@@ -1,8 +1,24 @@
 """Opt-in real deployment-script rehearsal; only uniquely owned Docker resources.
 
-Uses production images/Compose with isolated MySQL, Redis, test-only SSM and
-local HTTPS. This is CI integration, not live AWS/staging acceptance.
+Runs the real scripts/deploy.sh from an installed release folder (ROOT/releases/<revision>, read-only, state in ROOT) with the production Compose
+file, the production images, a real MySQL and Redis, and the real Ansible tasks that provision what the containers read: the password files
+(tasks/configuration.yml) and the placeholder certificate (tasks/release.yml), run through sudo as on a server. This is CI integration, not live
+AWS/staging acceptance.
+
+What the fixture still replaces, and what that leaves for staging (each is needed to run safely outside AWS):
+- MySQL's data directory is a tmpfs and Redis has no volume: the data is disposable. The second test restores a MySQL volume. Not validated here:
+  the server's real volumes and their ownership.
+- Nginx publishes 443 on a loopback port of Docker's choosing (the runner's 80 and 443 are not ours), and the client's name lookup is mapped to it.
+  Not validated: the firewall, the public address, DNS.
+- web and scheduler get a read-only test-support mount and BMH_DISPOSABLE_STACK, which load synthetic application secrets (no Parameter Store).
+  Not validated: the real values of the application's secrets.
+- Only `aws` is a double (backups go to a folder). Not validated: IAM, S3, SNS, CloudWatch.
+- The Certbot-style publication is made with Certbot's image and a self-signed certificate. Not validated: public ACME issuance.
+- `.env` and `.deploy/environment` are written by the test with synthetic values; the rest of what Configure writes is not run here.
+Everything else is the production configuration: capabilities, users, read-only filesystems, mounts, health checks and file ownership are not overridden.
 """
+import getpass
+import hashlib
 import http.cookiejar
 import json
 import os
@@ -22,6 +38,8 @@ import urllib.error
 from unittest import mock
 from uuid import uuid4
 
+import yaml
+
 # Keep direct unittest execution available on hosts without pytest.
 try:
     import pytest
@@ -30,6 +48,9 @@ except ImportError:
     pass
 
 ROOT = Path(__file__).resolve().parents[3]
+ANSIBLE = ROOT / 'infra/ansible'
+# The two release folders the scenarios deploy from, as Ansible's source.yml installs them: ROOT/releases/<revision>.
+REVISIONS = ('a' * 40, 'b' * 40)
 
 
 @unittest.skipUnless(os.getenv('BMH_TEST_DEPLOYMENT_REHEARSAL') == '1',
@@ -84,18 +105,12 @@ class TestDeploymentRehearsal(unittest.TestCase):
         self.addCleanup(self.cleanup)
         for directory in ('bin', 'nginx/tls', 'nginx/certbot', '.deploy/assets'):
             (self.work / directory).mkdir(parents=True, exist_ok=True)
-        shutil.copytree(ROOT / 'scripts', self.work / 'scripts')
+        # The installed layout: one folder per revision, read-only, and everything they share (state, certificates, .env) in the folder above them.
+        self.releases = [self.install_release(revision) for revision in REVISIONS]
         (self.work / 'host.lock').touch()  # the host lock: a file systemd-tmpfiles makes on a server
         shutil.copytree(ROOT / 'tests/stack', self.work / 'support')
-        shutil.copy(ROOT / 'docker-compose.prod.yml', self.work)
-        # The seccomp profile docker-compose.prod.yml gives web: part of the release, next to the Compose file.
-        shutil.copytree(ROOT / 'deploy/seccomp', self.work / 'deploy/seccomp')
-        shutil.copy(ROOT / 'versions.env', self.work)
         (self.work / 'support/sitecustomize.py').write_text(
             'from application import configure_test_secrets\nconfigure_test_secrets()\n')
-        self.install_certificate_like_a_server()
-        # The marker Ansible leaves with its placeholder: deploy.sh then checks HTTPS insecurely, as on a first deploy.
-        (self.work / 'nginx/tls/.placeholder').touch()
         candidate = os.getenv('BMH_REHEARSAL_WEB_IMAGE', 'bmh-verify-web:test')
         # Use a fixture-owned local name when deriving releases, including when
         # the candidate has a private GHCR reference. No registry login is needed.
@@ -117,7 +132,7 @@ class TestDeploymentRehearsal(unittest.TestCase):
             MAIL_PASSWORD='synthetic', MAIL_DEFAULT_SENDER='synthetic', FAKE_LOG=str(self.work / 'fake-calls.jsonl'),
             FAKE_S3=str(self.work / 's3'),
             BMH_APP_IMAGE=self.images[0], BMH_NGINX_IMAGE=os.getenv('BMH_REHEARSAL_NGINX_IMAGE', 'bmh-verify-nginx:test'),
-            PYTHONDONTWRITEBYTECODE='1', BMH_RELEASE_DIR=str(self.work), BMH_LOCK_FILE=str(self.work / 'host.lock'),
+            PYTHONDONTWRITEBYTECODE='1', BMH_RELEASE_DIR=str(self.releases[0]), BMH_LOCK_FILE=str(self.work / 'host.lock'),
             GUNICORN_WORKERS='1', GUNICORN_THREADS='2')
         self.environment.update(line.split('=', 1) for line in (ROOT / 'versions.env').read_text().splitlines()
                                 if line and not line.startswith('#'))
@@ -126,21 +141,8 @@ class TestDeploymentRehearsal(unittest.TestCase):
             'DOMAIN', 'DB_USER',
             'SECRET_KEY', 'RECAPTCHA_SITE_KEY', 'RECAPTCHA_SECRET_KEY', 'MAIL_SERVER', 'MAIL_USERNAME',
             'MAIL_PASSWORD', 'MAIL_DEFAULT_SENDER')))
-        # The password files Configure writes. On a server each is owned by the one container user that reads it; here the files are synthetic and
-        # world-readable, because the user running this test cannot own them for uids 999 and 10001.
-        secrets = self.work / '.deploy/secrets'
-        secrets.mkdir(parents=True)
-        secrets.chmod(0o755)
-        client = lambda user, password: f'[client]\nuser={user}\npassword="{password}"\n'
-        for name, content in {
-                'app-db-password': 'synthetic-test-user', 'mysql-db-password': 'synthetic-test-user',
-                'app-redis-password': 'synthetic-test-redis', 'db-root-password': 'synthetic-test-root',
-                'db-backup-password': 'syntheticbackuppassword0123',
-                'mysql-root.cnf': client('root', 'synthetic-test-root'), 'mysql-app.cnf': client('bmh_test', 'synthetic-test-user'),
-                'mysql-backup.cnf': client('bmh_backup', 'syntheticbackuppassword0123'),
-                'redis.acl': (ROOT / 'tests/stack/redis.acl').read_text()}.items():
-            (secrets / name).write_text(content)
-            (secrets / name).chmod(0o444)
+        # The password files, the MySQL option files and the Redis users file: the real Configure tasks, with the owners and modes they set on a server.
+        self.provision_secrets()
         # The host settings Ansible Configure writes; backup.sh reads the bucket and region from here.
         (self.work / '.deploy/environment').write_text(
             'BMH_ENVIRONMENT=staging\nBMH_BACKUP_BUCKET=synthetic-backups\nBMH_BACKUP_REGION=us-east-1\n')
@@ -170,8 +172,8 @@ networks:
   bmh-network:
     internal: false
 """)
-        self.compose_command = [self.engine, 'compose', '--project-name', self.project,
-            '--env-file', '/dev/null', '-f', 'docker-compose.prod.yml', '-f', str(override)]
+        self.compose_command = [self.engine, 'compose', '--project-name', self.project, '--project-directory', str(self.work),
+            '--env-file', '/dev/null', '-f', str(self.releases[0] / 'docker-compose.prod.yml'), '-f', str(override)]
         (self.work / 'bin/python3').symlink_to(sys.executable)
         # Only `aws` is a double: the pre-migration backup dumps the real MySQL and uploads to a local folder.
         sys.path.insert(0, str(ROOT / 'tests/support'))
@@ -185,7 +187,11 @@ args = sys.argv[1:]
 with open({str(self.work / 'docker-events.jsonl')!r}, 'a') as stream:
     stream.write(json.dumps([time.time(), args]) + '\\n')
 if args[:1] == ['compose'] and '-f' not in args:
-    args = ['compose', '-f', {str(self.work / 'docker-compose.prod.yml')!r}, '-f', {str(override)!r}, *args[1:]]
+    # deploy.sh names the Compose files in COMPOSE_FILE (the release's, then the logging override); the fixture's override goes last.
+    if os.environ.get('COMPOSE_FILE'):
+        os.environ['COMPOSE_FILE'] += ':' + {str(override)!r}
+    else:
+        args = ['compose', '-f', {str(self.releases[0] / 'docker-compose.prod.yml')!r}, '-f', {str(override)!r}, *args[1:]]
 if args[:2] == ['image', 'ls']:
     sys.exit(subprocess.call([{self.engine!r}, *args, {self.project + ':*'!r}]))
 os.execv({self.engine!r}, [{self.engine!r}, *args])
@@ -224,10 +230,11 @@ sys.exit(result.returncode)
     def running_image(self):
         return self.docker('inspect', '-f', '{{.Config.Image}}', self.compose('ps', '-q', 'web'))
 
-    def deploy(self, *args):
+    def deploy(self, *args, **environment):
+        """The real deploy.sh of the release that goes with the image (the first image is revision a, the second is b), as CD runs it."""
+        release = self.releases[1] if args and args[0] == self.images[1] else self.releases[0]
         try:
-            self.run_command(['bash', str(self.work / 'scripts/deploy.sh'), *args],
-                             cwd=self.work, env=self.environment)
+            self.run_command(['bash', str(release / 'scripts/deploy.sh'), *args], cwd=self.work, env=dict(self.environment, **environment))
         except AssertionError as error:
             debug = self.work / 'curl-debug.log'
             details = debug.read_text() if debug.exists() else 'No HTTPS probe reached curl'
@@ -235,8 +242,111 @@ sys.exit(result.returncode)
                 cwd=self.work, env=self.environment, capture_output=True, text=True, timeout=30)
             raise AssertionError(str(error) + '\nHTTPS diagnostics: ' + details[-2000:] + '\n' + logs.stdout[-3000:]) from None
 
+    # ---- What Ansible does on a server, run by its own tasks ----
+    def install_release(self, revision):
+        """The release folder tasks/source.yml leaves: one revision's files, unpacked with umask 077 and made read-only (mode a-w)."""
+        folder = self.work / 'releases' / revision
+        shutil.copytree(ROOT / 'scripts', folder / 'scripts', ignore=shutil.ignore_patterns('__pycache__'))
+        # The seccomp profile docker-compose.prod.yml gives web is part of the release, next to the Compose file.
+        shutil.copytree(ROOT / 'deploy/seccomp', folder / 'deploy/seccomp')
+        for name in ('docker-compose.prod.yml', 'versions.env'):
+            shutil.copy(ROOT / name, folder)
+        (folder / 'REVISION').write_text(revision + '\n')
+        self.addCleanup(lambda: subprocess.run(['chmod', '-R', 'u+w', str(folder)], check=False))
+        for directory, subdirectories, files in os.walk(folder, topdown=False):
+            for name in files:
+                path = Path(directory, name)
+                path.chmod(0o500 if os.access(path, os.X_OK) else 0o400)
+            Path(directory).chmod(0o500)
+        return folder
+
+    def ansible(self, tasks, become_user=None, **variables):
+        """Run Ansible tasks on this machine as a play of the real playbooks does: the deploy user's sudo, the same variables, nothing else replaced."""
+        folder = self.work / 'ansible'
+        folder.mkdir(exist_ok=True)
+        if not (folder / 'templates').exists():
+            (folder / 'templates').symlink_to(ANSIBLE / 'templates')
+        play = dict(name='Rehearsal', hosts='localhost', gather_facts=False, become=True,
+                    vars=dict(bmh_root=str(self.work), bmh_user=getpass.getuser(), bmh_environment='staging', bmh_domain=self.DOMAIN, **variables),
+                    tasks=tasks)
+        if become_user:
+            play['become_user'] = become_user
+        (folder / 'play.yml').write_text(yaml.safe_dump([play]))
+        env = dict(os.environ, ANSIBLE_LOCAL_TEMP=str(folder / 'local'), ANSIBLE_NOCOLOR='1')
+        result = subprocess.run(['ansible-playbook', '-i', 'localhost,', '-c', 'local', 'play.yml'], cwd=folder, env=env,
+                                capture_output=True, text=True, timeout=240)
+        if result.returncode:
+            self.fail(f'ansible-playbook failed ({result.returncode}):\n{result.stdout}\n{result.stderr}')
+        return result.stdout
+
+    @staticmethod
+    def tasks(file, *names):
+        tasks = {task['name']: task for task in yaml.safe_load((ANSIBLE / file).read_text())}
+        return [tasks[name] for name in names]
+
+    def provision_secrets(self):
+        """Configure's own tasks (as root, as on a server) with synthetic parameter values: each file belongs to the one container user that reads it."""
+        value = lambda text: {'Value': text}
+        parameters = {'/bmh/staging/db-user': value('bmh_test'), '/bmh/staging/db-password': value('synthetic-test-user'),
+                      '/bmh/staging/db-root-password': value('synthetic-test-root'), '/bmh/staging/db-backup-password': value('syntheticbackuppassword0123'),
+                      '/bmh/staging/redis-password': value('synthetic-test-redis')}
+        self.ansible(self.tasks('tasks/configuration.yml', 'Create operational directories without changing their contents',
+                                'Create the secrets directory', 'Write the password files', 'Write the MySQL client option files',
+                                'Write the Redis users file'), bmh_ssm=parameters)
+        # The files are owned by uids 999 and 10001: only root can remove them.
+        self.addCleanup(lambda: subprocess.run(['sudo', '-n', 'rm', '-rf', str(self.work / '.deploy/secrets'), str(self.work / 'nginx/tls')],
+                                               capture_output=True, check=False))
+
+    def provision_placeholder(self):
+        """The task of deploy.yml that gives Nginx a certificate to start with, as that play runs it: the deploy user, and root for this task."""
+        output = self.ansible(self.tasks('tasks/release.yml', 'Make sure Nginx has a certificate to start with') +
+                              [{'ansible.builtin.debug': {'msg': 'OUTCOME {{ bmh_placeholder.stdout }}'}}], become_user=getpass.getuser())
+        return re.search(r'OUTCOME ([^"\n]*)', output)[1]
+
+    def leave_a_placeholder_to_the_deploy_user(self):
+        """What the task did before it ran as root: a one-day self-signed bundle written by the deploy user with umask 077, plus the marker."""
+        folder = self.work / 'nginx/tls'
+        issued = Path(tempfile.mkdtemp(prefix=self.project + '-old-'))
+        self.addCleanup(shutil.rmtree, issued, ignore_errors=True)
+        self.run_command(['openssl', 'req', '-x509', '-nodes', '-newkey', 'rsa:2048', '-days', '1', '-keyout', str(issued / 'key.pem'),
+                          '-out', str(issued / 'cert.pem'), '-subj', '/CN=' + self.DOMAIN, '-addext', 'subjectAltName=DNS:' + self.DOMAIN])
+        for name in ('bundle.pem', 'bundle.pem.good'):
+            descriptor = os.open(folder / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(descriptor, 'w') as bundle:
+                bundle.write((issued / 'cert.pem').read_text() + (issued / 'key.pem').read_text())
+        (folder / '.placeholder').touch()
+        self.assertEqual(self.owner_and_mode(folder / 'bundle.pem'), (os.getuid(), '0o600'))
+
+    def bundle_fingerprint(self):
+        """The certificate in the bundle (its first block only; the key is never printed). Only root can read the bundle."""
+        text = subprocess.run(['sudo', '-n', 'openssl', 'x509', '-noout', '-fingerprint', '-sha256', '-in', str(self.work / 'nginx/tls/bundle.pem')],
+                              capture_output=True, text=True, check=True).stdout
+        return text.strip().split('=', 1)[1].replace(':', '').lower()
+
+    def served_fingerprint(self):
+        port = int(self.compose('port', 'nginx', '443').rsplit(':', 1)[1])
+        with socket.create_connection(('127.0.0.1', port), timeout=10) as connection:
+            with ssl._create_unverified_context().wrap_socket(connection, server_hostname=self.DOMAIN) as tls:
+                return hashlib.sha256(tls.getpeercert(binary_form=True)).hexdigest()
+
+    def owner_and_mode(self, path):
+        status = Path(path).lstat()
+        return status.st_uid, oct(status.st_mode & 0o777)
+
     def test_swap_under_post_load_retained_assets_idempotent_rerun_rollback_and_maintenance(self):
+        # A fresh server: no active release and no certificate yet. Ansible's own task makes the placeholder Nginx starts with; the hardened Nginx
+        # (no DAC_OVERRIDE) must read it, and the deploy establishes `current` itself.
+        self.assertFalse(os.path.lexists(self.work / 'current'))
+        self.assertEqual(self.provision_placeholder(), 'created the placeholder certificate')
+        self.assertEqual(self.owner_and_mode(self.work / 'nginx/tls/bundle.pem'), (0, '0o600'))
+        self.assertEqual(self.provision_placeholder(), 'kept the existing certificate')
         self.deploy(self.images[0])
+        self.assertEqual(os.readlink(self.work / 'current'), 'releases/' + REVISIONS[0])
+        self.assertFalse((self.work / '.deploy/previous-release').exists())
+        # The release's own files stay read-only and its secrets are found in the shared state, not in it.
+        self.assertFalse(os.access(self.releases[0] / 'REVISION', os.W_OK))
+        self.assertFalse((self.releases[0] / '.deploy').exists())
+        self.assertEqual(self.served_fingerprint(), self.bundle_fingerprint())
         # Build the next candidate only after initial deployment cleanup, just as
         # a registry candidate is pulled immediately before its own deployment.
         recipe = self.work / 'Dockerfile.rehearsal'
@@ -289,6 +399,8 @@ with app.app_context():
         for worker in workers: worker.start()
         try:
             self.deploy(self.images[1])
+            self.assertEqual(os.readlink(self.work / 'current'), 'releases/' + REVISIONS[1])
+            self.assertEqual((self.work / '.deploy/previous-release').read_text(), REVISIONS[0] + '\n')
             # Cold previous-release asset remains available after its app is gone.
             with urllib.request.urlopen(base + '/static/releases/release-a/rehearsal-cold.js',
                                         context=context, timeout=15) as response:
@@ -297,6 +409,8 @@ with app.app_context():
             self.docker('image', 'inspect', self.images[0])
             # A rollback is the same command with the older image, still on the server.
             self.deploy(self.images[0])
+            self.assertEqual(os.readlink(self.work / 'current'), 'releases/' + REVISIONS[0])
+            self.assertEqual((self.work / '.deploy/previous-release').read_text(), REVISIONS[1] + '\n')
         finally:
             stop.set()
             for worker in workers: worker.join(timeout=20)
@@ -354,7 +468,25 @@ with app.app_context():
         override.write_text(volume_text)
         services = ('db', 'redis', 'nginx', 'phpmyadmin')
         containers = lambda: {service: self.compose('ps', '-q', service) for service in services}
+        # The state a failed staging deploy left: the placeholder an older version wrote as the deploy user, which the hardened Nginx cannot read.
+        self.leave_a_placeholder_to_the_deploy_user()
+        with self.assertRaises(AssertionError) as failed:
+            self.deploy(self.images[0], BMH_READY_TIMEOUT='60')
+        # The failure is the one staging showed, not any failure: Nginx cannot read the bundle, and the deploy stops at its health check.
+        message = str(failed.exception)
+        self.assertIn('cannot load certificate "/etc/nginx/tls/bundle.pem"', message)
+        self.assertIn('Permission denied', message)
+        self.assertIn('did not become healthy', message)
+        # Ansible repairs it, and the next deploy continues from the half-started stack with nothing removed by hand.
+        self.assertTrue(self.provision_placeholder().startswith('repaired the placeholder certificate'))
+        self.assertEqual(self.owner_and_mode(self.work / 'nginx/tls/bundle.pem'), (0, '0o600'))
         self.deploy(self.images[0])
+        self.assertEqual(self.served_fingerprint(), self.bundle_fingerprint())
+        # What Certbot's container publishes (root, 0600, replaced in place) is kept by the task, and Nginx still starts with a bundle only root reads.
+        self.install_certificate_like_a_server()
+        published = self.bundle_fingerprint()
+        self.assertEqual(self.provision_placeholder(), 'kept the existing certificate')
+        self.assertEqual(self.bundle_fingerprint(), published)
         first = containers()
         self.assertTrue(all(first.values()), first)
         # The same definition again: Compose's hash matches, so no service is recreated.
