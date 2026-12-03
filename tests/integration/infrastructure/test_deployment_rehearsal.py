@@ -370,7 +370,8 @@ os.execv({real_openssl!r}, [{real_openssl!r}, *args])
         new = uploaded() - before
         self.assertEqual(len(new), 1, new)
         (dump,) = new
-        self.assertRegex(str(dump.relative_to(self.work / 's3')), r'^mysql/daily/bmh-staging-\d{4}(-\d{2}){4}-[a-f0-9]{8}\.sql\.gz$')
+        key = str(dump.relative_to(self.work / 's3'))
+        self.assertRegex(key, r'^mysql/daily/bmh-staging-\d{4}(-\d{2}){4}-[a-f0-9]{8}\.sql\.gz$')
         with gzip.open(dump, 'rt', errors='replace') as stream:
             text = stream.read()
         # A real dump of the migrated database, not an empty file the double accepted.
@@ -385,6 +386,85 @@ os.execv({real_openssl!r}, [{real_openssl!r}, *args])
         checked = self.run_through_current('server-maintenance.sh', 'check', CURL_CA_BUNDLE=str(self.work / 'served.pem'))
         self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
         self.assertNotIn('ALERT', checked.stderr)
+        return key
+
+    def known_good_survives_a_failed_publication(self):
+        """A good certificate is published but Nginx cannot load it (its configuration no longer validates): the script puts the known-good bundle back."""
+        routing = self.work / '.deploy/routing/web.conf'
+        working = routing.read_text()
+        known_good = self.bundle_fingerprint()
+        self.lineage(60)
+        routing.write_text('this is not nginx configuration;\n')  # the file deploy.sh writes and Nginx includes: `nginx -t` now fails
+        try:
+            failed = self.run_through_current('renew-certificate.sh', BMH_ACME_SERVER='https://acme.invalid/directory')
+        finally:
+            routing.write_text(working)
+        self.assertNotEqual(failed.returncode, 0, failed.stdout)
+        self.assertIn('Nginx did not serve the new certificate bundle', failed.stderr)
+        self.assertIn('Putting the last known-good certificate bundle back', failed.stderr)
+        # The published certificate was replaced by the known-good one, and Nginx still serves it.
+        self.assertEqual(self.bundle_fingerprint(), known_good)
+        self.assertEqual(self.served_fingerprint(), known_good)
+        self.assertEqual(self.owner_and_mode(self.work / 'nginx/tls/bundle.pem'), (0, '0o600'))
+        self.compose('exec', '-T', 'nginx', 'nginx', '-t')
+
+    def synthetic_rows(self):
+        """The synthetic users and the one patient this test added, counted through the application's own configuration."""
+        code = ("from app import create_app\nfrom app.models import User, Patient\napp = create_app()\nwith app.app_context():\n"
+                "    print(User.query.count(), Patient.query.filter_by(email='restore-check@example.test').count())")
+        return self.compose('run', '--rm', '--no-deps', '-T', 'web', 'python', '-c', code).splitlines()[-1]
+
+    def seed_synthetic_rows(self):
+        self.compose('run', '--rm', '--no-deps', '-T', 'web', 'python', '/test-support/seed.py')
+        self.compose('run', '--rm', '--no-deps', '-T', 'web', 'python', '-c', """
+from app import create_app
+from app.extensions import db
+from app.models import Patient
+app = create_app()
+with app.app_context():
+    db.session.add(Patient(name='Synthetic Restore Check', email='restore-check@example.test', professional_id=1))
+    db.session.commit()
+""")
+        self.assertRegex(self.synthetic_rows(), r'^[1-9]\d* 1$')
+
+    def restore_through_current(self, key, context):
+        """The operator's procedure of scripts/restore.sh, command by command, on the deployed stack and the backup just taken."""
+        rows = self.synthetic_rows()
+        port = self.compose('port', 'nginx', '443').rsplit(':', 1)[1]
+        marker = self.work / '.deploy/restore-in-progress'
+        services = lambda: set(self.docker('ps', '--filter', 'label=com.docker.compose.project=' + self.project, '--format',
+                                           '{{.Label "com.docker.compose.service"}}').split())
+        # 1. Maintenance: the marker is written and everything that writes to the database stops; Nginx, MySQL and Redis stay up and the page says so.
+        entered = self.run_through_current('restore.sh', 'maintenance-on')
+        self.assertEqual(entered.returncode, 0, entered.stdout + entered.stderr)
+        self.assertTrue(marker.exists())
+        self.assertTrue({'nginx', 'db', 'redis'} <= services())
+        self.assertFalse({'web', 'scheduler', 'phpmyadmin'} & services())
+        with self.assertRaises(urllib.error.HTTPError) as page:
+            urllib.request.urlopen(f'https://{self.DOMAIN}:{port}/login', context=context, timeout=10)
+        self.assertEqual(page.exception.code, 503)
+        # A normal deploy refuses to start the application during the window, and the restore refuses a database that still has tables.
+        with self.assertRaises(AssertionError) as refused:
+            self.deploy(self.images[0])
+        self.assertIn('A database restore did not finish', str(refused.exception))
+        not_empty = self.run_through_current('restore.sh', key, AWS_PROFILE='bmh-restore-staging')
+        self.assertNotEqual(not_empty.returncode, 0)
+        self.assertIn('is not empty; nothing was restored', not_empty.stderr)
+        # 2. The operator empties the database on purpose, as MySQL root, then restores the backup from S3 (the double) with the restore profile.
+        database = self.compose('ps', '-q', 'db')
+        self.docker('exec', database, 'mysql', '--defaults-extra-file=/run/secrets/mysql_root_cnf', '-e', 'DROP DATABASE bmh_db; CREATE DATABASE bmh_db')
+        restored = self.run_through_current('restore.sh', key, AWS_PROFILE='bmh-restore-staging')
+        self.assertEqual(restored.returncode, 0, restored.stdout + restored.stderr)
+        self.assertIn('Restore complete', restored.stdout)
+        # The application stays stopped, with the marker, until the documented deploy.
+        self.assertTrue(marker.exists())
+        self.assertFalse({'web', 'scheduler'} & services())
+        # 3. deploy.sh --maintenance checks and starts it, then ends the window: the data is back, the site answers and the marker is gone.
+        self.deploy(self.images[0], '--maintenance')
+        self.assertFalse(marker.exists())
+        self.assertEqual(self.synthetic_rows(), rows)
+        with urllib.request.urlopen(f'https://{self.DOMAIN}:{self.compose("port", "nginx", "443").rsplit(":", 1)[1]}/login', context=context, timeout=15) as response:
+            self.assertEqual(response.status, 200)
 
     def leave_a_placeholder_to_the_deploy_user(self):
         """What the task did before it ran as root: a one-day self-signed bundle written by the deploy user with umask 077, plus the marker."""
@@ -580,8 +660,11 @@ with app.app_context():
         published = self.bundle_fingerprint()
         self.assertEqual(self.provision_placeholder(), 'kept the existing certificate')
         self.assertEqual(self.bundle_fingerprint(), published)
-        # The backup and the health check, started through `current` against this stack.
-        self.operational_scripts_work_through_current()
+        # A good certificate that Nginx cannot load does not replace the one it serves: the known-good bundle is put back.
+        self.known_good_survives_a_failed_publication()
+        # The backup and the health check, started through `current` against this stack, with synthetic rows in the database.
+        self.seed_synthetic_rows()
+        key = self.operational_scripts_work_through_current()
         # Redis restarts over its existing data with the production user, capabilities, read-only filesystem and volume: what was stored is still there.
         redis = lambda *args: self.docker('exec', self.compose('ps', '-q', 'redis'), 'redis-cli', '--user', 'bmh', '--pass', 'synthetic-test-redis',
                                           '--no-auth-warning', *args)
@@ -595,6 +678,8 @@ with app.app_context():
             self.assertLess(time.monotonic(), deadline, 'Redis did not become healthy over its existing data')
             time.sleep(1)
         self.assertEqual(redis('get', 'bmh:rehearsal:persisted'), 'synthetic-value')
+        # Restoring that backup on the deployed stack, through `current`, with the real maintenance window and the real deploy that ends it.
+        self.restore_through_current(key, ssl._create_unverified_context())
         first = containers()
         self.assertTrue(all(first.values()), first)
         # The same definition again: Compose's hash matches, so no service is recreated.
