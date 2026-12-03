@@ -291,9 +291,9 @@ os.execv({real_openssl!r}, [{real_openssl!r}, *args])
         self.ansible(self.tasks('tasks/configuration.yml', 'Create operational directories without changing their contents',
                                 "Create Certbot's private folder", 'Create the secrets directory', 'Write the password files', 'Write the MySQL client option files',
                                 'Write the Redis users file'), bmh_ssm=parameters)
-        # The files are owned by uids 999 and 10001: only root can remove them.
-        self.addCleanup(lambda: subprocess.run(['sudo', '-n', 'rm', '-rf', str(self.work / '.deploy/secrets'), str(self.work / 'nginx/tls')],
-                                               capture_output=True, check=False))
+        # The secrets belong to uids 999 and 10001, Certbot's folder and the certificate files to root: only root can remove them.
+        self.addCleanup(lambda: subprocess.run(['sudo', '-n', 'rm', '-rf', str(self.work / '.deploy/secrets'), str(self.work / '.deploy/letsencrypt'),
+                                                str(self.work / 'nginx/tls')], capture_output=True, check=False))
 
     def provision_placeholder(self):
         """The task of deploy.yml that gives Nginx a certificate to start with, as that play runs it: the deploy user, and root for this task."""
