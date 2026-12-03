@@ -285,15 +285,27 @@ os.execv({real_openssl!r}, [{real_openssl!r}, *args])
     def provision_secrets(self):
         """Configure's own tasks (as root, as on a server) with synthetic parameter values: each file belongs to the one container user that reads it."""
         value = lambda text: {'Value': text}
+        # Registered before anything is made, so a run that stops partway still removes what root already wrote.
+        self.addCleanup(self.remove_root_owned_files, '.deploy/secrets', '.deploy/letsencrypt', 'nginx/tls')
         parameters = {'/bmh/staging/db-user': value('bmh_test'), '/bmh/staging/db-password': value('synthetic-test-user'),
                       '/bmh/staging/db-root-password': value('synthetic-test-root'), '/bmh/staging/db-backup-password': value('syntheticbackuppassword0123'),
                       '/bmh/staging/redis-password': value('synthetic-test-redis')}
         self.ansible(self.tasks('tasks/configuration.yml', 'Create operational directories without changing their contents',
                                 "Create Certbot's private folder", 'Create the secrets directory', 'Write the password files', 'Write the MySQL client option files',
                                 'Write the Redis users file'), bmh_ssm=parameters)
-        # The secrets belong to uids 999 and 10001, Certbot's folder and the certificate files to root: only root can remove them.
-        self.addCleanup(lambda: subprocess.run(['sudo', '-n', 'rm', '-rf', str(self.work / '.deploy/secrets'), str(self.work / '.deploy/letsencrypt'),
-                                                str(self.work / 'nginx/tls')], capture_output=True, check=False))
+
+    def remove_root_owned_files(self, *folders):
+        """The secrets belong to uids 999 and 10001, Certbot's folder and the certificate files to root: only root can remove them.
+        Root removes only these folders, and only when each really is inside this test's own temporary folder (a link on the way is not followed)."""
+        for folder in folders:
+            target = self.work / folder
+            if not target.exists() and not target.is_symlink():
+                continue
+            real = Path(os.path.realpath(target))
+            if not self.work.name.startswith('bmh-deploy-check-') or self.work.parent != Path(tempfile.gettempdir()).resolve() \
+                    or real != self.work / folder:
+                continue
+            subprocess.run(['sudo', '-n', 'rm', '-rf', '--one-file-system', '--', str(real)], capture_output=True, check=False)
 
     def provision_placeholder(self):
         """The task of deploy.yml that gives Nginx a certificate to start with, as that play runs it: the deploy user, and root for this task."""
