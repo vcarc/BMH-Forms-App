@@ -25,31 +25,55 @@
 # Nginx cannot start without a certificate, and Certbot (in https.yml, after the deploy) needs Nginx running to answer
 # its challenge. This task is the only place that creates a placeholder: a one-day self-signed certificate, written like the real one as a single bundle
 # (chain and key in nginx/tls/bundle.pem), marked with nginx/tls/.placeholder so deploy.sh checks HTTPS insecurely until scripts/renew-certificate.sh
-# publishes the real certificate and removes the marker. A real bundle is never touched; only a placeholder that is about to expire is replaced,
-# so a retry days later never serves an expired one.
+# publishes the real certificate and removes the marker. A real bundle is never touched.
+# It runs as root because the bundle must belong to root, as the real one does (Certbot's container writes that one as root): Nginx runs as root without
+# DAC_OVERRIDE, so it can read its certificate only when root owns it, and the deployment user could not read a root-owned bundle (and need not).
+# A placeholder is kept only when the bundle and its known-good copy are regular files owned by root with mode 0600 and it does not expire within the
+# hour; otherwise it is replaced, so a retry days later never serves an expired one and a placeholder an older version left to the deployment user is
+# repaired. The deployment user owns the folders above, so the task works only in the real nginx/tls (a link anywhere on the way is refused), and every
+# file is made under a name nobody else can have made (mktemp) and renamed into place: an existing link is replaced, never followed.
 - name: Make sure Nginx has a certificate to start with
+  become_user: root
   ansible.builtin.shell: |
     set -euo pipefail
-    mkdir -p nginx/tls
-    cd nginx/tls
-    if [ -e bundle.pem ]; then
-      if [ ! -f .placeholder ] || openssl x509 -checkend 3600 -noout -in bundle.pem >/dev/null; then
+    # The folders above are the deployment user's, who could swap one for a link: work only in the real nginx/tls under the real installation folder.
+    root=$(pwd -P)
+    tls=$(realpath -e -- nginx/tls 2>/dev/null) || tls=
+    if [ -z "$tls" ] || [ "$tls" != "$root/nginx/tls" ] || [ ! -d "$tls" ]; then
+      echo 'nginx/tls must be a folder of its own, not a link' >&2
+      exit 1
+    fi
+    cd -- "$tls"
+    # A regular file, not a link, owned by root with mode 0600: what Nginx (root without DAC_OVERRIDE) can read, and what Certbot's container writes.
+    root_owned() { [ -f "$1" ] && [ ! -L "$1" ] && [ "$(stat -c '%u %a' "$1")" = '0 600' ]; }
+    action='created the placeholder certificate'
+    if [ -e bundle.pem ] || [ -L bundle.pem ]; then
+      if [ ! -f .placeholder ]; then
         echo 'kept the existing certificate'
         exit 0
       fi
-      action='renewed the expiring placeholder certificate'
-    else
-      action='created the placeholder certificate'
+      if ! root_owned bundle.pem || ! root_owned bundle.pem.good; then
+        action='repaired the placeholder certificate: the bundle or its known-good copy was not a root-owned file with mode 0600'
+      elif openssl x509 -checkend 3600 -noout -in bundle.pem >/dev/null 2>&1; then
+        echo 'kept the existing certificate'
+        exit 0
+      else
+        action='renewed the expiring placeholder certificate'
+      fi
     fi
     scratch=$(mktemp -d)
-    (umask 077; openssl req -x509 -nodes -days 1 -newkey rsa:2048 -keyout "$scratch/key.pem" -out "$scratch/cert.pem" \
-      -subj "/CN=$DOMAIN" -addext "subjectAltName=DNS:$DOMAIN" >/dev/null
-     cat "$scratch/cert.pem" "$scratch/key.pem" > .bundle.new
-     mv -f .bundle.new bundle.pem)
-    rm -rf "$scratch"
+    trap 'rm -rf "$scratch"' EXIT
+    openssl req -x509 -nodes -days 1 -newkey rsa:2048 -keyout "$scratch/key.pem" -out "$scratch/cert.pem" \
+      -subj "/CN=$DOMAIN" -addext "subjectAltName=DNS:$DOMAIN" >/dev/null 2>&1
+    new=$(mktemp .bundle.XXXXXX)
+    cat "$scratch/cert.pem" "$scratch/key.pem" > "$new"
+    mv -fT "$new" bundle.pem
     # The placeholder is what Nginx is started with, so it is the first known-good bundle.
-    cp -p bundle.pem bundle.pem.good
-    touch .placeholder
+    good=$(mktemp .good.XXXXXX)
+    cat bundle.pem > "$good"
+    mv -fT "$good" bundle.pem.good
+    marker=$(mktemp .marker.XXXXXX)
+    mv -fT "$marker" .placeholder
     echo "$action"
   args:
     chdir: "{{ bmh_root }}"
