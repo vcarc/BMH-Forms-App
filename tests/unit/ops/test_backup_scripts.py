@@ -157,6 +157,17 @@ class BackupScriptTests(unittest.TestCase):
                 self.assertEqual(self.calls("aws"), [])
                 self.assertEqual(self.uploaded(), [])
 
+    def test_a_table_that_is_not_innodb_stops_the_backup_before_it_dumps_or_uploads_anything(self):
+        for kind in ("daily", "pre-migration", "manual"):
+            with self.subTest(kind=kind):
+                result = self.run_script("backup.sh", kind, FAKE_NON_INNODB="2")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("do not use InnoDB", result.stderr)
+                self.assertEqual(self.calls("aws"), [])
+                self.assertFalse([c for c in self.calls("docker") if "mysqldump" in c])
+        # An answer that is not a number is a failed check, not a pass.
+        self.assertNotEqual(self.run_script("backup.sh", "manual", FAKE_NON_INNODB="many").returncode, 0)
+
     def test_a_failed_upload_publishes_no_metric(self):
         result = self.run_script("backup.sh", "daily", FAKE_AWS_FAIL="1")
         self.assertNotEqual(result.returncode, 0)

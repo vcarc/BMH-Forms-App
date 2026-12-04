@@ -66,7 +66,8 @@ def fake_docker(args):
     if command[0] == "mysql" and "--execute" in command:
         if os.environ.get("FAKE_QUERY_FAIL"):
             sys.exit(1)
-        print(os.environ.get("FAKE_TABLES", "0"))
+        # The question about storage engines is answered by FAKE_NON_INNODB (default: every table is InnoDB); any other query is a table count.
+        print(os.environ.get("FAKE_NON_INNODB", "0") if "engine" in " ".join(command) else os.environ.get("FAKE_TABLES", "0"))
     elif command[0] == "mysql":
         if os.environ.get("FAKE_IMPORT_FAIL"):
             sys.exit(1)

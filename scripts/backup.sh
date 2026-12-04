@@ -68,6 +68,16 @@ count_tables() {
         "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$DATABASE'"
 }
 
+# --single-transaction gives a consistent dump only for transactional tables. A table of another engine (MyISAM, say, if a migration ever created one) could
+# be dumped halfway through a change, and the backup would look complete: refuse to make one rather than store it as good.
+require_transactional_tables() {
+    local others
+    others=$(in_database mysql --batch --skip-column-names --execute \
+        "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$DATABASE' AND table_type='BASE TABLE' AND engine <> 'InnoDB'")
+    [[ $others =~ ^[0-9]+$ ]] || die 'Could not check the storage engines of the tables; nothing was uploaded.'
+    [ "$others" -eq 0 ] || die "$others table(s) of $DATABASE do not use InnoDB, so a single-transaction dump would not be consistent; nothing was uploaded. Convert them to InnoDB."
+}
+
 dump_database() {
     # pipefail makes a failing mysqldump fail the whole line; a truncated file is never uploaded.
     # --skip-masking-policies: MySQL 9.7 would also dump masking policies, which needs access to MySQL's own tables; this application has none.
@@ -134,6 +144,8 @@ main() {
             return
         fi
     fi
+
+    require_transactional_tables
 
     work=$(mktemp -d "${TMPDIR:-/tmp}/bmh-backup.XXXXXX")
     trap 'rm -rf "$work"' EXIT
