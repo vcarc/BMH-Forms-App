@@ -132,6 +132,9 @@ services:
   # The dry-run switch is one more rendered file in /etc/nginx/conf.d, next to the production one, so nothing in the production image changes.
   nginx:
     image: ${BMH_TEST_NGINX_IMAGE:-bmh-verify-nginx:test}
+    # Substitutions in this stack (what the browser journeys therefore do not validate): the rate limits only log (limit-dry-run), so the journeys are not throttled;
+    # the real rejection is tested by test_production_rate_limit_rejects_excess_requests in test_container_runtime.py. The routing file names the stack's web service.
+    # There is no phpMyAdmin and no alias standing in for it: Nginx must start without it, and the journeys never ask for /admin/phpmyadmin.
     environment: {DOMAIN: nginx}
     volumes:
       - certificates:/etc/nginx/tls:ro
@@ -141,9 +144,7 @@ services:
     depends_on:
       web: {condition: service_healthy}
       assets: {condition: service_completed_successfully}
-    networks:
-      verification:
-        aliases: [phpmyadmin]
+    networks: [verification]
     healthcheck:
       test: [CMD, nc, -z, 127.0.0.1, '443']
       interval: 2s

@@ -74,9 +74,13 @@
     }
     proxy_connect_timeout 2s;
 
-    # Upstream for phpMyAdmin
+    # phpMyAdmin is optional for the proxy: Nginx must start, validate and reload while its container is stopped (a restore window stops it on purpose)
+    # and notice when it comes back. `resolve` makes Nginx look the name up again through Docker's DNS instead of once when the configuration loads, which is
+    # also when `host not found in upstream` stopped Nginx. The zone name is not `phpmyadmin`: that is the rate-limit zone above.
+    resolver 127.0.0.11 valid=10s ipv6=off;
     upstream phpmyadmin {
-        server phpmyadmin:80;
+        zone phpmyadmin_upstream 64k;
+        server phpmyadmin:80 resolve;
         keepalive 16;
     }
 
@@ -147,6 +151,12 @@
             add_header Cache-Control "no-store" always;
         }
 
+        # The logo of the maintenance page: copied into this image from the application's own logo file, so it is served even when nothing else is running.
+        location = /maintenance/logo.png {
+            alias /usr/share/nginx/maintenance/logo_bmh.png;
+            add_header Cache-Control "public, max-age=3600" always;
+        }
+
         location @error_403 {
             internal;
             rewrite ^ /errors/403 break;
@@ -177,6 +187,11 @@
         location /admin/phpmyadmin/ {
             auth_request /admin/phpmyadmin-auth;
             limit_req zone=phpmyadmin burst=50 nodelay;
+            # A location that names error_page does not inherit the server's, so the 403 page is repeated. The other codes are Nginx's own errors (proxy_intercept_errors
+            # is off, so phpMyAdmin's own answers pass unchanged): while the application is stopped the auth check cannot be asked and Nginx answers 500, and a stopped
+            # phpMyAdmin gives 502. Both show the maintenance page instead of a bare error. Authorization is not weakened: nothing is proxied unless the check says yes.
+            error_page 403 @error_403;
+            error_page 500 502 503 504 =503 /maintenance.html;
 
             proxy_pass http://phpmyadmin/;
             proxy_redirect http://phpmyadmin/ https://$host/admin/phpmyadmin/;

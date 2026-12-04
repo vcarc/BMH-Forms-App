@@ -118,10 +118,11 @@ def create_app():
 
     @classmethod
     def start_web(cls):
-        # Nginx resolves both upstream names when it loads its configuration.
+        # Nginx resolves the application's upstream name when it loads its configuration. phpMyAdmin's is looked up when it is used, so none is started here: this
+        # also proves that the production configuration starts, validates and reloads without it.
         # --init is what `init: true` in Compose does: PID 1 is Docker's init, gunicorn is its child.
         docker('run', '--detach', '--init', '--name', cls.web, '--network', cls.network,
-               '--network-alias', 'web', '--network-alias', 'phpmyadmin',
+               '--network-alias', 'web',
                '--mount', f'type=bind,source={cls.root}/synthetic_app.py,target=/app/app/__init__.py,readonly',
                '--env', 'GUNICORN_WORKERS=1', '--env', 'GUNICORN_THREADS=1', cls.web_image)
         eventually(lambda: 'Booting worker' in docker('logs', cls.web))

@@ -80,11 +80,17 @@ enter_maintenance() {
     acquire_host_lock 0
     [ -f "$ROOT/.env" ] || die 'Missing .env: the server is not configured. Run the Configure step first.'
     bmh_compose_files
+    DOMAIN=$(bmh_read_domain)
+    [ -n "$DOMAIN" ] || die 'DOMAIN is missing from .env.'
     mkdir -p "$STATE"
     : > "$STATE/restore-in-progress"
+    # The site is closed for real before anything stops: the route is loaded into Nginx and a request proves it serves the maintenance page. Stopping the
+    # containers and writing the file would leave Nginx on whatever address it resolved earlier.
+    echo 'Closing the site: loading the maintenance route into Nginx and checking that the maintenance page answers.'
+    bmh_apply_maintenance_route ||
+        die 'Nginx could not be switched to the maintenance page, or it did not answer with it. Nothing was stopped; the restore marker is in place, so no deploy will start. Inspect: scripts/compose.sh exec nginx nginx -t; then run this command again.'
     echo 'Stopping the application: visitors see the maintenance page until deploy.sh --maintenance starts it again.'
     dc stop web scheduler phpmyadmin
-    bmh_route_to_maintenance
     refuse_while_the_application_runs
     echo 'Maintenance is on. Empty the database on purpose, then run scripts/restore.sh with the backup, then deploy.sh IMAGE --maintenance.'
 }
