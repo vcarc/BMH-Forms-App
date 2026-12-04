@@ -32,6 +32,8 @@ elif args[0] == 'inspect':
     container = next(c for c in containers.values() if c['id'] == args[-1])
     if 'Config.Image' in args[2]:
         print(container['image'])
+    elif 'Config.Labels' in args[2]:
+        print(container.get('labels', {}).get('org.opencontainers.image.revision', ''))
     else:
         print('\n'.join(container['env']))
 """
@@ -59,8 +61,12 @@ class RollBackCase(unittest.TestCase):
         self.log.touch()
         self.record(IMAGE, NGINX, self.previous)
 
-    def record(self, image, nginx, revision=""):
-        (self.temp / "previous-images.json").write_text(json.dumps({"image": image, "nginx_image": nginx, "revision": revision}))
+    def record(self, image, nginx, revision="", image_revision=None, nginx_revision=None):
+        """The record tasks/release.yml writes. Unless a test says otherwise the OCI labels of both images name the same commit as the release ID."""
+        (self.temp / "previous-images.json").write_text(json.dumps({
+            "image": image, "nginx_image": nginx, "revision": revision,
+            "image_revision": revision if image_revision is None else image_revision,
+            "nginx_revision": revision if nginx_revision is None else nginx_revision}))
 
     def roll_back(self, outcome="failure", marker=0, ansible=0):
         return subprocess.run(["bash", str(ROOT / "scripts/ci/roll_back.sh")], capture_output=True, text=True, env=dict(
@@ -114,6 +120,28 @@ class TestRollBack(RollBackCase):
                 self.assertRegex(result.stdout, "::error::The previous (images carry no release revision|release \\(0+\\) is not in this checkout)")
                 self.assertEqual(self.playbooks(), [])
 
+    def test_images_that_do_not_both_say_which_commit_they_were_built_from_are_refused(self):
+        for image_revision, nginx_revision in (("", self.previous), (self.previous, ""), ("abc", self.previous), (self.previous, "Z" * 40), ("", "")):
+            with self.subTest(application=image_revision, nginx=nginx_revision):
+                self.record(IMAGE, NGINX, self.previous, image_revision, nginx_revision)
+                result = self.roll_back()
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("do not both say which commit they were built from", result.stdout)
+                self.assertEqual(self.playbooks(), [])
+
+    def test_images_of_different_releases_are_never_put_back_together(self):
+        other = "d" * 40
+        cases = {"the Nginx image is of another release": (self.previous, other), "the application image is of another release": (other, self.previous),
+                 "both images agree with each other but not with the release ID": (other, other)}
+        for name, (image_revision, nginx_revision) in cases.items():
+            with self.subTest(name):
+                self.record(IMAGE, NGINX, self.previous, image_revision, nginx_revision)
+                result = self.roll_back()
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("belong to different releases", result.stdout)
+                self.assertIn(f"Nginx image: {nginx_revision}", result.stdout)
+                self.assertEqual(self.playbooks(), [])
+
     def test_a_rollback_runs_the_revisions_playbook_with_the_previous_images_revision_and_the_main_config(self):
         result = self.roll_back()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -165,13 +193,17 @@ class TestTheRecordTheDeployWritesIsTheOneRollBackReads(RollBackCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return json.loads((self.temp / "previous-images.json").read_text())
 
-    def running(self, revision, image=IMAGE, nginx=NGINX):
-        return {"web": {"id": "web1", "image": image, "env": ["PATH=/usr/bin", f"STATIC_FILE_VERSION={revision}", "APP_ENV=production"]},
-                "nginx": {"id": "nginx1", "image": nginx, "env": ["NGINX_VERSION=1"]}}
+    def running(self, release_id, web_label=None, nginx_label=None, image=IMAGE, nginx=NGINX):
+        """The running containers: the web image's release ID, and the OCI revision label of each image (the commit of the release ID unless given)."""
+        label = lambda value: {} if value == "" else {"org.opencontainers.image.revision": value}
+        web_label = release_id if web_label is None else web_label
+        nginx_label = release_id if nginx_label is None else nginx_label
+        return {"web": {"id": "web1", "image": image, "env": ["PATH=/usr/bin", f"STATIC_FILE_VERSION={release_id}", "APP_ENV=production"], "labels": label(web_label)},
+                "nginx": {"id": "nginx1", "image": nginx, "env": ["NGINX_VERSION=1"], "labels": label(nginx_label)}}
 
     def test_a_running_release_is_recorded_with_its_images_and_put_back_with_its_own_files(self):
         record = self.produce(self.running(self.previous), current=self.previous)
-        self.assertEqual(record, {"image": IMAGE, "nginx_image": NGINX, "revision": self.previous})
+        self.assertEqual(record, {"image": IMAGE, "nginx_image": NGINX, "revision": self.previous, "image_revision": self.previous, "nginx_revision": self.previous})
         result = self.roll_back()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(f"bmh_commit={self.previous} ", self.playbooks()[0] + " ")
@@ -183,9 +215,30 @@ class TestTheRecordTheDeployWritesIsTheOneRollBackReads(RollBackCase):
         record = self.produce(self.running(self.previous), current=behind)
         self.assertEqual(record["revision"], self.previous)
 
+    def test_a_web_image_of_one_release_with_an_nginx_image_of_another_is_recorded_as_it_runs_and_refused_by_the_rollback(self):
+        # A deploy that was cut short (a cancelled or crashed run, with no rollback step) can leave the new web image beside the previous Nginx image.
+        other = "d" * 40
+        record = self.produce(self.running(self.previous, nginx_label=other), current=self.previous)
+        self.assertEqual((record["revision"], record["image_revision"], record["nginx_revision"]), (self.previous, self.previous, other))
+        result = self.roll_back()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("belong to different releases", result.stdout)
+        self.assertEqual(self.playbooks(), [])
+
+    def test_images_without_a_revision_label_are_recorded_without_one_and_refused_by_the_rollback(self):
+        for web_label, nginx_label in (("", None), (None, ""), ("not-a-commit", None)):
+            with self.subTest(web=web_label, nginx=nginx_label):
+                record = self.produce(self.running(self.previous, web_label=web_label, nginx_label=nginx_label))
+                self.assertEqual(record["revision"], self.previous)
+                self.assertTrue(record["image_revision"] == "" or record["nginx_revision"] == "")
+                result = self.roll_back()
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("do not both say which commit they were built from", result.stdout)
+                self.assertEqual(self.playbooks(), [])
+
     def test_a_first_deploy_records_nothing_and_has_nothing_to_roll_back(self):
         record = self.produce({})
-        self.assertEqual(record, {"image": "", "nginx_image": "", "revision": ""})
+        self.assertEqual(record, {"image": "", "nginx_image": "", "revision": "", "image_revision": "", "nginx_revision": ""})
         result = self.roll_back()
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual(self.playbooks(), [])
@@ -193,8 +246,8 @@ class TestTheRecordTheDeployWritesIsTheOneRollBackReads(RollBackCase):
     def test_images_that_carry_no_commit_as_their_release_id_are_recorded_without_a_revision_and_refused_by_the_rollback(self):
         for release_id in ("release-a", "dev", ""):
             with self.subTest(release_id=release_id):
-                record = self.produce(self.running(release_id))
-                self.assertEqual(record, {"image": IMAGE, "nginx_image": NGINX, "revision": ""})
+                record = self.produce(self.running(release_id, web_label=self.previous, nginx_label=self.previous))
+                self.assertEqual(record, {"image": IMAGE, "nginx_image": NGINX, "revision": "", "image_revision": self.previous, "nginx_revision": self.previous})
                 result = self.roll_back()
                 self.assertEqual(result.returncode, 1, result.stdout)
                 self.assertEqual(self.playbooks(), [])

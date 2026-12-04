@@ -324,8 +324,10 @@ os.execv({real_openssl!r}, [{real_openssl!r}, *args])
     def assert_the_record_names_the_release_that_runs(self, revision):
         """The record is the running images and the commit they were built from, and that commit is the release folder whose files rollback would use."""
         record = self.record_previous_images()
+        label = lambda service: self.docker('inspect', '-f', '{{index .Config.Labels "org.opencontainers.image.revision"}}', self.compose('ps', '-q', service))
         self.assertEqual(record, {'image': self.running_image(), 'nginx_image': self.docker('inspect', '-f', '{{.Config.Image}}', self.compose('ps', '-q', 'nginx')),
-                                  'revision': revision})
+                                  'revision': revision, 'image_revision': label('web'), 'nginx_revision': label('nginx')})
+        self.assertRegex(record['image_revision'] + record['nginx_revision'], r'^[0-9a-f]{80}$')
         self.assertTrue((self.work / 'releases' / revision / 'docker-compose.prod.yml').is_file())
         self.assertEqual(os.readlink(self.work / 'current'), 'releases/' + revision)
 
@@ -551,7 +553,7 @@ with app.app_context():
         # The first deploy of this release finds a database that already holds data, at the first migration: nothing is running yet and no `current` exists, so
         # CD's rollback record is empty.
         self.an_existing_database_at_its_first_revision()
-        self.assertEqual(self.record_previous_images(), {'image': '', 'nginx_image': '', 'revision': ''})
+        self.assertEqual(self.record_previous_images(), {'image': '', 'nginx_image': '', 'revision': '', 'image_revision': '', 'nginx_revision': ''})
         output = self.deploy(self.images[0])
         # The deploy found the pending migrations, backed up the database as it was, and only then migrated it.
         self.assertLess(output.index('== Checking the database schema =='), output.index('== Backing up the database =='))

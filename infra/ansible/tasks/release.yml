@@ -1,24 +1,34 @@
 ---
 # Imported by deploy.yml: the release procedure that runs after the source is on the host.
 # What runs now is written on the runner, so CD can put it back when the live-site test fails after this deploy (empty on a first deploy).
-# The record is the two images that are running and the revision those images were built from, read from the running web container itself
-# (the release ID the image carries, which is the commit of its release folder), so the images and the release whose files go with them cannot disagree.
-# The `current` link is not used for this: a deploy that was cut short can leave it behind the containers that run.
+# The record is the two images that are running and the commit each was built from, read from the running containers themselves: the release ID the web
+# image carries (the commit of its release folder) and the OCI revision label of both images. The rollback uses them only when all three name the same
+# commit, so it never combines images and files of different releases. The `current` link is not used: a deploy that was cut short can leave it behind.
 - name: Read the images running before this deploy
   ansible.builtin.shell: |
     set -o pipefail
+    commit() { if [[ "$1" =~ ^[0-9a-f]{40}$ ]]; then echo "$1"; else echo; fi; }
     web_id=
+    nginx_id=
     for service in web nginx; do
       running=$(docker ps -q --filter "label=com.docker.compose.service=$service" --filter status=running)
       id=${running%%$'\n'*}
       if [ -n "$id" ]; then docker inspect -f '{% raw %}{{.Config.Image}}{% endraw %}' "$id"; else echo; fi
-      if [ "$service" = web ]; then web_id=$id; fi
+      if [ "$service" = web ]; then web_id=$id; else nginx_id=$id; fi
     done
-    revision=
+    release_id=
+    web_label=
+    nginx_label=
     if [ -n "$web_id" ]; then
-      revision=$(docker inspect -f '{% raw %}{{range .Config.Env}}{{println .}}{{end}}{% endraw %}' "$web_id" | sed -n 's/^STATIC_FILE_VERSION=//p')
+      release_id=$(docker inspect -f '{% raw %}{{range .Config.Env}}{{println .}}{{end}}{% endraw %}' "$web_id" | sed -n 's/^STATIC_FILE_VERSION=//p')
+      web_label=$(docker inspect -f '{% raw %}{{index .Config.Labels "org.opencontainers.image.revision"}}{% endraw %}' "$web_id")
     fi
-    if [[ "$revision" =~ ^[0-9a-f]{40}$ ]]; then echo "$revision"; else echo; fi
+    if [ -n "$nginx_id" ]; then
+      nginx_label=$(docker inspect -f '{% raw %}{{index .Config.Labels "org.opencontainers.image.revision"}}{% endraw %}' "$nginx_id")
+    fi
+    commit "$release_id"
+    commit "$web_label"
+    commit "$nginx_label"
   args:
     executable: /bin/bash
   register: bmh_running_images
@@ -26,7 +36,7 @@
 
 - name: Record the images running before this deploy
   ansible.builtin.copy:
-    content: "{{ {'image': bmh_running_images.stdout_lines[0] | default(''), 'nginx_image': bmh_running_images.stdout_lines[1] | default(''), 'revision': bmh_running_images.stdout_lines[2] | default('')} | to_json }}"
+    content: "{{ {'image': bmh_running_images.stdout_lines[0] | default(''), 'nginx_image': bmh_running_images.stdout_lines[1] | default(''), 'revision': bmh_running_images.stdout_lines[2] | default(''), 'image_revision': bmh_running_images.stdout_lines[3] | default(''), 'nginx_revision': bmh_running_images.stdout_lines[4] | default('')} | to_json }}"
     dest: "{{ lookup('ansible.builtin.env', 'RUNNER_TEMP') }}/previous-images.json"
     mode: "0600"
   delegate_to: localhost
