@@ -325,6 +325,33 @@ class TestEarlyStop(unittest.TestCase):
             # 137 is the failure: killed after the grace period.
             self.assertIn(code, (0, 143), f'stop {delay} s after start exited {code}')
 
+    def test_a_worker_that_is_still_starting_is_stopped_at_once(self):
+        # Gunicorn installs a worker's own signal handlers only after it has set the process up; a SIGTERM before that used to be lost, and the worker ran on until
+        # graceful_timeout. A worker that takes five seconds to start (a hook that sleeps after the production one) is stopped two seconds after the start:
+        # without the production hook the stop takes the whole graceful_timeout (10 s here).
+        image = os.getenv('BMH_RUNTIME_WEB_IMAGE', 'bmh-upgrade-web:test')
+        name = 'bmh-slow-start-' + uuid4().hex[:10]
+        directory = tempfile.TemporaryDirectory(prefix='bmh-slow-start-')
+        self.addCleanup(directory.cleanup)
+        self.addCleanup(subprocess.run, ['docker', 'rm', '--force', name], capture_output=True)
+        app = Path(directory.name) / 'app.py'
+        app.write_text('def create_app():\n    return lambda environ, respond: (respond("200 OK", []), [b"ok"])[1]\n')
+        slow = Path(directory.name) / 'slow.conf.py'
+        slow.write_text("import time\nexec(open('/app/gunicorn.conf.py').read())\n_production_hook = post_fork\n\n\n"
+                        "def post_fork(server, worker):\n    _production_hook(server, worker)\n    time.sleep(5)\n")
+        docker('create', '--init', '--name', name, '--mount', f'type=bind,source={app},target=/app/app/__init__.py,readonly',
+               '--mount', f'type=bind,source={slow},target=/slow.conf.py,readonly', image,
+               'gunicorn', '--config', '/slow.conf.py', '--graceful-timeout', '10', 'app:create_app()')
+        docker('start', name)
+        time.sleep(2)
+        started = time.monotonic()
+        docker('stop', '--time', '25', name)
+        took = time.monotonic() - started
+        code = json.loads(docker('inspect', name))[0]['State']['ExitCode']
+        self.assertLess(took, 5, f'stop of a worker that was still starting took {took:.1f} s')
+        # 0: the master stopped cleanly; 143: it was stopped by SIGTERM before it installed its own handler; 137 is the failure (killed after the grace period).
+        self.assertIn(code, (0, 143), f'exited {code}')
+
 
 if __name__ == '__main__':
     unittest.main()

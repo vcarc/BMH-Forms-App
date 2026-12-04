@@ -2,6 +2,8 @@
 
 import os
 import runpy
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -55,6 +57,22 @@ class TestGunicornConfig(unittest.TestCase):
             (config["workers"], config["threads"], config["worker_class"], config["timeout"]),
             (2, 2, "sync", 120),
         )
+
+    def test_a_worker_that_has_just_forked_ends_on_sigterm_until_gunicorn_installs_its_own_handlers(self):
+        # A new worker inherits the master's handlers, which only queue the signal in the master's bookkeeping: a SIGTERM that arrives before Gunicorn installs the
+        # worker's own handlers would be lost. The hook runs in the worker right after the fork, so it is tested in a process of its own.
+        code = (
+            "import runpy, signal, sys\n"
+            "config = runpy.run_path(sys.argv[1])\n"
+            "numbers = (signal.SIGTERM, signal.SIGINT, signal.SIGQUIT)\n"
+            "for number in numbers: signal.signal(number, lambda *arguments: None)\n"
+            "config['post_fork'](None, None)\n"
+            "print([signal.getsignal(number) == signal.SIG_DFL for number in numbers])\n"
+        )
+        result = subprocess.run([sys.executable, "-c", code, str(Path(__file__).resolve().parents[2] / "gunicorn.conf.py")],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "[True, True, True]")
 
 
 if __name__ == "__main__":
