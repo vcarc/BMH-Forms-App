@@ -3,7 +3,9 @@
 #
 # main() at the bottom is the whole procedure. The new release is installed one of two ways:
 #   deploy_rolling                 a new web container starts beside the old one; no downtime.
-#   deploy_with_maintenance_page   the application stops while MySQL/Redis change or a migration runs.
+#   deploy_with_maintenance_page   the application stops while MySQL/Redis change or a migration runs. The site is closed first (the maintenance route is loaded
+#                                  into Nginx and proven by a request), the new web container starts while visitors still get the maintenance page, and only a
+#                                  verified switch reopens it.
 # On failure, recover_from_failure cleans up what the reached phase left half done and says what to do next.
 # The release folder (RELEASE) holds this script and the Compose file; ROOT holds the state every release shares; see scripts/lib.sh.
 # The whole run is one critical section under the host lock, including the pre-migration backup, the migration, the rollback and the retention
@@ -25,8 +27,11 @@ old_scheduler='' old_image='' web_before=''   # main, before the application is 
 candidate=''                                  # the recipes: the new web container
 draining_workers=''                           # reload_nginx: workers that must finish before the old web stops
 path=''                                       # rolling or maintenance; empty means nothing was replaced
+previous_route=''                             # deploy_with_maintenance_page: the routing file as it was before the site was closed
+app_stopped_message=''                        # recover_from_failure: what the operator is told when the application stays stopped
 phase=preparing                               # how far the deploy got; see recover_from_failure
-# CD reads this marker when a deploy fails: only a release that already took traffic needs to be rolled back by CD.
+# CD reads this marker when a deploy fails: only a release that already took traffic needs to be rolled back by CD. It is written once a request has shown
+# that Nginx serves the new release (or, when Nginx is not running yet, once Nginx will start on it), never earlier.
 MARKER=new-release-live
 
 # ---- Setup ----
@@ -73,7 +78,7 @@ prepare_environment() {
         mv "$STATE/routing/web.conf.new" "$STATE/routing/web.conf"
     fi
     bmh_compose_files
-    DOMAIN=$(sed -n "s/^DOMAIN=[\"']\{0,1\}\([A-Za-z0-9.-]*\)[\"']\{0,1\}$/\1/p" .env)
+    DOMAIN=$(bmh_read_domain)
     [ -n "$DOMAIN" ] || die 'DOMAIN is missing from .env.'
     # A restore that did not finish leaves the application stopped on purpose: only the documented --maintenance deploy continues it.
     if [ -e "$STATE/restore-in-progress" ] && [ "$maintenance" != true ]; then
@@ -157,13 +162,7 @@ mysql_series() {
 }
 
 # ---- Nginx routing ----
-worker_pids() { dc exec -T nginx ps -o pid,args | awk '$2 == "nginx:" && $3 == "worker" && $4 == "process" {print $1}'; }
-
-reload_nginx() {
-    # Reload is asynchronous: capture the old generation of workers before signalling.
-    draining_workers=$(worker_pids) || return 1
-    dc exec -T nginx nginx -t && dc exec -T nginx nginx -s reload
-}
+# worker_pids, reload_nginx and drain_nginx (and the proof that the maintenance page is served) are in lib.sh: restore.sh closes the site the same way.
 
 select_upstream() {
     local name
@@ -173,19 +172,6 @@ select_upstream() {
     printf 'server %s:5000;\n' "$name" > "$STATE/routing/web.conf.new"
     chmod 644 "$STATE/routing/web.conf.new"
     mv "$STATE/routing/web.conf.new" "$STATE/routing/web.conf"
-}
-
-drain_nginx() {
-    local count workers pid
-    for ((count = 0; count < 330; count++)); do
-        workers=$(worker_pids) || return 1
-        for pid in $draining_workers; do
-            if printf '%s\n' "$workers" | grep -qxF "$pid"; then sleep 1; continue 2; fi
-        done
-        return 0
-    done
-    echo 'Proxy requests are still draining; old app must remain running.' >&2
-    return 1
 }
 
 # ---- Pre-flight: nothing running is changed ----
@@ -316,7 +302,7 @@ back_up_database_if_needed() {
 # MySQL or Redis changed (image or Compose definition): the only case with a short outage. A MySQL in-place
 # data upgrade to a new series cannot be undone by starting the old version; that is the manual runbook.
 update_data_services() {
-    local previous_db previous_redis state restore_db=true restore_redis=true failed='' service series restored='' dbid
+    local previous_db previous_redis state restore_db=true restore_redis=true failed='' service series restored='' dbid partial
     heading 'Updating MySQL and Redis'
     previous_db=$(running_image db)
     previous_redis=$(running_image redis)
@@ -364,10 +350,20 @@ update_data_services() {
         die 'The previous images did not start either: inspect the data volumes before anything else.'
     # The previous MySQL/Redis run again; the application is still stopped.
     phase=app_stopped
-    if [ -n "$old_web$old_scheduler" ]; then
+    # One service was updated and is healthy while the other failed and went back: the old application was written for the data services as they were, not for
+    # this mixture, so it stays stopped and the site stays on the maintenance page until someone decides.
+    partial=''
+    if [ "$db_changed" = true ]; then case "$failed" in *' db'*) ;; *) partial+=' MySQL' ;; esac; fi
+    if [ "$redis_changed" = true ]; then case "$failed" in *' redis'*) ;; *) partial+=' Redis' ;; esac; fi
+    if [ -n "$partial" ]; then
+        echo "${partial# } was updated and is healthy, while the other data service failed and was put back. The old application is NOT restarted against this mixture; it stays stopped behind the maintenance page. Decide with: scripts/compose.sh ps; scripts/compose.sh logs db redis." >&2
+    elif [ -n "$old_web$old_scheduler" ]; then
         # shellcheck disable=SC2086
         docker start $old_web $old_scheduler >/dev/null 2>&1 || true
-        [ -z "$old_web" ] || { wait_healthy "$old_web" && reload_nginx; } || echo 'WARNING: the old web container is not serving; inspect it.' >&2
+        # The routing file says maintenance since the site was closed: it must name the old web container again before Nginx reloads, or the reload would keep
+        # the site closed (and the file would disagree with what runs).
+        [ -z "$old_web" ] || { wait_healthy "$old_web" && select_upstream "$old_web" && reload_nginx && drain_nginx; } ||
+            echo 'WARNING: the old web container is not serving; inspect it.' >&2
     fi
     phase=restored
     return 1
@@ -445,27 +441,36 @@ update_other_services() {
     wait_healthy "$(dc ps -q nginx)"
 }
 
-check_public_https() {
-    heading 'Checking public HTTPS'
-    local smoke_options smoke_ok proxy_image
-    proxy_image=$(running_image nginx)
-    if [ "$proxy_image" != "$BMH_NGINX_IMAGE" ]; then
-        die "Nginx runs $proxy_image, not $BMH_NGINX_IMAGE. Inspect: scripts/compose.sh ps nginx; then deploy again."
-    fi
-    smoke_options=(--fail --silent --show-error --connect-timeout 3 --max-time 10)
+# Whether visitors get the release just started: HTTPS through Nginx on this host answers /login with this release's ID.
+public_release_served() {
+    local smoke_options=(--fail --silent --show-error --connect-timeout 3 --max-time 10)
     [ "${BMH_SMOKE_INSECURE:-}" != 1 ] || smoke_options+=(--insecure)
-    smoke_ok=false
-    for _ in $(seq 1 15); do
-        if curl "${smoke_options[@]}" --resolve "$DOMAIN:443:127.0.0.1" -D "$STATE/smoke.headers" \
-            -o /dev/null "https://$DOMAIN/login" 2>/dev/null &&
-            tr -d '\r' < "$STATE/smoke.headers" | grep -iqxF "x-bmh-release: $release"; then
-            smoke_ok=true
+    curl "${smoke_options[@]}" --resolve "$DOMAIN:443:127.0.0.1" -D "$STATE/smoke.headers" \
+        -o /dev/null "https://$DOMAIN/login" 2>/dev/null &&
+        tr -d '\r' < "$STATE/smoke.headers" | grep -iqxF "x-bmh-release: $release"
+}
+
+wait_public_release() {
+    local served=false
+    for _ in $(seq 1 "${BMH_SMOKE_ATTEMPTS:-15}"); do
+        if public_release_served; then
+            served=true
             break
         fi
         sleep 2
     done
     rm -f "$STATE/smoke.headers"
-    if [ "$smoke_ok" != true ]; then
+    [ "$served" = true ]
+}
+
+check_public_https() {
+    heading 'Checking public HTTPS'
+    local proxy_image
+    proxy_image=$(running_image nginx)
+    if [ "$proxy_image" != "$BMH_NGINX_IMAGE" ]; then
+        die "Nginx runs $proxy_image, not $BMH_NGINX_IMAGE. Inspect: scripts/compose.sh ps nginx; then deploy again."
+    fi
+    if ! wait_public_release; then
         die "Public HTTPS check failed: https://$DOMAIN/login did not serve release $release. The new release is running; inspect nginx and web logs, or deploy an older image."
     fi
 }
@@ -531,17 +536,55 @@ on_exit() {
 
 mark_traffic_moved() { : > "$STATE/$MARKER"; }
 
+# An operator ran --maintenance by hand: nobody, not CD, will roll it back, so a failure after the switch must not leave a half-finished release serving.
+manual_maintenance() { [ "$path" = maintenance ] && [ "$maintenance" = true ]; }
+
+# Puts the routing file back as it was before the site was closed and loads it, so the persisted configuration and what Nginx runs agree again.
+restore_previous_route() {
+    [ -n "$previous_route" ] || return 0
+    printf '%s\n' "$previous_route" > "$STATE/routing/web.conf.new"
+    chmod 644 "$STATE/routing/web.conf.new"
+    mv "$STATE/routing/web.conf.new" "$STATE/routing/web.conf"
+    if [ -z "$(dc ps -q --status running nginx)" ] || { reload_nginx && drain_nginx; }; then
+        echo 'The previous routing was put back and loaded; nothing was stopped.' >&2
+    else
+        echo 'WARNING: the previous routing is back in .deploy/routing/web.conf, but Nginx could not be reloaded. Inspect: scripts/compose.sh exec nginx nginx -t' >&2
+    fi
+}
+
+# The application must not serve and the persisted routing must say so: remove what was started, write the maintenance route, load it, and prove it with a request.
+# A successful reload alone is not proof, so when the page cannot be shown the failure is reported as unverified protection.
+close_site_again() {
+    remove_new_web_containers
+    dc stop scheduler >/dev/null 2>&1 || true
+    # Nothing of the new release may keep answering, whatever Nginx has loaded.
+    if [ -n "$(dc ps -q --status running web)" ]; then
+        echo 'WARNING: a web container is still running after the attempt to remove the new one. Stop it by hand: scripts/compose.sh stop web' >&2
+    fi
+    # The new release no longer holds traffic: the marker must not make CD or on_exit treat it as live.
+    rm -f "$STATE/$MARKER"
+    if bmh_apply_maintenance_route; then
+        echo 'The site is on the maintenance page again (a request confirmed it) and the restore window, if any, is still open.' >&2
+    else
+        echo 'WARNING: MAINTENANCE PROTECTION COULD NOT BE VERIFIED. The new web container was stopped and .deploy/routing/web.conf is the maintenance route, but Nginx did not reload or did not answer with the maintenance page. Inspect: scripts/compose.sh exec nginx nginx -t; curl -sI https://<domain>/login' >&2
+    fi
+    echo "$app_stopped_message" >&2
+}
+
 # What a failed or interrupted deploy leaves behind depends only on the path it took and the phase it reached.
 recover_from_failure() {
     local scheduler_stopped=false
-    local app_stopped_message="The application is stopped. Fix the cause, or restore the old release: scripts/deploy.sh ${old_image:-<no previous release>}"
+    app_stopped_message="The application is stopped. Fix the cause, or restore the old release: scripts/deploy.sh ${old_image:-<no previous release>}"
     # The rolling path stops the old scheduler only to migrate, and only when there is one.
     if [ "$path" = rolling ] && [ "$pending" = true ] && [ -n "$old_scheduler" ]; then
         scheduler_stopped=true
     fi
 
     case $phase in
-        preparing | restored | released) ;;
+        preparing | restored) ;;
+        closing)
+            restore_previous_route
+            ;;
         app_stopped)
             echo "$app_stopped_message" >&2
             ;;
@@ -560,20 +603,24 @@ recover_from_failure() {
             fi
             echo "Inspect: .deploy/migrations.log, then: BMH_APP_IMAGE=$image scripts/compose.sh run --rm --no-deps -T web flask --app app.database:create_migration_app db current" >&2
             ;;
-        scheduler_stopped | live)
-            if [ "$scheduler_stopped" = true ]; then
-                restart_old_scheduler
+        starting | routed)
+            if [ "$path" = maintenance ]; then
+                close_site_again
+            else
+                if [ "$phase" = routed ]; then
+                    { select_upstream "$old_web" && reload_nginx && drain_nginx; } ||
+                        echo 'WARNING: could not route back to the old web container; inspect nginx.' >&2
+                fi
+                remove_new_web_containers
+                if [ "$scheduler_stopped" = true ]; then
+                    restart_old_scheduler
+                fi
             fi
             ;;
-        starting | routed)
-            if [ "$phase" = routed ]; then
-                { select_upstream "$old_web" && reload_nginx && drain_nginx; } ||
-                    echo 'WARNING: could not route back to the old web container; inspect nginx.' >&2
-            fi
-            remove_new_web_containers
-            if [ "$path" = maintenance ]; then
-                echo "$app_stopped_message" >&2
-            elif [ "$scheduler_stopped" = true ]; then
+        scheduler_stopped | live | released)
+            if manual_maintenance; then
+                close_site_again
+            elif [ "$phase" != released ] && [ "$scheduler_stopped" = true ]; then
                 restart_old_scheduler
             fi
             ;;
@@ -602,13 +649,18 @@ needs_maintenance_page() {
     [ -z "$old_web" ] || [ "$maintenance" = true ] || [ "$db_changed" = true ] || [ "$redis_changed" = true ]
 }
 
-# Visitors see Nginx's maintenance page while the application is stopped.
+# Visitors see Nginx's maintenance page while the application is stopped, and never reach the new web container before a request has shown that Nginx serves it.
 deploy_with_maintenance_page() {
     path=maintenance
-    heading 'Stopping the application (visitors see the maintenance page)'
+    heading 'Closing the site (visitors see the maintenance page)'
+    # What a failure here must put back: nothing has been stopped yet, so the routing as it was keeps the old release serving.
+    previous_route=$(cat "$STATE/routing/web.conf" 2>/dev/null || true)
+    phase=closing
+    bmh_apply_maintenance_route ||
+        die 'Nginx could not be switched to the maintenance page, or it did not answer with it. Nothing was stopped.'
+    heading 'Stopping the application'
     phase=app_stopped
     dc stop web scheduler
-    bmh_route_to_maintenance
     if [ "$db_changed" = true ] || [ "$redis_changed" = true ]; then
         update_data_services
     fi
@@ -620,12 +672,17 @@ deploy_with_maintenance_page() {
     BMH_APP_IMAGE=$image dc up -d --no-deps --force-recreate web
     candidate=$(dc ps -q web)
     prepare_candidate
+    heading 'Switching traffic to the new web container'
+    # From the moment the routing file names the candidate until a request shows the release being served, the state is unproven: recovery closes the site again.
+    phase=routed
     select_upstream "$candidate"
+    if [ -n "$(dc ps -q --status running nginx)" ]; then
+        if ! { reload_nginx && drain_nginx && wait_public_release; }; then
+            die 'Nginx did not serve the new release over HTTPS after the switch (a reload that succeeds only says the configuration was accepted).'
+        fi
+    fi
     phase=live
     mark_traffic_moved
-    if [ -n "$(dc ps -q --status running nginx)" ]; then
-        reload_nginx
-    fi
 }
 
 # The old web container keeps serving until Nginx has drained it.

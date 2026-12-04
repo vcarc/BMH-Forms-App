@@ -12,7 +12,8 @@ ENV NGINX_ENVSUBST_FILTER=^DOMAIN$
 # The fixed server configuration, and the part of it that depends on the environment.
 COPY nginx/prod/nginx.conf /etc/nginx/nginx.conf
 COPY nginx/prod/templates/default.conf.template /etc/nginx/templates/default.conf.template
-# Copy the page Nginx serves itself while the application is unreachable.
+# Copy the page Nginx serves itself while the application is unreachable, with the logo it shows: the application's own file, not a second copy kept in the repository.
 COPY nginx/prod/maintenance.html /usr/share/nginx/maintenance/maintenance.html
+COPY app/static/images/logo_bmh.png /usr/share/nginx/maintenance/logo_bmh.png
 
 EXPOSE 80 443

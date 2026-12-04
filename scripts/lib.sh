@@ -47,6 +47,66 @@ bmh_route_to_maintenance() {
 
 dc() { docker compose --project-directory "$ROOT" --env-file "$RELEASE/versions.env" --env-file "$ROOT/.env" "$@"; }
 
+# The domain Nginx answers for (Configure writes it to .env); the checks below reach Nginx through this host's own loopback address with it.
+bmh_read_domain() { sed -n "s/^DOMAIN=[\"']\{0,1\}\([A-Za-z0-9.-]*\)[\"']\{0,1\}$/\1/p" "$ROOT/.env"; }
+
+# ---- Nginx: reload, and proof of what it serves ----
+# Reload is asynchronous: capture the old generation of workers before signalling, and wait for them (drain_nginx) before relying on the new configuration.
+draining_workers=''
+worker_pids() { dc exec -T nginx ps -o pid,args | awk '$2 == "nginx:" && $3 == "worker" && $4 == "process" {print $1}'; }
+
+reload_nginx() {
+    draining_workers=$(worker_pids) || return 1
+    dc exec -T nginx nginx -t && dc exec -T nginx nginx -s reload
+}
+
+drain_nginx() {
+    local count workers pid
+    for ((count = 0; count < 330; count++)); do
+        workers=$(worker_pids) || return 1
+        for pid in $draining_workers; do
+            if printf '%s\n' "$workers" | grep -qxF "$pid"; then sleep 1; continue 2; fi
+        done
+        return 0
+    done
+    echo 'Proxy requests are still draining; old app must remain running.' >&2
+    return 1
+}
+
+# What a visitor gets for /login, asked of Nginx on this host: status line and headers go to the file $1. A placeholder certificate cannot be verified.
+bmh_probe_public() {
+    local options=(--silent --show-error --connect-timeout 3 --max-time 10)
+    [ "${BMH_SMOKE_INSECURE:-}" != 1 ] || options+=(--insecure)
+    curl "${options[@]}" --resolve "$DOMAIN:443:127.0.0.1" -D "$1" -o /dev/null "https://$DOMAIN/login" 2>/dev/null
+}
+
+# True when Nginx itself answers with the maintenance page: HTTP 503 with Retry-After and without X-BMH-Release (only the application sends that header).
+# A request is the proof: a successful reload only says the configuration was accepted, and a stale upstream address can still reach something else.
+maintenance_page_served() {
+    local headers="$STATE/maintenance.headers" status
+    for _ in $(seq 1 "${BMH_SMOKE_ATTEMPTS:-15}"); do
+        if bmh_probe_public "$headers"; then
+            status=$(sed -n '1s/^HTTP\/[0-9.]* \([0-9]*\).*/\1/p' "$headers" | tr -d '\r')
+            if [ "$status" = 503 ] && tr -d '\r' < "$headers" | grep -iq '^retry-after:' && ! tr -d '\r' < "$headers" | grep -iq '^x-bmh-release:'; then
+                rm -f "$headers"
+                return 0
+            fi
+        fi
+        sleep 2
+    done
+    rm -f "$headers"
+    return 1
+}
+
+# Closes the site for real: the maintenance route is written, loaded with a validated reload, the old workers are gone, and a request proves the page is served.
+# The file alone changes nothing until Nginx reloads, and a stopped container's address can be given to its replacement while Nginx still sends requests to it.
+# While Nginx is not running (a first deploy) it will start on the file, so there is nothing to apply or prove yet.
+bmh_apply_maintenance_route() {
+    bmh_route_to_maintenance
+    [ -n "$(dc ps -q --status running nginx)" ] || return 0
+    reload_nginx && drain_nginx && maintenance_page_served
+}
+
 # The one lock of the host: a deploy (and its rollback), the backup, a restore, certificate publication, retention and the weekly update all take it,
 # so none of them runs while another changes the same state. It is a file in a root-owned sticky folder (created by systemd-tmpfiles, mode 0660, group
 # docker), so no one can replace or truncate it, and it is opened read-only: flock needs no write access.

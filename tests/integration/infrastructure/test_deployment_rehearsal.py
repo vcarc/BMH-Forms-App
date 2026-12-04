@@ -200,6 +200,7 @@ command = {self.compose_command!r} + ['port', 'nginx', '443']
 port = subprocess.check_output(command, text=True).strip().rsplit(':', 1)[1]
 args = sys.argv[1:]
 if os.environ.get('BMH_REHEARSAL_RELEASE_NOT_SERVED') and '--fail' in args:
+    open({str(self.work / 'release-not-served')!r}, 'w').close()  # proof that this failure was reached
     sys.exit(22)  # the check that asks whether visitors get the new release; the maintenance probe (no --fail) still reaches the real Nginx
 index = args.index('--resolve')
 args[index + 1] = 'synthetic.example.test:' + port + ':127.0.0.1'
@@ -521,15 +522,18 @@ with app.app_context():
         self.assertEqual(self.public('/admin/phpmyadmin/')[0], 503)
 
     def assert_the_site_is_closed_and_the_state_says_so(self, web_containers):
-        """A failed attempt to reopen the site leaves it closed, and what is written down is what runs. First what a visitor gets (a candidate with the address of
-        the web container it replaced must not be reachable), then: the restore marker is kept, the new release is not marked as live, the routing file is the
-        maintenance route, no application container runs and the container the attempt started is gone."""
-        self.assert_the_maintenance_page_is_served()
-        self.assertTrue((self.work / '.deploy/restore-in-progress').exists())
-        self.assertFalse((self.work / '.deploy/new-release-live').exists())
-        self.assertEqual((self.work / '.deploy/routing/web.conf').read_text(), 'server 127.0.0.1:5000;\n')
-        self.assertFalse({'web', 'scheduler', 'phpmyadmin'} & self.running_services())
-        self.assertEqual(set(self.compose('ps', '-a', '-q', 'web').split()), web_containers)
+        """A failed attempt to reopen the site leaves it closed, and what is written down is what runs. Each check is its own subtest, so one failure does not hide
+        the others: what a visitor gets, the markers, the routing file, and the containers (no application container runs and the one the attempt started is gone)."""
+        with self.subTest('visitors get the maintenance page and no release header'):
+            self.assert_the_maintenance_page_is_served()
+        with self.subTest('the restore marker is kept and the new release is not marked as live'):
+            self.assertTrue((self.work / '.deploy/restore-in-progress').exists())
+            self.assertFalse((self.work / '.deploy/new-release-live').exists())
+        with self.subTest('the routing file is the maintenance route'):
+            self.assertEqual((self.work / '.deploy/routing/web.conf').read_text(), 'server 127.0.0.1:5000;\n')
+        with self.subTest('no application container runs and the candidate is gone'):
+            self.assertFalse({'web', 'scheduler', 'phpmyadmin'} & self.running_services())
+            self.assertEqual(set(self.compose('ps', '-a', '-q', 'web').split()), web_containers)
 
     def restore_through_current(self, key, context):
         """The operator's procedure of scripts/restore.sh, command by command, on the deployed stack and the backup just taken."""
@@ -566,23 +570,37 @@ with app.app_context():
         # 3. The deploy that ends the window fails where it could reopen the site by accident, and the site stays closed each time: the old web container is stopped
         # and the candidate is a new one, so a failed switch would send visitors straight to it.
         web_containers = set(self.compose('ps', '-a', '-q', 'web').split())
-        for label, failure, expected in (
-                ('nginx -t fails before the site is closed', {'BMH_REHEARSAL_FAIL': 'test:1'}, 'Nginx could not be switched to the maintenance page'),
-                ('a reload fails when the new release is switched in', {'BMH_REHEARSAL_FAIL': 'reload:2'}, 'did not serve the new release'),
-                ('the reload works but the release is not served', {'BMH_REHEARSAL_RELEASE_NOT_SERVED': '1', 'BMH_SMOKE_ATTEMPTS': '2'}, 'did not serve the new release')):
+        for label, failure, reached, expected in (
+                ('nginx -t fails before the site is closed', {'BMH_REHEARSAL_FAIL': 'test:1'}, ('test', 1), 'Nginx could not be switched to the maintenance page'),
+                ('a reload fails when the new release is switched in', {'BMH_REHEARSAL_FAIL': 'reload:2'}, ('reload', 2), 'did not serve the new release'),
+                ('the reload works but the release is not served', {'BMH_REHEARSAL_RELEASE_NOT_SERVED': '1', 'BMH_SMOKE_ATTEMPTS': '2'}, None, 'did not serve the new release')):
             with self.subTest(label):
                 (self.work / 'fail-counts.json').unlink(missing_ok=True)
-                with self.assertRaises(AssertionError) as failed:
+                (self.work / 'release-not-served').unlink(missing_ok=True)
+                failed = None
+                try:
                     self.deploy(self.images[0], '--maintenance', **failure)
-                self.assertIn(expected, str(failed.exception))
+                except AssertionError as error:
+                    failed = str(error)
+                with self.subTest('the deploy exits unsuccessfully'):
+                    self.assertIsNotNone(failed, 'the deploy succeeded')
+                with self.subTest('the intended failure was reached, not an earlier one'):
+                    if reached:
+                        counts = json.loads((self.work / 'fail-counts.json').read_text())
+                        self.assertGreaterEqual(counts.get(reached[0], 0), reached[1], counts)
+                    else:
+                        self.assertTrue((self.work / 'release-not-served').exists())
                 self.assert_the_site_is_closed_and_the_state_says_so(web_containers)
+                with self.subTest('the failure says what happened'):
+                    self.assertIn(expected, failed or '')
         # 4. Nginx restarts, as a reboot or a crash would restart it, while phpMyAdmin and the application are stopped: it must start (its phpMyAdmin upstream is
         # looked up when used, not when the configuration loads) and the site must still be the maintenance page.
         self.compose('restart', 'nginx')
-        deadline = time.monotonic() + 60
-        while self.docker('inspect', '-f', '{{.State.Health.Status}}', self.compose('ps', '-q', 'nginx')) != 'healthy':
-            self.assertLess(time.monotonic(), deadline, 'Nginx did not start with phpMyAdmin stopped')
-            time.sleep(1)
+        with self.subTest('Nginx starts with phpMyAdmin stopped'):
+            deadline = time.monotonic() + 60
+            while self.docker('inspect', '-f', '{{.State.Health.Status}}', self.compose('ps', '-q', 'nginx')) != 'healthy':
+                self.assertLess(time.monotonic(), deadline, 'Nginx did not start with phpMyAdmin stopped')
+                time.sleep(1)
         self.assert_the_site_is_closed_and_the_state_says_so(web_containers)
         # 5. The same command without the failure ends the window, with no phpMyAdmin started by hand: the data is back, the site answers and the marker is gone.
         self.deploy(self.images[0], '--maintenance')
