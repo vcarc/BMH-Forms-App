@@ -71,6 +71,16 @@ def container_hash(c):
     return c.get('hash', c['image'] + '#')
 
 
+def routing_file():
+    """The routing file Nginx includes, in the fake host (BMH_FAKE_ROOT is the deploy folder of the test)."""
+    return Path(os.environ['BMH_FAKE_ROOT']) / '.deploy/routing/web.conf'
+
+
+def route_now():
+    path = routing_file()
+    return path.read_text() if path.exists() else ''
+
+
 def create(state, service):
     image = planned_image(service)
     if service in APP_SERVICES and not find_image(state, image):
@@ -80,6 +90,9 @@ def create(state, service):
     ident = f'{service}{state["next"]:02d}'
     state['containers'].append({'id': ident, 'service': service, 'image': image, 'hash': config_hash(service) + os.environ.get('BMH_FAKE_LABEL_DRIFT', ''),
                                 'running': image not in state.get('exits', [])})
+    if service == 'nginx':
+        # A proxy that starts loads the routing file as it is then; only a reload loads a later one.
+        state['nginx_route'] = route_now()
 
 
 def init_database(state, rest):
@@ -167,6 +180,8 @@ def compose(state, args):
     elif command == 'exec':
         if not service_containers(state, services[0]):
             return 1
+        if rest[-3:] == ['nginx', '-s', 'reload']:
+            state['nginx_route'] = route_now()
         if rest[-3:] == ['ps', '-o', 'pid,args'] and os.getenv('BMH_WORKER_RACE'):
             state['worker_queries'] = state.get('worker_queries', 0) + 1
             pid = 101 if state['worker_queries'] <= 2 else 102
@@ -181,6 +196,16 @@ def main():
     if os.getenv('BMH_FAIL') and os.environ['BMH_FAIL'] in ' '.join(args):
         return 19
     state = load()
+    # BMH_FAIL_NTH='text:N' fails only the Nth call whose arguments contain the text (for example the second `-s reload`).
+    nth = os.getenv('BMH_FAIL_NTH')
+    if nth:
+        text, number = nth.rsplit(':', 1)
+        if text in ' '.join(args):
+            counts = state.setdefault('fail_counts', {})
+            counts[nth] = counts.get(nth, 0) + 1
+            if counts[nth] == int(number):
+                save(state)
+                return 19
     try:
         return run(state, args)
     finally:

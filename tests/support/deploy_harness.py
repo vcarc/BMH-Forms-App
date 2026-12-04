@@ -67,20 +67,31 @@ class DeployHarness(unittest.TestCase):
         # database-accounts.sh is a recorder too: it only has to be called on every deploy, with the database container and the folder it reads secrets from.
         (self.root / 'scripts/database-accounts.sh').write_text(
             'printf \'{"args": ["database-accounts", "%s", "%s"]}\\n\' "$BMH_DB_CONTAINER" "${BMH_SECRETS_DIR:-}" >> "$BMH_COMMAND_LOG"\n')
+        # The proxy's answer to the host's HTTPS probes, from what the fake Nginx has loaded (state['nginx_route'], set at its creation and by every reload):
+        # the maintenance route (127.0.0.1:5000) gives the 503 page with Retry-After, a route to a running web container gives that container's release.
         self.stub('curl', """import json, os, sys
 state = json.load(open(os.environ['BMH_FAKE_STATE']))
+args = sys.argv[1:]
 with open(os.environ['BMH_COMMAND_LOG'], 'a') as log:
-    log.write(json.dumps({'args': ['host-curl', *sys.argv[1:]]}) + '\\n')
+    log.write(json.dumps({'args': ['host-curl', *args]}) + '\\n')
 if os.getenv('BMH_SMOKE_DOWN'):
     sys.exit(7)
 running = lambda service: [c for c in state['containers'] if c['service'] == service and c['running']]
-if not running('nginx') or not running('web'):
+if not running('nginx'):
+    sys.exit(7)
+headers = args[args.index('-D') + 1]
+if '127.0.0.1:5000' in (state.get('nginx_route') or ''):
+    open(headers, 'w').write('HTTP/2 503\\r\\nretry-after: 120\\r\\ncache-control: no-store\\r\\n')
+    sys.exit(22 if '--fail' in args else 0)
+if os.getenv('BMH_RELEASE_NOT_SERVED') and '--fail' in args:
+    sys.exit(22)
+if not running('web'):
     sys.exit(7)
 release = state['images'][running('web')[0]['image']]['release']
-open(sys.argv[sys.argv.index('-D') + 1], 'w').write(f'HTTP/2 200\\r\\nx-bmh-release: {release}\\r\\n')
+open(headers, 'w').write(f'HTTP/2 200\\r\\nx-bmh-release: {release}\\r\\n')
 """)
         self.env = dict(os.environ, PATH=f'{self.bin}{os.pathsep}{os.environ["PATH"]}',
-                        BMH_FAKE_STATE=str(self.state_file), BMH_COMMAND_LOG=str(self.log),
+                        BMH_FAKE_STATE=str(self.state_file), BMH_COMMAND_LOG=str(self.log), BMH_FAKE_ROOT=str(self.root),
                         BMH_READY_TIMEOUT='6', BMH_LOCK_FILE=str(self.root / 'host.lock'))
         for name in ('BMH_APP_IMAGE', 'BMH_SMOKE_INSECURE', 'BMH_LOCK_HELD', 'DB_VERSION', 'REDIS_VERSION'):
             self.env.pop(name, None)

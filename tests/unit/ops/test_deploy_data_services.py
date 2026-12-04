@@ -297,8 +297,13 @@ class TestMaintenanceAndDataServices(DeployHarness):
         self.assertEqual(self.running('db')[0]['image'], 'mysql:8.0')
         self.assertEqual([c['id'] for c in self.running('web')], ['web-old'])
         self.assertEqual([c['id'] for c in self.running('scheduler')], ['scheduler-old'])
-        # The old web is checked and nginx reloaded, because its address may have changed.
-        self.assertLess(self.index(lambda a: a[:1] == ['start']), self.index(lambda a: a[-2:] == ['-s', 'reload']))
+        # The old web is checked and nginx reloaded, because its address may have changed: the reload that routes back comes after the start (the one before it
+        # closed the site at the beginning).
+        reloads = [i for i, a in enumerate(self.calls()) if a[-2:] == ['-s', 'reload']]
+        self.assertLess(self.index(lambda a: a[:1] == ['start']), reloads[-1])
+        self.assertGreater(len(reloads), 1)
+        # The routing file names the restarted old web again (it said maintenance since the site was closed), so what is written is what runs.
+        self.assertNotIn('127.0.0.1', (self.root / '.deploy/routing/web.conf').read_text())
 
     def test_database_that_is_still_running_unhealthy_is_never_replaced(self):
         self.live(R2)
@@ -314,6 +319,135 @@ class TestMaintenanceAndDataServices(DeployHarness):
         up_calls = [a for a in self.calls() if compose_command(a)[:3] == ['up', '-d', '--wait']]
         self.assertEqual(len(up_calls), 1)
         self.assertIn('--wait-timeout', up_calls[0])
+
+    def test_a_data_service_that_updated_and_one_that_failed_do_not_get_the_old_application_back(self):
+        self.live(R2)
+        self.write_versions(DB_VERSION='8.0.99', REDIS_VERSION='7.4-alpine')
+        self.state['unhealthy'] = ['redis:7.4-alpine']
+        self.state['exits'] = ['redis:7.4-alpine']
+        result = self.deploy(R2)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('restarting the previous image (redis:7-alpine)', result.stderr)
+        self.assertIn('MySQL was updated and is healthy, while the other data service failed and was put back', result.stderr)
+        self.assertIn('NOT restarted against this mixture', result.stderr)
+        # MySQL keeps the new image, Redis went back, and the old application stays stopped behind the maintenance route that is loaded in Nginx.
+        self.assertEqual(self.running('db')[0]['image'], 'mysql:8.0.99')
+        self.assertEqual(self.running('redis')[0]['image'], 'redis:7-alpine')
+        self.assertEqual(self.running('web'), [])
+        self.assertEqual(self.running('scheduler'), [])
+        self.assertFalse(self.ran(lambda a: a[:1] == ['start']))
+        self.assertEqual((self.root / '.deploy/routing/web.conf').read_text(), 'server 127.0.0.1:5000;\n')
+        self.assertIn('127.0.0.1:5000', self.state['nginx_route'])
+
+
+class TestClosingTheSite(DeployHarness):
+    """The maintenance path closes the site for real before it stops or starts anything, and reopens it only after a request shows the new release.
+
+    The fake Docker has no DNS or container addresses: what these tests pin is the order of the steps, the persisted routing file, the markers and what
+    Nginx has loaded (state['nginx_route']). The real Nginx, Docker DNS and HTTP behaviour is the deployment rehearsal's (tests/integration/infrastructure).
+    """
+    MAINTENANCE_ROUTE = 'server 127.0.0.1:5000;\n'
+
+    def reloads(self):
+        return [i for i, a in enumerate(self.calls()) if a[-3:] == ['nginx', '-s', 'reload']]
+
+    def probes(self, *, failing=False):
+        return [i for i, a in enumerate(self.calls()) if a[:1] == ['host-curl'] and ('--fail' in a) == failing]
+
+    def assert_closed_and_consistent(self, result):
+        """What a failed attempt to reopen the site leaves: closed, written down as closed, loaded as closed, the candidate gone."""
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual((self.root / '.deploy/routing/web.conf').read_text(), self.MAINTENANCE_ROUTE)
+        self.assertIn('127.0.0.1:5000', self.state['nginx_route'])
+        self.assertFalse((self.root / '.deploy/new-release-live').exists())
+        self.assertEqual(self.running('web'), [])
+        self.assertEqual([c['id'] for c in self.state['containers'] if c['service'] == 'web' and c['id'] != 'web-old'], [])
+        self.assertEqual(self.running('scheduler'), [])
+
+    def test_the_maintenance_route_is_loaded_and_proven_before_anything_stops_and_traffic_moves_only_after_a_proof(self):
+        self.live(R1)
+        self.state['registry'][R2] = image('r2')
+        result = self.deploy(R2, '--maintenance')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertGreaterEqual(len(self.reloads()), 2, 'one reload closes the site before anything stops, another switches the new release in')
+        self.assertGreaterEqual(len(self.probes()), 1, 'a request must show the maintenance page before anything stops')
+        first_reload, switch_reload = self.reloads()[:2]
+        closed_proof = self.probes()[0]
+        stop = self.compose_index('stop', 'web', 'scheduler')
+        start = self.index(lambda a: '--force-recreate' in a and a[-1] == 'web')
+        # Close (reload, then a request that must show the maintenance page), stop, start the candidate, switch (reload), then a request that must show the release.
+        self.assertGreaterEqual(len(self.probes(failing=True)), 1)
+        self.assertTrue(first_reload < closed_proof < stop < start < switch_reload < self.probes(failing=True)[0])
+        self.assertIn('web01', (self.root / '.deploy/routing/web.conf').read_text())
+        self.assertFalse((self.root / '.deploy/new-release-live').exists())
+
+    def test_a_failure_before_the_site_is_closed_puts_the_previous_routing_back_and_stops_nothing(self):
+        self.live(R1)
+        self.state['registry'][R2] = image('r2')
+        (self.root / '.deploy/routing').mkdir()
+        (self.root / '.deploy/routing/web.conf').write_text('server web-old:5000;\n')
+        self.env['BMH_FAIL_NTH'] = 'nginx -t:1'
+        result = self.deploy(R2, '--maintenance')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Nginx could not be switched to the maintenance page', result.stderr)
+        self.assertIn('The previous routing was put back and loaded; nothing was stopped.', result.stderr)
+        self.assertEqual((self.root / '.deploy/routing/web.conf').read_text(), 'server web-old:5000;\n')
+        self.assertFalse(self.ran(lambda a: compose_command(a)[:1] == ['stop']))
+        self.assertEqual(self.web_images(), [R1])
+        self.assertFalse((self.root / '.deploy/new-release-live').exists())
+
+    def test_a_reload_that_fails_when_the_new_release_is_switched_in_closes_the_site_again(self):
+        self.live(R1)
+        self.state['registry'][R2] = image('r2')
+        self.env['BMH_FAIL_NTH'] = '-s reload:2'
+        result = self.deploy(R2, '--maintenance')
+        self.assert_closed_and_consistent(result)
+        self.assertIn('Nginx did not serve the new release', result.stderr)
+        self.assertIn('on the maintenance page again (a request confirmed it)', result.stderr)
+        # The last thing done is the proof that the maintenance page is what Nginx serves.
+        self.assertLess(self.reloads()[-1], self.probes()[-1])
+
+    def test_a_good_reload_followed_by_a_failed_public_check_closes_the_site_again(self):
+        self.live(R1)
+        self.state['registry'][R2] = image('r2')
+        self.env.update(BMH_RELEASE_NOT_SERVED='1', BMH_SMOKE_ATTEMPTS='2')
+        result = self.deploy(R2, '--maintenance')
+        self.assert_closed_and_consistent(result)
+        self.assertEqual(len(self.reloads()), 3)  # close, switch (accepted), close again
+        self.assertLess(self.reloads()[-1], self.probes()[-1])
+        self.assertIn('on the maintenance page again (a request confirmed it)', result.stderr)
+
+    def test_when_the_maintenance_page_cannot_be_loaded_again_the_failure_says_protection_is_unverified(self):
+        self.live(R1)
+        self.state['registry'][R2] = image('r2')
+        self.env.update(BMH_RELEASE_NOT_SERVED='1', BMH_SMOKE_ATTEMPTS='2', BMH_FAIL_NTH='-s reload:3')
+        result = self.deploy(R2, '--maintenance')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('MAINTENANCE PROTECTION COULD NOT BE VERIFIED', result.stderr)
+        # What is written down is still the maintenance route, and the candidate is gone: it cannot serve even though the last reload did not happen.
+        self.assertEqual((self.root / '.deploy/routing/web.conf').read_text(), self.MAINTENANCE_ROUTE)
+        self.assertEqual(self.running('web'), [])
+        self.assertFalse((self.root / '.deploy/new-release-live').exists())
+
+    def test_a_manual_maintenance_deploy_that_fails_after_the_switch_closes_the_site_again(self):
+        self.live(R1)
+        self.state['registry'][R2] = image('r2')
+        self.env['BMH_FAIL_NTH'] = 'up -d --no-deps nginx phpmyadmin:1'
+        result = self.deploy(R2, '--maintenance')
+        self.assert_closed_and_consistent(result)
+        self.assertIn('on the maintenance page again (a request confirmed it)', result.stderr)
+
+    def test_an_automatic_maintenance_deploy_that_fails_after_the_switch_stays_live_and_marked_for_cd(self):
+        self.live(R2)
+        self.write_versions(DB_VERSION='8.0.99')
+        self.env['BMH_FAIL_NTH'] = 'up -d --no-deps nginx phpmyadmin:1'
+        result = self.deploy(R2)
+        self.assertNotEqual(result.returncode, 0)
+        # CD decides what to do with it: the marker says the release took traffic, and it keeps running behind the routing that names it.
+        self.assertTrue((self.root / '.deploy/new-release-live').exists())
+        self.assertEqual(self.web_images(), [R2])
+        self.assertNotIn('127.0.0.1', (self.root / '.deploy/routing/web.conf').read_text())
+        self.assertNotIn('maintenance page again', result.stderr)
 
 
 if __name__ == '__main__':
