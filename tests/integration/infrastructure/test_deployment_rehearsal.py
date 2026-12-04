@@ -100,7 +100,7 @@ class TestDeploymentRehearsal(unittest.TestCase):
         self.docker('image', 'tag', candidate, base)
         self.images.append(base)
         self.base = base
-        for release, image in zip(('release-a',), self.images):
+        for release, image in zip((REVISIONS[0],), self.images):
             recipe = self.work / 'Dockerfile.rehearsal'
             recipe.write_text(f'FROM {base}\nENV STATIC_FILE_VERSION={release}\n'
                 'LABEL io.bmh.app="true"\nUSER root\n'
@@ -230,7 +230,7 @@ os.execv({real_openssl!r}, [{real_openssl!r}, *args])
         """The real deploy.sh of the release that goes with the image (the first image is revision a, the second is b), as CD runs it."""
         release = self.releases[1] if args and args[0] == self.images[1] else self.releases[0]
         try:
-            self.run_command(['bash', str(release / 'scripts/deploy.sh'), *args], cwd=self.work, env=dict(self.environment, **environment))
+            return self.run_command(['bash', str(release / 'scripts/deploy.sh'), *args], cwd=self.work, env=dict(self.environment, **environment))
         except AssertionError as error:
             debug = self.work / 'curl-debug.log'
             details = debug.read_text() if debug.exists() else 'No HTTPS probe reached curl'
@@ -256,7 +256,7 @@ os.execv({real_openssl!r}, [{real_openssl!r}, *args])
             Path(directory).chmod(0o500)
         return folder
 
-    def ansible(self, tasks, become_user=None, **variables):
+    def ansible(self, tasks, become_user=None, environment=None, **variables):
         """Run Ansible tasks on this machine as a play of the real playbooks does: the deploy user's sudo, the same variables, nothing else replaced."""
         import yaml  # only the runs that provision with Ansible have PyYAML; the module must import without it, as the other test images lack it
         folder = self.work / 'ansible'
@@ -269,7 +269,7 @@ os.execv({real_openssl!r}, [{real_openssl!r}, *args])
         if become_user:
             play['become_user'] = become_user
         (folder / 'play.yml').write_text(yaml.safe_dump([play]))
-        env = dict(os.environ, ANSIBLE_LOCAL_TEMP=str(folder / 'local'), ANSIBLE_NOCOLOR='1')
+        env = dict(os.environ, ANSIBLE_LOCAL_TEMP=str(folder / 'local'), ANSIBLE_NOCOLOR='1', **(environment or {}))
         result = subprocess.run(['ansible-playbook', '-i', 'localhost,', '-c', 'local', 'play.yml'], cwd=folder, env=env,
                                 capture_output=True, text=True, timeout=240)
         if result.returncode:
@@ -312,6 +312,49 @@ os.execv({real_openssl!r}, [{real_openssl!r}, *args])
         output = self.ansible(self.tasks('tasks/release.yml', 'Make sure Nginx has a certificate to start with') +
                               [{'ansible.builtin.debug': {'msg': 'OUTCOME {{ bmh_placeholder.stdout }}'}}], become_user=getpass.getuser())
         return re.search(r'OUTCOME ([^"\n]*)', output)[1]
+
+    def record_previous_images(self):
+        """What the deploy playbook writes for CD's rollback before it deploys (tasks/release.yml), read from the containers that run now."""
+        runner = self.work / 'runner-temp'
+        runner.mkdir(exist_ok=True)
+        self.ansible(self.tasks('tasks/release.yml', 'Read the images running before this deploy', 'Record the images running before this deploy'),
+                     become_user=getpass.getuser(), environment={'RUNNER_TEMP': str(runner)})
+        return json.loads((runner / 'previous-images.json').read_text())
+
+    def assert_the_record_names_the_release_that_runs(self, revision):
+        """The record is the running images and the commit they were built from, and that commit is the release folder whose files rollback would use."""
+        record = self.record_previous_images()
+        self.assertEqual(record, {'image': self.running_image(), 'nginx_image': self.docker('inspect', '-f', '{{.Config.Image}}', self.compose('ps', '-q', 'nginx')),
+                                  'revision': revision})
+        self.assertTrue((self.work / 'releases' / revision / 'docker-compose.prod.yml').is_file())
+        self.assertEqual(os.readlink(self.work / 'current'), 'releases/' + revision)
+
+    def data_services_up(self):
+        """MySQL and Redis started the way deploy.sh starts them (same Compose files and variable files), so it finds them unchanged and keeps them."""
+        release = self.releases[0]
+        files = f'{release / "docker-compose.prod.yml"}:{self.work / "rehearsal.yml"}'
+        self.run_command([self.engine, 'compose', '--project-directory', str(self.work), '--env-file', str(release / 'versions.env'),
+                          '--env-file', str(self.work / '.env'), 'up', '-d', '--wait', '--wait-timeout', '180', '--no-deps', 'db', 'redis'],
+                         cwd=self.work, env=dict(self.environment, COMPOSE_FILE=files, BMH_RELEASE_DIR=str(release)))
+
+    def sql(self, statement):
+        return self.docker('exec', self.compose('ps', '-q', 'db'), 'mysql', '--defaults-extra-file=/run/secrets/mysql_root_cnf', '-N', 'bmh_db', '-e', statement)
+
+    def an_existing_database_at_its_first_revision(self):
+        """An application database made by the first migration only (forward, no downgrade) and holding synthetic rows: what a server has before an upgrade."""
+        self.data_services_up()
+        self.compose('run', '--rm', '--no-deps', '-T', 'web', 'python', '-c', """
+from application import create_stack_migration_app
+from flask_migrate import upgrade
+from app import database
+app = create_stack_migration_app()
+with app.app_context():
+    upgrade(directory=database.MIGRATIONS, revision='25bbdd55ead1')
+""")
+        self.sql("INSERT INTO cvs_member (id, id_dav, cpf, full_name) VALUES (1, 'SYN1', '000.000.000-91', 'Synthetic Migration One'), "
+                 "(2, 'SYN2', '000.000.000-92', 'Synthetic Migration Two')")
+        self.assertEqual(self.sql('SELECT version_num FROM alembic_version'), '25bbdd55ead1')
+        self.assertEqual(self.sql('SELECT COUNT(*) FROM cvs_member'), '2')
 
     def lineage(self, days):
         """A self-signed certificate in Certbot's own folder, made by the production Certbot service (root, its capabilities, read-only filesystem)."""
@@ -505,9 +548,29 @@ with app.app_context():
         self.assertEqual(self.provision_placeholder(), 'created the placeholder certificate')
         self.assertEqual(self.owner_and_mode(self.work / 'nginx/tls/bundle.pem'), (0, '0o600'))
         self.assertEqual(self.provision_placeholder(), 'kept the existing certificate')
-        self.deploy(self.images[0])
+        # The first deploy of this release finds a database that already holds data, at the first migration: nothing is running yet and no `current` exists, so
+        # CD's rollback record is empty.
+        self.an_existing_database_at_its_first_revision()
+        self.assertEqual(self.record_previous_images(), {'image': '', 'nginx_image': '', 'revision': ''})
+        output = self.deploy(self.images[0])
+        # The deploy found the pending migrations, backed up the database as it was, and only then migrated it.
+        self.assertLess(output.index('== Checking the database schema =='), output.index('== Backing up the database =='))
+        self.assertLess(output.index('== Backing up the database =='), output.index('== Migrating the database =='))
+        backups = sorted((self.work / 's3/mysql/pre-migration').glob('*.sql.gz'))
+        self.assertEqual(len(backups), 1, backups)
+        import gzip
+        with gzip.open(backups[0], 'rt', errors='replace') as stream:
+            dump = stream.read()
+        self.assertIn('Synthetic Migration One', dump)
+        self.assertIn("'25bbdd55ead1'", dump)
+        self.assertNotIn('CREATE TABLE `flask_sessions`', dump)      # a later migration's table: the backup is of the database before it ran
+        self.assertNotEqual(self.sql('SELECT version_num FROM alembic_version'), '25bbdd55ead1')
+        self.assertEqual(self.sql('SELECT COUNT(*) FROM cvs_member'), '2')
+        self.assertEqual(self.sql("SELECT COUNT(*) FROM cvs_member WHERE full_name LIKE 'Synthetic Migration %'"), '2')
+        self.compose('run', '--rm', '--no-deps', '-T', 'web', 'python', '-m', 'app.database', '--check')   # exit 0: the database matches this release's head
         self.assertEqual(os.readlink(self.work / 'current'), 'releases/' + REVISIONS[0])
         self.assertFalse((self.work / '.deploy/previous-release').exists())
+        self.assert_the_record_names_the_release_that_runs(REVISIONS[0])
         # The release's own files stay read-only and its secrets are found in the shared state, not in it.
         self.assertFalse(os.access(self.releases[0] / 'REVISION', os.W_OK))
         self.assertFalse((self.releases[0] / '.deploy').exists())
@@ -519,9 +582,9 @@ with app.app_context():
         # Build the next candidate only after initial deployment cleanup, just as
         # a registry candidate is pulled immediately before its own deployment.
         recipe = self.work / 'Dockerfile.rehearsal'
-        recipe.write_text(f'FROM {self.base}\nENV STATIC_FILE_VERSION=release-b\n'
+        recipe.write_text(f'FROM {self.base}\nENV STATIC_FILE_VERSION={REVISIONS[1]}\n'
             'LABEL io.bmh.app="true"\nUSER root\n'
-            'RUN echo "release-b" > /app/app/static/rehearsal-cold.js\nUSER appuser\n')
+            f'RUN echo "{REVISIONS[1]}" > /app/app/static/rehearsal-cold.js\nUSER appuser\n')
         self.docker('build', '-f', str(recipe), '-t', self.images[1], str(self.work))
         self.compose('run', '--rm', '--no-deps', '-T', 'web', 'python', '/test-support/seed.py')
         self.compose('run', '--rm', '--no-deps', '-T', 'web', 'python', '-c', """
@@ -570,10 +633,11 @@ with app.app_context():
             self.deploy(self.images[1])
             self.assertEqual(os.readlink(self.work / 'current'), 'releases/' + REVISIONS[1])
             self.assertEqual((self.work / '.deploy/previous-release').read_text(), REVISIONS[0] + '\n')
+            self.assert_the_record_names_the_release_that_runs(REVISIONS[1])
             # Cold previous-release asset remains available after its app is gone.
-            with urllib.request.urlopen(base + '/static/releases/release-a/rehearsal-cold.js',
+            with urllib.request.urlopen(base + f'/static/releases/{REVISIONS[0]}/rehearsal-cold.js',
                                         context=context, timeout=15) as response:
-                self.assertEqual(response.read().strip(), b'release-a')
+                self.assertEqual(response.read().strip(), REVISIONS[0].encode())
             self.deploy(self.images[1])
             self.docker('image', 'inspect', self.images[0])
             # A rollback is the same command with the older image, still on the server.
@@ -599,9 +663,9 @@ with app.app_context():
         deadline = time.monotonic() + 30
         while True:
             try:
-                with urllib.request.urlopen(base + '/static/releases/release-b/rehearsal-cold.js',
+                with urllib.request.urlopen(base + f'/static/releases/{REVISIONS[1]}/rehearsal-cold.js',
                                             context=context, timeout=5) as response:
-                    self.assertEqual(response.read().strip(), b'release-b')
+                    self.assertEqual(response.read().strip(), REVISIONS[1].encode())
                 break
             except urllib.error.URLError:
                 if time.monotonic() >= deadline: raise
