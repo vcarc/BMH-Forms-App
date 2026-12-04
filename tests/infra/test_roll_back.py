@@ -150,13 +150,15 @@ class TestTheRecordTheDeployWritesIsTheOneRollBackReads(RollBackCase):
         (root / "releases").mkdir(parents=True, exist_ok=True)
         if current:
             (root / "current").symlink_to("releases/" + current)
-        (self.temp / "bin/docker").write_text(FAKE_DOCKER)
-        (self.temp / "bin/docker").chmod(0o755)
+        # Only the stand-in for Docker goes first on PATH: the stubs of ssh and ansible-playbook for roll_back.sh live in another folder, and the real Ansible runs here.
+        (self.temp / "docker-bin").mkdir(exist_ok=True)
+        (self.temp / "docker-bin/docker").write_text(FAKE_DOCKER)
+        (self.temp / "docker-bin/docker").chmod(0o755)
         tasks = {task["name"]: task for task in yaml.safe_load((ROOT / "infra/ansible/tasks/release.yml").read_text())}
         play = self.temp / "record.yml"
         play.write_text(yaml.safe_dump([dict(name="Record", hosts="localhost", gather_facts=False, vars=dict(bmh_root=str(root)),
                                               tasks=[tasks["Read the images running before this deploy"], tasks["Record the images running before this deploy"]])]))
-        env = dict(os.environ, PATH=f"{self.temp / 'bin'}:{os.environ['PATH']}", RUNNER_TEMP=str(self.temp), FAKE_CONTAINERS=json.dumps(containers),
+        env = dict(os.environ, PATH=f"{self.temp / 'docker-bin'}:{os.environ['PATH']}", RUNNER_TEMP=str(self.temp), FAKE_CONTAINERS=json.dumps(containers),
                    ANSIBLE_LOCAL_TEMP=str(self.temp / "local"), ANSIBLE_REMOTE_TEMP=str(self.temp / "remote"), ANSIBLE_NOCOLOR="1")
         (self.temp / "previous-images.json").unlink(missing_ok=True)
         result = subprocess.run(["ansible-playbook", "-i", "localhost,", "-c", "local", str(play)], env=env, capture_output=True, text=True, timeout=120)
