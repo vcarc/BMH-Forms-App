@@ -6,6 +6,7 @@
 # The `current` link is not used for this: a deploy that was cut short can leave it behind the containers that run.
 - name: Read the images running before this deploy
   ansible.builtin.shell: |
+    set -o pipefail
     web_id=
     for service in web nginx; do
       running=$(docker ps -q --filter "label=com.docker.compose.service=$service" --filter status=running)
