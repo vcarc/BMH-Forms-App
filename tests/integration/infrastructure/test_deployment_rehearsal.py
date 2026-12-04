@@ -7,15 +7,22 @@ AWS/staging acceptance.
 
 What the fixture still replaces, and what that leaves for staging (each is needed to run safely outside AWS):
 - MySQL's data directory is a tmpfs and Redis has no volume: the data is disposable. The second test restores a MySQL volume. Not validated here:
-  the server's real volumes and their ownership.
+  the server's real volumes and their ownership. MySQL's command is the production one, unchanged.
 - Nginx publishes 443 on a loopback port of Docker's choosing (the runner's 80 and 443 are not ours), and the client's name lookup is mapped to it.
-  Not validated: the firewall, the public address, DNS.
+  Not validated: the firewall, the public address, DNS. The Compose network is Docker's default one; there is no network alias: Nginx finds phpMyAdmin (a real
+  container of the production image) by its service name, as on a server, so a stopped phpMyAdmin is really unresolvable. The second test fixes the web
+  container's address (a subnet of its own, only there) so that a replacement container gets the address of the one it replaces, as it did on staging.
+  That fixes the address, not the lookup: names are still resolved by Docker's DNS, the container is really recreated and Nginx really reloads. It cannot show
+  a failure to follow an address that changes; the first test, where a rolling deploy starts a new web container with a new address, does.
 - web and scheduler get a read-only test-support mount and BMH_DISPOSABLE_STACK, which load synthetic application secrets (no Parameter Store).
   Not validated: the real values of the application's secrets.
 - Only `aws` is a double (backups go to a folder). Not validated: IAM, S3, SNS, CloudWatch.
-- `certbot certonly` (the ACME call) is answered by the docker double, and BMH_ACME_SERVER makes scripts/renew-certificate.sh treat the certificate as
+- `certbot certonly` (the ACME call) is answered by the docker wrapper, and BMH_ACME_SERVER makes scripts/renew-certificate.sh treat the certificate as
   untrusted, as for a test CA; the certificate in Certbot's folder is self-signed. The rest of the real script runs: publication by the hardened Certbot
   service, the reload, the served-certificate check and the known-good copy. Not validated: public ACME issuance and the real trust chain.
+- The `docker`, `curl` and `openssl` commands the scripts run are wrappers that hand every call to the real program, only with the Compose override added, the
+  loopback port of the published 443 translated, and, when a test sets BMH_REHEARSAL_FAIL or BMH_REHEARSAL_RELEASE_NOT_SERVED, one chosen call made to fail the way
+  a real failure of that command would (nginx -t, a reload, a public release check). Nothing else is simulated: Nginx, Docker's DNS and the HTTP answers are real.
 - `.env` and `.deploy/environment` are written by the test with synthetic values; the rest of what Configure writes is not run here.
 Everything else is the production configuration: capabilities, users, read-only filesystems, mounts, health checks and file ownership are not overridden.
 """
@@ -134,7 +141,6 @@ class TestDeploymentRehearsal(unittest.TestCase):
   db:
     volumes: !reset []
     tmpfs: [/var/lib/mysql]
-    command: [mysqld, --character-set-server=utf8mb4, --collation-server=utf8mb4_unicode_ci]
   redis:
     volumes: !reset []
   web: &test-app
@@ -148,12 +154,6 @@ class TestDeploymentRehearsal(unittest.TestCase):
     <<: *test-app
   nginx:
     ports: !override ['127.0.0.1::443']
-    networks:
-      bmh-network:
-        aliases: [phpmyadmin]
-networks:
-  bmh-network:
-    internal: false
 """)
         self.compose_command = [self.engine, 'compose', '--project-name', self.project, '--project-directory', str(self.work),
             '--env-file', '/dev/null', '-f', str(self.releases[0] / 'docker-compose.prod.yml'), '-f', str(override)]
@@ -177,6 +177,19 @@ if args[:1] == ['compose'] and '-f' not in args:
         args = ['compose', '-f', {str(self.releases[0] / 'docker-compose.prod.yml')!r}, '-f', {str(override)!r}, *args[1:]]
 if 'certonly' in args:
     sys.exit(0)  # scripts/renew-certificate.sh asking Certbot to issue: the one call that needs the public ACME service
+# BMH_REHEARSAL_FAIL='test:N' or 'reload:N': the Nth `nginx -t` (or `nginx -s reload`) the deploy asks for is run for real, with an argument the real Nginx
+# rejects: a configuration file that does not exist, or a signal that does not exist. The failure, its message and its exit status are Nginx's own.
+fail = os.environ.get('BMH_REHEARSAL_FAIL')
+if fail and 'exec' in args:
+    kind, number = fail.split(':')
+    signature = ['nginx', '-t'] if kind == 'test' else ['nginx', '-s', 'reload']
+    if args[-len(signature):] == signature:
+        counts_file = {str(self.work / 'fail-counts.json')!r}
+        counts = json.load(open(counts_file)) if os.path.exists(counts_file) else {{}}
+        counts[kind] = counts.get(kind, 0) + 1
+        json.dump(counts, open(counts_file, 'w'))
+        if counts[kind] == int(number):
+            args = args + ['-c', '/nonexistent/nginx.conf'] if kind == 'test' else args[:-1] + ['bogus']
 if args[:2] == ['image', 'ls']:
     sys.exit(subprocess.call([{self.engine!r}, *args, {self.project + ':*'!r}]))
 os.execv({self.engine!r}, [{self.engine!r}, *args])
@@ -187,6 +200,8 @@ os.execv({self.engine!r}, [{self.engine!r}, *args])
 command = {self.compose_command!r} + ['port', 'nginx', '443']
 port = subprocess.check_output(command, text=True).strip().rsplit(':', 1)[1]
 args = sys.argv[1:]
+if os.environ.get('BMH_REHEARSAL_RELEASE_NOT_SERVED') and '--fail' in args:
+    sys.exit(22)  # the check that asks whether visitors get the new release; the maintenance probe (no --fail) still reaches the real Nginx
 index = args.index('--resolve')
 args[index + 1] = 'synthetic.example.test:' + port + ':127.0.0.1'
 args = [a.replace('https://synthetic.example.test/', 'https://synthetic.example.test:' + port + '/') for a in args]
@@ -472,22 +487,65 @@ with app.app_context():
 """)
         self.assertRegex(self.synthetic_rows(), r'^[1-9]\d* 1$')
 
+    # ---- What a visitor gets, from the real Nginx over real HTTPS ----
+    def public(self, path):
+        """(status, lower-case headers) of one request to the published 443, without following redirects."""
+        port = self.compose('port', 'nginx', '443').rsplit(':', 1)[1]
+
+        class NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *args, **kwargs):
+                return None
+        opener = urllib.request.build_opener(NoRedirect, urllib.request.HTTPSHandler(context=ssl._create_unverified_context()))
+        try:
+            with opener.open(f'https://{self.DOMAIN}:{port}{path}', timeout=15) as response:
+                return response.status, {name.lower(): value for name, value in response.headers.items()}
+        except urllib.error.HTTPError as error:
+            return error.code, {name.lower(): value for name, value in error.headers.items()}
+
+    def running_services(self):
+        return set(self.docker('ps', '--filter', 'label=com.docker.compose.project=' + self.project, '--format',
+                               '{{.Label "com.docker.compose.service"}}').split())
+
+    def assert_the_maintenance_page_is_served(self):
+        """What protects the site, from the real Nginx: every request gets 503 with Retry-After and no-store, and none carries a release header (only the
+        application sends one, so its absence shows nothing of the application is answering)."""
+        status, headers = self.public('/login')
+        self.assertEqual(status, 503, headers)
+        self.assertIn('retry-after', headers)
+        self.assertEqual(headers.get('cache-control'), 'no-store')
+        self.assertNotIn('x-bmh-release', headers)
+
+    def assert_the_branded_page_and_the_phpmyadmin_path(self):
+        """The logo is served by Nginx itself, and the phpMyAdmin path shows the maintenance page while the application cannot be asked who the visitor is."""
+        status, headers = self.public('/maintenance/logo.png')
+        self.assertEqual((status, headers.get('content-type')), (200, 'image/png'))
+        self.assertEqual(self.public('/admin/phpmyadmin/')[0], 503)
+
+    def assert_the_site_is_closed_and_the_state_says_so(self, web_containers):
+        """A failed attempt to reopen the site leaves it closed, and what is written down is what runs. First what a visitor gets (a candidate with the address of
+        the web container it replaced must not be reachable), then: the restore marker is kept, the new release is not marked as live, the routing file is the
+        maintenance route, no application container runs and the container the attempt started is gone."""
+        self.assert_the_maintenance_page_is_served()
+        self.assertTrue((self.work / '.deploy/restore-in-progress').exists())
+        self.assertFalse((self.work / '.deploy/new-release-live').exists())
+        self.assertEqual((self.work / '.deploy/routing/web.conf').read_text(), 'server 127.0.0.1:5000;\n')
+        self.assertFalse({'web', 'scheduler', 'phpmyadmin'} & self.running_services())
+        self.assertEqual(set(self.compose('ps', '-a', '-q', 'web').split()), web_containers)
+
     def restore_through_current(self, key, context):
         """The operator's procedure of scripts/restore.sh, command by command, on the deployed stack and the backup just taken."""
         rows = self.synthetic_rows()
-        port = self.compose('port', 'nginx', '443').rsplit(':', 1)[1]
         marker = self.work / '.deploy/restore-in-progress'
-        services = lambda: set(self.docker('ps', '--filter', 'label=com.docker.compose.project=' + self.project, '--format',
-                                           '{{.Label "com.docker.compose.service"}}').split())
+        services = self.running_services
         # 1. Maintenance: the marker is written and everything that writes to the database stops; Nginx, MySQL and Redis stay up and the page says so.
         entered = self.run_through_current('restore.sh', 'maintenance-on')
         self.assertEqual(entered.returncode, 0, entered.stdout + entered.stderr)
         self.assertTrue(marker.exists())
         self.assertTrue({'nginx', 'db', 'redis'} <= services())
         self.assertFalse({'web', 'scheduler', 'phpmyadmin'} & services())
-        with self.assertRaises(urllib.error.HTTPError) as page:
-            urllib.request.urlopen(f'https://{self.DOMAIN}:{port}/login', context=context, timeout=10)
-        self.assertEqual(page.exception.code, 503)
+        self.assert_the_maintenance_page_is_served()
+        with self.subTest('the branded page and the phpMyAdmin path while the application is stopped'):
+            self.assert_the_branded_page_and_the_phpmyadmin_path()
         # A normal deploy refuses to start the application during the window, and the restore refuses a database that still has tables.
         with self.assertRaises(AssertionError) as refused:
             self.deploy(self.images[0])
@@ -495,21 +553,49 @@ with app.app_context():
         not_empty = self.run_through_current('restore.sh', key, AWS_PROFILE='bmh-restore-staging')
         self.assertNotEqual(not_empty.returncode, 0)
         self.assertIn('is not empty; nothing was restored', not_empty.stderr)
-        # 2. The operator empties the database on purpose, as MySQL root, then restores the backup from S3 (the double) with the restore profile.
+        # 2. The operator empties the database on purpose, as MySQL root, then restores the backup from S3 (the double) with the restore profile. The database is
+        # recreated as it was created (character set, collation, no default encryption), which is what a real restore needs.
         database = self.compose('ps', '-q', 'db')
-        self.docker('exec', database, 'mysql', '--defaults-extra-file=/run/secrets/mysql_root_cnf', '-e', 'DROP DATABASE bmh_db; CREATE DATABASE bmh_db')
+        self.docker('exec', database, 'mysql', '--defaults-extra-file=/run/secrets/mysql_root_cnf', '-e',
+                    "DROP DATABASE bmh_db; CREATE DATABASE bmh_db DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT ENCRYPTION='N'")
         restored = self.run_through_current('restore.sh', key, AWS_PROFILE='bmh-restore-staging')
         self.assertEqual(restored.returncode, 0, restored.stdout + restored.stderr)
         self.assertIn('Restore complete', restored.stdout)
         # The application stays stopped, with the marker, until the documented deploy.
         self.assertTrue(marker.exists())
         self.assertFalse({'web', 'scheduler'} & services())
-        # 3. deploy.sh --maintenance checks and starts it, then ends the window: the data is back, the site answers and the marker is gone.
+        # 3. The deploy that ends the window fails where it could reopen the site by accident, and the site stays closed each time: the candidate web container has
+        # the address of the one it replaces (fixed in this test), so a stale Nginx upstream would send visitors straight to it.
+        web_containers = set(self.compose('ps', '-a', '-q', 'web').split())
+        for label, failure, expected in (
+                ('nginx -t fails before the site is closed', {'BMH_REHEARSAL_FAIL': 'test:1'}, 'Nginx could not be switched to the maintenance page'),
+                ('a reload fails when the new release is switched in', {'BMH_REHEARSAL_FAIL': 'reload:2'}, 'did not serve the new release'),
+                ('the reload works but the release is not served', {'BMH_REHEARSAL_RELEASE_NOT_SERVED': '1', 'BMH_SMOKE_ATTEMPTS': '2'}, 'did not serve the new release')):
+            with self.subTest(label):
+                (self.work / 'fail-counts.json').unlink(missing_ok=True)
+                with self.assertRaises(AssertionError) as failed:
+                    self.deploy(self.images[0], '--maintenance', **failure)
+                self.assertIn(expected, str(failed.exception))
+                self.assert_the_site_is_closed_and_the_state_says_so(web_containers)
+        # 4. Nginx restarts, as a reboot or a crash would restart it, while phpMyAdmin and the application are stopped: it must start (its phpMyAdmin upstream is
+        # looked up when used, not when the configuration loads) and the site must still be the maintenance page.
+        self.compose('restart', 'nginx')
+        deadline = time.monotonic() + 60
+        while self.docker('inspect', '-f', '{{.State.Health.Status}}', self.compose('ps', '-q', 'nginx')) != 'healthy':
+            self.assertLess(time.monotonic(), deadline, 'Nginx did not start with phpMyAdmin stopped')
+            time.sleep(1)
+        self.assert_the_site_is_closed_and_the_state_says_so(web_containers)
+        # 5. The same command without the failure ends the window, with no phpMyAdmin started by hand: the data is back, the site answers and the marker is gone.
         self.deploy(self.images[0], '--maintenance')
         self.assertFalse(marker.exists())
+        self.assertFalse((self.work / '.deploy/new-release-live').exists())
+        self.assertNotIn('127.0.0.1', (self.work / '.deploy/routing/web.conf').read_text())
+        self.assertTrue({'web', 'scheduler', 'phpmyadmin', 'nginx'} <= services())
         self.assertEqual(self.synthetic_rows(), rows)
-        with urllib.request.urlopen(f'https://{self.DOMAIN}:{self.compose("port", "nginx", "443").rsplit(":", 1)[1]}/login', context=context, timeout=15) as response:
-            self.assertEqual(response.status, 200)
+        status, headers = self.public('/login')
+        self.assertEqual((status, headers.get('x-bmh-release')), (200, REVISIONS[0]))
+        # phpMyAdmin is behind the application's check: an anonymous visitor is refused with the application's own 403, not the maintenance page.
+        self.assertEqual(self.public('/admin/phpmyadmin/')[0], 403)
 
     def leave_a_placeholder_to_the_deploy_user(self):
         """What the task did before it ran as root: a one-day self-signed bundle written by the deploy user with umask 077, plus the marker."""
@@ -703,6 +789,12 @@ with app.app_context():
         volume_text = volume_text.replace('  redis:\n    volumes: !reset []\n', '', 1)
         self.assertNotEqual(volume_text, text)
         self.assertNotIn('  redis:', volume_text)
+        # The web container gets a fixed address on a subnet of this test's own (only here: a rolling deploy runs two web containers, which cannot share one). A
+        # replacement then has the address of the container it replaces, as on staging, so the stale-upstream failure does not depend on Docker's choice.
+        volume_text = volume_text.replace('  web: &test-app\n    environment:', '  web: &test-app\n    networks:\n      bmh-network:\n        ipv4_address: 172.30.231.10\n    environment:', 1)
+        volume_text = volume_text.replace('  scheduler:\n    <<: *test-app\n', '  scheduler:\n    <<: *test-app\n    networks: !override [bmh-network]\n', 1)
+        volume_text += 'networks:\n  bmh-network:\n    ipam:\n      config:\n        - subnet: 172.30.231.0/24\n'
+        self.assertEqual(volume_text.count('172.30.231.'), 2)
         override.write_text(volume_text)
         services = ('db', 'redis', 'nginx', 'phpmyadmin')
         containers = lambda: {service: self.compose('ps', '-q', service) for service in services}
@@ -753,7 +845,8 @@ with app.app_context():
         self.assertEqual(containers(), first)
 
         # A new MySQL flag and a new Redis flag, with no image change.
-        changed = volume_text.replace('--collation-server=utf8mb4_unicode_ci]', '--collation-server=utf8mb4_unicode_ci, --max-connections=77]')
+        # The production flags with one value changed (the production command is not overridden anywhere else in this fixture).
+        changed = volume_text.replace('  db:\n', '  db:\n    command: !override [--character-set-server=utf8mb4, --collation-server=utf8mb4_unicode_ci, --innodb-buffer-pool-size=256M, --max-connections=77]\n', 1)
         changed = changed.replace('  web: &test-app\n', '  redis:\n    command: !override [redis-server, --aclfile, /run/secrets/redis_acl, --maxmemory, 64mb]\n'
             '  web: &test-app\n', 1)
         self.assertEqual(changed.count('max-connections=77') + changed.count('64mb'), 2)
