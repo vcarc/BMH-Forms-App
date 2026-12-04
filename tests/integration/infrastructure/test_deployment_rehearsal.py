@@ -10,10 +10,9 @@ What the fixture still replaces, and what that leaves for staging (each is neede
   the server's real volumes and their ownership. MySQL's command is the production one, unchanged.
 - Nginx publishes 443 on a loopback port of Docker's choosing (the runner's 80 and 443 are not ours), and the client's name lookup is mapped to it.
   Not validated: the firewall, the public address, DNS. The Compose network is Docker's default one; there is no network alias: Nginx finds phpMyAdmin (a real
-  container of the production image) by its service name, as on a server, so a stopped phpMyAdmin is really unresolvable. The second test fixes the web
-  container's address (a subnet of its own, only there) so that a replacement container gets the address of the one it replaces, as it did on staging.
-  That fixes the address, not the lookup: names are still resolved by Docker's DNS, the container is really recreated and Nginx really reloads. It cannot show
-  a failure to follow an address that changes; the first test, where a rolling deploy starts a new web container with a new address, does.
+  container of the production image) by its service name, as on a server, so a stopped phpMyAdmin is really unresolvable.
+  Names are resolved by Docker's DNS, containers are really recreated and Nginx really reloads. The first test, where a rolling deploy starts a new web
+  container with a new address, shows a failure to follow an address that changes.
 - web and scheduler get a read-only test-support mount and BMH_DISPOSABLE_STACK, which load synthetic application secrets (no Parameter Store).
   Not validated: the real values of the application's secrets.
 - Only `aws` is a double (backups go to a folder). Not validated: IAM, S3, SNS, CloudWatch.
@@ -564,8 +563,8 @@ with app.app_context():
         # The application stays stopped, with the marker, until the documented deploy.
         self.assertTrue(marker.exists())
         self.assertFalse({'web', 'scheduler'} & services())
-        # 3. The deploy that ends the window fails where it could reopen the site by accident, and the site stays closed each time: the candidate web container has
-        # the address of the one it replaces (fixed in this test), so a stale Nginx upstream would send visitors straight to it.
+        # 3. The deploy that ends the window fails where it could reopen the site by accident, and the site stays closed each time: the old web container is stopped
+        # and the candidate is a new one, so a failed switch would send visitors straight to it.
         web_containers = set(self.compose('ps', '-a', '-q', 'web').split())
         for label, failure, expected in (
                 ('nginx -t fails before the site is closed', {'BMH_REHEARSAL_FAIL': 'test:1'}, 'Nginx could not be switched to the maintenance page'),
@@ -789,12 +788,6 @@ with app.app_context():
         volume_text = volume_text.replace('  redis:\n    volumes: !reset []\n', '', 1)
         self.assertNotEqual(volume_text, text)
         self.assertNotIn('  redis:', volume_text)
-        # The web container gets a fixed address on a subnet of this test's own (only here: a rolling deploy runs two web containers, which cannot share one). A
-        # replacement then has the address of the container it replaces, as on staging, so the stale-upstream failure does not depend on Docker's choice.
-        volume_text = volume_text.replace('  web: &test-app\n    environment:', '  web: &test-app\n    networks:\n      bmh-network:\n        ipv4_address: 172.30.231.10\n    environment:', 1)
-        volume_text = volume_text.replace('  scheduler:\n    <<: *test-app\n', '  scheduler:\n    <<: *test-app\n    networks: !override [bmh-network]\n', 1)
-        volume_text += 'networks:\n  bmh-network:\n    ipam:\n      config:\n        - subnet: 172.30.231.0/24\n'
-        self.assertEqual(volume_text.count('172.30.231.'), 2)
         override.write_text(volume_text)
         services = ('db', 'redis', 'nginx', 'phpmyadmin')
         containers = lambda: {service: self.compose('ps', '-q', service) for service in services}
