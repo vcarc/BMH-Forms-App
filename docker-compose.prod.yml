@@ -186,10 +186,13 @@ services:
       start_period: 30s
     networks:
       - bmh-network
+    # The InnoDB log buffer is 16M, as on the MySQL 8.0 server this replaces (it recorded no log buffer waits in 9 days of uptime). MySQL 8.4 raised the
+    # default to 64M, which is resident in full. The other flags are the capacity of that server; every other setting keeps the image's default.
     command: >
       --character-set-server=utf8mb4
       --collation-server=utf8mb4_unicode_ci
       --innodb-buffer-pool-size=256M
+      --innodb-log-buffer-size=16M
       --max-connections=200
     logging: *default-logging
 
