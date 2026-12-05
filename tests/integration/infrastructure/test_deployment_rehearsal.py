@@ -400,6 +400,19 @@ with app.app_context():
         return subprocess.run(['bash', str(self.work / 'current/scripts' / script), *args], cwd=self.work, capture_output=True, text=True, timeout=300,
                               env=dict(self.environment, **self.host_environment(), **environment))
 
+    def trust_the_served_certificate(self):
+        """The certificate Nginx serves now, as curl's only trust anchor from here on (what the fixture's test CA would be on a server): later probes verify it normally."""
+        port = int(self.compose('port', 'nginx', '443').rsplit(':', 1)[1])
+        with socket.create_connection(('127.0.0.1', port), timeout=10) as connection:
+            with ssl._create_unverified_context().wrap_socket(connection, server_hostname=self.DOMAIN) as tls:
+                (self.work / 'served.pem').write_text(ssl.DER_cert_to_PEM_cert(tls.getpeercert(binary_form=True)))
+        self.environment['CURL_CA_BUNDLE'] = str(self.work / 'served.pem')
+
+    def pinned_probes(self):
+        """How many of the host's HTTPS probes had to skip the chain check for the placeholder (they are pinned to its key)."""
+        log = self.work / 'curl-debug.log'
+        return sum('--pinnedpubkey' in line for line in log.read_text().splitlines()) if log.exists() else 0
+
     def publish_with_the_real_script(self):
         """scripts/renew-certificate.sh as the timer runs it, with the real Certbot service and the real reload; only the ACME call is answered by a double."""
         acme = {'BMH_ACME_SERVER': 'https://acme.invalid/directory'}
@@ -428,6 +441,10 @@ with app.app_context():
         again = self.run_through_current('renew-certificate.sh', **acme)
         self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
         self.assertIn('The certificate bundle is unchanged', again.stdout)
+        # Until now every probe met the placeholder and was let through pinned to its key (the marker holds it). From here the served certificate is one curl is told
+        # to trust, so the probes of the deploys and the restore below verify it normally.
+        self.assertGreater(self.pinned_probes(), 0, 'the placeholder state was never exercised')
+        self.trust_the_served_certificate()
 
     def operational_scripts_work_through_current(self):
         """The backup and the health check against the deployed stack: its real database and backup account, its real secret files, no AWS."""
@@ -447,12 +464,8 @@ with app.app_context():
         self.assertIn('CREATE TABLE `alembic_version`', text)
         self.assertIn('CREATE TABLE `form_result`', text)
         self.assertIn('put-metric-data', (self.work / 'fake-calls.jsonl').read_text())
-        # The weekly and boot-time check: containers, HTTPS and the certificate's remaining days. The served certificate is self-signed, so curl is told to trust it.
-        port = int(self.compose('port', 'nginx', '443').rsplit(':', 1)[1])
-        with socket.create_connection(('127.0.0.1', port), timeout=10) as connection:
-            with ssl._create_unverified_context().wrap_socket(connection, server_hostname=self.DOMAIN) as tls:
-                (self.work / 'served.pem').write_text(ssl.DER_cert_to_PEM_cert(tls.getpeercert(binary_form=True)))
-        checked = self.run_through_current('server-maintenance.sh', 'check', CURL_CA_BUNDLE=str(self.work / 'served.pem'))
+        # The weekly and boot-time check: containers, HTTPS and the certificate's remaining days. The served certificate is self-signed, and curl was told to trust it.
+        checked = self.run_through_current('server-maintenance.sh', 'check')
         self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
         self.assertNotIn('ALERT', checked.stderr)
         return key
@@ -559,6 +572,31 @@ with app.app_context():
         rows = self.synthetic_rows()
         marker = self.work / '.deploy/restore-in-progress'
         services = self.running_services
+        # 0. Closing the site fails (the first `nginx -t` is rejected by the real Nginx) while the application serves: nothing is stopped, the previous routing is
+        # back, no restore window is open, visitors still get the application, the data is untouched and a restore is refused because maintenance was not entered.
+        routing = self.work / '.deploy/routing/web.conf'
+        routing_before, data_before = routing.read_text(), self.restored_data()
+        (self.work / 'fail-counts.json').unlink(missing_ok=True)
+        failed = self.run_through_current('restore.sh', 'maintenance-on', BMH_REHEARSAL_FAIL='test:1')
+        with self.subTest('closing the site fails where it was injected'):
+            self.assertNotEqual(failed.returncode, 0, failed.stdout)
+            counts = json.loads((self.work / 'fail-counts.json').read_text())
+            self.assertGreaterEqual(counts.get('test', 0), 1, counts)
+            self.assertIn('Previous routing restored and Nginx reloaded; public HTTP recovery was not verified', failed.stderr)
+        with self.subTest('the application and the scheduler keep running and visitors get the release'):
+            self.assertTrue({'nginx', 'web', 'scheduler'} <= services())
+            status, headers = self.public('/login')
+            self.assertEqual((status, headers.get('x-bmh-release')), (200, REVISIONS[0]))
+        with self.subTest('the routing file is as it was and no restore window is open'):
+            self.assertEqual(routing.read_text(), routing_before)
+            self.assertFalse(marker.exists())
+        with self.subTest('the data is intact'):
+            self.assertEqual(self.restored_data(), data_before)
+        with self.subTest('a restore is refused because maintenance was not entered'):
+            refused = self.run_through_current('restore.sh', key, AWS_PROFILE='bmh-restore-staging')
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertIn('Run scripts/restore.sh maintenance-on first', refused.stderr)
+        (self.work / 'fail-counts.json').unlink(missing_ok=True)
         # 1. Maintenance: the marker is written and everything that writes to the database stops; Nginx, MySQL and Redis stay up and the page says so.
         entered = self.run_through_current('restore.sh', 'maintenance-on')
         self.assertEqual(entered.returncode, 0, entered.stdout + entered.stderr)
@@ -857,7 +895,10 @@ with app.app_context():
         # reloads Nginx, checks what is served and keeps the known-good copy. The task keeps what Certbot published, and only root can read it.
         self.publish_with_the_real_script()
         published = self.bundle_fingerprint()
-        self.assertEqual(self.provision_placeholder(), 'kept the existing certificate')
+        # The fixture's test CA is never trusted, so the script kept the marker; the marker names the placeholder's key, not the published certificate's, so the
+        # task recognizes it as stale and removes it instead of replacing the certificate Certbot published.
+        self.assertEqual(self.provision_placeholder(), 'kept the existing certificate (the stale placeholder marker was removed)')
+        self.assertFalse((self.work / 'nginx/tls/.placeholder').exists())
         self.assertEqual(self.bundle_fingerprint(), published)
         # A good certificate that Nginx cannot load does not replace the one it serves: the known-good bundle is put back.
         self.known_good_survives_a_failed_publication()

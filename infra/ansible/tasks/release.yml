@@ -45,8 +45,10 @@
 
 # Nginx cannot start without a certificate, and Certbot (in https.yml, after the deploy) needs Nginx running to answer
 # its challenge. This task is the only place that creates a placeholder: a one-day self-signed certificate, written like the real one as a single bundle
-# (chain and key in nginx/tls/bundle.pem), marked with nginx/tls/.placeholder so deploy.sh and restore.sh skip the certificate chain in their HTTPS checks until
-# scripts/renew-certificate.sh publishes the real certificate and removes the marker (scripts/lib.sh: bmh_certificate_is_placeholder). A real bundle is never touched.
+# (chain and key in nginx/tls/bundle.pem), marked with nginx/tls/.placeholder. The marker holds the public key of this placeholder (sha256//base64, as curl pins
+# it): deploy.sh and restore.sh verify the certificate first and skip the chain check only for a certificate with exactly that key (scripts/lib.sh:
+# bmh_public_curl), until scripts/renew-certificate.sh publishes the real certificate and removes the marker. A real bundle is never touched, and a marker whose
+# key is not the bundle's (an interrupted renewal left it behind) is removed here instead of replacing that certificate with a placeholder.
 # It runs as root because the bundle must belong to root, as the real one does (Certbot's container writes that one as root): Nginx runs as root without
 # DAC_OVERRIDE, so it can read its certificate only when root owns it, and the deployment user could not read a root-owned bundle (and need not).
 # A placeholder is kept only when the bundle and its known-good copy are regular files owned by root with mode 0600 and it does not expire within the
@@ -67,10 +69,20 @@
     cd -- "$tls"
     # A regular file, not a link, owned by root with mode 0600: what Nginx (root without DAC_OVERRIDE) can read, and what Certbot's container writes.
     root_owned() { [ -f "$1" ] && [ ! -L "$1" ] && [ "$(stat -c '%u %a' "$1")" = '0 600' ]; }
+    # The public key of the first certificate in a file, as curl pins it; fails when the file holds none.
+    pin_of() { openssl x509 -in "$1" -pubkey -noout 2>/dev/null | openssl pkey -pubin -outform der 2>/dev/null | openssl dgst -sha256 -binary | openssl base64; }
     action='created the placeholder certificate'
     if [ -e bundle.pem ] || [ -L bundle.pem ]; then
       if [ ! -f .placeholder ]; then
         echo 'kept the existing certificate'
+        exit 0
+      fi
+      # A marker that names another key than the bundle's is stale: that bundle is not the placeholder, so it stays and the marker goes.
+      recorded=$(head -n 1 .placeholder 2>/dev/null || true)
+      own=$(pin_of bundle.pem) || own=
+      if [ -n "$own" ] && [[ $recorded =~ ^sha256//[A-Za-z0-9+/]{43}=$ ]] && [ "$recorded" != "sha256//$own" ]; then
+        rm -f .placeholder
+        echo 'kept the existing certificate (the stale placeholder marker was removed)'
         exit 0
       fi
       if ! root_owned bundle.pem || ! root_owned bundle.pem.good; then
@@ -87,13 +99,17 @@
     openssl req -x509 -nodes -days 1 -newkey rsa:2048 -keyout "$scratch/key.pem" -out "$scratch/cert.pem" \
       -subj "/CN=$DOMAIN" -addext "subjectAltName=DNS:$DOMAIN" >/dev/null 2>&1
     new=$(mktemp .bundle.XXXXXX)
+    pin=$(pin_of "$scratch/cert.pem")
     cat "$scratch/cert.pem" "$scratch/key.pem" > "$new"
     mv -fT "$new" bundle.pem
     # The placeholder is what Nginx is started with, so it is the first known-good bundle.
     good=$(mktemp .good.XXXXXX)
     cat bundle.pem > "$good"
     mv -fT "$good" bundle.pem.good
+    # Root's file that the deployment user reads (the key is public): it cannot be changed without root.
     marker=$(mktemp .marker.XXXXXX)
+    printf 'sha256//%s\n' "$pin" > "$marker"
+    chmod 0644 "$marker"
     mv -fT "$marker" .placeholder
     echo "$action"
   args:

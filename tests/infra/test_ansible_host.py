@@ -405,7 +405,13 @@ class TestHostConfiguration(unittest.TestCase):
                 changed, output = re.search(r'OUTCOME (\w+)\|([^"\n]*)', result.stdout).groups()
                 return changed == 'True', output
 
-            def expired_bundle(name):
+            def pin_of(path):
+                """The public key of the first certificate in a file, as curl pins it."""
+                return 'sha256//' + subprocess.check_output(
+                    f'openssl x509 -in {path} -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | openssl base64', shell=True, text=True).strip()
+
+            def expired_bundle(name, marker=True):
+                """An expired certificate in the bundle; marker writes the placeholder marker that names its key (as the task does for a placeholder)."""
                 key, request, certificate = str(folder / 'key.pem'), str(folder / 'request.csr'), str(folder / 'cert.pem')
                 subprocess.run(['openssl', 'req', '-new', '-nodes', '-newkey', 'rsa:2048', '-keyout', key,
                                 '-out', request, '-subj', '/CN=' + name], check=True, capture_output=True)
@@ -413,6 +419,8 @@ class TestHostConfiguration(unittest.TestCase):
                                 '-out', certificate], check=True, capture_output=True)
                 (ssl / 'bundle.pem').write_text(Path(certificate).read_text() + Path(key).read_text())
                 (ssl / 'bundle.pem').chmod(0o600)
+                if marker:
+                    (ssl / '.placeholder').write_text(pin_of(certificate) + '\n')
 
             def expires(path):
                 return subprocess.run(['openssl', 'x509', '-checkend', '3600', '-noout', '-in', str(path)],
@@ -425,6 +433,9 @@ class TestHostConfiguration(unittest.TestCase):
             # Nginx runs as root without DAC_OVERRIDE, so the placeholder must belong to root, as the bundle Certbot publishes does.
             owned_by_root = lambda *names: all((ssl / name).lstat().st_uid == 0 for name in names)
             self.assertTrue(owned_by_root('bundle.pem', 'bundle.pem.good', '.placeholder'))
+            # The marker names the placeholder's public key, which deploy.sh and restore.sh pin; the deployment user reads it, and only root can change it.
+            self.assertEqual((ssl / '.placeholder').read_text(), pin_of(ssl / 'bundle.pem') + '\n')
+            self.assertEqual(oct((ssl / '.placeholder').stat().st_mode & 0o777), '0o644')
             self.assertIn('DNS:staging.example.test', subprocess.check_output(
                 ['openssl', 'x509', '-in', str(ssl / 'bundle.pem'), '-noout', '-ext', 'subjectAltName'], text=True))
             first = (ssl / 'bundle.pem').read_text()
@@ -465,9 +476,16 @@ class TestHostConfiguration(unittest.TestCase):
 
             # A real certificate (no marker) is never touched, even when it is expired: Certbot renews it.
             (ssl / '.placeholder').unlink()
-            expired_bundle('real')
+            expired_bundle('real', marker=False)
             real = (ssl / 'bundle.pem').read_text()
             self.assertEqual(run(), (False, 'kept the existing certificate'))
+            self.assertEqual((ssl / 'bundle.pem').read_text(), real)
+            self.assertFalse((ssl / '.placeholder').exists())
+
+            # A marker that names another key than the bundle's (a renewal was interrupted after the real certificate was served) is stale: the certificate is not
+            # replaced by a placeholder, even though it is expired, and the marker is removed.
+            (ssl / '.placeholder').write_text('sha256//' + 'A' * 43 + '=\n')
+            self.assertEqual(run(), (False, 'kept the existing certificate (the stale placeholder marker was removed)'))
             self.assertEqual((ssl / 'bundle.pem').read_text(), real)
             self.assertFalse((ssl / '.placeholder').exists())
 

@@ -438,9 +438,7 @@ update_other_services() {
 
 # Whether visitors get the release just started: HTTPS through Nginx on this host answers /login with this release's ID.
 public_release_served() {
-    bmh_public_curl_options
-    curl --fail "${bmh_public_options[@]}" -D "$STATE/smoke.headers" \
-        -o /dev/null "https://$DOMAIN/login" 2>/dev/null &&
+    bmh_public_curl --fail -D "$STATE/smoke.headers" -o /dev/null "https://$DOMAIN/login" 2>/dev/null &&
         tr -d '\r' < "$STATE/smoke.headers" | grep -iqxF "x-bmh-release: $release"
 }
 
@@ -535,11 +533,10 @@ manual_maintenance() { [ "$path" = maintenance ] && [ "$maintenance" = true ]; }
 
 # After a failure while closing the site: the routing as it was before keeps the old release serving.
 restore_previous_route() {
-    [ -n "$previous_route" ] || return 0
     if bmh_restore_route "$previous_route"; then
         echo 'The previous routing was put back and loaded; nothing was stopped.' >&2
     else
-        echo 'WARNING: the previous routing is back in .deploy/routing/web.conf, but Nginx could not be reloaded. Inspect: scripts/compose.sh exec nginx nginx -t' >&2
+        echo 'WARNING: the previous routing could not be put back and loaded, so .deploy/routing/web.conf and what Nginx runs may disagree. Inspect: cat .deploy/routing/web.conf; scripts/compose.sh exec nginx nginx -t' >&2
     fi
 }
 
