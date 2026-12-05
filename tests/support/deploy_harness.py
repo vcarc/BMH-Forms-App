@@ -93,7 +93,7 @@ open(headers, 'w').write(f'HTTP/2 200\\r\\nx-bmh-release: {release}\\r\\n')
         self.env = dict(os.environ, PATH=f'{self.bin}{os.pathsep}{os.environ["PATH"]}',
                         BMH_FAKE_STATE=str(self.state_file), BMH_COMMAND_LOG=str(self.log), BMH_FAKE_ROOT=str(self.root),
                         BMH_READY_TIMEOUT='6', BMH_LOCK_FILE=str(self.root / 'host.lock'))
-        for name in ('BMH_APP_IMAGE', 'BMH_SMOKE_INSECURE', 'BMH_LOCK_HELD', 'DB_VERSION', 'REDIS_VERSION'):
+        for name in ('BMH_APP_IMAGE', 'BMH_LOCK_HELD', 'DB_VERSION', 'REDIS_VERSION'):
             self.env.pop(name, None)
         self.env['BMH_NGINX_IMAGE'] = NGINX
         self.state = {'images': {NGINX: image('proxy', labels=[])}, 'registry': {}, 'containers': [],

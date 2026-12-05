@@ -188,6 +188,15 @@ if fail and 'exec' in args:
         counts[kind] = counts.get(kind, 0) + 1
         json.dump(counts, open(counts_file, 'w'))
         if counts[kind] == int(number):
+            # What a visitor gets at the moment the call fails, and whether the candidate web container is running by then: the candidate must not be reachable.
+            try:
+                port = subprocess.check_output({self.compose_command!r} + ['port', 'nginx', '443'], text=True).strip().rsplit(':', 1)[1]
+                seen = subprocess.run(['/usr/bin/curl', '--silent', '--insecure', '--max-time', '10', '--resolve', 'synthetic.example.test:' + port + ':127.0.0.1',
+                                       '-D', '-', '-o', '/dev/null', 'https://synthetic.example.test:' + port + '/login'], capture_output=True, text=True).stdout
+                running = subprocess.check_output({self.compose_command!r} + ['ps', '-q', '--status', 'running', 'web'], text=True).split()
+            except Exception as error:
+                seen, running = 'unavailable: ' + str(error), []
+            json.dump({{'response': seen, 'web_running': len(running)}}, open({str(self.work / 'at-failure.json')!r}, 'w'))
             args = args + ['-c', '/nonexistent/nginx.conf'] if kind == 'test' else args[:-1] + ['bogus']
 if args[:2] == ['image', 'ls']:
     sys.exit(subprocess.call([{self.engine!r}, *args, {self.project + ':*'!r}]))
@@ -521,9 +530,16 @@ with app.app_context():
         self.assertEqual((status, headers.get('content-type')), (200, 'image/png'))
         self.assertEqual(self.public('/admin/phpmyadmin/')[0], 503)
 
-    def assert_the_site_is_closed_and_the_state_says_so(self, web_containers):
+    def restored_data(self):
+        """What the database holds, read as MySQL root: no application container is needed, so a closed site stays closed while it is checked."""
+        return self.docker('exec', self.compose('ps', '-q', 'db'), 'mysql', '--defaults-extra-file=/run/secrets/mysql_root_cnf', '-N', '-e',
+                           "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'bmh_db'; SELECT COUNT(*) FROM bmh_db.user; "
+                           "SELECT version_num FROM bmh_db.alembic_version")
+
+    def assert_the_site_is_closed_and_the_state_says_so(self, web_containers, data):
         """A failed attempt to reopen the site leaves it closed, and what is written down is what runs. Each check is its own subtest, so one failure does not hide
-        the others: what a visitor gets, the markers, the routing file, and the containers (no application container runs and the one the attempt started is gone)."""
+        the others: what a visitor gets, the markers, the routing file, the containers (no application container runs and none the attempt started is left) and
+        the restored data, which a failed attempt must not touch."""
         with self.subTest('visitors get the maintenance page and no release header'):
             self.assert_the_maintenance_page_is_served()
         with self.subTest('the restore marker is kept and the new release is not marked as live'):
@@ -533,7 +549,10 @@ with app.app_context():
             self.assertEqual((self.work / '.deploy/routing/web.conf').read_text(), 'server 127.0.0.1:5000;\n')
         with self.subTest('no application container runs and the candidate is gone'):
             self.assertFalse({'web', 'scheduler', 'phpmyadmin'} & self.running_services())
-            self.assertEqual(set(self.compose('ps', '-a', '-q', 'web').split()), web_containers)
+            # Whatever remains was there before: the attempt's own container is gone (a recreate may also have replaced the old, stopped one).
+            self.assertLessEqual(set(self.compose('ps', '-a', '-q', 'web').split()), web_containers)
+        with self.subTest('the restored data is intact'):
+            self.assertEqual(self.restored_data(), data)
 
     def restore_through_current(self, key, context):
         """The operator's procedure of scripts/restore.sh, command by command, on the deployed stack and the backup just taken."""
@@ -570,6 +589,8 @@ with app.app_context():
         # 3. The deploy that ends the window fails where it could reopen the site by accident, and the site stays closed each time: the old web container is stopped
         # and the candidate is a new one, so a failed switch would send visitors straight to it.
         web_containers = set(self.compose('ps', '-a', '-q', 'web').split())
+        data = self.restored_data()
+        self.assertEqual(len(data.splitlines()), 3, data)   # tables, users and the schema revision, as the restore left them
         for label, failure, reached, expected in (
                 ('nginx -t fails before the site is closed', {'BMH_REHEARSAL_FAIL': 'test:1'}, ('test', 1), 'Nginx could not be switched to the maintenance page'),
                 ('a reload fails when the new release is switched in', {'BMH_REHEARSAL_FAIL': 'reload:2'}, ('reload', 2), 'did not serve the new release'),
@@ -577,6 +598,7 @@ with app.app_context():
             with self.subTest(label):
                 (self.work / 'fail-counts.json').unlink(missing_ok=True)
                 (self.work / 'release-not-served').unlink(missing_ok=True)
+                (self.work / 'at-failure.json').unlink(missing_ok=True)
                 failed = None
                 try:
                     self.deploy(self.images[0], '--maintenance', **failure)
@@ -590,7 +612,15 @@ with app.app_context():
                         self.assertGreaterEqual(counts.get(reached[0], 0), reached[1], counts)
                     else:
                         self.assertTrue((self.work / 'release-not-served').exists())
-                self.assert_the_site_is_closed_and_the_state_says_so(web_containers)
+                if reached == ('reload', 2):
+                    with self.subTest('while the candidate runs, a visitor still gets the maintenance page and nothing of the application'):
+                        seen = json.loads((self.work / 'at-failure.json').read_text())
+                        self.assertGreaterEqual(seen['web_running'], 1, 'the candidate was not running when the switch failed')
+                        response = seen['response'].lower()
+                        self.assertIn(' 503', response.splitlines()[0])
+                        self.assertIn('retry-after:', response)
+                        self.assertNotIn('x-bmh-release:', response)
+                self.assert_the_site_is_closed_and_the_state_says_so(web_containers, data)
                 with self.subTest('the failure says what happened'):
                     self.assertIn(expected, failed or '')
         # 4. Nginx restarts, as a reboot or a crash would restart it, while phpMyAdmin and the application are stopped: it must start (its phpMyAdmin upstream is
@@ -601,7 +631,7 @@ with app.app_context():
             while self.docker('inspect', '-f', '{{.State.Health.Status}}', self.compose('ps', '-q', 'nginx')) != 'healthy':
                 self.assertLess(time.monotonic(), deadline, 'Nginx did not start with phpMyAdmin stopped')
                 time.sleep(1)
-        self.assert_the_site_is_closed_and_the_state_says_so(web_containers)
+        self.assert_the_site_is_closed_and_the_state_says_so(web_containers, data)
         # 5. The same command without the failure ends the window, with no phpMyAdmin started by hand: the data is back, the site answers and the marker is gone.
         self.deploy(self.images[0], '--maintenance')
         self.assertFalse(marker.exists())

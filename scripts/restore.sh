@@ -83,12 +83,21 @@ enter_maintenance() {
     DOMAIN=$(bmh_read_domain)
     [ -n "$DOMAIN" ] || die 'DOMAIN is missing from .env.'
     mkdir -p "$STATE"
+    # What a failure while closing must put back: nothing has been stopped yet, so the routing and the marker as they were keep the state truthful.
+    local previous_route had_marker=false
+    previous_route=$(cat "$STATE/routing/web.conf" 2>/dev/null || true)
+    if [ -e "$STATE/restore-in-progress" ]; then had_marker=true; fi
     : > "$STATE/restore-in-progress"
     # The site is closed for real before anything stops: the route is loaded into Nginx and a request proves it serves the maintenance page. Stopping the
     # containers and writing the file would leave Nginx on whatever address it resolved earlier.
     echo 'Closing the site: loading the maintenance route into Nginx and checking that the maintenance page answers.'
-    bmh_apply_maintenance_route ||
-        die 'Nginx could not be switched to the maintenance page, or it did not answer with it. Nothing was stopped; the restore marker is in place, so no deploy will start. Inspect: scripts/compose.sh exec nginx nginx -t; then run this command again.'
+    if ! bmh_apply_maintenance_route; then
+        if bmh_restore_route "$previous_route"; then
+            [ "$had_marker" = true ] || rm -f "$STATE/restore-in-progress"
+            die 'Nginx could not be switched to the maintenance page, or it did not answer with it. Nothing was stopped and the previous routing is loaded again, so the state is as it was. Inspect: scripts/compose.sh exec nginx nginx -t; then run this command again.'
+        fi
+        die 'Nginx could not be switched to the maintenance page, or it did not answer with it, and the previous routing could not be loaded again. Nothing was stopped. The restore marker stays, so no deploy will start, and .deploy/routing/web.conf is back as it was while Nginx runs an unknown configuration. Inspect: scripts/compose.sh exec nginx nginx -t; then run this command again.'
+    fi
     echo 'Stopping the application: visitors see the maintenance page until deploy.sh --maintenance starts it again.'
     dc stop web scheduler phpmyadmin
     refuse_while_the_application_runs

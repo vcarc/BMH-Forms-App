@@ -45,8 +45,8 @@
 
 # Nginx cannot start without a certificate, and Certbot (in https.yml, after the deploy) needs Nginx running to answer
 # its challenge. This task is the only place that creates a placeholder: a one-day self-signed certificate, written like the real one as a single bundle
-# (chain and key in nginx/tls/bundle.pem), marked with nginx/tls/.placeholder so deploy.sh checks HTTPS insecurely until scripts/renew-certificate.sh
-# publishes the real certificate and removes the marker. A real bundle is never touched.
+# (chain and key in nginx/tls/bundle.pem), marked with nginx/tls/.placeholder so deploy.sh and restore.sh skip the certificate chain in their HTTPS checks until
+# scripts/renew-certificate.sh publishes the real certificate and removes the marker (scripts/lib.sh: bmh_certificate_is_placeholder). A real bundle is never touched.
 # It runs as root because the bundle must belong to root, as the real one does (Certbot's container writes that one as root): Nginx runs as root without
 # DAC_OVERRIDE, so it can read its certificate only when root owns it, and the deployment user could not read a root-owned bundle (and need not).
 # A placeholder is kept only when the bundle and its known-good copy are regular files owned by root with mode 0600 and it does not expire within the

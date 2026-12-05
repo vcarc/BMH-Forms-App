@@ -398,6 +398,69 @@ class BackupScriptTests(unittest.TestCase):
         self.assertEqual((self.work / "repo/.deploy/routing/web.conf").read_text(), "server 127.0.0.1:5000;\n")
         # A deploy cannot undo it meanwhile: it refuses while the marker exists (tests/unit/ops/test_deploy_rolling.py).
 
+    def closing_the_site(self, placeholder=False, window_open=False, **env):
+        """restore.sh maintenance-on with Nginx running and curl answering as configured; returns the result and the calls of docker and curl in order.
+        The routing file names the running application before it; window_open starts with the restore marker already there."""
+        fake_backup_cli.install(self.work / "bin", "curl")
+        marker_file = self.work / "repo/.deploy/restore-in-progress"
+        marker_file.touch() if window_open else marker_file.unlink(missing_ok=True)
+        (self.work / "repo/.deploy/routing").mkdir(parents=True, exist_ok=True)
+        (self.work / "repo/.deploy/routing/web.conf").write_text("server web:5000;\n")
+        (self.work / "repo/nginx/tls").mkdir(parents=True, exist_ok=True)
+        marker = self.work / "repo/nginx/tls/.placeholder"
+        marker.touch() if placeholder else marker.unlink(missing_ok=True)
+        self.log.unlink(missing_ok=True)
+        result = self.run_script("restore.sh", "maintenance-on", FAKE_NGINX_RUNNING="1", BMH_SMOKE_ATTEMPTS="1", **env)
+        return result, self.calls()
+
+    def test_maintenance_on_closes_the_site_and_proves_it_before_stopping_any_writer(self):
+        result, calls = self.closing_the_site(FAKE_CURL="maintenance")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        proof = next(i for i, call in enumerate(calls) if "https://synthetic.example.test/login" in call)
+        stop = next(i for i, call in enumerate(calls) if "stop" in call)
+        self.assertLess(proof, stop)
+        self.assertEqual((self.work / "repo/.deploy/routing/web.conf").read_text(), "server 127.0.0.1:5000;\n")
+        # The request names the site and this host's loopback address, and the certificate is verified.
+        self.assertIn("synthetic.example.test:443:127.0.0.1", calls[proof])
+        self.assertNotIn("--insecure", calls[proof])
+
+    def test_maintenance_on_stops_nothing_and_puts_the_state_back_when_the_maintenance_page_is_not_served(self):
+        routing = self.work / "repo/.deploy/routing/web.conf"
+        marker = self.work / "repo/.deploy/restore-in-progress"
+        for label, env in (("the application answers", {"FAKE_CURL": "app"}), ("nothing answers", {"FAKE_CURL": "down"})):
+            for window_open in (False, True):
+                with self.subTest(label, window_open=window_open):
+                    result, calls = self.closing_the_site(window_open=window_open, **env)
+                    self.assertEqual(result.returncode, 1, result.stdout)
+                    self.assertIn("Nothing was stopped and the previous routing is loaded again", result.stderr)
+                    self.assertFalse([c for c in calls if "stop" in c])
+                    # Routing, marker and Nginx are as they were: the file names the application again and Nginx reloaded it.
+                    self.assertEqual(routing.read_text(), "server web:5000;\n")
+                    self.assertEqual(marker.exists(), window_open)
+                    self.assertGreaterEqual(len([c for c in calls if "reload" in c]), 2)
+
+    def test_maintenance_on_reports_the_state_it_cannot_put_back_and_keeps_the_marker(self):
+        # Nginx rejects every configuration: the maintenance route cannot be proven and the previous one cannot be loaded either.
+        result, calls = self.closing_the_site(FAKE_CURL="maintenance", FAKE_NGINX_TEST_FAIL="1")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("the previous routing could not be loaded again", result.stderr)
+        self.assertIn("restore marker stays", result.stderr)
+        self.assertFalse([c for c in calls if "stop" in c])
+        self.assertTrue((self.work / "repo/.deploy/restore-in-progress").exists())
+        self.assertEqual((self.work / "repo/.deploy/routing/web.conf").read_text(), "server web:5000;\n")
+
+    def test_maintenance_on_verifies_the_certificate_unless_the_placeholder_marker_says_it_cannot_be(self):
+        # The marker, and only the marker, allows the unverified request: an environment variable cannot turn verification off.
+        for placeholder, inherited in ((False, "1"), (True, "")):
+            with self.subTest(placeholder=placeholder):
+                env = {"FAKE_CURL": "maintenance"}
+                if inherited:
+                    env["BMH_SMOKE_INSECURE"] = inherited
+                result, calls = self.closing_the_site(placeholder=placeholder, **env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                proof = next(call for call in calls if "https://synthetic.example.test/login" in call)
+                self.assertEqual("--insecure" in proof, placeholder)
+
     def test_a_failed_import_leaves_the_application_stopped_and_the_marker_in_place(self):
         result = self.run_script("restore.sh", self.local_dump(), FAKE_TABLES="0", FAKE_IMPORT_FAIL="1")
         self.assertEqual(result.returncode, 1)
