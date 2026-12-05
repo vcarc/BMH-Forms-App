@@ -54,6 +54,16 @@ def fake_curl(args):
     mode = os.environ.get("FAKE_CURL", "down")
     if mode == "down":
         sys.exit(7)
+    # FAKE_UNTRUSTED_PIN: Nginx serves an untrusted certificate with this public key (unset: a trusted one). curl fails verification (60) unless told to skip it,
+    # and then still fails (90) when it is pinned to another key.
+    served = os.environ.get("FAKE_UNTRUSTED_PIN")
+    if served:
+        if "--insecure" not in args:
+            sys.stderr.write("curl: (60) SSL certificate problem: self-signed certificate\n")
+            sys.exit(60)
+        if "--pinnedpubkey" in args and args[args.index("--pinnedpubkey") + 1] != served:
+            sys.stderr.write("curl: (90) SSL: public key does not match pinned public key\n")
+            sys.exit(90)
     headers = "HTTP/2 503\r\nretry-after: 120\r\ncache-control: no-store\r\n\r\n" if mode == "maintenance" else "HTTP/2 200\r\nx-bmh-release: r\r\n\r\n"
     if "-D" in args:
         Path(args[args.index("-D") + 1]).write_text(headers)

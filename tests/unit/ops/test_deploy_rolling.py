@@ -7,7 +7,7 @@ import subprocess
 import time
 import unittest
 
-from tests.support.deploy_harness import DeployHarness, NGINX, R1, R2, THIRD_PARTY, compose_command, image
+from tests.support.deploy_harness import DeployHarness, NGINX, OTHER_PIN, PLACEHOLDER_PIN, R1, R2, THIRD_PARTY, compose_command, image
 
 
 class TestRollingDeploy(DeployHarness):
@@ -374,7 +374,8 @@ class TestReleaseFolders(DeployHarness):
 
 class TestFirstDeployAndGuards(DeployHarness):
     def test_first_deploy_starts_the_whole_stack_on_the_certificate_ansible_provided(self):
-        (self.root / 'nginx/tls/.placeholder').write_text('')
+        self.placeholder_marker()
+        self.env['BMH_FAKE_UNTRUSTED_PIN'] = PLACEHOLDER_PIN
         self.state['registry'][R1] = image('r1')
         result = self.deploy(R1)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -428,19 +429,34 @@ class TestFirstDeployAndGuards(DeployHarness):
         self.assertEqual(self.deploy(R1).returncode, 0)
         self.assertTrue((self.root / '.deploy/routing/web.conf').read_text().startswith('server '))
 
-    def test_placeholder_marker_keeps_the_smoke_check_insecure_on_a_retry(self):
-        (self.root / 'nginx/tls/.placeholder').write_text('')
-        self.state['registry'][R1] = image('r1')
-        self.env['BMH_SMOKE_DOWN'] = '1'
-        self.assertNotEqual(self.deploy(R1).returncode, 0)
-        self.env.pop('BMH_SMOKE_DOWN')
-        self.log.unlink()
-        self.assertEqual(self.deploy(R1).returncode, 0)
-        self.assertTrue(any('--insecure' in a for a in self.calls() if a[:1] == ['host-curl']))
-        (self.root / 'nginx/tls/.placeholder').unlink()
-        self.log.unlink()
-        self.assertEqual(self.deploy(R1).returncode, 0)
-        self.assertFalse(any('--insecure' in a for a in self.calls() if a[:1] == ['host-curl']))
+    def test_the_release_check_verifies_the_certificate_and_skips_it_only_for_the_placeholder_key(self):
+        # Verification comes first. Only a certificate that fails it AND has exactly the key the marker names is let through unverified, pinned to that key; a
+        # trusted certificate next to a stale marker never leaves verification, and any other certificate fails the release check with curl's own reason.
+        cases = (('the placeholder', PLACEHOLDER_PIN, PLACEHOLDER_PIN, True),
+                 ('a trusted certificate beside a stale marker', PLACEHOLDER_PIN, None, True),
+                 ('an untrusted real certificate beside a stale marker', PLACEHOLDER_PIN, OTHER_PIN, False),
+                 ('an untrusted certificate and no marker', None, OTHER_PIN, False),
+                 ('an untrusted certificate and a marker with no key', '', PLACEHOLDER_PIN, False))
+        for label, marker, served, succeeds in cases:
+            with self.subTest(label):
+                self.setUp()
+                if marker is not None:
+                    self.placeholder_marker(marker)
+                if served:
+                    self.env['BMH_FAKE_UNTRUSTED_PIN'] = served
+                self.env['BMH_SMOKE_INSECURE'] = '1'   # inherited from somewhere: it changes nothing
+                self.state['registry'][R1] = image('r1')
+                result = self.deploy(R1)
+                self.assertEqual(result.returncode == 0, succeeds, result.stdout + result.stderr)
+                requests = self.certificate_requests()
+                self.assertTrue(requests)
+                for request in requests:
+                    if '--insecure' in request:
+                        self.assertEqual(request[request.index('--pinnedpubkey') + 1], marker, request)
+                # The pinned retry is made whenever the marker names a key and verification failed; it succeeds only for the certificate with that key.
+                self.assertEqual(any('--insecure' in r for r in requests), bool(served and marker))
+                if not succeeds:
+                    self.assertIn('Public HTTPS check failed', result.stderr)
 
     def test_unconfigured_server_stops_before_docker(self):
         (self.root / '.env').unlink()

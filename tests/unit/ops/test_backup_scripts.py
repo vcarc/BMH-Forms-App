@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 
 from tests.support import fake_backup_cli
+from tests.support.deploy_harness import OTHER_PIN, PLACEHOLDER_PIN
 
 ROOT = Path(__file__).resolve().parents[3]
 KEY = "mysql/daily/bmh-staging-2030-01-01-00-00-3fa9c2d1.sql.gz"
@@ -398,17 +399,18 @@ class BackupScriptTests(unittest.TestCase):
         self.assertEqual((self.work / "repo/.deploy/routing/web.conf").read_text(), "server 127.0.0.1:5000;\n")
         # A deploy cannot undo it meanwhile: it refuses while the marker exists (tests/unit/ops/test_deploy_rolling.py).
 
-    def closing_the_site(self, placeholder=False, window_open=False, **env):
+    def closing_the_site(self, placeholder=False, window_open=False, route="server web:5000;\n", **env):
         """restore.sh maintenance-on with Nginx running and curl answering as configured; returns the result and the calls of docker and curl in order.
-        The routing file names the running application before it; window_open starts with the restore marker already there."""
+        The routing file holds route before it (None: there is none); window_open starts with the restore marker already there."""
         fake_backup_cli.install(self.work / "bin", "curl")
         marker_file = self.work / "repo/.deploy/restore-in-progress"
         marker_file.touch() if window_open else marker_file.unlink(missing_ok=True)
         (self.work / "repo/.deploy/routing").mkdir(parents=True, exist_ok=True)
-        (self.work / "repo/.deploy/routing/web.conf").write_text("server web:5000;\n")
+        routing = self.work / "repo/.deploy/routing/web.conf"
+        routing.write_text(route) if route is not None else routing.unlink(missing_ok=True)
         (self.work / "repo/nginx/tls").mkdir(parents=True, exist_ok=True)
         marker = self.work / "repo/nginx/tls/.placeholder"
-        marker.touch() if placeholder else marker.unlink(missing_ok=True)
+        marker.write_text(PLACEHOLDER_PIN + "\n") if placeholder else marker.unlink(missing_ok=True)
         self.log.unlink(missing_ok=True)
         result = self.run_script("restore.sh", "maintenance-on", FAKE_NGINX_RUNNING="1", BMH_SMOKE_ATTEMPTS="1", **env)
         return result, self.calls()
@@ -432,7 +434,7 @@ class BackupScriptTests(unittest.TestCase):
                 with self.subTest(label, window_open=window_open):
                     result, calls = self.closing_the_site(window_open=window_open, **env)
                     self.assertEqual(result.returncode, 1, result.stdout)
-                    self.assertIn("Nothing was stopped and the previous routing is loaded again", result.stderr)
+                    self.assertIn("Nothing was stopped. Previous routing restored and Nginx reloaded; public HTTP recovery was not verified", result.stderr)
                     self.assertFalse([c for c in calls if "stop" in c])
                     # Routing, marker and Nginx are as they were: the file names the application again and Nginx reloaded it.
                     self.assertEqual(routing.read_text(), "server web:5000;\n")
@@ -443,23 +445,45 @@ class BackupScriptTests(unittest.TestCase):
         # Nginx rejects every configuration: the maintenance route cannot be proven and the previous one cannot be loaded either.
         result, calls = self.closing_the_site(FAKE_CURL="maintenance", FAKE_NGINX_TEST_FAIL="1")
         self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("the previous routing could not be loaded again", result.stderr)
+        self.assertIn("the previous routing could not be restored and loaded", result.stderr)
         self.assertIn("restore marker stays", result.stderr)
         self.assertFalse([c for c in calls if "stop" in c])
         self.assertTrue((self.work / "repo/.deploy/restore-in-progress").exists())
         self.assertEqual((self.work / "repo/.deploy/routing/web.conf").read_text(), "server web:5000;\n")
 
-    def test_maintenance_on_verifies_the_certificate_unless_the_placeholder_marker_says_it_cannot_be(self):
-        # The marker, and only the marker, allows the unverified request: an environment variable cannot turn verification off.
-        for placeholder, inherited in ((False, "1"), (True, "")):
-            with self.subTest(placeholder=placeholder):
-                env = {"FAKE_CURL": "maintenance"}
-                if inherited:
-                    env["BMH_SMOKE_INSECURE"] = inherited
-                result, calls = self.closing_the_site(placeholder=placeholder, **env)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                proof = next(call for call in calls if "https://synthetic.example.test/login" in call)
-                self.assertEqual("--insecure" in proof, placeholder)
+    def test_maintenance_on_is_blocked_when_there_is_no_previous_route_to_put_back(self):
+        # The routing file is the only record of what Nginx served before; without it nothing can be restored, so the command says so and leaves the marker.
+        result, calls = self.closing_the_site(FAKE_CURL="app", route=None)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("could not be restored and loaded", result.stderr)
+        self.assertNotIn("Previous routing restored", result.stderr)
+        self.assertFalse([c for c in calls if "stop" in c])
+        self.assertTrue((self.work / "repo/.deploy/restore-in-progress").exists())
+
+    def test_maintenance_on_verifies_the_certificate_and_skips_it_only_for_the_placeholder_key(self):
+        # Verification comes first and an environment variable cannot turn it off. A certificate that fails it is let through only with the marker AND exactly its key
+        # (pinned); a trusted certificate beside a stale marker never leaves verification; anything else stops the command before any writer is stopped.
+        cases = (("the placeholder", True, PLACEHOLDER_PIN, True),
+                 ("a trusted certificate beside a stale marker", True, None, True),
+                 ("an untrusted real certificate beside a stale marker", True, OTHER_PIN, False),
+                 ("an untrusted certificate and no marker", False, OTHER_PIN, False))
+        for label, marker, served, succeeds in cases:
+            with self.subTest(label):
+                env = {"FAKE_CURL": "maintenance", "BMH_SMOKE_INSECURE": "1"}   # inherited from somewhere: it changes nothing
+                if served:
+                    env["FAKE_UNTRUSTED_PIN"] = served
+                result, calls = self.closing_the_site(placeholder=marker, **env)
+                self.assertEqual(result.returncode == 0, succeeds, result.stderr)
+                requests = [call for call in calls if "https://synthetic.example.test/login" in call]
+                self.assertTrue(requests)
+                for request in requests:
+                    if "--insecure" in request:
+                        self.assertEqual(request[request.index("--pinnedpubkey") + 1], PLACEHOLDER_PIN, request)
+                # The pinned retry is made whenever the marker names a key and verification failed; it succeeds only for the certificate with that key.
+                self.assertEqual(any("--insecure" in request for request in requests), bool(served and marker))
+                if not succeeds:
+                    self.assertFalse([c for c in calls if "stop" in c])
+                    self.assertIn("curl: (", result.stderr)   # curl's own reason is shown
 
     def test_a_failed_import_leaves_the_application_stopped_and_the_marker_in_place(self):
         result = self.run_script("restore.sh", self.local_dump(), FAKE_TABLES="0", FAKE_IMPORT_FAIL="1")

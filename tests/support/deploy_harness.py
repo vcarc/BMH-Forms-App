@@ -11,6 +11,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 R1, R2 = 'ghcr.io/bmh/app:r1', 'ghcr.io/bmh/app:r2'
+PLACEHOLDER_PIN = 'sha256//' + 'A' * 43 + '='
+OTHER_PIN = 'sha256//' + 'B' * 43 + '='
 VERSIONS = {'DB_VERSION': '8.0', 'REDIS_VERSION': '7-alpine', 'PHPMYADMIN_VERSION': '5.2',
             'CERTBOT_VERSION': 'v5.8.0'}
 THIRD_PARTY = {'db': 'mysql:8.0', 'redis': 'redis:7-alpine', 'nginx': 'bmh-production-nginx:local',
@@ -76,6 +78,16 @@ with open(os.environ['BMH_COMMAND_LOG'], 'a') as log:
     log.write(json.dumps({'args': ['host-curl', *args]}) + '\\n')
 if os.getenv('BMH_SMOKE_DOWN'):
     sys.exit(7)
+# BMH_FAKE_UNTRUSTED_PIN: Nginx serves an untrusted certificate with this public key (unset: a trusted certificate). curl fails verification (60) unless it is
+# told to skip it, and then still fails (90) when it is pinned to another key.
+served = os.getenv('BMH_FAKE_UNTRUSTED_PIN')
+if served:
+    if '--insecure' not in args:
+        sys.stderr.write('curl: (60) SSL certificate problem: self-signed certificate\\n')
+        sys.exit(60)
+    if '--pinnedpubkey' in args and args[args.index('--pinnedpubkey') + 1] != served:
+        sys.stderr.write('curl: (90) SSL: public key does not match pinned public key\\n')
+        sys.exit(90)
 running = lambda service: [c for c in state['containers'] if c['service'] == service and c['running']]
 if not running('nginx'):
     sys.exit(7)
@@ -98,6 +110,14 @@ open(headers, 'w').write(f'HTTP/2 200\\r\\nx-bmh-release: {release}\\r\\n')
         self.env['BMH_NGINX_IMAGE'] = NGINX
         self.state = {'images': {NGINX: image('proxy', labels=[])}, 'registry': {}, 'containers': [],
                       'schema': 0, 'next': 0}
+
+    def placeholder_marker(self, pin=PLACEHOLDER_PIN):
+        """The marker the Ansible task writes: the placeholder's public key (an empty pin writes an empty marker)."""
+        (self.root / 'nginx/tls/.placeholder').write_text(pin + '\n' if pin else '')
+
+    def certificate_requests(self):
+        """The host's HTTPS requests to Nginx, in order."""
+        return [a for a in self.calls() if a[:1] == ['host-curl']]
 
     def write_versions(self, **changes):
         values = dict(VERSIONS, **changes)

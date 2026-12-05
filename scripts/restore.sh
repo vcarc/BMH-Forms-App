@@ -94,9 +94,9 @@ enter_maintenance() {
     if ! bmh_apply_maintenance_route; then
         if bmh_restore_route "$previous_route"; then
             [ "$had_marker" = true ] || rm -f "$STATE/restore-in-progress"
-            die 'Nginx could not be switched to the maintenance page, or it did not answer with it. Nothing was stopped and the previous routing is loaded again, so the state is as it was. Inspect: scripts/compose.sh exec nginx nginx -t; then run this command again.'
+            die 'Nginx could not be switched to the maintenance page, or it did not answer with it. Nothing was stopped. Previous routing restored and Nginx reloaded; public HTTP recovery was not verified. Inspect: scripts/compose.sh exec nginx nginx -t; curl -sI https://<domain>/login; then run this command again.'
         fi
-        die 'Nginx could not be switched to the maintenance page, or it did not answer with it, and the previous routing could not be loaded again. Nothing was stopped. The restore marker stays, so no deploy will start, and .deploy/routing/web.conf is back as it was while Nginx runs an unknown configuration. Inspect: scripts/compose.sh exec nginx nginx -t; then run this command again.'
+        die 'Nginx could not be switched to the maintenance page, or it did not answer with it, and the previous routing could not be restored and loaded. Nothing was stopped. The restore marker stays, so no deploy will start, and what Nginx serves is unknown. Inspect: cat .deploy/routing/web.conf; scripts/compose.sh exec nginx nginx -t; then run this command again.'
     fi
     echo 'Stopping the application: visitors see the maintenance page until deploy.sh --maintenance starts it again.'
     dc stop web scheduler phpmyadmin

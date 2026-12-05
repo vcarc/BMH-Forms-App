@@ -2,7 +2,7 @@
 
 import unittest
 
-from tests.support.deploy_harness import DeployHarness, R1, R2, compose_command, image
+from tests.support.deploy_harness import DeployHarness, OTHER_PIN, PLACEHOLDER_PIN, R1, R2, compose_command, image
 
 
 class TestMaintenanceAndDataServices(DeployHarness):
@@ -364,26 +364,37 @@ class TestClosingTheSite(DeployHarness):
         self.assertEqual([c['id'] for c in self.state['containers'] if c['service'] == 'web' and c['id'] != 'web-old'], [])
         self.assertEqual(self.running('scheduler'), [])
 
-    def test_the_proof_verifies_the_certificate_unless_the_placeholder_marker_says_it_cannot_be(self):
-        # Verification is the default and an environment variable cannot turn it off; only the placeholder marker (which renew-certificate.sh removes once a
-        # trusted certificate has been served) lets the proof and the release check skip the certificate chain. The name and the loopback address are always checked.
-        self.live(R1)
-        self.state['registry'][R2] = image('r2')
-        for placeholder in (False, True):
-            with self.subTest(placeholder=placeholder):
-                marker = self.root / 'nginx/tls/.placeholder'
-                marker.touch() if placeholder else marker.unlink(missing_ok=True)
-                self.env['BMH_SMOKE_INSECURE'] = '' if placeholder else '1'
-                self.log.unlink(missing_ok=True)
+    def test_the_proof_verifies_the_certificate_and_skips_it_only_for_the_placeholder_key(self):
+        # Verification is the default and an environment variable cannot turn it off. Only a certificate that fails it and has exactly the key the marker names is let
+        # through unverified, pinned to that key (the marker is removed by renew-certificate.sh once a trusted certificate was served, but may outlive it).
+        # Any other certificate stops the deploy before the application does, with curl's reason.
+        cases = (('the placeholder', PLACEHOLDER_PIN, PLACEHOLDER_PIN, True),
+                 ('a trusted certificate beside a stale marker', PLACEHOLDER_PIN, None, True),
+                 ('an untrusted real certificate beside a stale marker', PLACEHOLDER_PIN, OTHER_PIN, False),
+                 ('an untrusted certificate and no marker', None, OTHER_PIN, False))
+        for label, marker, served, succeeds in cases:
+            with self.subTest(label):
+                self.setUp()
+                self.live(R1)
+                self.state['registry'][R2] = image('r2')
+                if marker:
+                    self.placeholder_marker(marker)
+                if served:
+                    self.env['BMH_FAKE_UNTRUSTED_PIN'] = served
+                self.env['BMH_SMOKE_INSECURE'] = '1'   # inherited from somewhere: it changes nothing
                 result = self.deploy(R2, '--maintenance')
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                requests = [a for a in self.calls() if a[:1] == ['host-curl']]
+                self.assertEqual(result.returncode == 0, succeeds, result.stdout + result.stderr)
+                requests = self.certificate_requests()
                 self.assertTrue(requests)
                 for request in requests:
-                    self.assertEqual('--insecure' in request, placeholder, request)
                     self.assertIn('--resolve', request)
-                self.state['registry'][R2] = image('r2')
-                self.live(R1)
+                    if '--insecure' in request:
+                        self.assertEqual(request[request.index('--pinnedpubkey') + 1], marker, request)
+                # The pinned retry is made whenever the marker names a key and verification failed; it succeeds only for the certificate with that key.
+                self.assertEqual(any('--insecure' in r for r in requests), bool(served and marker))
+                if not succeeds:
+                    self.assertIn('Nothing was stopped', result.stderr)
+                    self.assertIn('curl: (', result.stderr)   # curl's own reason is shown
 
     def test_the_maintenance_route_is_loaded_and_proven_before_anything_stops_and_traffic_moves_only_after_a_proof(self):
         self.live(R1)
