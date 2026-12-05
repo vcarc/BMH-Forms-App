@@ -922,13 +922,17 @@ with app.app_context():
         self.restore_through_current(key, ssl._create_unverified_context())
         first = containers()
         self.assertTrue(all(first.values()), first)
+        # The production Compose file's own flag reached the real MySQL (16 MiB; MySQL 9.7's default is 64 MiB).
+        log_buffer = lambda container: self.docker('exec', container, 'mysql', '--defaults-extra-file=/run/secrets/mysql_root_cnf', '-N',
+                                                   '-e', 'SELECT @@innodb_log_buffer_size')
+        self.assertEqual(log_buffer(first['db']), str(16 * 1024 * 1024))
         # The same definition again: Compose's hash matches, so no service is recreated.
         self.deploy(self.images[0])
         self.assertEqual(containers(), first)
 
         # A new MySQL flag and a new Redis flag, with no image change.
         # The production flags with one value changed (the production command is not overridden anywhere else in this fixture).
-        changed = volume_text.replace('  db:\n', '  db:\n    command: !override [--character-set-server=utf8mb4, --collation-server=utf8mb4_unicode_ci, --innodb-buffer-pool-size=256M, --max-connections=77]\n', 1)
+        changed = volume_text.replace('  db:\n', '  db:\n    command: !override [--character-set-server=utf8mb4, --collation-server=utf8mb4_unicode_ci, --innodb-buffer-pool-size=256M, --innodb-log-buffer-size=16M, --max-connections=77]\n', 1)
         changed = changed.replace('  web: &test-app\n', '  redis:\n    command: !override [redis-server, --aclfile, /run/secrets/redis_acl, --maxmemory, 64mb]\n'
             '  web: &test-app\n', 1)
         self.assertEqual(changed.count('max-connections=77') + changed.count('64mb'), 2)
@@ -941,6 +945,7 @@ with app.app_context():
             self.assertEqual(second[service], first[service], service)
         self.assertEqual(self.docker('exec', second['db'], 'mysql', '--defaults-extra-file=/run/secrets/mysql_root_cnf', '-N',
                                      '-e', 'SELECT @@max_connections'), '77')
+        self.assertEqual(log_buffer(second['db']), str(16 * 1024 * 1024))   # the other production flags stay in the changed definition
         # The application user cannot CONFIG GET; INFO shows the limit it runs under.
         memory = self.docker('exec', second['redis'], 'redis-cli', '--user', 'bmh', '--pass', 'synthetic-test-redis', '--no-auth-warning', 'info', 'memory')
         self.assertIn(f'maxmemory:{64 * 1024 * 1024}', memory.split())
