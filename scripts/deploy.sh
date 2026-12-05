@@ -25,7 +25,6 @@ db_changed=false redis_changed=false          # detect_data_service_changes
 pending=false                                 # check_schema: a migration must run
 old_scheduler='' old_image='' web_before=''   # main, before the application is touched
 candidate=''                                  # the recipes: the new web container
-draining_workers=''                           # reload_nginx: workers that must finish before the old web stops
 path=''                                       # rolling or maintenance; empty means nothing was replaced
 previous_route=''                             # deploy_with_maintenance_page: the routing file as it was before the site was closed
 app_stopped_message=''                        # recover_from_failure: what the operator is told when the application stays stopped
@@ -204,10 +203,6 @@ check_server_is_ready() {
     # container (root) may have written, so it is only tested for, never read, here.
     if [ ! -e nginx/tls/bundle.pem ]; then
         die 'No certificate for Nginx (nginx/tls/bundle.pem): run the deploy playbook (infra/ansible/deploy.yml), which creates a placeholder until Certbot issues the real one.'
-    fi
-    # While only the placeholder certificate exists, the smoke check cannot verify the certificate.
-    if [ -f nginx/tls/.placeholder ]; then
-        export BMH_SMOKE_INSECURE=1
     fi
 }
 
@@ -443,9 +438,8 @@ update_other_services() {
 
 # Whether visitors get the release just started: HTTPS through Nginx on this host answers /login with this release's ID.
 public_release_served() {
-    local smoke_options=(--fail --silent --show-error --connect-timeout 3 --max-time 10)
-    [ "${BMH_SMOKE_INSECURE:-}" != 1 ] || smoke_options+=(--insecure)
-    curl "${smoke_options[@]}" --resolve "$DOMAIN:443:127.0.0.1" -D "$STATE/smoke.headers" \
+    bmh_public_curl_options
+    curl --fail "${bmh_public_options[@]}" -D "$STATE/smoke.headers" \
         -o /dev/null "https://$DOMAIN/login" 2>/dev/null &&
         tr -d '\r' < "$STATE/smoke.headers" | grep -iqxF "x-bmh-release: $release"
 }
@@ -539,13 +533,10 @@ mark_traffic_moved() { : > "$STATE/$MARKER"; }
 # An operator ran --maintenance by hand: nobody, not CD, will roll it back, so a failure after the switch must not leave a half-finished release serving.
 manual_maintenance() { [ "$path" = maintenance ] && [ "$maintenance" = true ]; }
 
-# Puts the routing file back as it was before the site was closed and loads it, so the persisted configuration and what Nginx runs agree again.
+# After a failure while closing the site: the routing as it was before keeps the old release serving.
 restore_previous_route() {
     [ -n "$previous_route" ] || return 0
-    printf '%s\n' "$previous_route" > "$STATE/routing/web.conf.new"
-    chmod 644 "$STATE/routing/web.conf.new"
-    mv "$STATE/routing/web.conf.new" "$STATE/routing/web.conf"
-    if [ -z "$(dc ps -q --status running nginx)" ] || { reload_nginx && drain_nginx; }; then
+    if bmh_restore_route "$previous_route"; then
         echo 'The previous routing was put back and loaded; nothing was stopped.' >&2
     else
         echo 'WARNING: the previous routing is back in .deploy/routing/web.conf, but Nginx could not be reloaded. Inspect: scripts/compose.sh exec nginx nginx -t' >&2

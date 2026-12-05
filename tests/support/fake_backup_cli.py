@@ -7,6 +7,9 @@ aws    `s3 cp` copies between a local file and the folder $FAKE_S3; `cloudwatch 
 docker `ps` prints one container id (with --format, the services in $FAKE_RUNNING_SERVICES, comma separated); `exec` plays MySQL: the number of tables is $FAKE_TABLES, mysqldump
        prints a dump chosen by $FAKE_DUMP (good, truncated, no-tables, fail, fail-after-output), and an import is saved to $FAKE_IMPORT.
        $FAKE_QUERY_FAIL makes a table count fail and $FAKE_IMPORT_FAIL makes the import fail.
+       With $FAKE_NGINX_RUNNING Nginx counts as running (no worker processes to wait for) and `nginx -t` fails when $FAKE_NGINX_TEST_FAIL is set.
+curl   Plays the public check that restore.sh and deploy.sh make of Nginx on this host (`-D FILE` receives the headers): $FAKE_CURL is `maintenance` (503 with
+       Retry-After, as Nginx's own page), `app` (200 with the application's release header) or `down` (no answer).
 """
 import json
 import os
@@ -46,8 +49,24 @@ def fake_aws(args):
             shutil.copyfile(remote / source.split("/", 3)[3], target)
 
 
+def fake_curl(args):
+    log({"tool": "curl", "args": args})
+    mode = os.environ.get("FAKE_CURL", "down")
+    if mode == "down":
+        sys.exit(7)
+    headers = "HTTP/2 503\r\nretry-after: 120\r\ncache-control: no-store\r\n\r\n" if mode == "maintenance" else "HTTP/2 200\r\nx-bmh-release: r\r\n\r\n"
+    if "-D" in args:
+        Path(args[args.index("-D") + 1]).write_text(headers)
+
+
 def fake_docker(args):
     log({"tool": "docker", "args": args})
+    if os.environ.get("FAKE_NGINX_RUNNING") and "nginx" in args:
+        if "exec" in args:  # `nginx -t`, `nginx -s reload`, or the list of Nginx's worker processes (none to wait for)
+            sys.exit(1 if os.environ.get("FAKE_NGINX_TEST_FAIL") and "-t" in args else 0)
+        if "ps" in args:  # `compose ps -q --status running nginx`
+            print("fakenginx")
+            return
     if args[0] == "ps":
         if "--format" in args:  # the services of the other running containers of the project, one per line
             print(os.environ.get("FAKE_RUNNING_SERVICES", "").replace(",", "\n"), end="")
@@ -85,4 +104,4 @@ def fake_docker(args):
                           "no-tables": "-- header\n-- Dump completed on 2030-01-01\n"}[mode])
 
 
-TOOLS = {"aws": fake_aws, "docker": fake_docker}
+TOOLS = {"aws": fake_aws, "docker": fake_docker, "curl": fake_curl}

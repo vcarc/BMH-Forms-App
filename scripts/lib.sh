@@ -73,11 +73,21 @@ drain_nginx() {
     return 1
 }
 
-# What a visitor gets for /login, asked of Nginx on this host: status line and headers go to the file $1. A placeholder certificate cannot be verified.
+# True while Nginx serves the placeholder certificate (or a test CA's), which cannot be verified. The marker is written only by the Ansible task that makes the
+# placeholder and removed by renew-certificate.sh once a trusted certificate has been served, so a trusted certificate always means full verification. It is
+# read from the file every time: nothing in the environment can switch verification off.
+bmh_certificate_is_placeholder() { [ -f "$ROOT/nginx/tls/.placeholder" ]; }
+
+# curl's options for a request to Nginx on this host: the name and the loopback address are always checked; only the certificate chain is skipped for a placeholder.
+bmh_public_curl_options() {
+    bmh_public_options=(--silent --show-error --connect-timeout 3 --max-time 10 --resolve "$DOMAIN:443:127.0.0.1")
+    if bmh_certificate_is_placeholder; then bmh_public_options+=(--insecure); fi
+}
+
+# What a visitor gets for /login, asked of Nginx on this host: status line and headers go to the file $1.
 bmh_probe_public() {
-    local options=(--silent --show-error --connect-timeout 3 --max-time 10)
-    [ "${BMH_SMOKE_INSECURE:-}" != 1 ] || options+=(--insecure)
-    curl "${options[@]}" --resolve "$DOMAIN:443:127.0.0.1" -D "$1" -o /dev/null "https://$DOMAIN/login" 2>/dev/null
+    bmh_public_curl_options
+    curl "${bmh_public_options[@]}" -D "$1" -o /dev/null "https://$DOMAIN/login" 2> "$STATE/probe.error"
 }
 
 # True when Nginx itself answers with the maintenance page: HTTP 503 with Retry-After and without X-BMH-Release (only the application sends that header).
@@ -88,13 +98,16 @@ maintenance_page_served() {
         if bmh_probe_public "$headers"; then
             status=$(sed -n '1s/^HTTP\/[0-9.]* \([0-9]*\).*/\1/p' "$headers" | tr -d '\r')
             if [ "$status" = 503 ] && tr -d '\r' < "$headers" | grep -iq '^retry-after:' && ! tr -d '\r' < "$headers" | grep -iq '^x-bmh-release:'; then
-                rm -f "$headers"
+                rm -f "$headers" "$STATE/probe.error"
                 return 0
             fi
         fi
         sleep 2
     done
     rm -f "$headers"
+    # Why the last request failed (a certificate that is not trusted, a refused connection), so the failure does not have to be guessed.
+    [ ! -s "$STATE/probe.error" ] || sed 's/^/curl: /' "$STATE/probe.error" >&2
+    rm -f "$STATE/probe.error"
     return 1
 }
 
@@ -105,6 +118,16 @@ bmh_apply_maintenance_route() {
     bmh_route_to_maintenance
     [ -n "$(dc ps -q --status running nginx)" ] || return 0
     reload_nginx && drain_nginx && maintenance_page_served
+}
+
+# Puts the routing file back as it was ($1, read before the site was closed) and loads it, so the persisted configuration and what Nginx runs agree again.
+# Fails when Nginx could not load it: the file is back, but what Nginx serves is unknown, and the caller must say so.
+bmh_restore_route() {
+    [ -n "$1" ] || return 0
+    printf '%s\n' "$1" > "$STATE/routing/web.conf.new"
+    chmod 644 "$STATE/routing/web.conf.new"
+    mv "$STATE/routing/web.conf.new" "$STATE/routing/web.conf"
+    [ -z "$(dc ps -q --status running nginx)" ] || { reload_nginx && drain_nginx; }
 }
 
 # The one lock of the host: a deploy (and its rollback), the backup, a restore, certificate publication, retention and the weekly update all take it,

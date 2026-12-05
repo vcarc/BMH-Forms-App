@@ -132,15 +132,20 @@ class TestHostConfiguration(unittest.TestCase):
             self.assertEqual(lines, ['MAIL_PASSWORD=' + expected], value)
 
     def test_deploy_script_reads_the_domain_from_the_rendered_settings_without_running_them(self):
-        # The script does not source .env (a value with a quote and a backtick would run as a command).
-        line = next(line for line in (ROOT / 'scripts/deploy.sh').read_text().splitlines() if line.lstrip().startswith('DOMAIN=$(sed'))
+        # No script sources .env (a value with a quote and a backtick would run as a command): the deploy and the restore read the domain with the one function
+        # of lib.sh, which is run here as it is written.
+        for script in ('deploy.sh', 'restore.sh'):
+            text = (ROOT / 'scripts' / script).read_text()
+            self.assertIn('DOMAIN=$(bmh_read_domain)', text, script)
+            self.assertNotRegex(text, r'(?m)^\s*(source|\.)\s+\S*\.env\b', script)
+        line = next(line for line in (ROOT / 'scripts/lib.sh').read_text().splitlines() if line.startswith('bmh_read_domain()'))
         for domain in ('staging.example.test', 'a-b.example.org'):
             self.values['bmh_ssm'] = dict(SYNTHETIC_PARAMETERS, **{
                 '/bmh/staging/domain': {'Type': 'String', 'Value': domain},
                 '/bmh/staging/db-password': {'Type': 'SecureString', 'Value': 'it\'s `touch hacked` $(touch hacked)'}})
             with tempfile.TemporaryDirectory() as folder:
                 (Path(folder) / '.env').write_text(self.render('env.j2'))
-                result = subprocess.run(['bash', '-c', line + '\nprintf %s "$DOMAIN"'], cwd=folder, capture_output=True, text=True)
+                result = subprocess.run(['bash', '-c', 'ROOT=. DOMAIN=\n' + line + '\nDOMAIN=$(bmh_read_domain)\nprintf %s "$DOMAIN"'], cwd=folder, capture_output=True, text=True)
                 self.assertEqual((result.returncode, result.stdout), (0, domain), result.stderr)
                 self.assertFalse((Path(folder) / 'hacked').exists())
 

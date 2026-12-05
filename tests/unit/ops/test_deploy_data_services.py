@@ -364,6 +364,27 @@ class TestClosingTheSite(DeployHarness):
         self.assertEqual([c['id'] for c in self.state['containers'] if c['service'] == 'web' and c['id'] != 'web-old'], [])
         self.assertEqual(self.running('scheduler'), [])
 
+    def test_the_proof_verifies_the_certificate_unless_the_placeholder_marker_says_it_cannot_be(self):
+        # Verification is the default and an environment variable cannot turn it off; only the placeholder marker (which renew-certificate.sh removes once a
+        # trusted certificate has been served) lets the proof and the release check skip the certificate chain. The name and the loopback address are always checked.
+        self.live(R1)
+        self.state['registry'][R2] = image('r2')
+        for placeholder in (False, True):
+            with self.subTest(placeholder=placeholder):
+                marker = self.root / 'nginx/tls/.placeholder'
+                marker.touch() if placeholder else marker.unlink(missing_ok=True)
+                self.env['BMH_SMOKE_INSECURE'] = '' if placeholder else '1'
+                self.log.unlink(missing_ok=True)
+                result = self.deploy(R2, '--maintenance')
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                requests = [a for a in self.calls() if a[:1] == ['host-curl']]
+                self.assertTrue(requests)
+                for request in requests:
+                    self.assertEqual('--insecure' in request, placeholder, request)
+                    self.assertIn('--resolve', request)
+                self.state['registry'][R2] = image('r2')
+                self.live(R1)
+
     def test_the_maintenance_route_is_loaded_and_proven_before_anything_stops_and_traffic_moves_only_after_a_proof(self):
         self.live(R1)
         self.state['registry'][R2] = image('r2')
