@@ -10,6 +10,8 @@ Patient/FormResult/UserResponse, build user-friendly log.
 import csv
 import json
 import logging
+from app.logging_config import describe_error
+from app.services.professionals_import_service import IMPORT_FAILED
 import secrets
 from datetime import datetime, timedelta
 from io import StringIO
@@ -414,10 +416,9 @@ def run_import(
             db.session.commit()
 
     except Exception as e:
-        logger.exception("Form results import failed")
-        err_msg = str(e)
-        errors.append(err_msg)
-        log(f"R Erro na importação: {err_msg}")  # So user sees it in validation report
+        logger.error("Form results import failed: %s", describe_error(e))
+        errors.append(IMPORT_FAILED)
+        log(f"R {IMPORT_FAILED}")  # So user sees it in validation report
         if not dry_run:
             db.session.rollback()
 

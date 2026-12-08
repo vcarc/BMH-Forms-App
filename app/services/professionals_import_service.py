@@ -10,6 +10,7 @@ Logic is driven by CPF first.
 Blank row or duplicate CPF in file → skip.
 """
 import logging
+from app.logging_config import describe_error
 import re
 from dataclasses import dataclass
 from io import StringIO
@@ -305,6 +306,8 @@ def _append_summary(
 
 # --- Main entry ---
 
+IMPORT_FAILED = 'Não foi possível concluir a importação. Tente novamente.'
+
 def run_import(
     file_path_or_stream: Union[str, Any],
     dry_run: bool = False,
@@ -322,9 +325,9 @@ def run_import(
     try:
         df = _read_dataframe(file_path_or_stream)
     except Exception as e:
-        logger.exception("Professionals import: failed to read file")
-        log(f"Erro na importação: {str(e)}", LOG_RED)
-        return _canonical_result(log_lines, counters, skipped_records, str(e))
+        logger.error("Professionals import: failed to read file: %s", describe_error(e))
+        log(IMPORT_FAILED, LOG_RED)
+        return _canonical_result(log_lines, counters, skipped_records, IMPORT_FAILED)
 
     try:
         if not all(col in df.columns for col in REQUIRED_COLUMNS):
@@ -358,9 +361,10 @@ def run_import(
             except Exception as e:
                 name = parsed.full_name if parsed else '?'
                 disp = parsed.cpf_display if parsed else '(vazio)'
-                log(f"Linha {line_num}: {name} ({disp}) — {str(e)}", LOG_RED)
+                logger.error("Professionals import: line %s failed: %s", line_num, describe_error(e))
+                log(f"Linha {line_num}: {name} ({disp}) — não foi possível importar este registro.", LOG_RED)
                 counters['rows_skipped'] += 1
-                skipped_records.append(f"Linha {line_num}: {str(e)}")
+                skipped_records.append(f"Linha {line_num}: não foi possível importar este registro.")
             line_num += 1
 
         if not dry_run:
@@ -379,11 +383,11 @@ def run_import(
             users_ready=counters['added'] + counters['skipped'],
         )
     except Exception as e:
-        logger.exception("Professionals import: run failed")
+        logger.error("Professionals import: run failed: %s", describe_error(e))
         if not dry_run:
             db.session.rollback()
-        log(f"Erro na importação: {str(e)}", LOG_RED)
-        return _canonical_result(log_lines, counters, skipped_records, str(e))
+        log(IMPORT_FAILED, LOG_RED)
+        return _canonical_result(log_lines, counters, skipped_records, IMPORT_FAILED)
 
 
 def _canonical_result(

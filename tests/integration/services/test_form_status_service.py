@@ -680,7 +680,7 @@ class TestFormStatusService:
         get.assert_called_once_with(Patient, 1)
         assert success is False
         assert tokens == []
-        assert 'Synthetic database error' in error
+        assert error == 'Não foi possível criar os formulários. Tente novamente.'
         assert FormResult.query.count() == 0
 
     def test_get_session_progress_single_batch(self, app_context, confirmed_user):

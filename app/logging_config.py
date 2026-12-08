@@ -1,9 +1,17 @@
 import logging
 import os
+import traceback
 from logging.handlers import RotatingFileHandler, TimedRotatingFileHandler
 from flask import has_request_context, request, g
 import sys
 import time
+
+def describe_error(error):
+    """An exception for the logs without its message, which can quote SQL values: type, database error code and stack."""
+    original = getattr(error, 'orig', None)
+    code = original.args[0] if original is not None and original.args else None
+    category = type(error).__name__ + (f' (database error {code})' if isinstance(code, int) else '')
+    return category + '\n' + ''.join(traceback.format_tb(error.__traceback__))
 
 def setup_logging(app):
     """

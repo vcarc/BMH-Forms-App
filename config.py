@@ -52,6 +52,8 @@ class BaseConfig:
     RECAPTCHA_BYPASS = False
     MAIL_USE_SSL = False
     SQLALCHEMY_TRACK_MODIFICATIONS = False
+    # Keep bound values (password hashes, personal data) out of exception text and SQL logs.
+    SQLALCHEMY_ENGINE_OPTIONS = {"hide_parameters": True}
     SESSION_TYPE = "sqlalchemy"
     SESSION_SQLALCHEMY = None
     SESSION_PERMANENT = True
@@ -144,6 +146,7 @@ class ProductionConfig(BaseConfig):
     MAIL_PORT = 587
     MAIL_USE_TLS = True
     SQLALCHEMY_ENGINE_OPTIONS = {
+        "hide_parameters": True,
         "pool_pre_ping": True,
         "pool_recycle": 300,
         "pool_size": 20,

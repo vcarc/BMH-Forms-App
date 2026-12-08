@@ -7,6 +7,8 @@ following the existing service architecture pattern.
 """
 
 import logging
+from app.logging_config import describe_error
+from sqlalchemy.exc import IntegrityError
 import json
 from typing import Dict, List, Tuple, Optional
 from datetime import datetime
@@ -284,6 +286,7 @@ class AdminService:
     
     def add_member(self, member_data: Dict) -> Tuple[bool, str]:
         """Add a new member."""
+        formatted_cpf = None
         try:
             full_name = member_data.get('full_name')
             cpf = member_data.get('cpf')
@@ -352,8 +355,11 @@ class AdminService:
             
         except Exception as e:
             db.session.rollback()
-            logger.error(f"Error adding member: {str(e)}")
-            return False, f'Erro ao adicionar usuário: {str(e)}'
+            logger.error("Error adding member: %s", describe_error(e))
+            if isinstance(e, IntegrityError) and (User.query.filter_by(cpf=formatted_cpf).first()
+                                                  or CVSMember.query.filter_by(cpf=formatted_cpf).first()):
+                return False, 'Já existe um usuário cadastrado com este CPF.'
+            return False, 'Não foi possível adicionar o usuário. Tente novamente.'
     
     def edit_member(self, member_data: Dict) -> Tuple[bool, str]:
         """Edit an existing member."""
@@ -480,8 +486,8 @@ class AdminService:
             
         except Exception as e:
             db.session.rollback()
-            logger.error(f"Error editing member: {str(e)}")
-            return False, f'Erro ao atualizar usuário: {str(e)}'
+            logger.error("Error editing member: %s", describe_error(e))
+            return False, 'Não foi possível atualizar o usuário. Tente novamente.'
     
     def delete_member(self, member_id: str) -> Tuple[bool, str]:
         """Delete a member and all associated data."""
@@ -593,8 +599,8 @@ class AdminService:
             
         except Exception as e:
             db.session.rollback()
-            logger.error(f"Error deleting member: {str(e)}")
-            return False, f'Erro ao excluir membro: {str(e)}'
+            logger.error("Error deleting member: %s", describe_error(e))
+            return False, 'Não foi possível excluir o membro. Tente novamente.'
     
     def delete_all_members(self) -> Tuple[bool, str]:
         """Delete all non-admin members."""
@@ -661,8 +667,8 @@ class AdminService:
             
         except Exception as e:
             db.session.rollback()
-            logger.error(f"Error deleting all members: {str(e)}")
-            return False, f'Erro ao excluir usuários: {str(e)}'
+            logger.error("Error deleting all members: %s", describe_error(e))
+            return False, 'Não foi possível excluir os usuários. Tente novamente.'
     
     # ============================================================================
     # PATIENT MANAGEMENT

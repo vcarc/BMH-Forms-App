@@ -7,6 +7,7 @@ separation of concerns.
 """
 
 import logging
+from app.logging_config import describe_error
 from markupsafe import Markup
 from typing import Dict, Optional, Tuple
 from flask import current_app, url_for
@@ -577,7 +578,7 @@ class AuthService:
             
         except Exception as e:
             db.session.rollback()
-            logger.error(f"Error registering user: {str(e)}")
+            logger.error("Error registering user: %s", describe_error(e))
             return {
                 'success': False,
                 'user': None,
@@ -745,7 +746,7 @@ class AuthService:
             }
         except Exception as e:
             db.session.rollback()
-            logger.error(f"Error resetting password: {str(e)}")
+            logger.error("Error resetting password: %s", describe_error(e))
             return {
                 'success': False,
                 'error_message': 'Erro ao redefinir senha. Por favor, tente novamente.',
@@ -787,7 +788,7 @@ class AuthService:
             }
         except Exception as e:
             db.session.rollback()
-            logger.error(f"Error verifying email: {str(e)}")
+            logger.error("Error verifying email: %s", describe_error(e))
             return {
                 'success': False,
                 'error_message': 'Erro ao confirmar email. Por favor, tente novamente.',
@@ -844,7 +845,7 @@ class AuthService:
             }
         except Exception as e:
             db.session.rollback()
-            logger.error(f"Error resending verification email: {str(e)}")
+            logger.error("Error resending verification email: %s", describe_error(e))
             return {
                 'success': False,
                 'error_message': 'Erro ao reenviar email. Por favor, tente novamente.'

@@ -27,6 +27,7 @@ from flask import current_app
 from app.services.time_service import TimeService
 from app.services.result_template_service import ResultTemplateService
 import logging
+from app.logging_config import describe_error
 from app.extensions import db
 from app.models import Patient, FormResult, User
 
@@ -39,6 +40,9 @@ logger = logging.getLogger(__name__)
 # ============================================================================
 # FORM STATUS SERVICE CLASS
 # ============================================================================
+
+FORMS_NOT_CREATED = 'Não foi possível criar os formulários. Tente novamente.'
+
 
 class FormStatusService:
     """
@@ -369,8 +373,8 @@ class FormStatusService:
             
         except Exception as e:
             db.session.rollback()
-            logger.error(f"Error creating forms for patient {patient_id}: {str(e)}")
-            return False, [], str(e)
+            logger.error("Error creating forms for patient %s: %s", patient_id, describe_error(e))
+            return False, [], FORMS_NOT_CREATED
     
     def create_forms_for_professional(self, professional_id: int, form_names: List[str]) -> Tuple[bool, List[str], str]:
         """
@@ -519,8 +523,8 @@ class FormStatusService:
             
         except Exception as e:
             db.session.rollback()
-            logger.error(f"Error creating forms for professional {professional_id}: {str(e)}")
-            return False, [], str(e)
+            logger.error("Error creating forms for professional %s: %s", professional_id, describe_error(e))
+            return False, [], FORMS_NOT_CREATED
     
     # ========================================================================
     # SECTION 3: RESEND CANCELLED FORMS

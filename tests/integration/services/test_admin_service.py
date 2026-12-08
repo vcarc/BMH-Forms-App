@@ -415,7 +415,7 @@ class TestAdminServiceMemberManagement(TestAdminService):
         success, message = admin_service.delete_member('user_99999')
 
         assert success is False
-        assert 'Erro ao excluir membro' in message
+        assert message == 'Não foi possível excluir o membro. Tente novamente.'
 
     def test_delete_all_members_preserves_admins(self, admin_service, app_context, admin_user):
         """Test delete_all_members removes non-admins but preserves admin users."""

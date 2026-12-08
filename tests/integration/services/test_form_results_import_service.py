@@ -312,7 +312,7 @@ def test_failed_commit_rolls_back_patient_forms_and_answers(app_context, confirm
     with patch.object(db.session, 'commit', side_effect=RuntimeError('Synthetic commit failure')) as commit:
         result = run_import(StringIO(_csv_with_header(row)), dry_run=False)
     commit.assert_called_once()
-    assert result['errors'] == ['Synthetic commit failure']
+    assert result['errors'] == ['Não foi possível concluir a importação. Tente novamente.']
     assert Patient.query.count() == 0
     assert FormResult.query.count() == 0
     assert UserResponse.query.count() == 0

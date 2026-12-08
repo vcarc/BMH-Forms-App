@@ -1,4 +1,5 @@
-from flask import render_template, request, redirect, url_for, flash, session, make_response, jsonify, Response
+from flask import render_template, request, redirect, url_for, flash, session, make_response, jsonify, Response, current_app
+from app.logging_config import describe_error
 from app.models import User, FormResult, Patient, ResultEmailLog
 from app.blueprints.results import bp
 from app.blueprints.forms.utils import get_form_result, delete_form_result, delete_form_result_by_short_id
@@ -259,11 +260,10 @@ def send_result_email(short_id):
             flash('Erro ao enviar email. Por favor, tente novamente.', 'error')
             return jsonify({'success': False, 'error': 'Erro ao enviar email'}), 500
     except Exception as e:
-        import traceback
-        traceback.print_exc()
+        current_app.logger.error('Error sending result email: %s', describe_error(e))
         # Set flash message for error
-        flash(f'Erro ao enviar email: {str(e)}', 'error')
-        return jsonify({'success': False, 'error': f'Erro ao enviar email: {str(e)}'}), 500
+        flash('Não foi possível enviar o e-mail. Tente novamente.', 'error')
+        return jsonify({'success': False, 'error': 'Não foi possível enviar o e-mail. Tente novamente.'}), 500
 
 
 @bp.route('/<short_id>')
@@ -385,7 +385,8 @@ def regenerate_share_token(short_id):
         })
     except Exception as e:
         db.session.rollback()
-        return jsonify({'success': False, 'error': f'Erro ao regenerar token: {str(e)}'}), 500
+        current_app.logger.error('Error regenerating the share token: %s', describe_error(e))
+        return jsonify({'success': False, 'error': 'Não foi possível gerar um novo link. Tente novamente.'}), 500
 
 @bp.route('/reenviar')
 def reenviar():

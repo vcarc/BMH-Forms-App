@@ -168,6 +168,6 @@ def test_failed_commit_restores_membership_and_discards_new_records(app_context,
     with patch.object(db.session, 'commit', side_effect=RuntimeError('Synthetic commit failure')) as commit:
         result = run_import(io.BytesIO(content.encode()), dry_run=False)
     commit.assert_called_once()
-    assert result['error'] == 'Synthetic commit failure'
+    assert result['error'] == 'Não foi possível concluir a importação. Tente novamente.'
     assert db.session.get(User, user_id).is_cvs_member is True
     assert CVSMember.query.count() == 0
