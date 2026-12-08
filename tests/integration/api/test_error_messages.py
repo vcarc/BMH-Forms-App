@@ -9,7 +9,7 @@ from sqlalchemy.exc import OperationalError
 
 from app.extensions import db
 from app.logging_config import UNEXPECTED_ERROR, describe_error
-from app.models import CVSMember, User
+from app.models import CVSMember, Patient, User
 from app.services.admin_service import AdminService
 from app.services.form_status_service import FORMS_NOT_CREATED, FormStatusService
 from app.services.security_management_service import SecurityManagementService
@@ -196,3 +196,39 @@ def test_the_error_description_never_carries_the_message():
         described = describe_error(error)
     assert 'OperationalError (database error 2013)' in described and 'database_down' in described
     assert SECRET not in described
+
+
+def test_scheduler_records_show_no_exception_text(app_context, caplog):
+    from app.services import scheduler_service
+
+    try:
+        database_down()
+    except OperationalError as error:
+        scheduler_service.record_scheduler_job_failure('cleanup_tokens', exception=error)
+    scheduler_service.record_scheduler_job_missed('expire_forms')
+
+    shown = str(scheduler_service.get_recent_failures()) + str(scheduler_service.get_recent_job_events())
+    assert 'OperationalError (database error 2013)' in shown and 'Execução perdida' in shown
+    assert SECRET not in shown and SECRET not in caplog.text
+
+
+def test_cache_statistics_failure(app_context, caplog):
+    from app.services.cache_management_service import CacheManagementService
+
+    with patch('app.services.cache_management_service.cache') as cache:
+        type(cache).cache = property(lambda self: database_down())
+        stats = CacheManagementService().get_cache_stats()
+
+    assert stats == {'error': 'Não foi possível obter as estatísticas do cache.'}
+
+
+def test_success_message_shows_an_apostrophe_once(authenticated_client, confirmed_user):
+    patient = Patient(name="Joana D'Ávila", email='joana@example.test', professional_id=confirmed_user.id)
+    db.session.add(patient)
+    db.session.commit()
+    with patch('app.blueprints.forms_management.routes.send_forms_email', return_value=True), \
+            patch('app.blueprints.forms_management.routes.is_email_configured', return_value=True):
+        page = authenticated_client.post('/avaliacoes/', follow_redirects=True, data={
+            'form_type': 'existing_patient', 'recipient_email': patient.email, 'forms': ['form1']}).get_data(as_text=True)
+
+    assert 'com sucesso para Joana D&#39;Ávila!' in page

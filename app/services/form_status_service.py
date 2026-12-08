@@ -593,7 +593,7 @@ class FormStatusService:
                 if patient is None:
                     patient = db.session.get(Patient, form_result.patient_id)
                     if not patient:
-                        return False, {}, "Patient not found"
+                        return False, {}, 'Paciente não encontrado.'
                 
                 # Collect form info for recreation
                 forms_to_delete.append({
@@ -605,7 +605,7 @@ class FormStatusService:
                 })
             
             if not forms_to_delete:
-                return False, {}, "No cancelled forms found to resend"
+                return False, {}, 'Nenhum formulário cancelado encontrado para reenvio.'
             
             # --------------------------------------------------------------------
             # STEP 2: Delete the cancelled forms and their related data
@@ -798,7 +798,7 @@ class FormStatusService:
                     status_list = ', '.join(unique_statuses)
                     error_parts.append(f"{len(not_pending)} formulário(s) não está(ão) pendente(s) (status: {status_list})")
                 
-                error_msg = "Nenhum formulário pôde ser cancelado. " + ". ".join(error_parts) if error_parts else "No forms found to cancel"
+                error_msg = "Nenhum formulário pôde ser cancelado. " + ". ".join(error_parts) if error_parts else 'Nenhum formulário encontrado para cancelar.'
                 return False, {}, error_msg
                 
         except Exception as e:
@@ -910,7 +910,7 @@ class FormStatusService:
                 
                 return True, deleted_info, ""
             else:
-                return False, {}, "No forms found to delete"
+                return False, {}, 'Nenhum formulário encontrado para excluir.'
                 
         except Exception as e:
             db.session.rollback()

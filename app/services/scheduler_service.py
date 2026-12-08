@@ -8,6 +8,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from sqlalchemy import text
 
+from app.logging_config import describe_error
 from app.extensions import db, scheduler
 from app.services.time_service import TimeService
 
@@ -398,6 +399,13 @@ def run_scheduler_job_and_record(job_id: str) -> Tuple[bool, Optional[str]]:
         return False, str(e)
 
 
+def _shown_reason(reason):
+    """What the monitor page shows. An exception's text can quote SQL and personal data, so only its type and code."""
+    if isinstance(reason, BaseException):
+        return describe_error(reason).split('\n')[0]
+    return str(reason) if reason else None
+
+
 def record_scheduler_job_failure(
     job_id: str,
     exception: Optional[Any] = None,
@@ -405,13 +413,15 @@ def record_scheduler_job_failure(
     source: str = "scheduler",
 ) -> None:
     """Track scheduler job failure in memory for monitor/health usage."""
+    if isinstance(exception, BaseException):
+        logger.error("Scheduler job %s failed: %s", job_id, describe_error(exception))
     if when is None:
         when = TimeService.get_current_utc()
     if getattr(when, "tzinfo", None) is None:
         when = when.replace(tzinfo=timezone.utc)
     entry = {
         "job_id": job_id,
-        "exception": str(exception) if exception else None,
+        "exception": _shown_reason(exception),
         "failed_at": when,
         "failure_type": "failed",
         "source": source,
@@ -498,7 +508,7 @@ def _record_job_event(
         _recent_job_events.append({
             "job_id": job_id,
             "status": status,
-            "exception": str(exception) if exception else None,
+            "exception": _shown_reason(exception),
             "ran_at": when,
             "source": source,
         })

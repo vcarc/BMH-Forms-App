@@ -360,7 +360,7 @@ class AdminService:
         except Exception as e:
             db.session.rollback()
             logger.error("Error adding member: %s", describe_error(e))
-            if isinstance(e, IntegrityError) and DUPLICATE_CPF.search(str(e.orig.args[-1])):
+            if isinstance(e, IntegrityError) and DUPLICATE_CPF.search(str((getattr(e.orig, 'args', None) or [''])[-1])):
                 return False, 'Já existe um usuário cadastrado com este CPF.'
             return False, 'Não foi possível adicionar o usuário. Tente novamente.'
     
