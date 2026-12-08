@@ -47,6 +47,15 @@ bmh_route_to_maintenance() {
 
 dc() { docker compose --project-directory "$ROOT" --env-file "$RELEASE/versions.env" --env-file "$ROOT/.env" "$@"; }
 
+# For one-off commands: run the image the web container runs now.
+bmh_use_running_web_image() {
+    local web
+    web=$(dc ps -q web | head -n 1)
+    [ -n "$web" ] || die 'No web container is running; deploy first.'
+    BMH_APP_IMAGE=$(docker inspect -f '{{.Config.Image}}' "$web")
+    export BMH_APP_IMAGE
+}
+
 # The domain Nginx answers for (Configure writes it to .env); the checks below reach Nginx through this host's own loopback address with it.
 bmh_read_domain() { sed -n "s/^DOMAIN=[\"']\{0,1\}\([A-Za-z0-9.-]*\)[\"']\{0,1\}$/\1/p" "$ROOT/.env"; }
 

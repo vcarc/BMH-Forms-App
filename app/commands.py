@@ -4,6 +4,7 @@ import pandas as pd
 import re
 from flask.cli import with_appcontext
 from app import db
+from app.services.time_service import TimeService
 from app.models import CVSMember, User, EmailVerificationToken, PasswordResetToken, SecurityAttempt
 from datetime import datetime
 
@@ -333,6 +334,49 @@ def create_admin_command(email, name, cpf, password, password_stdin, cvs_member)
         db.session.rollback()
         raise click.ClickException('Error creating admin user; database transaction rolled back.') from e
 
+@click.command('reset-password')
+@click.option('--email', required=True, help='Email address of an existing user')
+@click.option('--password-stdin', is_flag=True, help='Read one password line from standard input')
+@with_appcontext
+def reset_password_command(email, password_stdin):
+    """Set a new password for an existing user. Prompts for it unless --password-stdin is given."""
+    from app.blueprints.auth.utils import validate_email_format, validate_password_strength
+
+    email_validation = validate_email_format(email)
+    if not email_validation['valid']:
+        raise click.ClickException(f"Error: {email_validation['message']}")
+
+    user = User.query.filter_by(email=email_validation['email']).first()
+    if not user:
+        raise click.ClickException(f"Error: User with email {email_validation['email']} not found.")
+    if not user.password_hash:
+        raise click.ClickException('Error: this user has no password yet and must complete the normal registration.')
+
+    if password_stdin:
+        password = sys.stdin.readline().rstrip('\r\n')
+    else:
+        password = click.prompt('New password (nothing is shown while you type)', hide_input=True,
+                                confirmation_prompt='Repeat the new password')
+
+    # The login form strips surrounding spaces, so such a password could never be used.
+    if password != password.strip():
+        raise click.ClickException('Error: the password cannot start or end with spaces.')
+    strength = validate_password_strength(password)
+    if not strength['valid']:
+        raise click.ClickException(f"Error: {strength['message']}")
+
+    try:
+        user.set_password(password)
+        # Reset links requested earlier must not be able to replace the new password.
+        PasswordResetToken.query.filter_by(user_id=user.id, is_used=False).update(
+            {'is_used': True, 'used_at': TimeService.get_current_utc()})
+        db.session.commit()
+    except Exception as e:
+        db.session.rollback()
+        raise click.ClickException('Error resetting the password; database transaction rolled back.') from e
+
+    click.echo(f'Password updated for {user.email}.')
+
 def register_commands(app):
     if app.config.get('APP_ENV') == 'development':
         from app.dev_seed import seed_dev_command
@@ -341,6 +385,7 @@ def register_commands(app):
     app.cli.add_command(list_cvs_members_command)
     app.cli.add_command(make_admin_command)
     app.cli.add_command(create_admin_command)
+    app.cli.add_command(reset_password_command)
     app.cli.add_command(list_admins_command)
     app.cli.add_command(expire_forms_command)
     app.cli.add_command(cleanup_tokens_command)

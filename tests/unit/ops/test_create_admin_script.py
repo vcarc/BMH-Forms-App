@@ -1,4 +1,4 @@
-"""scripts/create_admin.sh with a recording docker stub, never real Docker."""
+"""scripts/create_admin.sh and reset_password.sh with a recording docker stub, never real Docker."""
 
 import json
 import os
@@ -13,7 +13,9 @@ ROOT = Path(__file__).resolve().parents[3]
 EMAIL, NAME, CPF = "admin@example.test", "Name with spaces", "123.456.789-00"
 
 
-class TestCreateAdminScript(unittest.TestCase):
+class ScriptTest(unittest.TestCase):
+    name = None
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="bmh-script-test-")
         self.addCleanup(self.temporary.cleanup)
@@ -30,8 +32,8 @@ class TestCreateAdminScript(unittest.TestCase):
         (self.root / ".env").write_text("")
         (self.root / "versions.env").write_text("")
         (self.root / "docker-compose.prod.yml").write_text("services: {}\n")
-        self.script = self.root / "scripts/create_admin.sh"
-        shutil.copy(ROOT / "scripts/create_admin.sh", self.script)
+        self.script = self.root / "scripts" / self.name
+        shutil.copy(ROOT / "scripts" / self.name, self.script)
         shutil.copy(ROOT / "scripts/lib.sh", self.root / "scripts/lib.sh")
         self.stub(
             "docker",
@@ -71,6 +73,9 @@ if 'ps' in sys.argv and not os.getenv('BMH_NO_WEB'):
             if self.log.exists()
             else []
         )
+
+class TestCreateAdminScript(ScriptTest):
+    name = "create_admin.sh"
 
     def test_admin_command_preserves_arguments_and_failure(self):
         self.environment["BMH_FAIL_COMMAND"] = "create-admin"
@@ -122,4 +127,28 @@ if 'ps' in sys.argv and not os.getenv('BMH_NO_WEB'):
         result = self.run_script()
         self.assertEqual(result.returncode, 2)
         self.assertIn("Usage:", result.stderr)
+        self.assertEqual(self.commands(), [])
+
+
+class TestResetPasswordScript(ScriptTest):
+    name = "reset_password.sh"
+
+    def test_prompt_keeps_the_terminal_and_stdin_does_not(self):
+        for extra, no_tty in (([], False), (["--password-stdin"], True)):
+            with self.subTest(extra=extra):
+                self.environment["BMH_EXPECT_PASSWORD"] = "Synthetic $ stdin password"
+                result = self.run_script(EMAIL, *extra, input="Synthetic $ stdin password\n")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                call = self.commands()[-1]
+                self.assertEqual(call["image"], "bmh-app:release1")
+                self.assertEqual("-T" in call["args"], no_tty)
+                self.assertEqual(call["args"][call["args"].index("web"):],
+                                 ["web", "flask", "reset-password", "--email", EMAIL, *extra])
+
+    def test_a_password_argument_is_refused_before_docker(self):
+        for extra in ([], [EMAIL, "a password"], [EMAIL, "--password=a password"], [EMAIL, "--password-stdin", "x"]):
+            with self.subTest(extra=extra):
+                result = self.run_script(*extra)
+                self.assertEqual(result.returncode, 2)
+                self.assertNotIn("a password", result.stdout + result.stderr)
         self.assertEqual(self.commands(), [])
