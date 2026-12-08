@@ -100,13 +100,16 @@ def test_login_with_a_bad_token_is_rejected_but_shows_the_form(protected_app, co
 
     assert response.status_code == 400
     page = response.get_data(as_text=True)
-    assert 'id="loginForm"' in page and 'Sua página de login expirou' in page
+    assert 'id="loginForm"' in page and 'Não foi possível entrar no momento. Tente novamente.' in page
     assert confirmed_user.email in page and data['password'] not in page
     with client.session_transaction() as session:
         assert 'user_email' not in session
 
 
-def test_a_refreshed_token_logs_in_after_the_page_token_expired(protected_app, confirmed_user, monkeypatch):
+@pytest.mark.parametrize('session_lost', [False, True])
+@pytest.mark.parametrize('password', ['ConfirmedPass123!', 'wrong password'])
+def test_a_refreshed_token_gives_a_normal_login_attempt_days_later(protected_app, confirmed_user, monkeypatch,
+                                                                  session_lost, password):
     import time
     from itsdangerous import TimestampSigner
 
@@ -115,14 +118,20 @@ def test_a_refreshed_token_logs_in_after_the_page_token_expired(protected_app, c
     client = protected_app.test_client()
     token(client)
     now += 3 * 24 * 3600
+    if session_lost:
+        client.delete_cookie(protected_app.config['SESSION_COOKIE_NAME'], domain='localhost.localdomain')
 
     # The fixture's app context would otherwise cache the old token in `g`; real requests each have their own.
     with protected_app.app_context():
         refreshed = client.get('/csrf-token')
     assert refreshed.headers['Cache-Control'] == 'no-store'
-    response = client.post('/login', data={'email': confirmed_user.email, 'password': 'ConfirmedPass123!',
-                                           'csrf_token': refreshed.json['csrf_token']})
+    with protected_app.app_context():
+        response = client.post('/login', data={'email': confirmed_user.email, 'password': password,
+                                               'csrf_token': refreshed.json['csrf_token']})
 
-    assert response.status_code == 302
     with client.session_transaction() as session:
-        assert session['user_email'] == confirmed_user.email
+        if password == 'ConfirmedPass123!':
+            assert response.status_code == 302 and session['user_email'] == confirmed_user.email
+        else:
+            assert response.status_code == 200 and 'user_email' not in session
+            assert 'E-mail ou senha inválidos' in response.get_data(as_text=True)
