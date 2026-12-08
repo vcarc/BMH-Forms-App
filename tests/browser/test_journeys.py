@@ -318,6 +318,17 @@ def test_phpmyadmin_gate_admits_only_administrators_through_the_real_proxy(conte
         assert ("x-bmh-release" in response.headers) == (status == 403), (role, dict(response.headers))
 
 
+def test_login_still_works_after_the_open_page_lost_its_session(context_factory):
+    context = context_factory()
+    page = context.new_page()
+    page.goto("/login")
+    page.locator("#email").fill("owner@example.test")
+    page.locator("#password").fill("SyntheticPass123!")
+    context.clear_cookies()  # what an expired session leaves behind: a form whose token no session knows
+    page.locator("#submitBtn").click()
+    page.wait_for_url("**/home/")
+
+
 def test_missing_csrf_is_rejected_but_browser_ajax_works(context_factory):
     context = context_factory()
     page = context.new_page()

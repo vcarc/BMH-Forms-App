@@ -1,4 +1,5 @@
 from flask import render_template, redirect, url_for, request, flash, session, current_app, jsonify
+from flask_wtf.csrf import generate_csrf
 from flask_login import login_user, logout_user, current_user, login_required
 from werkzeug.security import generate_password_hash, check_password_hash
 from datetime import datetime, timedelta
@@ -89,6 +90,13 @@ def login():
     email = sanitize_input(request.args.get('email', ''), max_length=254)
     context = auth_service.get_login_page_context(email)
     return render_template('auth/login.html', **context)
+
+@bp.route('/csrf-token')
+def csrf_token():
+    """A current token for this session, so a login form left open can still be submitted."""
+    response = jsonify(csrf_token=generate_csrf())
+    response.headers['Cache-Control'] = 'no-store'
+    return response
 
 @bp.route('/criar-conta', methods=['GET', 'POST'])
 def criar_conta():
