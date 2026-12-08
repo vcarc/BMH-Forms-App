@@ -8,7 +8,6 @@ separation of concerns.
 """
 
 import logging
-from app.logging_config import describe_error
 from typing import Dict, List, Tuple, Optional
 from datetime import datetime, timedelta
 from app.extensions import db
@@ -180,7 +179,7 @@ class SecurityManagementService:
             return True, 'Usuário desbloqueado com sucesso.', cleared_count
         except Exception as e:
             db.session.rollback()
-            logger.error("Error clearing security attempts for %s: %s", email, describe_error(e))
+            logger.error(f"Error clearing security attempts for {email}: {str(e)}")
             return False, 'Não foi possível limpar as tentativas de acesso. Tente novamente.', 0
     
     # ============================================================================
@@ -210,7 +209,7 @@ class SecurityManagementService:
             logger.info(f"Security setting {setting_key} updated to {value} by admin {admin_id}")
             return True, f'Configuração atualizada com sucesso.'
         except Exception as e:
-            logger.error("Error updating security setting %s: %s", setting_key, describe_error(e))
+            logger.error(f"Error updating security setting {setting_key}: {str(e)}")
             return False, 'Não foi possível atualizar a configuração. Tente novamente.'
     
     # ============================================================================

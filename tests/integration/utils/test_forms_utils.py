@@ -146,7 +146,7 @@ class TestSaveFormResult:
         monkeypatch.setattr(db.session, 'commit', fail_commit)
         success, result_id, error = save_form_result(result.user_identifier, 'form1',
             str(confirmed_user.id), {'total': 9}, form_token=result.form_token)
-        assert not success and result_id is None and 'Database error' in error
+        assert not success and result_id is None and error == 'Não foi possível concluir a operação. Tente novamente.'
         db.session.refresh(result)
         assert result.submission_status == 'pending'
 

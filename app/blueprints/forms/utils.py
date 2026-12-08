@@ -4,6 +4,7 @@ from app.models import UserResponse, FormResult, ResultEmailLog, OTPCode  # Impo
 from app import db  # Import the SQLAlchemy instance
 import json
 import logging
+from app.logging_config import UNEXPECTED_ERROR
 from datetime import datetime
 
 logger = logging.getLogger(__name__)
@@ -130,7 +131,7 @@ def save_form_result(user_identifier, form_name, professional_id, result_data, f
     except Exception as e:
         db.session.rollback()
         logger.error(f"Error in save_form_result: {str(e)}")
-        return False, None, str(e)
+        return False, None, UNEXPECTED_ERROR
 
 
 def _find_pending_form_result(user_identifier, form_name, professional_id, form_token=None):
@@ -301,7 +302,7 @@ def get_form_result(result_id):
         return True, clean_result, None
     except Exception as e:
         logger.error(f"Error in get_form_result: {str(e)}")
-        return False, None, str(e)
+        return False, None, UNEXPECTED_ERROR
 
 
 def cleanup_duplicate_form_results():
@@ -771,7 +772,7 @@ def get_form_result_by_short_id(short_id):
         return True, clean_result, None
     except Exception as e:
         logger.error(f"Error in get_form_result_by_short_id: {str(e)}")
-        return False, None, str(e)
+        return False, None, UNEXPECTED_ERROR
 
 
 def delete_form_result_by_short_id(short_id, user_id, form_ids=None):
@@ -819,4 +820,4 @@ def delete_form_result_by_short_id(short_id, user_id, form_ids=None):
         
     except Exception as e:
         logger.error(f"Error in delete_form_result_by_short_id: {str(e)}")
-        return False, None, str(e)
+        return False, None, UNEXPECTED_ERROR

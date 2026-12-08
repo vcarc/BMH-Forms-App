@@ -7,6 +7,7 @@ following the existing service architecture pattern.
 """
 
 import logging
+import re
 from app.logging_config import describe_error
 from sqlalchemy.exc import IntegrityError
 import json
@@ -22,6 +23,10 @@ from app.services.time_service import TimeService
 from app.services.form_status_service import FormStatusService
 
 logger = logging.getLogger(__name__)
+
+# The unique constraint on cpf as MySQL (and SQLite, in tests) names it.
+DUPLICATE_CPF = re.compile(r"for key '(\w+\.)?cpf'$|^UNIQUE constraint failed: (user|cvs_member)\.cpf$")
+
 
 class AdminService:
     """
@@ -286,7 +291,6 @@ class AdminService:
     
     def add_member(self, member_data: Dict) -> Tuple[bool, str]:
         """Add a new member."""
-        formatted_cpf = None
         try:
             full_name = member_data.get('full_name')
             cpf = member_data.get('cpf')
@@ -356,8 +360,7 @@ class AdminService:
         except Exception as e:
             db.session.rollback()
             logger.error("Error adding member: %s", describe_error(e))
-            if isinstance(e, IntegrityError) and (User.query.filter_by(cpf=formatted_cpf).first()
-                                                  or CVSMember.query.filter_by(cpf=formatted_cpf).first()):
+            if isinstance(e, IntegrityError) and DUPLICATE_CPF.search(str(e.orig.args[-1])):
                 return False, 'Já existe um usuário cadastrado com este CPF.'
             return False, 'Não foi possível adicionar o usuário. Tente novamente.'
     
@@ -599,7 +602,7 @@ class AdminService:
             
         except Exception as e:
             db.session.rollback()
-            logger.error("Error deleting member: %s", describe_error(e))
+            logger.error(f"Error deleting member: {str(e)}")
             return False, 'Não foi possível excluir o membro. Tente novamente.'
     
     def delete_all_members(self) -> Tuple[bool, str]:
@@ -667,7 +670,7 @@ class AdminService:
             
         except Exception as e:
             db.session.rollback()
-            logger.error("Error deleting all members: %s", describe_error(e))
+            logger.error(f"Error deleting all members: {str(e)}")
             return False, 'Não foi possível excluir os usuários. Tente novamente.'
     
     # ============================================================================
@@ -783,7 +786,7 @@ class AdminService:
             logger.error(f"Error in get_patients_data_for_professional: {str(e)}")
             return {
                 'success': False,
-                'message': f'Erro interno ao buscar dados dos pacientes: {str(e)}'
+                'message': 'Não foi possível buscar os dados dos pacientes. Tente novamente.'
             }
     
     def delete_patient(self, patient_id: int, professional_id: int) -> Tuple[bool, str]:
@@ -825,7 +828,7 @@ class AdminService:
         except Exception as e:
             db.session.rollback()
             logger.error(f"Error in admin patient deletion {patient_id}: {str(e)}")
-            return False, f"Error deleting patient: {str(e)}"
+            return False, 'Não foi possível excluir o paciente. Tente novamente.'
     
     def delete_patients_for_professional(self, professional_id: int) -> Tuple[bool, int, str]:
         """Delete all patients for a professional."""
@@ -873,7 +876,7 @@ class AdminService:
         except Exception as e:
             db.session.rollback()
             logger.error(f"Error in admin bulk patient deletion for professional {professional_id}: {str(e)}")
-            return False, 0, f"Error deleting patients: {str(e)}"
+            return False, 0, 'Não foi possível excluir os pacientes. Tente novamente.'
     
     # ============================================================================
     # DATA VALIDATION

@@ -3,8 +3,10 @@
 BMH_TEST_MYSQL_PORT=<loopback port> python -m unittest \
     tests.integration.database.test_mysql_transactions -v
 """
+import logging
 import os
 import unittest
+from unittest.mock import patch
 from datetime import datetime
 from uuid import uuid4
 
@@ -126,14 +128,27 @@ class TestMySQLTransactions(unittest.TestCase):
 
     def test_duplicate_cpf_is_explained_without_the_mysql_text(self):
         from app.services.admin_service import AdminService
-        data = {'full_name': 'Synthetic Member', 'cpf': f'{uuid4().int % 10 ** 11:011d}'}
-        self.assertTrue(AdminService().add_member(dict(data))[0])
-        with self.assertLogs('app.services.admin_service', 'ERROR') as logs:
-            result = AdminService().add_member(dict(data))
-        self.assertEqual(result, (False, 'Já existe um usuário cadastrado com este CPF.'))
-        self.assertIn('IntegrityError (database error 1062)', logs.output[0])
-        self.assertNotIn('Duplicate entry', logs.output[0])
-        self.assertNotIn(data['cpf'][:3] + '.' + data['cpf'][3:6], logs.output[0])
+        # The migration tests in this process run logging.config.fileConfig, which disables loggers created before it.
+        logger = logging.getLogger('app.services.admin_service')
+        for cvs in (False, True):
+            with self.subTest(cvs_member=cvs):
+                data = {'full_name': 'Synthetic Member', 'cpf': f'{uuid4().int % 10 ** 11:011d}', 'is_cvs_member': cvs}
+                self.assertTrue(AdminService().add_member(dict(data))[0])
+                with patch.object(logger, 'disabled', False), self.assertLogs(logger, 'ERROR') as logs:
+                    result = AdminService().add_member(dict(data))
+                self.assertEqual(result, (False, 'Já existe um usuário cadastrado com este CPF.'))
+                self.assertIn('IntegrityError (database error 1062)', logs.output[0])
+                self.assertNotIn('Duplicate entry', logs.output[0])
+                self.assertNotIn(data['cpf'][:3] + '.' + data['cpf'][3:6], logs.output[0])
+
+    def test_another_unique_constraint_is_not_reported_as_a_duplicate_cpf(self):
+        from app.services.admin_service import DUPLICATE_CPF
+        email = f'{uuid4().hex}-cpf@example.test'
+        for number in range(2):
+            db.session.add(User(email=email, cpf=uuid4().hex[:11], full_name=f'Synthetic {number}'))
+        with self.assertRaises(IntegrityError) as raised:
+            db.session.commit()
+        self.assertIsNone(DUPLICATE_CPF.search(str(raised.exception.orig.args[-1])))
 
     def test_scheduler_explicit_commit_persists(self):
         from app.services.scheduler_service import record_scheduler_job_run

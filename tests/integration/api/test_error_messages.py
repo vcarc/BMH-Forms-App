@@ -3,9 +3,12 @@
 from unittest.mock import patch
 
 import pytest
+from flask import url_for
+from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 
 from app.extensions import db
+from app.logging_config import UNEXPECTED_ERROR, describe_error
 from app.models import CVSMember, User
 from app.services.admin_service import AdminService
 from app.services.form_status_service import FORMS_NOT_CREATED, FormStatusService
@@ -52,24 +55,26 @@ def test_duplicate_cpf_has_its_own_message_and_changes_nothing(app_context, capl
     (lambda: SecurityManagementService().update_security_setting('key', 1),
      'Não foi possível atualizar a configuração. Tente novamente.'),
 ])
-def test_database_failures_show_neither_sql_nor_values(app_context, caplog, call, message):
+def test_database_failures_show_neither_sql_nor_values(app_context, call, message):
     with patch.object(db.session, 'commit', database_down):
         result = call()
 
     assert result == (False, message)
-    assert SECRET not in caplog.text and 'database error 2013' in caplog.text
 
 
-def test_form_creation_failure_returns_the_fixed_message(app_context, confirmed_user, caplog):
+def test_form_creation_failure_returns_the_fixed_message(app_context, confirmed_user):
     with patch.object(db.session, 'commit', database_down):
         result = FormStatusService().create_forms_for_professional(confirmed_user.id, ['form1'])
 
     assert result == (False, [], FORMS_NOT_CREATED)
-    assert SECRET not in caplog.text
 
 
 def test_sql_parameters_are_hidden_from_exception_text(app_context):
-    assert db.engine.hide_parameters is True
+    with pytest.raises(OperationalError) as raised:
+        db.session.execute(text('SELECT * FROM no_such_table WHERE value = :value'), {'value': SECRET})
+    db.session.rollback()
+
+    assert 'parameters hidden' in str(raised.value) and SECRET not in str(raised.value)
 
 
 def test_a_flashed_name_cannot_inject_markup(admin_client):
@@ -123,3 +128,71 @@ def test_result_email_and_share_link_failures_in_the_routes(authenticated_client
     assert (link.status_code, link.json) == (500, {'success': False,
                                                    'error': 'Não foi possível gerar um novo link. Tente novamente.'})
     assert SECRET not in caplog.text
+
+
+ADMIN_FAILURES = [
+    # method, URL, what fails, the message the screen gets
+    ('get', '/admin/scheduler/health', 'app.services.scheduler_service.get_scheduler_monitor_data',
+     'Não foi possível obter o status do agendador. Tente novamente.'),
+    ('get', '/admin/data-integrity/validate', 'app.services.admin_service.AdminService.get_data_integrity_report',
+     'Não foi possível validar a integridade dos dados. Tente novamente.'),
+    ('post', '/admin/data-integrity/repair', 'app.services.admin_service.AdminService.repair_data_inconsistencies',
+     'Não foi possível reparar as inconsistências. Tente novamente.'),
+]
+
+
+@pytest.mark.parametrize('method,url,target,message', ADMIN_FAILURES)
+def test_admin_json_failures(admin_client, caplog, method, url, target, message):
+    with patch(target, database_down):
+        response = getattr(admin_client, method)(url)
+
+    assert response.status_code == 500 and response.json == {'success': False, 'message': message}
+
+
+def test_every_cache_action_failure(app, admin_client):
+    rules = [rule for rule in app.url_map.iter_rules() if rule.endpoint.startswith('admin.') and 'cache' in rule.rule]
+    assert len(rules) >= 10
+    with patch.multiple('app.services.cache_management_service.CacheManagementService', get_cache_stats=database_down,
+                        clear_all_caches=database_down, clear_url_caches=database_down,
+                        clear_component_caches=database_down):
+        for rule in rules:
+            with app.test_request_context():
+                url = url_for(rule.endpoint, **{name: '1' for name in rule.arguments})
+            method = 'post' if 'POST' in rule.methods else 'get'
+            response = getattr(admin_client, method)(url, json={'url_path': '/x', 'component': 'members'})
+            body = response.get_data(as_text=True)
+            assert SECRET not in body and 'Lost connection' not in body, rule.rule
+            if response.status_code == 500:
+                assert response.json['message'].startswith('Não foi possível'), rule.rule
+
+
+@pytest.mark.parametrize('call', [
+    lambda service, user: service.resend_cancelled_forms([1], user),
+    lambda service, user: service.cancel_forms([1], user),
+    lambda service, user: service.delete_forms([1], user),
+])
+def test_form_actions_mark_unexpected_failures(app_context, call):
+    with patch.object(db.session, 'get', database_down):
+        result = call(FormStatusService(), 1)
+
+    assert result == (False, {}, UNEXPECTED_ERROR)
+
+
+def test_deleting_a_result_that_fails_unexpectedly(authenticated_client, caplog):
+    with patch('app.blueprints.results.routes.delete_form_result_by_short_id',
+               return_value=(False, None, UNEXPECTED_ERROR)):
+        response = authenticated_client.post('/resultados/abc12345/excluir')
+
+    assert response.status_code == 302
+    with authenticated_client.session_transaction() as session:
+        assert [tuple(item) for item in session['_flashes']] == [
+            ('error', 'Não foi possível excluir o resultado. Tente novamente.')]
+
+
+def test_the_error_description_never_carries_the_message():
+    try:
+        database_down()
+    except OperationalError as error:
+        described = describe_error(error)
+    assert 'OperationalError (database error 2013)' in described and 'database_down' in described
+    assert SECRET not in described

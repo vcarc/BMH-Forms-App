@@ -1,4 +1,5 @@
 from flask import render_template, request, redirect, url_for, flash, session, jsonify
+from app.logging_config import UNEXPECTED_ERROR
 from app.models import FormResult, Patient, User, OTPCode
 from app.blueprints.shared_results import bp
 from app.blueprints.shared_results.utils import send_otp_email, generate_otp_code, create_otp_record, validate_otp
@@ -160,7 +161,7 @@ def view_shared_result(share_id):
     success, result, error = get_form_result(form_result.id)
     
     if not success:
-        flash(f'Erro ao recuperar resultado: {error}', 'error')
+        flash('Não foi possível carregar o resultado. Tente novamente.' if error == UNEXPECTED_ERROR else f'Erro ao recuperar resultado: {error}', 'error')
         return redirect(url_for('auth.login'))
     
     # Use the centralized service to prepare template variables
@@ -209,7 +210,7 @@ def shared_result(token):
     success, result, error = get_form_result(result_id)
     
     if not success:
-        flash(f'Erro ao recuperar resultado: {error}', 'error')
+        flash('Não foi possível carregar o resultado. Tente novamente.' if error == UNEXPECTED_ERROR else f'Erro ao recuperar resultado: {error}', 'error')
         return redirect(url_for('auth.login'))
     
     # Use the centralized service to prepare template variables

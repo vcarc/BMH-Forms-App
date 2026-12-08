@@ -27,7 +27,7 @@ from flask import current_app
 from app.services.time_service import TimeService
 from app.services.result_template_service import ResultTemplateService
 import logging
-from app.logging_config import describe_error
+from app.logging_config import UNEXPECTED_ERROR
 from app.extensions import db
 from app.models import Patient, FormResult, User
 
@@ -291,14 +291,14 @@ class FormStatusService:
             # --------------------------------------------------------------------
             patient = db.session.get(Patient, patient_id)
             if not patient:
-                return False, [], f"Patient with ID {patient_id} not found"
+                return False, [], 'Paciente não encontrado.'
             
             # --------------------------------------------------------------------
             # STEP 2: Validate form names
             # --------------------------------------------------------------------
             for form_name in form_names:
                 if form_name not in self.VALID_FORM_NAMES:
-                    return False, [], f"Invalid form name: {form_name}"
+                    return False, [], 'Formulário inválido.'
             
             # --------------------------------------------------------------------
             # STEP 3: Delete existing pending forms for the same patient and form names
@@ -373,7 +373,7 @@ class FormStatusService:
             
         except Exception as e:
             db.session.rollback()
-            logger.error("Error creating forms for patient %s: %s", patient_id, describe_error(e))
+            logger.error(f"Error creating forms for patient {patient_id}: {str(e)}")
             return False, [], FORMS_NOT_CREATED
     
     def create_forms_for_professional(self, professional_id: int, form_names: List[str]) -> Tuple[bool, List[str], str]:
@@ -419,17 +419,17 @@ class FormStatusService:
             # --------------------------------------------------------------------
             professional = db.session.get(User, professional_id)
             if not professional:
-                return False, [], f"Professional with ID {professional_id} not found"
+                return False, [], 'Profissional não encontrado.'
             
             if not professional.email:
-                return False, [], f"Professional email not found"
+                return False, [], 'E-mail do profissional não encontrado.'
             
             # --------------------------------------------------------------------
             # STEP 2: Validate form names
             # --------------------------------------------------------------------
             for form_name in form_names:
                 if form_name not in self.VALID_FORM_NAMES:
-                    return False, [], f"Invalid form name: {form_name}"
+                    return False, [], 'Formulário inválido.'
             
             # --------------------------------------------------------------------
             # STEP 3: Delete existing pending OR cancelled forms
@@ -523,7 +523,7 @@ class FormStatusService:
             
         except Exception as e:
             db.session.rollback()
-            logger.error("Error creating forms for professional %s: %s", professional_id, describe_error(e))
+            logger.error(f"Error creating forms for professional {professional_id}: {str(e)}")
             return False, [], FORMS_NOT_CREATED
     
     # ========================================================================
@@ -698,7 +698,7 @@ class FormStatusService:
             logger.error(f"Error resending forms: {str(e)}")
             import traceback
             logger.error(f"Traceback: {traceback.format_exc()}")
-            return False, {}, str(e)
+            return False, {}, UNEXPECTED_ERROR
     
     # ========================================================================
     # SECTION 4: CANCEL FORMS
@@ -804,7 +804,7 @@ class FormStatusService:
         except Exception as e:
             db.session.rollback()
             logger.error(f"Error cancelling forms: {str(e)}")
-            return False, {}, str(e)
+            return False, {}, UNEXPECTED_ERROR
     
     # ========================================================================
     # SECTION 5: DELETE FORMS
@@ -915,7 +915,7 @@ class FormStatusService:
         except Exception as e:
             db.session.rollback()
             logger.error(f"Error deleting forms: {str(e)}")
-            return False, {}, str(e)
+            return False, {}, UNEXPECTED_ERROR
     
     # ========================================================================
     # SECTION 6: EXPIRE AND CLEANUP OLD FORMS

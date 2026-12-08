@@ -1,4 +1,5 @@
 from flask import render_template, request, redirect, url_for, session, flash
+from app.logging_config import UNEXPECTED_ERROR
 from app.services.form_status_service import FORMS_NOT_CREATED
 from app.blueprints.self_evaluation import bp
 from app.services.form_status_service import FormStatusService
@@ -282,7 +283,7 @@ def cancel_forms():
             else:
                 flash(f'{cancelled_count} avaliações canceladas com sucesso. Você não poderá mais acessá-las.', 'success')
         else:
-            flash(f'Erro ao cancelar avaliações: {error}', 'error')
+            flash('Não foi possível cancelar as avaliações. Tente novamente.' if error == UNEXPECTED_ERROR else f'Erro ao cancelar avaliações: {error}', 'error')
     except Exception as e:
         db.session.rollback()
         logger.error(f"Error cancelling self-evaluation forms: {str(e)}")
@@ -360,7 +361,7 @@ def delete_forms():
             else:
                 flash(f'{deleted_count} avaliações excluídas com sucesso.', 'success')
         else:
-            flash(f'Erro ao excluir avaliações: {error}', 'error')
+            flash('Não foi possível excluir as avaliações. Tente novamente.' if error == UNEXPECTED_ERROR else f'Erro ao excluir avaliações: {error}', 'error')
     except Exception as e:
         db.session.rollback()
         logger.error(f"Error deleting self-evaluation forms: {str(e)}")

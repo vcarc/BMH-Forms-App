@@ -502,7 +502,7 @@ class TestAdminServicePatientManagement(TestAdminService):
         result = admin_service.get_patients_data_for_professional(99999)
 
         assert result['success'] is False
-        assert 'Erro interno' in result['message']
+        assert result['message'] == 'Não foi possível buscar os dados dos pacientes. Tente novamente.'
 
     def test_delete_patient_success(self, admin_service, app_context, confirmed_user):
         """Test successful patient deletion"""
