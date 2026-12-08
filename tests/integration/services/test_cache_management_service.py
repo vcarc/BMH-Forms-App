@@ -252,4 +252,4 @@ class TestCacheManagementService:
                 stats = self.service.get_cache_stats()
         assert stats.get('cache_type') == 'SimpleCache'
         assert stats.get('cache_prefix') == 'test:'
-        assert 'error' in stats and 'not available' in stats['error'].lower()
+        assert stats['error'] == 'Estatísticas de cache indisponíveis.'

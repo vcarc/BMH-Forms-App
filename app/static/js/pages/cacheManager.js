@@ -251,13 +251,16 @@ class CacheManager {
             const data = await response.json();
             
             if (!data.success) {
-                throw new Error(data.message || 'Erro ao carregar estatísticas');
+                const userMessage = data.message || 'Erro ao carregar estatísticas';
+                throw Object.assign(new Error(userMessage), { userMessage });
             }
 
             this.renderStats(data.stats);
         } catch (error) {
             console.error('Error loading cache stats:', error);
-            this.showError(`Erro ao carregar estatísticas: ${error.message}`);
+            this.showError(error.userMessage
+                ? `Erro ao carregar estatísticas: ${error.userMessage}`
+                : 'Não foi possível concluir a operação. Tente novamente.');
         } finally {
             this.hideLoading();
         }
@@ -415,7 +418,8 @@ class CacheManager {
             const data = await response.json();
             
             if (!data.success) {
-                throw new Error(data.message || 'Erro ao limpar cache da página');
+                const userMessage = data.message || 'Erro ao limpar cache da página';
+                throw Object.assign(new Error(userMessage), { userMessage });
             }
 
             this.showSuccessToast(data.message);
@@ -427,7 +431,9 @@ class CacheManager {
             
         } catch (error) {
             console.error('Error clearing URL cache:', error);
-            this.showErrorToast(`Erro: ${error.message}`);
+            this.showErrorToast(error.userMessage
+                ? `Erro: ${error.userMessage}`
+                : 'Não foi possível concluir a operação. Tente novamente.');
         } finally {
             this.setButtonLoading(this.elements.clearUrlButton, false);
         }
@@ -497,7 +503,8 @@ class CacheManager {
             const data = await response.json();
             
             if (!data.success) {
-                throw new Error(data.message || 'Erro ao limpar cache do componente');
+                const userMessage = data.message || 'Erro ao limpar cache do componente';
+                throw Object.assign(new Error(userMessage), { userMessage });
             }
 
             this.showSuccessToast(data.message);
@@ -509,7 +516,9 @@ class CacheManager {
             
         } catch (error) {
             console.error('Error clearing component cache:', error);
-            this.showErrorToast(`Erro: ${error.message}`);
+            this.showErrorToast(error.userMessage
+                ? `Erro: ${error.userMessage}`
+                : 'Não foi possível concluir a operação. Tente novamente.');
         } finally {
             this.setButtonLoading(this.elements.clearComponentButton, false);
         }
@@ -585,7 +594,8 @@ class CacheManager {
             const data = await response.json();
             
             if (!data.success) {
-                throw new Error(data.message || 'Erro ao limpar caches');
+                const userMessage = data.message || 'Erro ao limpar caches';
+                throw Object.assign(new Error(userMessage), { userMessage });
             }
 
             this.showSuccessToast(data.message);
@@ -595,7 +605,9 @@ class CacheManager {
             this.forceRefreshPageData();
         } catch (error) {
             console.error('Error clearing all caches:', error);
-            this.showErrorToast(`Erro: ${error.message}`);
+            this.showErrorToast(error.userMessage
+                ? `Erro: ${error.userMessage}`
+                : 'Não foi possível concluir a operação. Tente novamente.');
         } finally {
             this.setButtonLoading(this.elements.clearAllButton, false);
         }

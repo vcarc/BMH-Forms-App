@@ -7,6 +7,7 @@ from flask import url_for
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 
+from app.blueprints.forms.responses import DISPLAY_MESSAGES, ResponseHelper
 from app.extensions import db
 from app.logging_config import UNEXPECTED_ERROR, describe_error
 from app.models import CVSMember, Patient, User
@@ -232,3 +233,13 @@ def test_success_message_shows_an_apostrophe_once(authenticated_client, confirme
             'form_type': 'existing_patient', 'recipient_email': patient.email, 'forms': ['form1']}).get_data(as_text=True)
 
     assert 'com sucesso para Joana D&#39;Ávila!' in page
+
+
+@pytest.mark.parametrize('reason,shown', DISPLAY_MESSAGES.items())
+def test_form_validation_reasons_are_shown_in_portuguese_and_logged_as_before(app, caplog, reason, shown):
+    with app.test_request_context(method='POST', json={}):
+        response, status = ResponseHelper.validation_error(reason)
+
+    assert status == 400
+    assert response.get_json() == {'success': False, 'flash_message': shown, 'flash_category': 'error'}
+    assert reason in caplog.text and shown not in caplog.text

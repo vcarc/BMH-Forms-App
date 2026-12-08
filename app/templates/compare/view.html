@@ -146,12 +146,12 @@
                     {% elif form_name == 'form4' %}
                         {% include 'compare/_form4.html' %}
                     {% else %}
-                        <div class="bg-yellow-500 p-4">Unknown form_name: {{ form_name }}</div>
+                        <div class="bg-yellow-500 p-4">Tipo de formulário não reconhecido.</div>
                     {% endif %}
                     {% endwith %}
                 </div>
             {% else %}
-                <div class="bg-red-500 text-white p-4">NO FORMS IN LOOP!</div>
+                <div class="bg-red-500 text-white p-4">Nenhum formulário disponível para comparação.</div>
             {% endfor %}
         </div>
     </section>

@@ -390,7 +390,7 @@ class CacheManagementService:
                 return {
                     'cache_type': current_app.config.get('CACHE_TYPE', 'Unknown'),
                     'cache_prefix': current_app.config.get('CACHE_KEY_PREFIX', 'bmh_cache:'),
-                    'error': 'Cache client not available for stats'
+                    'error': 'Estatísticas de cache indisponíveis.'
                 }
         except Exception as e:
             logger.error(f"Error getting cache stats: {str(e)}")

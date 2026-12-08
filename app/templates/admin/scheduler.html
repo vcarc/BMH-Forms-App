@@ -357,11 +357,13 @@
                 const response = await fetch('{{ url_for("admin.scheduler_health") }}', { method: 'GET' });
                 const data = await response.json();
                 if (!response.ok || !data.success) {
-                    throw new Error((data && data.message) || 'Falha ao carregar logs');
+                    const userMessage = (data && data.message) || 'Falha ao carregar logs';
+                    throw Object.assign(new Error(userMessage), { userMessage });
                 }
                 renderEvents(data.recent_job_events || []);
             } catch (error) {
-                errorEl.textContent = error.message || 'Erro ao carregar logs.';
+                console.error('Error loading scheduler logs:', error);
+                errorEl.textContent = error.userMessage || 'Erro ao carregar logs.';
                 errorEl.classList.remove('hidden');
             } finally {
                 setLoading(false);
