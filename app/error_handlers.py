@@ -1,4 +1,5 @@
-from flask import render_template, jsonify, request, current_app
+from flask import render_template, jsonify, request, current_app, flash
+from flask_wtf.csrf import CSRFError
 import logging
 
 def get_error_config(error_code):
@@ -115,6 +116,19 @@ def register_error_handlers(app):
                              error_code='400',
                              **config), 400
     
+    @app.errorhandler(CSRFError)
+    def csrf_failed(error):
+        """The submission stays rejected; on login, show a usable form instead of the error page."""
+        if request.endpoint != 'auth.login':
+            return bad_request(error)
+
+        from app.blueprints.auth.utils import sanitize_input
+        from app.services.auth_service import AuthService
+
+        email = sanitize_input(request.form.get('email', ''), max_length=254)
+        flash('Sua página de login expirou. Digite sua senha novamente para entrar.', 'warning')
+        return render_template('auth/login.html', **AuthService().get_login_page_context(email)), 400
+
     # Handle database connection errors
     @app.errorhandler(Exception)
     def handle_exception(error):

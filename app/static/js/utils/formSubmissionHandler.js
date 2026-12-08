@@ -298,6 +298,8 @@ export class FormSubmissionHandler {
         this.setLoadingState(true);
 
         try {
+            await this.refreshCsrfToken();
+
             // Execute reCAPTCHA if required
             const recaptchaSuccess = await this.recaptcha.executeRecaptcha();
             
@@ -322,6 +324,20 @@ export class FormSubmissionHandler {
 
         // Set timeout to re-enable button as fallback
         this.setFallbackTimeout();
+    }
+
+    // Forms with data-csrf-url (login) may have been open longer than the token lives. If this fails, submit what the
+    // page has: the server rejects a stale token and shows the form again.
+    async refreshCsrfToken() {
+        const url = this.form.getAttribute('data-csrf-url');
+        const input = this.form.querySelector('input[name="csrf_token"]');
+        if (!url || !input) return;
+        try {
+            const response = await fetch(url, { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(5000) });
+            if (response.ok) input.value = (await response.json()).csrf_token;
+        } catch (error) {
+            formSubmissionDebug.warn('Could not refresh the CSRF token', error);
+        }
     }
 
     setLoadingState(loading) {
