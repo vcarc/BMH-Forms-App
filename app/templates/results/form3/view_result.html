@@ -116,19 +116,11 @@
             } catch (error) {
                 console.error('Error initializing segment chart:', error);
                 
-                // Show error message in the container with more details
+                // Show error message in the container
                 segmentChartContainer.innerHTML = `
                     <div style="text-align: center; color: #666; padding: 40px;">
                         <h4>Erro ao carregar o gráfico de segmentos</h4>
-                        <p>Erro: ${error.message}</p>
-                        <details style="text-align: left; margin-top: 20px;">
-                            <summary>Detalhes do erro</summary>
-                            <pre style="background: #f5f5f5; padding: 10px; border-radius: 4px; margin-top: 10px;">${error.stack}</pre>
-                        </details>
-                        <details style="text-align: left; margin-top: 20px;">
-                            <summary>Dados recebidos (primeiros 200 chars)</summary>
-                            <pre style="background: #f5f5f5; padding: 10px; border-radius: 4px; margin-top: 10px;">${(segmentDataScript ? segmentDataScript.textContent.substring(0, 200) : 'No data script found')}</pre>
-                        </details>
+                        <p>Não foi possível exibir o gráfico. Recarregue a página.</p>
                     </div>
                 `;
                 

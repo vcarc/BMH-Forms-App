@@ -9,6 +9,17 @@ import logging
 logger = logging.getLogger(__name__)
 
 
+# Internal validation reasons stay in English in the logs; only the user sees these.
+DISPLAY_MESSAGES = {
+    "Missing token or professional ID": "Link de acesso incompleto. Abra novamente o link recebido.",
+    "Invalid professional access": "Este link não é válido para este profissional.",
+    "Form name mismatch": "Este link não corresponde a este formulário.",
+    "Internal validation error": "Não foi possível validar o acesso. Tente novamente.",
+    "Error checking form completion status":
+        "Não foi possível verificar se o formulário foi concluído. Tente novamente.",
+}
+
+
 class ResponseHelper:
     """Consistent response handling for form endpoints."""
     
@@ -73,17 +84,18 @@ class ResponseHelper:
         Returns:
             Flask response object
         """
+        shown = DISPLAY_MESSAGES.get(message, message)
         if ResponseHelper.is_json_request():
             response_data = {
                 'success': False,
-                'flash_message': message,
+                'flash_message': shown,
                 'flash_category': category
             }
             
             logger.error(f"Returning JSON error {status_code}: {message}")
             return jsonify(response_data), status_code
         else:
-            flash(message, category)
+            flash(shown, category)
             if redirect_url:
                 return redirect(redirect_url)
             else:

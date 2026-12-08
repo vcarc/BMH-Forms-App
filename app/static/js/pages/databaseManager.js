@@ -699,7 +699,7 @@ class DatabaseManager {
             }
         } catch (error) {
             debug.error('Error loading patient data:', error);
-            this.showPatientDataError(`Erro de conexão: ${error.message}`);
+            this.showPatientDataError('Não foi possível carregar os dados dos pacientes. Tente novamente.');
         }
     }
 
@@ -786,7 +786,7 @@ class DatabaseManager {
         debug.log('DatabaseManager: Generating patients HTML for:', patients.length, 'patients');
         if (!window.PatientCard) {
             debug.error('PatientCard component not loaded');
-            return '<div class="text-center py-8 text-red-600">Error: PatientCard component not found</div>';
+            return '<div class="text-center py-8 text-red-600">Não foi possível exibir os pacientes. Recarregue a página.</div>';
         }
 
         const patientCards = patients.map(patient => {
@@ -1020,7 +1020,7 @@ class DatabaseManager {
             debug.error('Error loading patient data:', error);
             contentElement.innerHTML = `
                 <div class="p-4 text-center">
-                    <p class="text-red-600">Erro de conexão: ${error.message}</p>
+                    <p class="text-red-600">Não foi possível carregar os dados dos pacientes. Tente novamente.</p>
                     <button onclick="window.location.reload()" class="mt-2 text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] px-3 py-1 rounded text-sm">
                         Tentar Novamente
                                 </button>
