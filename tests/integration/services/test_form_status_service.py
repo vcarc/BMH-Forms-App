@@ -215,7 +215,7 @@ class TestFormStatusService:
 
         assert success == False
         assert result == {}
-        assert "No cancelled forms found to resend" in error
+        assert error == "Nenhum formulário cancelado encontrado para reenvio."
 
     def test_resend_cancelled_forms_not_cancelled(self, app_context, confirmed_user):
         """Test resending form that is not cancelled."""
@@ -247,7 +247,7 @@ class TestFormStatusService:
 
         assert success == False
         assert result == {}
-        assert "No cancelled forms found to resend" in error
+        assert error == "Nenhum formulário cancelado encontrado para reenvio."
 
     def test_cancel_form_success(self, app_context, confirmed_user):
         """Test successful form cancellation."""
@@ -358,7 +358,7 @@ class TestFormStatusService:
         success, result, error = self.service.delete_forms([99999], confirmed_user.id)
 
         assert success == False
-        assert "No forms found to delete" in error
+        assert error == "Nenhum formulário encontrado para excluir."
 
     def test_expire_old_forms_success(self, app_context, confirmed_user):
         """Test successful expiration of old forms."""

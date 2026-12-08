@@ -105,12 +105,12 @@ def save_form_result(user_identifier, form_name, professional_id, result_data, f
         )
         
         if not form_result:
-            return False, None, 'FormResult not found'
+            return False, None, 'Resultado não encontrado.'
         
         # CRITICAL: Validate UserResponse records exist (database as source of truth)
         if not _validate_user_responses_exist(form_result, form_token):
             logger.error(f"Cannot mark form {form_result.id} as completed: no UserResponse records found")
-            return False, None, 'Cannot complete form: no answers found in database'
+            return False, None, 'Não foi possível concluir o formulário: nenhuma resposta encontrada.'
         
         # Mark as completed
         form_result.submission_status = 'completed'

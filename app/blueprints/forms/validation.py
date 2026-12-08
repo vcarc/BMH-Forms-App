@@ -133,7 +133,7 @@ class FormValidator:
             if patient_id is not None:
                 patient = db.session.get(Patient, patient_id)
                 if not patient:
-                    return False, "Patient not found", None
+                    return False, "Paciente não encontrado.", None
             
             context = {
                 'patient_id': patient_id,  # None for self-evaluations

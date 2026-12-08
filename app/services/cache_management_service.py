@@ -394,4 +394,4 @@ class CacheManagementService:
                 }
         except Exception as e:
             logger.error(f"Error getting cache stats: {str(e)}")
-            return {'error': str(e)}
+            return {'error': 'Não foi possível obter as estatísticas do cache.'}

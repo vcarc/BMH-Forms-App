@@ -1,4 +1,5 @@
 from flask import render_template, request, redirect, url_for, session, flash, current_app
+from markupsafe import Markup
 from app.logging_config import UNEXPECTED_ERROR, describe_error
 from app.services.form_status_service import FORMS_NOT_CREATED
 from app import db
@@ -266,7 +267,7 @@ def index():
         
         try:
             db.session.commit()
-            success_message = f'Formulário{"s" if len(selected_forms) > 1 else ""} enviado{"s" if len(selected_forms) > 1 else ""} com sucesso para {patient_name}!'
+            success_message = f'Formulário{"s" if len(selected_forms) > 1 else ""} enviado{"s" if len(selected_forms) > 1 else ""} com sucesso para {Markup(patient_name).unescape()}!'
             # print(f"DEBUG: Success message: {success_message}")
             flash(success_message, 'success')
         except Exception as e:

@@ -336,14 +336,19 @@ export class FormSubmissionHandler {
         const url = this.form.getAttribute('data-csrf-url');
         if (!url) return;
         this.showSubmitError('');
+        // AbortController rather than AbortSignal.timeout, which older browsers lack and would then be unable to log in.
+        const abort = new AbortController();
+        const timer = setTimeout(() => abort.abort(), 10000);
         try {
-            const response = await fetch(url, { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(5000) });
+            const response = await fetch(url, { credentials: 'same-origin', cache: 'no-store', signal: abort.signal });
             const token = response.ok && (await response.json()).csrf_token;
             if (!token) throw new Error(`No CSRF token (HTTP ${response.status})`);
             this.form.querySelector('input[name="csrf_token"]').value = token;
         } catch (error) {
             this.showSubmitError('Não foi possível entrar no momento. Tente novamente.');
             throw error;
+        } finally {
+            clearTimeout(timer);
         }
     }
 
