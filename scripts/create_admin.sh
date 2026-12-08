@@ -29,11 +29,7 @@ cd "$ROOT"
 bmh_compose_files
 [ -f .env ] || die 'Missing .env: the server is not configured. Run the Configure step first.'
 
-# Run the image the web container runs now.
-web=$(dc ps -q web | head -n 1)
-[ -n "$web" ] || die 'No web container is running; deploy first.'
-BMH_APP_IMAGE=$(docker inspect -f '{{.Config.Image}}' "$web")
-export BMH_APP_IMAGE
+bmh_use_running_web_image
 
 ARGS=(flask create-admin --email "$1" --name "$2" --cpf "$3" "${@:4}")
 
