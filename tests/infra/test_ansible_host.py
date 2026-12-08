@@ -188,6 +188,27 @@ class TestHostConfiguration(unittest.TestCase):
         self.assertIn('/etc/bmh/cloudwatch-credentials', profile)
         self.assertNotIn('.aws/credentials', profile)
 
+    def test_the_agent_keeps_the_journal_group_from_systemd_and_is_reloaded_before_its_restart(self):
+        tasks = yaml.safe_load((ANSIBLE / 'tasks/logging.yml').read_text())
+        names = [task['name'] for task in tasks]
+        named = dict(zip(names, tasks))
+        override = named["Bound the collector's resource usage"]
+        self.assertIn('SupplementaryGroups=systemd-journal', override['ansible.builtin.copy']['content'].splitlines())
+        self.assertNotIn('User=', override['ansible.builtin.copy']['content'])
+        self.assertEqual(override['notify'], 'Load CloudWatch configuration')
+        # The restart is the handler: it must come after systemd has read the new override.
+        order = [names.index(name) for name in ("Bound the collector's resource usage", 'Reload service definitions',
+                                                'Apply changed collector configuration before starting')]
+        self.assertEqual(order, sorted(order))
+        self.assertTrue(named['Reload service definitions']['ansible.builtin.systemd_service']['daemon_reload'])
+
+    def test_the_agent_profile_keeps_the_owner_the_agent_gives_it(self):
+        # Otherwise every run changes it back and restarts the agent.
+        tasks = {task['name']: task for task in yaml.safe_load((ANSIBLE / 'tasks/logging.yml').read_text())}
+        profile = tasks['Configure the agent credential profile']['ansible.builtin.copy']
+        agent = json.loads(self.render('cloudwatch.json.j2'))['agent']['run_as_user']
+        self.assertEqual((profile['owner'], profile['group'], profile['mode']), (agent, agent, '0644'))
+
     def test_logging_override_is_bounded_and_does_not_change_stateful_services(self):
         content = self.render('compose.logging.yml.j2')
         self.assertEqual(content.count('driver: journald'), 3)

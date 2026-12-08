@@ -80,7 +80,9 @@
 - name: Configure the agent credential profile
   ansible.builtin.copy:
     dest: /opt/aws/amazon-cloudwatch-agent/etc/common-config.toml
-    owner: root
+    # The agent takes ownership of its etc folder at every start: any other owner here is a change, and a restart, on every run.
+    owner: cwagent
+    group: cwagent
     mode: '0644'
     content: |
       [credentials]
@@ -97,6 +99,8 @@
     validate: /usr/bin/python3 -m json.tool %s
   notify: Load CloudWatch configuration
 
+# SupplementaryGroups: the agent's start program sets the groups of one thread only before it launches the agent (its source suggests this is why
+# an agent started at boot could not read the journal; not reproduced). Given by systemd, every thread already has the group.
 - name: Bound the collector's resource usage
   ansible.builtin.copy:
     dest: /etc/systemd/system/amazon-cloudwatch-agent.service.d/bmh.conf
@@ -106,6 +110,7 @@
       MemoryMax=192M
       CPUQuota=10%
       Environment=AWS_EC2_METADATA_DISABLED=true
+      SupplementaryGroups=systemd-journal
   notify: Load CloudWatch configuration
 
 - name: Reload service definitions
