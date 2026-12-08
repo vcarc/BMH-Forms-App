@@ -1,4 +1,5 @@
 from flask import render_template, request, redirect, url_for, flash, session, jsonify, Response, current_app, make_response
+from app.logging_config import describe_error
 from app.services.professionals_import_service import IMPORT_FAILED
 from app import db
 from app.models import User, CVSMember, Patient, FormResult, ResultEmailLog, OTPCode, EmailVerificationToken, PasswordResetToken, UserResponse
@@ -127,8 +128,8 @@ def professionals_import_validar():
         else:
             flash('Validação concluída. Revise o relatório e clique em "Confirmar importação" para importar.', 'success')
     except Exception as e:
-        logger.exception("Professionals import validation failed")
-        flash(str(e), 'error')
+        logger.error("Professionals import validation failed: %s", describe_error(e))
+        flash('Não foi possível validar o arquivo. Tente novamente.', 'error')
     return redirect(url_for('admin.data_import') + '#profissionais')
 
 
@@ -167,8 +168,8 @@ def professionals_import_confirmar():
         else:
             flash('Nenhum registro foi importado. Revise o relatório.', 'warning')
     except Exception as e:
-        logger.exception("Professionals import failed")
-        flash(str(e), 'error')
+        logger.error("Professionals import failed: %s", describe_error(e))
+        flash('Não foi possível concluir a importação. Tente novamente.', 'error')
     return redirect(url_for('admin.data_import') + '#profissionais')
 
 
@@ -188,7 +189,8 @@ def download_professionals_template():
         )
         return response
     except Exception as e:
-        flash(f'Erro ao gerar o template: {str(e)}', 'error')
+        logger.error('Error generating a template: %s', describe_error(e))
+        flash('Não foi possível gerar o modelo. Tente novamente.', 'error')
         return redirect(url_for('admin.data_import') + '#profissionais')
 
 
@@ -304,7 +306,8 @@ def download_results_template():
         )
         return response
     except Exception as e:
-        flash(f'Erro ao gerar o template: {str(e)}', 'error')
+        logger.error('Error generating a template: %s', describe_error(e))
+        flash('Não foi possível gerar o modelo. Tente novamente.', 'error')
         return redirect(url_for('admin.data_import'))
 
 
@@ -379,8 +382,8 @@ def results_import_validar():
         else:
             flash('Validação concluída. Revise o relatório e clique em "Confirmar importação" para importar.', 'success')
     except Exception as e:
-        logger.exception("Results import validation failed")
-        flash(f'Erro ao validar o arquivo: {str(e)}', 'error')
+        logger.error("Results import validation failed: %s", describe_error(e))
+        flash('Não foi possível validar o arquivo. Tente novamente.', 'error')
     return redirect(url_for('admin.data_import') + '#resultados')
 
 
@@ -422,13 +425,13 @@ def results_import_confirmar():
                 'success'
             )
     except Exception as e:
-        logger.exception("Results import failed")
+        logger.error("Results import failed: %s", describe_error(e))
         if temp_path and os.path.isfile(temp_path):
             try:
                 os.remove(temp_path)
             except OSError:
                 pass
-        flash(f'Erro ao importar: {str(e)}', 'error')
+        flash('Não foi possível concluir a importação. Tente novamente.', 'error')
     return redirect(url_for('admin.data_import') + '#resultados')
 
 
@@ -683,9 +686,10 @@ def get_patients_data_table(professional_id):
         })
         
     except Exception as e:
+        logger.error('Error fetching patient data: %s', describe_error(e))
         return jsonify({
             'success': False,
-            'message': f'Erro ao buscar dados dos pacientes: {str(e)}'
+            'message': 'Não foi possível buscar os dados dos pacientes. Tente novamente.'
         }), 500
 
 @bp.route('/delete-patient/<int:patient_id>', methods=['POST'])
@@ -708,7 +712,7 @@ def delete_patient(patient_id):
         logger.error(f"Error in delete_patient endpoint: {str(e)}")
         return jsonify({
             'success': False,
-            'message': f'Erro interno ao excluir paciente: {str(e)}'
+            'message': 'Não foi possível excluir o paciente. Tente novamente.'
         }), 500
 
 @bp.route('/delete-all-patients/<int:professional_id>', methods=['POST'])
@@ -728,7 +732,7 @@ def delete_all_patients_for_professional(professional_id):
         logger.error(f"Error in delete_all_patients_for_professional endpoint: {str(e)}")
         return jsonify({
             'success': False,
-            'message': f'Erro interno ao excluir pacientes: {str(e)}'
+            'message': 'Não foi possível excluir os pacientes. Tente novamente.'
         }), 500 
 @bp.route('/scheduler')
 @admin_required
@@ -739,7 +743,8 @@ def scheduler_monitor():
         jobs, now, summary = get_scheduler_monitor_data()
         return render_template('admin/scheduler.html', jobs=jobs, now=now, summary=summary)
     except Exception as e:
-        flash(f'Erro ao acessar o agendador: {str(e)}', 'error')
+        logger.error('Error opening the scheduler: %s', describe_error(e))
+        flash('Não foi possível acessar o agendador. Tente novamente.', 'error')
         return redirect(url_for('admin.settings'))
 
 # Moved timezone API to main app routes
@@ -754,9 +759,11 @@ def run_scheduler_job(job_id):
         if success:
             flash(f'Tarefa "{job_id}" executada com sucesso.', 'success')
         else:
-            flash(f'Erro ao executar tarefa "{job_id}": {msg}', 'error')
+            # A missing task has its own message; anything else is the task's exception text.
+            flash(msg if msg == f'Tarefa "{job_id}" não encontrada.' else f'Não foi possível executar a tarefa "{job_id}".', 'error')
     except Exception as e:
-        flash(f'Erro ao executar tarefa "{job_id}": {str(e)}', 'error')
+        logger.error('Error running a scheduler job: %s', describe_error(e))
+        flash(f'Não foi possível executar a tarefa "{job_id}".', 'error')
     return redirect(url_for('admin.scheduler_monitor'))
 
 
@@ -770,7 +777,7 @@ def run_all_scheduler_jobs():
         flash('Nenhuma tarefa agendada encontrada.', 'warning')
         return redirect(url_for('admin.scheduler_monitor'))
     if result["failed"]:
-        failed_text = ", ".join(job_id + ": " + err for job_id, err in result["failed"])
+        failed_text = ", ".join(job_id for job_id, _ in result["failed"])
         flash(f'Executadas {result["ran"]} tarefa(s). Falhas: {failed_text}', 'error')
     else:
         flash(f'Todas as {result["ran"]} tarefas foram executadas com sucesso.', 'success')
@@ -788,7 +795,7 @@ def scheduler_health():
         return jsonify(payload)
     except Exception as e:
         logger.error("Error building scheduler health payload: %s", str(e))
-        return jsonify({"success": False, "message": f"Erro ao obter status do agendador: {str(e)}"}), 500
+        return jsonify({"success": False, "message": "Não foi possível obter o status do agendador. Tente novamente."}), 500
 
 
 @bp.route('/scheduler/expire-forms', methods=['POST'])
@@ -801,9 +808,10 @@ def manual_expire_forms():
         if success:
             flash(f'Expirou manualmente {expired_count} formulário(s).', 'success')
         else:
-            flash(f'Erro ao expirar formulários: {error}', 'error')
+            flash('Não foi possível expirar os formulários. Tente novamente.', 'error')
     except Exception as e:
-        flash(f'Erro ao expirar formulários: {str(e)}', 'error')
+        logger.error('Error expiring forms: %s', describe_error(e))
+        flash('Não foi possível expirar os formulários. Tente novamente.', 'error')
     
     return redirect(url_for('admin.scheduler_monitor'))
 
@@ -822,7 +830,7 @@ def validate_data_integrity():
         logger.error(f"Error in validate_data_integrity endpoint: {str(e)}")
         return jsonify({
             'success': False,
-            'message': f'Erro ao validar integridade dos dados: {str(e)}'
+            'message': 'Não foi possível validar a integridade dos dados. Tente novamente.'
         }), 500
 
 @bp.route('/data-integrity/repair', methods=['POST'])
@@ -848,7 +856,7 @@ def repair_data_integrity():
         logger.error(f"Error in repair_data_integrity endpoint: {str(e)}")
         return jsonify({
             'success': False,
-            'message': f'Erro ao reparar inconsistências: {str(e)}'
+            'message': 'Não foi possível reparar as inconsistências. Tente novamente.'
         }), 500
 
 # ============================================================================
@@ -881,7 +889,7 @@ def get_cache_stats():
         logger.error(f"Error getting cache stats: {str(e)}")
         return jsonify({
             'success': False,
-            'message': f'Erro ao obter estatísticas de cache: {str(e)}'
+            'message': 'Não foi possível obter as estatísticas do cache.'
         }), 500
 
 @bp.route('/cache/clear/all', methods=['POST'])
@@ -912,7 +920,7 @@ def clear_all_caches():
         logger.error(f"Error clearing all caches: {str(e)}")
         return jsonify({
             'success': False,
-            'message': f'Erro ao limpar caches: {str(e)}'
+            'message': 'Não foi possível limpar o cache. Tente novamente.'
         }), 500
 
 # ============================================================================
@@ -943,7 +951,7 @@ def clear_url_caches(url_path):
         logger.error(f"Error clearing URL caches for {url_path}: {str(e)}")
         return jsonify({
             'success': False,
-            'message': f'Erro ao limpar caches da página {url_path}: {str(e)}'
+            'message': 'Não foi possível limpar o cache. Tente novamente.'
         }), 500
 
 @bp.route('/cache/clear/component/<component>', methods=['POST'])
@@ -975,7 +983,7 @@ def clear_component_caches(component):
         logger.error(f"Error clearing component caches for {component}: {str(e)}")
         return jsonify({
             'success': False,
-            'message': f'Erro ao limpar caches do componente {component}: {str(e)}'
+            'message': 'Não foi possível limpar o cache. Tente novamente.'
         }), 500
 
 # ============================================================================
@@ -1002,7 +1010,7 @@ def clear_member_caches():
         logger.error(f"Error clearing member caches: {str(e)}")
         return jsonify({
             'success': False,
-            'message': f'Erro ao limpar caches de membros: {str(e)}'
+            'message': 'Não foi possível limpar o cache. Tente novamente.'
         }), 500
 
 @bp.route('/cache/clear/patients', methods=['POST'])
@@ -1025,7 +1033,7 @@ def clear_patient_caches():
         logger.error(f"Error clearing patient caches: {str(e)}")
         return jsonify({
             'success': False,
-            'message': f'Erro ao limpar caches de pacientes: {str(e)}'
+            'message': 'Não foi possível limpar o cache. Tente novamente.'
         }), 500
 
 @bp.route('/cache/clear/dashboard', methods=['POST'])
@@ -1048,7 +1056,7 @@ def clear_dashboard_caches():
         logger.error(f"Error clearing dashboard caches: {str(e)}")
         return jsonify({
             'success': False,
-            'message': f'Erro ao limpar caches do dashboard: {str(e)}'
+            'message': 'Não foi possível limpar o cache. Tente novamente.'
         }), 500
 
 @bp.route('/cache/clear/forms', methods=['POST'])
@@ -1073,7 +1081,7 @@ def clear_form_caches():
         logger.error(f"Error clearing form caches: {str(e)}")
         return jsonify({
             'success': False,
-            'message': f'Erro ao limpar caches de formulários: {str(e)}'
+            'message': 'Não foi possível limpar o cache. Tente novamente.'
         }), 500
 
 @bp.route('/cache/clear/results', methods=['POST'])
@@ -1096,7 +1104,7 @@ def clear_results_cache():
         logger.error(f"Error clearing results cache: {str(e)}")
         return jsonify({
             'success': False,
-            'message': f'Erro ao limpar cache de resultados: {str(e)}'
+            'message': 'Não foi possível limpar o cache. Tente novamente.'
         }), 500
 
 @bp.route('/cache/clear/admin', methods=['POST'])
@@ -1117,7 +1125,7 @@ def clear_admin_cache():
         logger.error(f"Error clearing admin cache: {str(e)}")
         return jsonify({
             'success': False,
-            'message': f'Erro ao limpar cache de admin: {str(e)}'
+            'message': 'Não foi possível limpar o cache. Tente novamente.'
         }), 500
 
 @bp.route('/cache/clear/auth', methods=['POST'])
@@ -1138,7 +1146,7 @@ def clear_auth_cache():
         logger.error(f"Error clearing auth cache: {str(e)}")
         return jsonify({
             'success': False,
-            'message': f'Erro ao limpar cache de autenticação: {str(e)}'
+            'message': 'Não foi possível limpar o cache. Tente novamente.'
         }), 500
 
 @bp.route('/cache/warm', methods=['POST'])

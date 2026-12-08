@@ -6,11 +6,16 @@ from flask import has_request_context, request, g
 import sys
 import time
 
+# Returned in place of an exception's text by operations whose other errors are specific, useful messages.
+UNEXPECTED_ERROR = 'Não foi possível concluir a operação. Tente novamente.'
+
+
 def describe_error(error):
     """An exception for the logs without its message, which can quote SQL values: type, database error code and stack."""
     original = getattr(error, 'orig', None)
-    code = original.args[0] if original is not None and original.args else None
-    category = type(error).__name__ + (f' (database error {code})' if isinstance(code, int) else '')
+    codes = (('database error', original.args[0] if original is not None and original.args else None),
+             ('SMTP', getattr(error, 'smtp_code', None)), ('errno', getattr(error, 'errno', None)))
+    category = type(error).__name__ + ''.join(f' ({name} {code})' for name, code in codes if isinstance(code, int))
     return category + '\n' + ''.join(traceback.format_tb(error.__traceback__))
 
 def setup_logging(app):

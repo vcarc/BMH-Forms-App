@@ -368,8 +368,8 @@ def run_import(
                     )
                     result_data = scoring_module.process_responses(form_data)
                 except Exception as e:
-                    logger.exception("Scoring failed for %s", form_name)
-                    log(f"R Linha {line_num}: Erro ao calcular formulário {form_name[-1]} — {str(e)}")
+                    logger.error("Scoring failed for %s: %s", form_name, describe_error(e))
+                    log(f"R Linha {line_num}: não foi possível calcular o formulário {form_name[-1]}.")
                     continue
 
                 form_token = secrets.token_urlsafe(16)

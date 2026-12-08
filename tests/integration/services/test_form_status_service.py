@@ -70,7 +70,7 @@ class TestFormStatusService:
 
         assert success == False
         assert len(form_tokens) == 0
-        assert "Invalid form name: invalid_form" in error
+        assert error == "Formulário inválido."
 
     def test_create_forms_for_patient_nonexistent_patient(self, app_context, confirmed_user):
         """Test form creation for nonexistent patient."""
@@ -81,7 +81,7 @@ class TestFormStatusService:
 
         assert success == False
         assert len(form_tokens) == 0
-        assert "Patient with ID 99999 not found" in error
+        assert error == "Paciente não encontrado."
 
     def test_create_forms_for_patient_replaces_existing_pending(self, app_context, confirmed_user):
         """Test that creating forms cancels existing pending forms."""
@@ -849,7 +849,7 @@ class TestFormStatusService:
         success, form_tokens, msg = self.service.create_forms_for_professional(99999, ['form1'])
         assert success is False
         assert form_tokens == []
-        assert 'not found' in msg.lower()
+        assert msg == 'Profissional não encontrado.'
 
     def test_create_forms_for_professional_invalid_form_name(self, app_context, confirmed_user):
         """Test create_forms_for_professional returns error for invalid form name."""
@@ -858,7 +858,7 @@ class TestFormStatusService:
         )
         assert success is False
         assert form_tokens == []
-        assert 'invalid' in msg.lower() or 'Invalid' in msg
+        assert msg == 'Formulário inválido.'
 
     def test_form_result_to_dict_include_token(self, app_context, confirmed_user):
         """Test FormStatusService.form_result_to_dict with include_token=True."""

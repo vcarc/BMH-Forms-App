@@ -1,5 +1,5 @@
 from flask import render_template, request, redirect, url_for, session, flash, current_app
-from app.logging_config import describe_error
+from app.logging_config import UNEXPECTED_ERROR, describe_error
 from app.services.form_status_service import FORMS_NOT_CREATED
 from app import db
 from app.models import Patient, FormResult
@@ -427,7 +427,7 @@ def resend_form(result_id):
     success, first_result, error = get_form_result(form_ids[0])
     
     if not success:
-        flash(f'Erro ao recuperar informações do formulário: {error}', 'error')
+        flash('Não foi possível carregar as informações do formulário. Tente novamente.' if error == UNEXPECTED_ERROR else f'Erro ao recuperar informações do formulário: {error}', 'error')
         return redirect(url_for('dashboard.index'))
     
     # Check authorization
@@ -548,11 +548,12 @@ def resend_form(result_id):
         db.session.rollback()
         success = False
         resent_count = 0
-        error = str(e)
+        current_app.logger.error('Error changing forms: %s', describe_error(e))
+        error = UNEXPECTED_ERROR
         new_token = None
     
     if not success:
-        flash(f'Erro ao reenviar formulários: {error}', 'error')
+        flash('Não foi possível reenviar os formulários. Tente novamente.' if error == UNEXPECTED_ERROR else f'Erro ao reenviar formulários: {error}', 'error')
         return redirect(url_for('dashboard.index'))
     
     # Generate new form links with individual form tokens
@@ -624,7 +625,8 @@ def cancel_form(result_id=None):
         except Exception as e:
             success = False
             cancelled_count = 0
-            error = str(e)
+            current_app.logger.error('Error changing forms: %s', describe_error(e))
+            error = UNEXPECTED_ERROR
         
         if success:
             if cancelled_count == 1:
@@ -632,7 +634,7 @@ def cancel_form(result_id=None):
             else:
                 flash(f'{cancelled_count} links cancelados com sucesso. Os pacientes não poderão mais acessá-los.', 'success')
         else:
-            flash(f'Erro ao cancelar links: {error}', 'error')
+            flash('Não foi possível cancelar os links. Tente novamente.' if error == UNEXPECTED_ERROR else f'Erro ao cancelar links: {error}', 'error')
             
         return redirect(url_for('dashboard.index'))
     

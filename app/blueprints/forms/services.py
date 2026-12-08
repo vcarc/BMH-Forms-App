@@ -20,7 +20,7 @@ Single Responsibility: Handle form workflows and business processes.
 from flask import request, session, url_for, redirect
 from typing import Dict, Any, Optional, Tuple
 import logging
-from app.logging_config import describe_error
+from app.logging_config import UNEXPECTED_ERROR
 import importlib
 
 # Local imports
@@ -910,6 +910,8 @@ class FormService:
             )
             
             if not save_success:
+                if save_error == UNEXPECTED_ERROR:
+                    return False, None, "Não foi possível concluir o formulário. Tente novamente."
                 return False, None, f"Erro ao finalizar formulário: {save_error}"
             
             logger.debug("Form marked as completed: form=%s, result_id=%s", form_name, result_id)
@@ -921,7 +923,7 @@ class FormService:
             return True, redirect_url, None
             
         except Exception as e:
-            logger.error("Exception during form completion: form=%s, error=%s", form_name, describe_error(e))
+            logger.error("Exception during form completion: form=%s, error=%s", form_name, str(e), exc_info=True)
             return False, None, "Não foi possível concluir o formulário. Tente novamente."
     
     @staticmethod
@@ -1421,5 +1423,5 @@ class FormService:
             
         except Exception as e:
             logger.error("Error validating form access: patient_id=%s, form=%s, error=%s", 
-                        patient_id, current_form_name, describe_error(e))
+                        patient_id, current_form_name, str(e), exc_info=True)
             return False, None, "Não foi possível validar o acesso. Tente novamente."

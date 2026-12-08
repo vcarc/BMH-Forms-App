@@ -746,7 +746,7 @@ class AuthService:
             }
         except Exception as e:
             db.session.rollback()
-            logger.error("Error resetting password: %s", describe_error(e))
+            logger.error(f"Error resetting password: {str(e)}")
             return {
                 'success': False,
                 'error_message': 'Erro ao redefinir senha. Por favor, tente novamente.',
@@ -788,7 +788,7 @@ class AuthService:
             }
         except Exception as e:
             db.session.rollback()
-            logger.error("Error verifying email: %s", describe_error(e))
+            logger.error(f"Error verifying email: {str(e)}")
             return {
                 'success': False,
                 'error_message': 'Erro ao confirmar email. Por favor, tente novamente.',
@@ -845,7 +845,7 @@ class AuthService:
             }
         except Exception as e:
             db.session.rollback()
-            logger.error("Error resending verification email: %s", describe_error(e))
+            logger.error(f"Error resending verification email: {str(e)}")
             return {
                 'success': False,
                 'error_message': 'Erro ao reenviar email. Por favor, tente novamente.'

@@ -1,5 +1,5 @@
 from flask import render_template, request, redirect, url_for, flash, session, make_response, jsonify, Response, current_app
-from app.logging_config import describe_error
+from app.logging_config import UNEXPECTED_ERROR, describe_error
 from app.models import User, FormResult, Patient, ResultEmailLog
 from app.blueprints.results import bp
 from app.blueprints.forms.utils import get_form_result, delete_form_result, delete_form_result_by_short_id
@@ -41,7 +41,8 @@ def delete_result(short_id):
         except Exception as e:
             success = False
             deleted_info = {'total_count': 0}
-            error = str(e)
+            current_app.logger.error('Error deleting forms: %s', describe_error(e))
+            error = UNEXPECTED_ERROR
         
         if success:
             if deleted_info['total_count'] == 1:
@@ -49,7 +50,7 @@ def delete_result(short_id):
             else:
                 flash(f'{deleted_info["total_count"]} formulários excluídos com sucesso.', 'success')
         else:
-            flash(f'Erro ao excluir formulários: {error}', 'error')
+            flash('Não foi possível excluir os formulários. Tente novamente.' if error == UNEXPECTED_ERROR else f'Erro ao excluir formulários: {error}', 'error')
             
         return redirect(url_for('dashboard.index'))
     
@@ -58,7 +59,7 @@ def delete_result(short_id):
     if success:
         flash('Resultado(s) excluído(s) com sucesso', 'success')
     else:
-        flash(f'Erro ao excluir: {error}', 'error')
+        flash('Não foi possível excluir o resultado. Tente novamente.' if error == UNEXPECTED_ERROR else f'Erro ao excluir: {error}', 'error')
     
     return redirect(url_for('dashboard.index'))
 
@@ -219,7 +220,7 @@ def send_result_email(short_id):
     success, result, error = get_form_result_by_short_id(short_id)
     
     if not success:
-        return jsonify({'success': False, 'error': f'Erro ao recuperar resultado: {error}'}), 500
+        return jsonify({'success': False, 'error': 'Não foi possível carregar o resultado. Tente novamente.' if error == UNEXPECTED_ERROR else f'Erro ao recuperar resultado: {error}'}), 500
     
     # If we need to generate a share_id for this result
     if not form_result.share_id:
@@ -499,7 +500,7 @@ def result_resend_confirm():
     # Get form name for display
     success, result, error = get_form_result(result_id)
     if not success:
-        flash(f'Erro ao recuperar resultado: {error}', 'error')
+        flash('Não foi possível carregar o resultado. Tente novamente.' if error == UNEXPECTED_ERROR else f'Erro ao recuperar resultado: {error}', 'error')
         return redirect(url_for('dashboard.index'))
     
     # Get proper form name (matching old_routes.py exactly)
