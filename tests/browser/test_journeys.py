@@ -329,6 +329,24 @@ def test_login_still_works_after_the_open_page_lost_its_session(context_factory)
     page.wait_for_url("**/home/")
 
 
+def test_failed_token_refresh_keeps_what_was_typed_and_sends_nothing(context_factory):
+    page = context_factory().new_page()
+    page.goto("/login")
+    page.locator("#email").fill("owner@example.test")
+    page.locator("#password").fill("SyntheticPass123!")
+    posts = []
+    page.on("request", lambda request: posts.append(request.url)
+            if request.method == "POST" and request.url.endswith("/login") else None)
+    page.route("**/csrf-token", lambda route: route.fulfill(status=503))
+    page.locator("#submitBtn").click()
+    page.get_by_text("Não foi possível entrar no momento. Tente novamente.").wait_for()
+    assert page.locator("#password").input_value() == "SyntheticPass123!" and posts == []
+    page.unroute("**/csrf-token")
+    page.locator("#submitBtn").click()
+    page.wait_for_url("**/home/")
+    assert len(posts) == 1
+
+
 def test_missing_csrf_is_rejected_but_browser_ajax_works(context_factory):
     context = context_factory()
     page = context.new_page()

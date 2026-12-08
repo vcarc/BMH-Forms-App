@@ -118,7 +118,7 @@ def register_error_handlers(app):
     
     @app.errorhandler(CSRFError)
     def csrf_failed(error):
-        """The submission stays rejected; on login, show a usable form instead of the error page."""
+        """The submission stays rejected. The login page refreshes its token first, so this is a failure, not an old page."""
         if request.endpoint != 'auth.login':
             return bad_request(error)
 
@@ -126,7 +126,7 @@ def register_error_handlers(app):
         from app.services.auth_service import AuthService
 
         email = sanitize_input(request.form.get('email', ''), max_length=254)
-        flash('Sua página de login expirou. Digite sua senha novamente para entrar.', 'warning')
+        flash('Não foi possível entrar no momento. Tente novamente.', 'error')
         return render_template('auth/login.html', **AuthService().get_login_page_context(email)), 400
 
     # Handle database connection errors

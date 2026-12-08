@@ -259,7 +259,10 @@ export class FormSubmissionHandler {
         // Elements
         this.submitBtn = this.form.querySelector('[type="submit"]');
         this.buttonText = this.submitBtn?.querySelector('span') || this.submitBtn;
-        this.originalButtonText = this.buttonText?.textContent || 'Enviar';
+        // A page loaded during a cooldown shows the countdown in the button.
+        this.originalButtonText = this.rateLimiter.isRateLimited
+            ? this.rateLimiter.getOriginalButtonText()
+            : this.buttonText?.textContent || 'Enviar';
 
         // State
         this.isProcessing = false;
@@ -274,8 +277,9 @@ export class FormSubmissionHandler {
             return;
         }
 
-        // Don't attach handler if form is rate limited
-        if (this.rateLimiter.isRateLimited) {
+        // Don't attach handler if form is rate limited. Login still needs it: it is submitted after the countdown,
+        // when its token may be old (the button stays disabled until then).
+        if (this.rateLimiter.isRateLimited && !this.form.hasAttribute('data-csrf-url')) {
             return;
         }
 
@@ -326,18 +330,31 @@ export class FormSubmissionHandler {
         this.setFallbackTimeout();
     }
 
-    // Forms with data-csrf-url (login) may have been open longer than the token lives. If this fails, submit what the
-    // page has: the server rejects a stale token and shows the form again.
+    // Forms with data-csrf-url (login) may have been open longer than the token or the session lives, so each submission
+    // first gets a current token. If that fails, nothing is sent and what was typed stays in the form.
     async refreshCsrfToken() {
         const url = this.form.getAttribute('data-csrf-url');
-        const input = this.form.querySelector('input[name="csrf_token"]');
-        if (!url || !input) return;
+        if (!url) return;
+        this.showSubmitError('');
         try {
             const response = await fetch(url, { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(5000) });
-            if (response.ok) input.value = (await response.json()).csrf_token;
+            const token = response.ok && (await response.json()).csrf_token;
+            if (!token) throw new Error(`No CSRF token (HTTP ${response.status})`);
+            this.form.querySelector('input[name="csrf_token"]').value = token;
         } catch (error) {
-            formSubmissionDebug.warn('Could not refresh the CSRF token', error);
+            this.showSubmitError('Não foi possível entrar no momento. Tente novamente.');
+            throw error;
         }
+    }
+
+    showSubmitError(message) {
+        if (!this.submitError) {
+            this.submitError = document.createElement('p');
+            this.submitError.className = 'mt-2 text-sm text-red-600';
+            this.submitError.setAttribute('role', 'alert');
+            this.submitBtn.insertAdjacentElement('beforebegin', this.submitError);
+        }
+        this.submitError.textContent = message;
     }
 
     setLoadingState(loading) {
