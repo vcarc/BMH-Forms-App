@@ -1,5 +1,6 @@
 from flask import render_template, redirect, url_for, request, flash, session, current_app, jsonify
 from flask_wtf.csrf import generate_csrf
+from markupsafe import Markup
 from flask_login import login_user, logout_user, current_user, login_required
 from werkzeug.security import generate_password_hash, check_password_hash
 from datetime import datetime, timedelta
@@ -61,14 +62,14 @@ def login():
             
             # Check if the user has confirmed their email
             if not user.is_confirmed:
-                flash((
+                flash(Markup(
                     'Esta conta ainda não foi confirmada. '
                     'Verifique seu e-mail ou '
-                    '<form action="' + url_for("auth.resend_confirmation") + '" method="POST" style="display:inline;">'
-                    f'<input type="hidden" name="email" value="{user.email}">'
+                    '<form action="{action}" method="POST" style="display:inline;">'
+                    '<input type="hidden" name="email" value="{email}">'
                     '<button type="submit" class="text-blue-600 hover:text-blue-800 font-medium bg-transparent border-0 p-0">'
                     'Reenviar e-mail de confirmação</button></form>.'
-                ), 'warning')
+                ).format(action=url_for("auth.resend_confirmation"), email=user.email), 'warning')
                 return render_template('auth/login.html', prefill_email=user.email)
 
             # Create session

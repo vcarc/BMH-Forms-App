@@ -7,6 +7,7 @@ separation of concerns.
 """
 
 import logging
+from markupsafe import Markup
 from typing import Dict, Optional, Tuple
 from flask import current_app, url_for
 from app.extensions import db
@@ -355,11 +356,12 @@ class AuthService:
             # Build error message with links
             forgot_password_url = url_for('auth.forgot_password') + f'?email={email}'
             criar_conta_url = url_for('auth.criar_conta')
-            error_message = (
-                f'E-mail ou senha inválidos. Restam {remaining_attempts} tentativa{"s" if remaining_attempts != 1 else ""}. '
-                f'<a href="{forgot_password_url}" class="hover:underline">Esqueceu sua senha?</a> ou '
-                f'<a href="{criar_conta_url}" class="hover:underline">Crie sua conta.</a>'
-            )
+            error_message = Markup(
+                'E-mail ou senha inválidos. Restam {remaining} tentativa{plural}. '
+                '<a href="{forgot}" class="hover:underline">Esqueceu sua senha?</a> ou '
+                '<a href="{register}" class="hover:underline">Crie sua conta.</a>'
+            ).format(remaining=remaining_attempts, plural="s" if remaining_attempts != 1 else "",
+                     forgot=forgot_password_url, register=criar_conta_url)
             
             # Check if CAPTCHA will be required for next attempt
             next_requires_captcha = updated_rate_limit.get('requires_captcha', False)
