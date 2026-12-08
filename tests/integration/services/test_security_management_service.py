@@ -54,7 +54,7 @@ class TestSecurityManagementService:
         with patch.object(SecuritySettings, "set_setting", side_effect=RuntimeError("db error")):
             success, msg = service.update_security_setting("key", "v", "string")
         assert success is False
-        assert "Erro" in msg or "erro" in msg
+        assert msg == "Não foi possível atualizar a configuração. Tente novamente."
 
     def test_get_blocked_users_empty(self, service, app_context):
         assert service.get_blocked_users(limit=10) == []

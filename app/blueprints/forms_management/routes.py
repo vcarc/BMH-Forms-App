@@ -1,4 +1,6 @@
-from flask import render_template, request, redirect, url_for, session, flash
+from flask import render_template, request, redirect, url_for, session, flash, current_app
+from app.logging_config import describe_error
+from app.services.form_status_service import FORMS_NOT_CREATED
 from app import db
 from app.models import Patient, FormResult
 from app.blueprints.forms_management import bp
@@ -87,7 +89,8 @@ def index():
                 db.session.commit()
             except Exception as e:
                 db.session.rollback()
-                flash(f'Erro ao registrar paciente: {str(e)}', 'error')
+                current_app.logger.error('Error registering patient: %s', describe_error(e))
+                flash('Não foi possível cadastrar o paciente. Tente novamente.', 'error')
                 return redirect(url_for('forms_management.index'))
 
         # Debug: Print patient information after lookup
@@ -223,14 +226,15 @@ def index():
             
             if not success:
                 db.session.rollback()
-                flash(f'Erro ao criar formulários: {error}', 'error')
+                flash(error if error == FORMS_NOT_CREATED else f'Erro ao criar formulários: {error}', 'error')
                 return redirect(url_for('forms_management.index'))
                 
             # print(f"DEBUG: Created forms using FormStatusService: {selected_forms}")
             # print(f"DEBUG: Tokens generated: {len(form_tokens)} tokens")
         except Exception as e:
             db.session.rollback()
-            flash(f'Erro ao criar formulários: {str(e)}', 'error')
+            current_app.logger.error('Error creating forms: %s', describe_error(e))
+            flash(FORMS_NOT_CREATED, 'error')
             return redirect(url_for('forms_management.index'))
 
         # Get form instances with their tokens for email links
@@ -353,12 +357,13 @@ def resend_form(result_id):
             
             if not success:
                 db.session.rollback()
-                flash(f'Erro ao criar formulários: {error}', 'error')
+                flash(error if error == FORMS_NOT_CREATED else f'Erro ao criar formulários: {error}', 'error')
                 return redirect(url_for('forms_management.index'))
                 
         except Exception as e:
             db.session.rollback()
-            flash(f'Erro ao criar formulários: {str(e)}', 'error')
+            current_app.logger.error('Error creating forms: %s', describe_error(e))
+            flash(FORMS_NOT_CREATED, 'error')
             return redirect(url_for('forms_management.index'))
 
         # Get form instances with their tokens for email links

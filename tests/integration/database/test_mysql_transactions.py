@@ -124,6 +124,17 @@ class TestMySQLTransactions(unittest.TestCase):
         identity = client.get('/__test__/identity')
         self.assertEqual(identity.json, {'user_id': user_id, 'user_email': email})
 
+    def test_duplicate_cpf_is_explained_without_the_mysql_text(self):
+        from app.services.admin_service import AdminService
+        data = {'full_name': 'Synthetic Member', 'cpf': f'{uuid4().int % 10 ** 11:011d}'}
+        self.assertTrue(AdminService().add_member(dict(data))[0])
+        with self.assertLogs('app.services.admin_service', 'ERROR') as logs:
+            result = AdminService().add_member(dict(data))
+        self.assertEqual(result, (False, 'Já existe um usuário cadastrado com este CPF.'))
+        self.assertIn('IntegrityError (database error 1062)', logs.output[0])
+        self.assertNotIn('Duplicate entry', logs.output[0])
+        self.assertNotIn(data['cpf'][:3] + '.' + data['cpf'][3:6], logs.output[0])
+
     def test_scheduler_explicit_commit_persists(self):
         from app.services.scheduler_service import record_scheduler_job_run
         job_id = uuid4().hex

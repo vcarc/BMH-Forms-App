@@ -1,4 +1,5 @@
 from flask import render_template, request, redirect, url_for, session, flash
+from app.services.form_status_service import FORMS_NOT_CREATED
 from app.blueprints.self_evaluation import bp
 from app.services.form_status_service import FormStatusService
 from app.models import User
@@ -130,7 +131,7 @@ def start():
         
         if not success:
             db.session.rollback()
-            flash(f'Erro ao criar formulários: {error}', 'error')
+            flash(error if error == FORMS_NOT_CREATED else f'Erro ao criar formulários: {error}', 'error')
             return redirect(url_for('self_evaluation.self_evaluation'))
         
         # Clear form sessions for the forms being created to ensure clean state
@@ -204,7 +205,7 @@ def confirm():
         
         if not success:
             db.session.rollback()
-            flash(f'Erro ao criar formulários: {error}', 'error')
+            flash(error if error == FORMS_NOT_CREATED else f'Erro ao criar formulários: {error}', 'error')
             return redirect(url_for('self_evaluation.self_evaluation'))
         
         # Clear form sessions for the forms being created to ensure clean state

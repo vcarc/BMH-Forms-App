@@ -34,6 +34,7 @@
   "SESSION_TYPE": "sqlalchemy",
   "SESSION_USE_SIGNER": true,
   "SQLALCHEMY_ENGINE_OPTIONS": {
+    "hide_parameters": true,
     "connect_args": {
       "charset": "utf8mb4",
       "connect_timeout": 3,

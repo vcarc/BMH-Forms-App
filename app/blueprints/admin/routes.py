@@ -1,4 +1,5 @@
 from flask import render_template, request, redirect, url_for, flash, session, jsonify, Response, current_app, make_response
+from app.services.professionals_import_service import IMPORT_FAILED
 from app import db
 from app.models import User, CVSMember, Patient, FormResult, ResultEmailLog, OTPCode, EmailVerificationToken, PasswordResetToken, UserResponse
 from app.blueprints.admin import bp
@@ -150,7 +151,7 @@ def professionals_import_confirmar():
         )
         admin_service.cache_service.invalidate_member_caches()
         if result.get('error'):
-            flash(f'Importação concluída com erros: {result["error"]}', 'warning')
+            flash(result["error"] if result["error"] == IMPORT_FAILED else f'Importação concluída com erros: {result["error"]}', 'warning')
         elif result.get('rows_processed', 0) > 0:
             added = result.get('added', 0)
             skipped = result.get('skipped', 0)
@@ -408,7 +409,7 @@ def results_import_confirmar():
         ts_display = TimeService.format_datetime(TimeService.get_current_local(), 'datetime-full')
         session['last_results_import_run'] = results_to_last_import_session(result, ts_display)
         if result['errors']:
-            flash(f'Importação concluída com erros: {result["errors"][0]}', 'warning')
+            flash(result["errors"][0] if result["errors"][0] == IMPORT_FAILED else f'Importação concluída com erros: {result["errors"][0]}', 'warning')
         elif result['forms_imported'] == 0:
             flash(
                 'Nenhum formulário novo foi importado. Revise o relatório abaixo (duplicados ou dados inválidos).',
