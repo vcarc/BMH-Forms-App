@@ -135,3 +135,31 @@ def test_a_refreshed_token_gives_a_normal_login_attempt_days_later(protected_app
         else:
             assert response.status_code == 200 and 'user_email' not in session
             assert 'E-mail ou senha inválidos' in response.get_data(as_text=True)
+
+
+def test_login_rejects_missing_and_forged_tokens_and_accepts_the_refreshed_one(protected_app, confirmed_user):
+    """What the page's token refresh relies on: missing or forged tokens are refused, and the refreshed one is accepted."""
+    credentials = {"email": "confirmed@example.com", "password": "ConfirmedPass123!"}
+    client = protected_app.test_client()
+    token(client)
+    for data in (credentials, {**credentials, "csrf_token": "forged"}):
+        response = client.post("/login", data=data)
+        assert response.status_code == 400
+        with client.session_transaction() as session:
+            assert "user_id" not in session
+    # A token issued to another, independent session is refused here too. (The test application context outlives
+    # requests and Flask-WTF caches the token on it, so it is dropped between the two sessions: in production every
+    # request has its own context.)
+    from flask import g
+    g.pop("csrf_token", None)
+    other = token(protected_app.test_client())
+    g.pop("csrf_token", None)
+    assert other != token(client)
+    assert client.post("/login", data={**credentials, "csrf_token": other}).status_code == 400
+    # The endpoint the page calls before submitting hands out a token this session accepts.
+    fresh = client.get("/csrf-token")
+    assert fresh.status_code == 200 and fresh.headers["Cache-Control"] == "no-store"
+    response = client.post("/login", data={**credentials, "csrf_token": fresh.json["csrf_token"]})
+    assert response.status_code == 302
+    with client.session_transaction() as session:
+        assert session["user_id"] == confirmed_user.id
