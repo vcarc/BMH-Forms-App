@@ -2,6 +2,7 @@ from flask import render_template, url_for, session, request
 from app.email_service import send_email
 from app.models import User, Patient, FormResult
 from datetime import datetime, timezone
+from hmac import compare_digest
 from app.services.time_service import TimeService
 from .pdf_utils import generate_pdf_attachment_from_url
 
@@ -36,7 +37,8 @@ def check_result_access(form_result, allow_internal_request=False):
             is_authorized = True
     elif token:
         # Legacy share_token validation
-        if form_result.share_token == token:
+        # Constant-time comparison on bytes (accepts any characters; a result without a legacy token never matches).
+        if form_result.share_token and compare_digest(form_result.share_token.encode(), token.encode()):
             is_authorized = True
             is_shared_view = True
     elif share_id:
