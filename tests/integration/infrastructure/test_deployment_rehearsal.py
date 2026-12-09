@@ -577,7 +577,9 @@ with app.app_context():
             exported = session('?route=/export', {'token': token, 'db': 'bmh_db', 'export_type': 'database', 'what': 'sql', 'quick_or_custom': 'quick',
                                                   'output_format': 'sendit', 'compression': 'none', 'format': 'sql', 'filename_template': '@DATABASE@',
                                                   'charset': 'utf-8', 'sql_structure_or_data': 'structure_and_data', 'table_select[]': table,
-                                                  'table_structure[]': table, 'table_data[]': table})
+                                                  'table_structure[]': table, 'table_data[]': table,
+                                                  # The export form's own defaults, checked: without them phpMyAdmin leaves out CREATE TABLE and the backquotes.
+                                                  'sql_create_table': 'something', 'sql_backquotes': 'something'})
             self.assertIn(f'CREATE TABLE `{table}`', exported)
             self.assertIn('synthetic-row', exported)
             session('?route=/logout', {'token': token})
