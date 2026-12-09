@@ -81,3 +81,20 @@ def test_database_failure_rolls_back_without_printing_details(runner, user):
     assert result.exit_code != 0 and 'rolled back' in result.output
     assert 'sensitive' not in result.output and NEW not in result.output
     assert snapshot() == before
+
+
+@pytest.mark.parametrize('email,stdin', [
+    ('nobody@example.test', NEW), ('person@example.test', 'weak'), ('person@example.test', ' ' + NEW),
+])
+def test_refusals_say_error_once(runner, user, email, stdin):
+    result = runner.invoke(args=['reset-password', '--email', email, '--password-stdin'], input=stdin + '\n')
+    assert result.exit_code != 0
+    assert 'Error: Error' not in result.output
+    assert result.output.count('Error:') == 1, result.output
+
+
+def test_a_preregistered_user_refusal_says_error_once(runner, user):
+    user.password_hash = None
+    db.session.commit()
+    result = runner.invoke(args=['reset-password', '--email', user.email, '--password-stdin'], input=NEW + '\n')
+    assert 'Error: Error' not in result.output and result.output.count('Error:') == 1, result.output

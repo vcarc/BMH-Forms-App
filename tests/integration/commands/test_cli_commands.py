@@ -301,6 +301,7 @@ class TestCLICommands:
 
             assert result.exit_code != 0
             assert "Error: Cleanup error" in result.output
+            assert "Error: Error" not in result.output
 
     def test_cleanup_security_attempts_success(self, app_context):
         """Test cleanup of security attempts."""
@@ -317,6 +318,7 @@ class TestCLICommands:
 
             assert result.exit_code != 0
             assert "Error: Cleanup error" in result.output
+            assert "Error: Error" not in result.output
 
     def test_list_scheduler_jobs_success(self, app_context):
         """Test listing scheduler jobs."""

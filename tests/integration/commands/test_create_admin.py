@@ -73,6 +73,7 @@ def test_invalid_admin_input_creates_no_user(runner, app_context, case):
     assert result.exit_code != 0
     assert User.query.count() == 0
     assert PASSWORD not in result.output
+    assert "Error: Error" not in result.output
 
 
 def test_database_failure_rolls_back_and_does_not_print_sensitive_error(runner, app_context):
