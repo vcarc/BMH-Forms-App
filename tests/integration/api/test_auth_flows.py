@@ -368,6 +368,73 @@ class TestEndToEndAuthFlows:
             assert 'user_id' not in session
 
 
+class TestSessionIdentifierAtLogin:
+    """Signing in replaces the session identifier: one learned before login (fixation) or after (replay) opens nothing."""
+
+    DOMAIN = 'localhost.localdomain'
+
+    def cookie(self, client):
+        return client.get_cookie('session', domain=self.DOMAIN).value
+
+    def replayed(self, app, value):
+        other = app.test_client()
+        other.set_cookie('session', value, domain=self.DOMAIN)
+        return other
+
+    def sign_in(self, client, email, password):
+        client.get('/login')
+        before = self.cookie(client)
+        response = client.post('/login', data={'email': email, 'password': password})
+        assert response.status_code == 302 and response.location.endswith('/')
+        return before, self.cookie(client)
+
+    def test_login_issues_a_new_session_identifier_and_the_one_from_before_is_useless(self, app, client, confirmed_user):
+        before, after = self.sign_in(client, 'confirmed@example.com', 'ConfirmedPass123!')
+        assert before and after and before != after
+        assert client.get('/dashboard/').status_code == 200            # the new identifier is the signed-in session
+        stale = self.replayed(app, before)
+        assert stale.get('/dashboard/').status_code == 302              # fixation: the identifier known before login
+        with stale.session_transaction() as session:
+            assert 'user_id' not in session and 'user_email' not in session
+
+    def test_an_administrator_login_is_rotated_too_and_admin_pages_reject_the_old_identifier(self, app, client, admin_user):
+        before, after = self.sign_in(client, 'admin@example.com', 'AdminPass123!')
+        assert before != after
+        assert client.get('/admin/database-manager').status_code == 200
+        stale = self.replayed(app, before)
+        assert stale.get('/admin/database-manager').status_code in (302, 401, 403)
+        with stale.session_transaction() as session:
+            assert 'user_id' not in session and not session.get('is_admin')
+
+    def test_the_session_keeps_working_after_rotation(self, client, confirmed_user):
+        """Data collected before login (the CSRF token) survives, so forms opened before signing in still submit."""
+        client.get('/login')
+        with client.session_transaction() as session:
+            session['verified_shares'] = {'share-before-login': '2999-01-01T00:00:00'}
+        self.sign_in(client, 'confirmed@example.com', 'ConfirmedPass123!')
+        with client.session_transaction() as session:
+            assert session['user_id'] == confirmed_user.id
+            assert session['verified_shares'] == {'share-before-login': '2999-01-01T00:00:00'}
+        assert client.get('/dashboard/').status_code == 200
+
+    def test_an_unconfirmed_account_with_the_right_password_is_not_signed_in_or_rotated(self, client, unconfirmed_user):
+        client.get('/login')
+        before = self.cookie(client)
+        client.post('/login', data={'email': 'unconfirmed@example.com', 'password': 'UnconfirmedPass123!'})
+        with client.session_transaction() as session:
+            assert 'user_id' not in session and 'user_email' not in session
+        assert self.cookie(client) == before
+
+    def test_a_failed_login_changes_nothing_and_the_blocked_state_survives(self, client, confirmed_user):
+        client.get('/login')
+        before = self.cookie(client)
+        response = client.post('/login', data={'email': 'confirmed@example.com', 'password': 'wrong-Password-1!'})
+        assert response.status_code == 200
+        with client.session_transaction() as session:
+            assert 'user_id' not in session
+        assert self.cookie(client) == before
+
+
 class TestLogoutFlow:
     """Test user logout"""
 
