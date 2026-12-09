@@ -20,6 +20,25 @@ class TestMaintenanceAndDataServices(DeployHarness):
         self.assertEqual(self.state['schema'], 2)
         self.assertIn('--allow-risky', self.calls()[self.migrate_index()])
 
+    def test_phpmyadmin_stops_with_the_application_in_a_maintenance_window_and_returns_only_after_the_release_serves(self):
+        self.live(R1)
+        self.state['registry'][R2] = image('r2', schema=2, risky=True)
+        self.assertTrue(self.running('phpmyadmin'))
+        self.assertEqual(self.deploy(R2, '--maintenance').returncode, 0)
+        stop = self.index(lambda a: compose_command(a)[:4] == ['stop', 'web', 'scheduler', 'phpmyadmin'])
+        migrate = self.migrate_index()
+        back = self.index(lambda a: compose_command(a)[:3] == ['up', '-d', '--no-deps'] and a[-1] == 'phpmyadmin')
+        self.assertTrue(stop < migrate < back)
+        self.assertTrue(self.running('phpmyadmin'))
+
+    def test_a_failed_maintenance_migration_leaves_phpmyadmin_stopped_with_the_application(self):
+        self.live(R1)
+        self.state['registry'][R2] = image('r2', schema=2, risky=True)
+        self.state['fail_migration'] = True
+        self.assertNotEqual(self.deploy(R2, '--maintenance').returncode, 0)
+        self.assertEqual(self.running('web'), [])
+        self.assertEqual(self.running('phpmyadmin'), [])
+
     def test_maintenance_without_pending_migration_still_backs_up(self):
         self.live(R1)
         self.state['registry'][R2] = image('r2')

@@ -300,22 +300,15 @@ def test_other_professional_and_anonymous_cannot_access_private_data(context_fac
     # journey focused on edge proxy protection and private page visibility.
 
 
-def test_phpmyadmin_gate_admits_only_administrators_through_the_real_proxy(context_factory):
-    """The authorization gate of /admin/phpmyadmin/, through real Nginx, the real application and real sessions (the application's own login, no bypass).
-
-    This stack has no phpMyAdmin container, so an administrator passes the gate and Nginx's own failure page answers (503, no release header: only the
-    application sends one), while everyone else gets the application's 403 page (it carries the release header). That tells "let in" from "refused" without
-    phpMyAdmin; the real phpMyAdmin behind the gate is the deployment rehearsal's (anonymous) and staging's (an administrator in a browser).
-    """
-    anonymous = context_factory()
-    response = anonymous.request.get("/admin/phpmyadmin/", max_redirects=0)
-    assert response.status == 403 and "x-bmh-release" in response.headers
-    for role, status in (("owner", 403), ("admin", 503)):
+def test_phpmyadmin_is_not_served_through_the_proxy_to_anyone(context_factory):
+    """phpMyAdmin is private to the host (SSH tunnel): the proxy has no route for it, so even an administrator gets the application's own 404."""
+    for role in (None, "owner", "admin"):
         context = context_factory()
-        login(context.new_page(), role)
-        response = context.request.get("/admin/phpmyadmin/", max_redirects=0)
-        assert response.status == status, (role, response.status)
-        assert ("x-bmh-release" in response.headers) == (status == 403), (role, dict(response.headers))
+        if role:
+            login(context.new_page(), role)
+        for path in ("/admin/phpmyadmin/", "/admin/phpmyadmin-auth"):
+            response = context.request.get(path, max_redirects=0)
+            assert response.status == 404, (role, path, response.status)
 
 
 def test_login_still_works_after_the_open_page_lost_its_session(context_factory):

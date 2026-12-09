@@ -23,7 +23,7 @@ old_web=''                                    # check_server_is_ready: the runni
 db_hash_before='' redis_hash_before=''        # detect_data_service_changes
 db_changed=false redis_changed=false          # detect_data_service_changes
 pending=false                                 # check_schema: a migration must run
-old_scheduler='' old_image='' web_before=''   # main, before the application is touched
+old_scheduler='' old_pma='' old_image='' web_before=''   # main, before the application is touched
 candidate=''                                  # the recipes: the new web container
 path=''                                       # rolling or maintenance; empty means nothing was replaced
 previous_route=''                             # deploy_with_maintenance_page: the routing file as it was before the site was closed
@@ -222,11 +222,17 @@ detect_data_service_changes() {
     if data_service_changed redis "$redis_hash_before" "$redis_hash_planned"; then redis_changed=true; fi
 }
 
-# The one-off container gets the root option file Compose mounts for MySQL; the password never appears in a command line.
+# MySQL root exists only as root@localhost: the check runs inside the database container, on its own socket, with the option file Compose mounts there
+# (the password never appears in a command line). A container that predates the password files has none: the check is skipped, as database-accounts.sh does.
 check_database_root_password() {
     heading 'Checking the MySQL root password'
-    dc run --rm --no-deps -T --entrypoint mysql db --defaults-extra-file=/run/secrets/mysql_root_cnf \
-        --protocol=TCP --host=db --batch --execute='SELECT 1' >/dev/null ||
+    local db
+    db=$(dc ps -q db)
+    if [ -n "$db" ] && ! docker exec "$db" test -r /run/secrets/mysql_root_cnf; then
+        echo 'The running database container predates the password files: the root password is checked after it is recreated.'
+        return 0
+    fi
+    docker exec "$db" mysql --defaults-extra-file=/run/secrets/mysql_root_cnf --batch --execute='SELECT 1' >/dev/null ||
         die 'The MySQL root password in .deploy/secrets does not open the running database. MySQL keeps the password it was created with: put the previous db-root-password back in Parameter Store and run Configure, or change it in MySQL first.'
 }
 
@@ -354,7 +360,7 @@ update_data_services() {
         echo "${partial# } was updated and is healthy, while the other data service failed and was put back. The old application is NOT restarted against this mixture; it stays stopped behind the maintenance page. Decide with: scripts/compose.sh ps; scripts/compose.sh logs db redis." >&2
     elif [ -n "$old_web$old_scheduler" ]; then
         # shellcheck disable=SC2086
-        docker start $old_web $old_scheduler >/dev/null 2>&1 || true
+        docker start $old_web $old_scheduler $old_pma >/dev/null 2>&1 || true
         # The routing file says maintenance since the site was closed: it must name the old web container again before Nginx reloads, or the reload would keep
         # the site closed (and the file would disagree with what runs).
         [ -z "$old_web" ] || { wait_healthy "$old_web" && select_upstream "$old_web" && reload_nginx && drain_nginx; } ||
@@ -423,16 +429,10 @@ cache_release_assets() {
 }
 
 # ---- After the release ----
-# Proxy, phpMyAdmin and Certbot: Compose recreates only what changed.
+# Proxy and phpMyAdmin: Compose recreates only what changed. This also starts phpMyAdmin after a maintenance window stopped it.
 update_other_services() {
     heading 'Updating the other services'
-    local pma_before
-    pma_before=$(dc ps -q phpmyadmin)
     dc up -d --no-deps nginx phpmyadmin
-    # Nginx resolves phpMyAdmin when it loads its configuration: reload after phpMyAdmin was recreated.
-    if [ "$(dc ps -q phpmyadmin)" != "$pma_before" ]; then
-        reload_nginx || echo 'WARNING: nginx could not be reloaded; check /admin/phpmyadmin.' >&2
-    fi
     wait_healthy "$(dc ps -q nginx)"
 }
 
@@ -648,7 +648,9 @@ deploy_with_maintenance_page() {
         die 'Nginx could not be switched to the maintenance page, or it did not answer with it. Nothing was stopped.'
     heading 'Stopping the application'
     phase=app_stopped
-    dc stop web scheduler
+    # phpMyAdmin can write to the database, so it stops with the application and starts again only in update_other_services, after a release serves.
+    old_pma=$(dc ps -q --status running phpmyadmin)
+    dc stop web scheduler phpmyadmin
     if [ "$db_changed" = true ] || [ "$redis_changed" = true ]; then
         update_data_services
     fi

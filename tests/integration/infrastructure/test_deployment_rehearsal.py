@@ -41,6 +41,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.parse
 import urllib.request
 import urllib.error
 from unittest import mock
@@ -121,7 +122,7 @@ class TestDeploymentRehearsal(unittest.TestCase):
             FAKE_S3=str(self.work / 's3'),
             BMH_APP_IMAGE=self.images[0], BMH_NGINX_IMAGE=os.getenv('BMH_REHEARSAL_NGINX_IMAGE', 'bmh-verify-nginx:test'),
             PYTHONDONTWRITEBYTECODE='1', BMH_RELEASE_DIR=str(self.releases[0]), BMH_LOCK_FILE=str(self.work / 'host.lock'),
-            GUNICORN_WORKERS='1', GUNICORN_THREADS='2')
+            GUNICORN_WORKERS='1', GUNICORN_THREADS='2', PHPMYADMIN_PORT=str(self.free_port()))
         self.environment.update(line.split('=', 1) for line in (ROOT / 'versions.env').read_text().splitlines()
                                 if line and not line.startswith('#'))
         # The settings Ansible Configure writes on a real server; no live host credentials.
@@ -269,6 +270,7 @@ os.execv({real_openssl!r}, [{real_openssl!r}, *args])
         shutil.copytree(ROOT / 'scripts', folder / 'scripts', ignore=shutil.ignore_patterns('__pycache__'))
         # The seccomp profile docker-compose.prod.yml gives web is part of the release, next to the Compose file.
         shutil.copytree(ROOT / 'deploy/seccomp', folder / 'deploy/seccomp')
+        shutil.copytree(ROOT / 'deploy/phpmyadmin', folder / 'deploy/phpmyadmin')
         for name in ('docker-compose.prod.yml', 'versions.env'):
             shutil.copy(ROOT / name, folder)
         (folder / 'REVISION').write_text(revision + '\n')
@@ -380,6 +382,7 @@ with app.app_context():
         self.sql("INSERT INTO cvs_member (id, id_dav, cpf, full_name) VALUES (1, 'SYN1', '000.000.000-91', 'Synthetic Migration One'), "
                  "(2, 'SYN2', '000.000.000-92', 'Synthetic Migration Two')")
         self.assertEqual(self.sql('SELECT version_num FROM alembic_version'), '25bbdd55ead1')
+        self.assertEqual(self.sql("SELECT GROUP_CONCAT(host) FROM mysql.user WHERE user='root'"), 'localhost')
         self.assertEqual(self.sql('SELECT COUNT(*) FROM cvs_member'), '2')
 
     def lineage(self, days):
@@ -509,6 +512,43 @@ with app.app_context():
 """)
         self.assertRegex(self.synthetic_rows(), r'^[1-9]\d* 1$')
 
+    # ---- phpMyAdmin: private to the host ----
+    @staticmethod
+    def free_port():
+        with socket.socket() as probe:
+            probe.bind(('127.0.0.1', 0))
+            return probe.getsockname()[1]
+
+    def phpmyadmin_login(self, user, password, **extra):
+        """Log in through the published loopback port, as an SSH tunnel would reach it: whether the page that answers is still the login form."""
+        base = f"http://127.0.0.1:{self.environment['PHPMYADMIN_PORT']}/index.php"
+        opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        token = re.search(r'name="token" value="([^"]+)"', opener.open(base, timeout=30).read().decode()).group(1)
+        fields = dict({'pma_username': user, 'pma_password': password, 'server': '1', 'token': token}, **extra)
+        page = opener.open(base, urllib.parse.urlencode(fields).encode(), timeout=30).read().decode()
+        return 'name="pma_username"' not in page
+
+    def assert_phpmyadmin_is_private_and_takes_only_the_application_account(self):
+        bindings = json.loads(self.docker('inspect', '-f', '{{json .NetworkSettings.Ports}}', self.compose('ps', '-q', 'phpmyadmin')))
+        self.assertEqual([b['HostIp'] for b in bindings['80/tcp']], ['127.0.0.1'])
+        self.assertIsNone(json.loads(self.docker('inspect', '-f', '{{json .NetworkSettings.Ports}}', self.compose('ps', '-q', 'db'))).get('3306/tcp'))
+        # Not reachable on any other address of this host.
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.connect(('192.0.2.1', 9))
+            other = probe.getsockname()[0]
+        if not other.startswith('127.'):
+            with self.assertRaises(OSError):
+                socket.create_connection((other, int(self.environment['PHPMYADMIN_PORT'])), timeout=3).close()
+        # The application account logs in (and a server name posted in the form is ignored: the server is always db); root and an empty password do not.
+        self.assertTrue(self.phpmyadmin_login(self.environment['DB_USER'], self.environment['DB_PASSWORD'], pma_servername='example.invalid'))
+        self.assertFalse(self.phpmyadmin_login('root', self.environment['DB_ROOT_PASSWORD']))
+        self.assertFalse(self.phpmyadmin_login(self.environment['DB_USER'], ''))
+        self.assertFalse(self.phpmyadmin_login('root', ''))
+        # Without Nginx's old body limit the limits are PHP's: they keep the imports the administrators do.
+        limits = self.docker('exec', self.compose('ps', '-q', 'phpmyadmin'), 'php', '-r',
+                             'echo ini_get("upload_max_filesize"), " ", ini_get("post_max_size"), " ", ini_get("memory_limit");')
+        self.assertEqual(limits, '50M 50M 256M')
+
     # ---- What a visitor gets, from the real Nginx over real HTTPS ----
     def public(self, path):
         """(status, lower-case headers) of one request to the published 443, without following redirects."""
@@ -537,11 +577,10 @@ with app.app_context():
         self.assertEqual(headers.get('cache-control'), 'no-store')
         self.assertNotIn('x-bmh-release', headers)
 
-    def assert_the_branded_page_and_the_phpmyadmin_path(self):
-        """The logo is served by Nginx itself, and the phpMyAdmin path shows the maintenance page while the application cannot be asked who the visitor is."""
+    def assert_the_branded_page(self):
+        """The logo is served by Nginx itself while the application is stopped."""
         status, headers = self.public('/maintenance/logo.png')
         self.assertEqual((status, headers.get('content-type')), (200, 'image/png'))
-        self.assertEqual(self.public('/admin/phpmyadmin/')[0], 503)
 
     def restored_data(self):
         """What the database holds, read as MySQL root: no application container is needed, so a closed site stays closed while it is checked."""
@@ -604,8 +643,8 @@ with app.app_context():
         self.assertTrue({'nginx', 'db', 'redis'} <= services())
         self.assertFalse({'web', 'scheduler', 'phpmyadmin'} & services())
         self.assert_the_maintenance_page_is_served()
-        with self.subTest('the branded page and the phpMyAdmin path while the application is stopped'):
-            self.assert_the_branded_page_and_the_phpmyadmin_path()
+        with self.subTest('the branded page while the application is stopped'):
+            self.assert_the_branded_page()
         # A normal deploy refuses to start the application during the window, and the restore refuses a database that still has tables.
         with self.assertRaises(AssertionError) as refused:
             self.deploy(self.images[0])
@@ -661,13 +700,12 @@ with app.app_context():
                 self.assert_the_site_is_closed_and_the_state_says_so(web_containers, data)
                 with self.subTest('the failure says what happened'):
                     self.assertIn(expected, failed or '')
-        # 4. Nginx restarts, as a reboot or a crash would restart it, while phpMyAdmin and the application are stopped: it must start (its phpMyAdmin upstream is
-        # looked up when used, not when the configuration loads) and the site must still be the maintenance page.
+        # 4. Nginx restarts, as a reboot or a crash would restart it, while the application is stopped: it must start and the site must still be the maintenance page.
         self.compose('restart', 'nginx')
-        with self.subTest('Nginx starts with phpMyAdmin stopped'):
+        with self.subTest('Nginx starts while the application is stopped'):
             deadline = time.monotonic() + 60
             while self.docker('inspect', '-f', '{{.State.Health.Status}}', self.compose('ps', '-q', 'nginx')) != 'healthy':
-                self.assertLess(time.monotonic(), deadline, 'Nginx did not start with phpMyAdmin stopped')
+                self.assertLess(time.monotonic(), deadline, 'Nginx did not start while the application is stopped')
                 time.sleep(1)
         self.assert_the_site_is_closed_and_the_state_says_so(web_containers, data)
         # 5. The same command without the failure ends the window, with no phpMyAdmin started by hand: the data is back, the site answers and the marker is gone.
@@ -679,8 +717,9 @@ with app.app_context():
         self.assertEqual(self.synthetic_rows(), rows)
         status, headers = self.public('/login')
         self.assertEqual((status, headers.get('x-bmh-release')), (200, REVISIONS[0]))
-        # phpMyAdmin is behind the application's check: an anonymous visitor is refused with the application's own 403, not the maintenance page.
-        self.assertEqual(self.public('/admin/phpmyadmin/')[0], 403)
+        # phpMyAdmin is back, private again, and nothing public answers for it.
+        self.assertEqual(self.public('/admin/phpmyadmin/')[0], 404)
+        self.assert_phpmyadmin_is_private_and_takes_only_the_application_account()
 
     def leave_a_placeholder_to_the_deploy_user(self):
         """What the task did before it ran as root: a one-day self-signed bundle written by the deploy user with umask 077, plus the marker."""
@@ -724,6 +763,9 @@ with app.app_context():
         # The first deploy of this release finds a database that already holds data, at the first migration: nothing is running yet and no `current` exists, so
         # CD's rollback record is empty.
         self.an_existing_database_at_its_first_revision()
+        # A database initialized before MYSQL_ROOT_HOST=localhost also has root@'%'; the deploy must remove it and leave root@localhost.
+        self.sql("CREATE USER 'root'@'%' IDENTIFIED BY 'synthetic-old-root'; GRANT ALL ON *.* TO 'root'@'%'")
+        self.assertEqual(self.sql("SELECT COUNT(*) FROM mysql.user WHERE user='root' AND host='%'"), '1')
         self.assertEqual(self.record_previous_images(), {'image': '', 'nginx_image': '', 'revision': '', 'image_revision': '', 'nginx_revision': ''})
         output = self.deploy(self.images[0])
         # The deploy found the pending migrations, backed up the database as it was, and only then migrated it.
@@ -748,6 +790,7 @@ with app.app_context():
         self.assertFalse(os.access(self.releases[0] / 'REVISION', os.W_OK))
         self.assertFalse((self.releases[0] / '.deploy').exists())
         self.assertEqual(self.served_fingerprint(), self.bundle_fingerprint())
+        self.assert_phpmyadmin_is_private_and_takes_only_the_application_account()
         # The generated override reached the containers: the production Compose file accepts it, and the three services log to the journal with their tags.
         logging = lambda service: self.docker('inspect', '-f', '{{.HostConfig.LogConfig.Type}} {{index .HostConfig.LogConfig.Config "tag"}}',
                                               self.compose('ps', '-q', service))

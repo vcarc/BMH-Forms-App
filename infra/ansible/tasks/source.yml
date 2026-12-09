@@ -62,6 +62,7 @@
         - scripts/server-maintenance.sh
         - scripts/database-accounts.sh
         - deploy/seccomp/chromium.json
+        - deploy/phpmyadmin/config.user.inc.php
         - deploy/systemd/bmh-backup@.service
 
     - name: Stop when a file is missing

@@ -482,20 +482,6 @@ def test_email():
     
     return render_template('admin/test_email.html', config=current_app.config)
 
-@bp.route('/phpmyadmin-auth')
-def phpmyadmin_auth():
-    """
-    Internal auth check for nginx auth_request: return 200 if current user is admin, 403 otherwise.
-    Used so /admin/phpmyadmin is only accessible to logged-in admins. No redirects - nginx needs status only.
-    """
-    if 'user_email' not in session:
-        return '', 403
-    user = User.query.filter_by(email=session['user_email']).first()
-    if not user or not user.is_admin:
-        return '', 403
-    return '', 200
-
-
 @bp.route('/configuracoes')
 @admin_required
 def settings():

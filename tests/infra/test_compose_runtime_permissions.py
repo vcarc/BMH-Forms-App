@@ -49,7 +49,10 @@ class ComposeHardeningTests(unittest.TestCase):
         self.assertEqual(phpmyadmin["cap_drop"], ["ALL"])
         self.assertEqual(sorted(phpmyadmin["cap_add"]), sorted(["SETUID", "SETGID", "NET_BIND_SERVICE", "CHOWN", "DAC_OVERRIDE"]))
         self.assertEqual(phpmyadmin["security_opt"], ["no-new-privileges:true"])
-        self.assertFalse(phpmyadmin["ports"] if "ports" in phpmyadmin else False, "phpMyAdmin stays off the host ports")
+        self.assertEqual(phpmyadmin["ports"], ["127.0.0.1:${PHPMYADMIN_PORT:-8081}:80"], "phpMyAdmin is published on the host's loopback only")
+        for name in ("db", "redis", "web", "scheduler"):
+            self.assertFalse(compose[name].get("ports"), f"{name} publishes no port")
+        self.assertEqual(compose["db"]["environment"]["MYSQL_ROOT_HOST"], "localhost")
 
     def test_nginx_and_certbot_run_read_only_with_the_capabilities_that_were_measured(self):
         compose = services("docker-compose.prod.yml")

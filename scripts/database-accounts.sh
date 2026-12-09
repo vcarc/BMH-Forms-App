@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Creates the MySQL account that scripts/backup.sh logs in as (bmh_backup), or brings an existing one up to date: its password is the one in
+# Keeps the MySQL accounts in the state the deploy expects. It makes root local-only, by dropping root@'%' (the image creates it in a database
+# initialized before MYSQL_ROOT_HOST=localhost; root@localhost, the container's own socket, is what every script uses). It also creates the account that
+# scripts/backup.sh logs in as (bmh_backup), or brings an existing one up to date: its password is the one in
 # .deploy/secrets/db-backup-password and its privileges are exactly these, no more:
 #   SELECT, SHOW VIEW, TRIGGER, EVENT on bmh_db.*  and  SHOW_ROUTINE on *.*
 # That is what a dump with backup.sh's options needs on MySQL 9.7 (--single-transaction needs no lock privilege, --no-tablespaces no PROCESS,
@@ -28,10 +30,11 @@ if ! docker exec "$container" test -r /run/secrets/mysql_root_cnf; then
 fi
 
 docker exec -i "$container" mysql --defaults-extra-file=/run/secrets/mysql_root_cnf <<SQL
+DROP USER IF EXISTS 'root'@'%';
 CREATE USER IF NOT EXISTS 'bmh_backup'@'localhost' IDENTIFIED BY '$password';
 ALTER USER 'bmh_backup'@'localhost' IDENTIFIED BY '$password';
 REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'bmh_backup'@'localhost';
 GRANT SELECT, SHOW VIEW, TRIGGER, EVENT ON bmh_db.* TO 'bmh_backup'@'localhost';
 GRANT SHOW_ROUTINE ON *.* TO 'bmh_backup'@'localhost';
 SQL
-echo 'The database backup account is up to date.'
+echo 'The database accounts are up to date (root is local-only; the backup account is current).'

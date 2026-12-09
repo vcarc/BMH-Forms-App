@@ -641,7 +641,7 @@ class TestHostConfiguration(unittest.TestCase):
             # and a second run neither touches it nor leaves a preparation folder or a runner archive behind.
             self.assertEqual((release / 'REVISION').read_text(), commit + '\n')
             self.assertFalse((release / 'application.txt').exists())
-            for name in ('docker-compose.prod.yml', 'versions.env', 'scripts/deploy.sh', 'scripts/lib.sh', 'deploy/seccomp/chromium.json', 'deploy/systemd/bmh-backup@.service'):
+            for name in ('docker-compose.prod.yml', 'versions.env', 'scripts/deploy.sh', 'scripts/lib.sh', 'deploy/seccomp/chromium.json', 'deploy/phpmyadmin/config.user.inc.php', 'deploy/systemd/bmh-backup@.service'):
                 self.assertTrue((release / name).is_file(), name)
             for path in (release, release / 'scripts', release / 'scripts/deploy.sh', release / 'REVISION'):
                 self.assertEqual(path.stat().st_mode & 0o222, 0, path)

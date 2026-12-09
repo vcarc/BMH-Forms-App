@@ -552,14 +552,20 @@ class TestReviewedBehaviour(DeployHarness):
         self.assertIn('500 MB free', result.stderr)
         self.assertFalse(self.ran(lambda a: a[:1] == ['pull']))
 
-    def test_phpmyadmin_recreation_reloads_nginx(self):
+    def test_phpmyadmin_is_recreated_without_touching_nginx_which_no_longer_proxies_it(self):
         self.live(R2)
         self.write_versions(PHPMYADMIN_VERSION='5.3')
         self.assertEqual(self.deploy(R2).returncode, 0)
-        self.assertTrue(self.ran(lambda a: a[-2:] == ['-s', 'reload']))
-        self.log.unlink()
-        self.assertEqual(self.deploy(R2).returncode, 0)
+        self.assertTrue(self.ran(lambda a: compose_command(a)[:3] == ['up', '-d', '--no-deps'] and a[-1] == 'phpmyadmin'))
         self.assertFalse(self.ran(lambda a: a[-2:] == ['-s', 'reload']))
+
+    def test_the_root_password_is_checked_inside_the_database_container_on_its_own_socket(self):
+        self.live(R2)
+        self.assertEqual(self.deploy(R2).returncode, 0)
+        checks = [a for a in self.calls() if a[:1] == ['exec'] and '--defaults-extra-file=/run/secrets/mysql_root_cnf' in a]
+        self.assertEqual(len(checks), 1)
+        self.assertNotIn('--protocol=TCP', checks[0])
+        self.assertFalse(self.ran(lambda a: '--protocol=TCP' in a and '--entrypoint' in a))
 
     def test_a_running_one_off_container_blocks_a_second_migration(self):
         self.live(R1)

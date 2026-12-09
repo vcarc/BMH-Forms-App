@@ -163,6 +163,9 @@ services:
     environment:
       # Rendered into .env by the Configure step; the two passwords are the files MySQL's own _FILE variables name.
       MYSQL_DATABASE: bmh_db
+      # Root exists only as root@localhost (the container's own socket); the image would also create root@'%'. database-accounts.sh drops that account
+      # from a database initialized before this setting.
+      MYSQL_ROOT_HOST: localhost
       MYSQL_ROOT_PASSWORD_FILE: /run/secrets/db_root_password
       MYSQL_USER: ${DB_USER:?Set DB_USER in .env}
       MYSQL_PASSWORD_FILE: /run/secrets/db_password
@@ -245,7 +248,7 @@ services:
       - bmh-network
     logging: *default-logging
 
-  # Provide database administration behind the Nginx login.
+  # Provide database administration, private to this host (SSH tunnel); the login is a database account.
   phpmyadmin:
     image: phpmyadmin/phpmyadmin:${PHPMYADMIN_VERSION:?Load versions.env}
     # Apache starts as root and drops to www-data; the entrypoint writes /etc/phpmyadmin. These five capabilities gave a clean start with the
@@ -256,15 +259,17 @@ services:
     environment:
       PMA_HOST: db
       PMA_PORT: 3306
-      # No PMA_USER/PMA_PASSWORD: show login form (access still gated by nginx auth)
-      # Security settings
+      # No PMA_USER/PMA_PASSWORD: the login form asks for the application account. No PMA_ARBITRARY: the server is always db.
       UPLOAD_LIMIT: 50M
       MAX_EXECUTION_TIME: 300
       MEMORY_LIMIT: 256M
-      # Allow access from nginx proxy
-      PMA_ABSOLUTE_URI: https://${DOMAIN}/admin/phpmyadmin/
-    expose:
-      - "80"
+    # Private: reachable only from this host's loopback, through an SSH tunnel (docs/OPERATIONS.md). Nginx does not proxy it. The port is overridable only
+    # so that tests can run several projects at once.
+    ports:
+      - "127.0.0.1:${PHPMYADMIN_PORT:-8081}:80"
+    # Root, passwordless and arbitrary-server logins stay off even if an environment variable changes.
+    volumes:
+      - ${BMH_RELEASE_DIR:?Run docker compose through the scripts of a release (scripts/lib.sh sets BMH_RELEASE_DIR)}/deploy/phpmyadmin/config.user.inc.php:/etc/phpmyadmin/config.user.inc.php:ro
     depends_on:
       db:
         condition: service_healthy

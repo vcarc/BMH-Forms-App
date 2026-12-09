@@ -308,17 +308,10 @@ def test_database_manager_filters_and_searches_records(admin_client, confirmed_u
 
 
 
-@pytest.mark.parametrize('role', ['anonymous', 'user', 'admin'])
-def test_phpmyadmin_gate_checks_database_role(client, confirmed_user, admin_user, role):
-    if role != 'anonymous':
-        user = admin_user if role == 'admin' else confirmed_user
-        with client.session_transaction() as session:
-            session['user_email'] = user.email
-            session['user_id'] = user.id
-            session['is_admin'] = True  # The database role must override this claim.
-    response = client.get('/admin/phpmyadmin-auth')
-    assert response.status_code == (200 if role == 'admin' else 403)
-    assert response.data == b''
+def test_the_application_has_no_phpmyadmin_gate_and_the_settings_page_has_no_link_to_it(admin_client):
+    assert admin_client.get('/admin/phpmyadmin-auth').status_code == 404
+    page = admin_client.get('/admin/configuracoes').get_data(as_text=True)
+    assert 'phpmyadmin' not in page.lower()
 
 
 def test_send_test_email_requires_recipient(admin_client):
