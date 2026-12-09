@@ -193,7 +193,7 @@ def expire_forms_command():
         else:
             raise click.ClickException(f'Error expiring forms: {error}')
     except Exception as e:
-        raise click.ClickException(f'Error: {str(e)}')
+        raise click.ClickException(str(e))
 
 @click.command('cleanup-tokens')
 @with_appcontext
@@ -204,7 +204,7 @@ def cleanup_tokens_command():
         password_tokens = PasswordResetToken.cleanup_expired_tokens()
         click.echo(f"Cleaned {email_tokens} email verification tokens, {password_tokens} password reset tokens")
     except Exception as e:
-        raise click.ClickException(f'Error: {str(e)}')
+        raise click.ClickException(str(e))
 
 @click.command('cleanup-security-attempts')
 @with_appcontext
@@ -214,7 +214,7 @@ def cleanup_security_attempts_command():
         cleaned_count = SecurityAttempt.cleanup_old_attempts(hours_to_keep=1)
         click.echo(f"Cleaned {cleaned_count} expired security attempt records (older than 1 hour)")
     except Exception as e:
-        raise click.ClickException(f'Error: {str(e)}')
+        raise click.ClickException(str(e))
 
 @click.command('list-scheduler-jobs')
 @with_appcontext
@@ -273,14 +273,14 @@ def create_admin_command(email, name, cpf, password, password_stdin, cvs_member)
     # Validate email format
     email_validation = validate_email_format(email)
     if not email_validation['valid']:
-        raise click.ClickException(f"Error: {email_validation['message']}")
+        raise click.ClickException(email_validation['message'])
     
     validated_email = email_validation['email']
     
     # Validate CPF format (use admin_creation mode for flexible validation)
     cpf_validation = validate_cpf(cpf, validation_mode='admin_creation')
     if not cpf_validation['valid']:
-        raise click.ClickException(f"Error: {cpf_validation['message']}")
+        raise click.ClickException(cpf_validation['message'])
     
     validated_cpf = cpf_validation['cpf']
     
@@ -289,10 +289,10 @@ def create_admin_command(email, name, cpf, password, password_stdin, cvs_member)
     existing_user_by_cpf = User.query.filter_by(cpf=validated_cpf).first()
     
     if existing_user_by_email:
-        raise click.ClickException(f'Error: User with email {validated_email} already exists.')
+        raise click.ClickException(f'User with email {validated_email} already exists.')
     
     if existing_user_by_cpf:
-        raise click.ClickException(f'Error: User with CPF {validated_cpf} already exists.')
+        raise click.ClickException(f'User with CPF {validated_cpf} already exists.')
     
     try:
         # Create new admin user
@@ -344,13 +344,13 @@ def reset_password_command(email, password_stdin):
 
     email_validation = validate_email_format(email)
     if not email_validation['valid']:
-        raise click.ClickException(f"Error: {email_validation['message']}")
+        raise click.ClickException(email_validation['message'])
 
     user = User.query.filter_by(email=email_validation['email']).first()
     if not user:
-        raise click.ClickException(f"Error: User with email {email_validation['email']} not found.")
+        raise click.ClickException(f"User with email {email_validation['email']} not found.")
     if not user.password_hash:
-        raise click.ClickException('Error: this user has no password yet and must complete the normal registration.')
+        raise click.ClickException('this user has no password yet and must complete the normal registration.')
 
     if password_stdin:
         password = sys.stdin.readline().rstrip('\r\n')
@@ -360,10 +360,10 @@ def reset_password_command(email, password_stdin):
 
     # The login form strips surrounding spaces, so such a password could never be used.
     if password != password.strip():
-        raise click.ClickException('Error: the password cannot start or end with spaces.')
+        raise click.ClickException('the password cannot start or end with spaces.')
     strength = validate_password_strength(password)
     if not strength['valid']:
-        raise click.ClickException(f"Error: {strength['message']}")
+        raise click.ClickException(strength['message'])
 
     try:
         user.set_password(password)
