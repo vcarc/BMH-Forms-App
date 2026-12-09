@@ -422,3 +422,18 @@ def test_password_reset_email_new_password_and_single_use_token(context_factory)
     page.locator("#submitBtn").click()
     page.wait_for_url("**/home/")
 
+
+def test_legal_pages_write_nothing_to_the_console_and_their_accordions_work(context_factory):
+    page = context_factory().new_page()
+    messages = []
+    page.on("console", lambda message: messages.append((message.type, message.text)))
+    page.on("pageerror", lambda error: messages.append(("pageerror", str(error))))
+    for path in ("/termos-de-uso", "/privacidade"):
+        page.goto(path)
+        page.wait_for_load_state("networkidle")
+        trigger = page.locator("[data-accordion-trigger]").nth(1)    # the first section is open from the start
+        target = page.locator(trigger.get_attribute("data-accordion-target"))
+        assert not target.is_visible()
+        trigger.click()
+        target.wait_for(state="visible")
+    assert messages == [], messages
