@@ -322,7 +322,8 @@ def test_login_still_works_after_the_open_page_lost_its_session(context_factory)
     page.wait_for_url("**/home/")
 
 
-def test_failed_token_refresh_keeps_what_was_typed_and_sends_nothing(context_factory):
+def test_login_is_submitted_with_the_page_token_when_the_token_refresh_fails(context_factory):
+    """The refresh is best effort: a refresh answered with 503 must not stop a login whose own token is still valid."""
     page = context_factory().new_page()
     page.goto("/login")
     page.locator("#email").fill("owner@example.test")
@@ -332,12 +333,32 @@ def test_failed_token_refresh_keeps_what_was_typed_and_sends_nothing(context_fac
             if request.method == "POST" and request.url.endswith("/login") else None)
     page.route("**/csrf-token", lambda route: route.fulfill(status=503))
     page.locator("#submitBtn").click()
-    page.get_by_text("Não foi possível entrar no momento. Tente novamente.").wait_for()
-    assert page.locator("#password").input_value() == "SyntheticPass123!" and posts == []
-    page.unroute("**/csrf-token")
-    page.locator("#submitBtn").click()
     page.wait_for_url("**/home/")
     assert len(posts) == 1
+    assert page.get_by_text("Não foi possível entrar no momento").count() == 0
+
+
+def test_login_offline_is_a_plain_browser_form_submission_and_works_again_online(context_factory):
+    context = context_factory()
+    page = context.new_page()
+    page.goto("/login")
+    page.locator("#email").fill("owner@example.test")
+    page.locator("#password").fill("SyntheticPass123!")
+    attempts = []
+    page.on("requestfailed", lambda request: attempts.append(request.url)
+            if request.method == "POST" and request.url.endswith("/login") else None)
+    context.set_offline(True)
+    # No message of ours: the browser really attempts the form post and reports its own failure.
+    with page.expect_event("requestfailed", lambda request: request.method == "POST" and request.url.endswith("/login")):
+        page.locator("#submitBtn").click()
+    assert len(attempts) == 1
+    assert "Não foi possível entrar no momento" not in page.content()
+    context.set_offline(False)
+    page.goto("/login")
+    page.locator("#email").fill("owner@example.test")
+    page.locator("#password").fill("SyntheticPass123!")
+    page.locator("#submitBtn").click()
+    page.wait_for_url("**/home/")
 
 
 def test_missing_csrf_is_rejected_but_browser_ajax_works(context_factory):
@@ -400,3 +421,4 @@ def test_password_reset_email_new_password_and_single_use_token(context_factory)
     page.locator("#password").fill("ChangedPass456!")
     page.locator("#submitBtn").click()
     page.wait_for_url("**/home/")
+

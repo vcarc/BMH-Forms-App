@@ -331,35 +331,24 @@ export class FormSubmissionHandler {
     }
 
     // Forms with data-csrf-url (login) may have been open longer than the token or the session lives, so each submission
-    // first gets a current token. If that fails, nothing is sent and what was typed stays in the form.
+    // first asks for a current token. This is best effort: if the request fails (offline, server unavailable, no token in the
+    // answer) the form keeps the token it has and is submitted like any plain form, so the browser's own behaviour
+    // (its offline page, or the server's answer) is what the user sees, not a message of ours.
     async refreshCsrfToken() {
         const url = this.form.getAttribute('data-csrf-url');
         if (!url) return;
-        this.showSubmitError('');
         // AbortController rather than AbortSignal.timeout, which older browsers lack and would then be unable to log in.
         const abort = new AbortController();
         const timer = setTimeout(() => abort.abort(), 10000);
         try {
             const response = await fetch(url, { credentials: 'same-origin', cache: 'no-store', signal: abort.signal });
             const token = response.ok && (await response.json()).csrf_token;
-            if (!token) throw new Error(`No CSRF token (HTTP ${response.status})`);
-            this.form.querySelector('input[name="csrf_token"]').value = token;
+            if (token) this.form.querySelector('input[name="csrf_token"]').value = token;
         } catch (error) {
-            this.showSubmitError('Não foi possível entrar no momento. Tente novamente.');
-            throw error;
+            formSubmissionDebug.warn('Could not refresh the CSRF token; submitting with the current one');
         } finally {
             clearTimeout(timer);
         }
-    }
-
-    showSubmitError(message) {
-        if (!this.submitError) {
-            this.submitError = document.createElement('p');
-            this.submitError.className = 'mt-2 text-sm text-red-600';
-            this.submitError.setAttribute('role', 'alert');
-            this.submitBtn.insertAdjacentElement('beforebegin', this.submitError);
-        }
-        this.submitError.textContent = message;
     }
 
     setLoadingState(loading) {
