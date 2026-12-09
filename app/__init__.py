@@ -164,70 +164,35 @@ def create_app(test_config=None):
                 'timestamp': datetime.now().isoformat()
             }), 503
     
-    # Cache management endpoints (simplified - no warming)
-    # Cache warming removed - not needed for small app
-    
-    @app.route('/admin/cache/stats')
-    def cache_stats():
-        """
-        Get cache performance statistics.
-        Requires admin authentication.
-        """
-        if 'user_email' not in session:
-            return jsonify({
-                'success': False,
-                'error': 'Authentication required',
-                'timestamp': datetime.now().isoformat()
-            }), 401
-            
-        from app.models import User
-        user = User.query.filter_by(email=session['user_email']).first()
-        
-        if not user or not user.is_admin:
-            return jsonify({
-                'success': False,
-                'error': 'Admin access required',
-                'timestamp': datetime.now().isoformat()
-            }), 403
-        
-        try:
-            from app.services.cache_management_service import CacheManagementService
-            cache_service = CacheManagementService()
-            stats = cache_service.get_cache_stats()
-            
-            return jsonify({
-                'success': True,
-                'stats': stats,
-                'timestamp': datetime.now().isoformat()
-            }), 200
-        except Exception as e:
-            app.logger.error(f'Cache stats failed: {str(e)}')
-            return jsonify({
-                'success': False,
-                'error': str(e),
-                'timestamp': datetime.now().isoformat()
-            }), 500
-    
-    # Add timezone API route
     @app.route('/api/timezone', methods=['POST'])
     def set_timezone():
-        """Set user timezone preference"""
-        try:
-            from app.services.time_service import TimeService
-            data = request.get_json()
-            timezone_name = data.get('timezone')
-            offset = data.get('offset')
-            
-            # Store both timezone name and offset
-            if timezone_name:
-                session['user_timezone'] = timezone_name
-            if offset is not None:
-                session['user_timezone_offset'] = offset
-                
-            return jsonify({'success': True})
-        except Exception as e:
-            return jsonify({'success': False, 'error': str(e)})
-    
+        """Set user timezone preference: an IANA name and/or the UTC offset in minutes, as the browser reports them."""
+        import re
+        import pytz
+        data = request.get_json(silent=True)
+        invalid = (jsonify({'success': False, 'error': 'Fuso horário inválido.'}), 400)
+        if not isinstance(data, dict):
+            return invalid
+        timezone_name, offset = data.get('timezone'), data.get('offset')
+        # Real offsets run from UTC-12:00 to UTC+14:00 and include half- and quarter-hour zones.
+        if offset is not None and not (type(offset) is int and -720 <= offset <= 840):
+            return invalid
+        if timezone_name is not None:
+            if not (isinstance(timezone_name, str) and re.fullmatch(r'[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+){0,2}', timezone_name)
+                    and len(timezone_name) <= 64):
+                return invalid                      # not even shaped like a zone name: garbage, refused
+            if timezone_name not in pytz.all_timezones_set:
+                # A well-formed name this server's tz database does not know (a browser newer than the server): the zone
+                # is not stored, but the offset the same browser reports still is, and a stored valid zone is kept.
+                if offset is None:
+                    return invalid
+                timezone_name = None
+        if timezone_name is not None:
+            session['user_timezone'] = timezone_name
+        if offset is not None:
+            session['user_timezone_offset'] = offset
+        return jsonify({'success': True})
+
     # Register the results blueprint
     from app.blueprints.results import bp as results_bp
     app.register_blueprint(results_bp, url_prefix='/resultados')
