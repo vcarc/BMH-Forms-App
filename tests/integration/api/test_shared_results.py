@@ -180,3 +180,121 @@ def test_otp_email_failure_is_reported_without_verifying_session(client, shared_
     send.assert_called_once()
     with client.session_transaction() as session:
         assert not session.get('verified_shares')
+
+
+# --- Code generation, atomic single use and bounded guessing ------------------------------------
+
+def make_code(share, email, code='123456', minutes=10, used=False):
+    row = OTPCode(share_id=share, email=email, code=code, is_used=used,
+                  expires_at=TimeService.get_current_utc() + timedelta(minutes=minutes))
+    db.session.add(row)
+    db.session.commit()
+    return row
+
+
+def verify(client, share, email, code, ip='203.0.113.10'):
+    return client.post(f'/verify-share/{share}', data={'email': email, 'otp': code}, headers=AJAX,
+                       environ_base={'REMOTE_ADDR': ip})
+
+
+def test_generated_codes_are_six_digits_from_the_secure_generator_and_keep_leading_zeros():
+    from app.blueprints.shared_results import utils
+    codes = {utils.generate_otp_code() for _ in range(300)}
+    assert all(len(c) == 6 and c.isdigit() for c in codes)
+    assert len(codes) > 250
+    with patch.object(utils.secrets, 'randbelow', return_value=7) as secure:
+        assert utils.generate_otp_code() == '000007'
+    secure.assert_called_once_with(10 ** 6)
+    # The predictable generator is not involved at all.
+    with patch('random.choices', side_effect=AssertionError('predictable generator used')):
+        assert len(utils.generate_otp_code()) == 6
+
+
+def test_a_record_in_the_previous_release_format_is_accepted_and_new_codes_stay_compatible(client, shared_result):
+    from app.blueprints.shared_results.utils import generate_otp_code, create_otp_record
+    share, email = shared_result.share_id, shared_result.recipient_email
+    legacy = make_code(share, email, code='004321')           # plain six characters, as the previous release wrote them
+    assert verify(client, share, email, '004321').status_code == 302
+    db.session.refresh(legacy)
+    assert legacy.is_used is True
+
+    # A code issued by this release is stored exactly as before, so the previous release's own check accepts it.
+    issued = create_otp_record(share, email, generate_otp_code())
+    assert len(issued.code) == 6 and issued.code.isdigit() and issued.is_used is False
+    previous_release_lookup = OTPCode.query.filter_by(share_id=share, email=email, code=issued.code, is_used=False).first()
+    assert previous_release_lookup is not None
+    assert previous_release_lookup.expires_at > TimeService.get_current_utc().replace(tzinfo=None)
+    # A consumed code never becomes usable again, for either release.
+    with client.session_transaction() as session:
+        session.pop('verified_shares', None)
+    assert verify(client, share, email, issued.code).status_code == 302
+    db.session.refresh(issued)
+    assert issued.is_used is True
+    assert OTPCode.query.filter_by(share_id=share, email=email, code=issued.code, is_used=False).first() is None
+
+
+def test_a_code_consumed_between_the_check_and_the_claim_cannot_grant_access(client, shared_result):
+    """The check and the marking used are one atomic claim: a concurrent winner leaves the loser with nothing."""
+    from app.blueprints.shared_results import routes
+    share, email = shared_result.share_id, shared_result.recipient_email
+    row = make_code(share, email)
+    real = routes.validate_otp
+
+    def validate_then_lose_the_race(*args):
+        outcome = real(*args)
+        OTPCode.query.filter_by(id=row.id).update({'is_used': True})   # another request consumed it meanwhile
+        db.session.commit()
+        return outcome
+
+    with patch.object(routes, 'validate_otp', side_effect=validate_then_lose_the_race):
+        response = verify(client, share, email, '123456')
+    assert response.status_code == 400 and response.json['success'] is False
+    with client.session_transaction() as session:
+        assert not session.get('verified_shares')
+
+
+
+
+
+def test_a_code_is_valid_up_to_and_including_its_expiry_instant_and_not_after(client, shared_result, monkeypatch):
+    share, email = shared_result.share_id, shared_result.recipient_email
+    now = TimeService.get_current_utc()
+    at_the_limit = make_code(share, email, code='555551')
+    at_the_limit.expires_at = now.replace(tzinfo=None)                       # exactly now
+    just_expired = make_code(share, email, code='555552')
+    just_expired.expires_at = (now - timedelta(seconds=1)).replace(tzinfo=None)
+    db.session.commit()
+    assert verify(client, share, email, '555552').status_code == 400
+    db.session.refresh(just_expired)
+    assert just_expired.is_used is False
+    assert verify(client, share, email, '555551').status_code == 302
+
+
+def test_a_code_that_expires_between_the_check_and_the_claim_is_not_consumed_and_grants_nothing(client, shared_result, monkeypatch):
+    from app.blueprints.shared_results import routes
+    share, email = shared_result.share_id, shared_result.recipient_email
+    row = make_code(share, email, code='666661')
+    now = TimeService.get_current_utc()
+    clock = {'now': now}
+    monkeypatch.setattr(TimeService, 'get_current_utc', staticmethod(lambda: clock['now']))
+    real = routes.validate_otp
+
+    def validate_then_let_the_code_expire(*args):
+        outcome = real(*args)
+        assert outcome[0] is True                       # it was valid when looked up
+        clock['now'] = now + timedelta(minutes=11)      # ...and is past its 10 minutes when claimed
+        return outcome
+
+    with patch.object(routes, 'validate_otp', side_effect=validate_then_let_the_code_expire):
+        response = verify(client, share, email, '666661')
+    assert response.status_code == 400 and response.json['success'] is False
+    db.session.refresh(row)
+    assert row.is_used is False
+    with client.session_transaction() as session:
+        assert not session.get('verified_shares')
+
+
+def test_the_expiry_policy_is_unchanged_ten_minutes_from_issuance(client, shared_result):
+    from app.blueprints.shared_results.utils import create_otp_record
+    row = create_otp_record(shared_result.share_id, shared_result.recipient_email, '123456')
+    assert row.expires_at == (TimeService.get_current_utc() + timedelta(minutes=10)).replace(tzinfo=None)

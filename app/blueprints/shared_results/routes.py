@@ -2,7 +2,7 @@ from flask import render_template, request, redirect, url_for, flash, session, j
 from app.logging_config import UNEXPECTED_ERROR
 from app.models import FormResult, Patient, User, OTPCode
 from app.blueprints.shared_results import bp
-from app.blueprints.shared_results.utils import send_otp_email, generate_otp_code, create_otp_record, validate_otp
+from app.blueprints.shared_results.utils import send_otp_email, generate_otp_code, create_otp_record, validate_otp, claim_otp
 from app.services.form_status_service import FormStatusService
 from app.services.time_service import TimeService
 from app import db, limiter
@@ -59,18 +59,15 @@ def verify_share(share_id):
         
         # Validate OTP using utils
         is_valid, result = validate_otp(share_id, email, otp)
-        
+        if is_valid and not claim_otp(result):
+            # Another request consumed the same code between the check and the claim.
+            is_valid, result = False, 'Código inválido ou expirado.'
+
         if not is_valid:
             if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
                 return jsonify({'success': False, 'error': result}), 400
             flash(result, 'error')
             return redirect(url_for('shared_results.verify_share', share_id=share_id))
-        
-        otp_code = result
-        
-        # Mark OTP as used
-        otp_code.is_used = True
-        db.session.commit()
         
         # Store verification in session with 30-minute expiration (timezone-naive for compatibility)
         verified_shares = session.get('verified_shares', {})
