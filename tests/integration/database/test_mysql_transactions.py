@@ -126,6 +126,41 @@ class TestMySQLTransactions(unittest.TestCase):
         identity = client.get('/__test__/identity')
         self.assertEqual(identity.json, {'user_id': user_id, 'user_email': email})
 
+    def stored_session_ids(self):
+        with self.observer.connect() as connection:
+            return {row[0] for row in connection.execute(text('SELECT session_id FROM test_flask_sessions'))}
+
+    def store_id_of(self, cookie):
+        interface = self.app.session_interface
+        sid = interface._unsign(self.app, cookie) if interface.use_signer else cookie
+        return interface._get_store_id(sid)
+
+    def test_login_replaces_the_session_identifier_and_the_previous_one_opens_nothing(self):
+        user = User(email=f'{uuid4().hex}@example.test', cpf=uuid4().hex[:11],
+                    full_name='Synthetic User', is_confirmed=True)
+        user.set_password('synthetic-valid-password')
+        db.session.add(user)
+        db.session.commit()
+        user_id, email = user.id, user.email
+        client = self.app.test_client()
+        client.get('/login')
+        before = client.get_cookie('session').value               # the real cookie of the pre-login session
+        old_row = self.store_id_of(before)
+        self.assertIn(old_row, self.stored_session_ids())          # it is a row of the real MySQL session table
+        self.assertEqual(client.post('/login', data={'email': email, 'password': 'synthetic-valid-password'}).status_code, 302)
+        after = client.get_cookie('session').value
+        self.assertNotEqual(before, after)
+        # The previous identifier's row was deleted from the store and the new one holds the identity.
+        stored = self.stored_session_ids()
+        self.assertNotIn(old_row, stored)
+        self.assertIn(self.store_id_of(after), stored)
+        db.session.remove()
+        self.assertEqual(client.get('/__test__/identity').json, {'user_id': user_id, 'user_email': email})
+        # Replaying that previous cookie against the database-backed store yields an anonymous session.
+        replay = self.app.test_client()
+        replay.set_cookie('session', before)
+        self.assertEqual(replay.get('/__test__/identity').json, {'user_id': None, 'user_email': None})
+
     def test_duplicate_cpf_is_explained_without_the_mysql_text(self):
         from app.services.admin_service import AdminService
         # The migration tests in this process run logging.config.fileConfig, which disables loggers created before it.

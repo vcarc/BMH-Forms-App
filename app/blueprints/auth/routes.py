@@ -72,8 +72,9 @@ def login():
                 ).format(action=url_for("auth.resend_confirmation"), email=user.email), 'warning')
                 return render_template('auth/login.html', prefill_email=user.email)
 
-            # Create session
+            # Create session under a new identifier: one known before login (fixation) or captured later is useless.
             session_data = auth_service.create_user_session(user)
+            current_app.session_interface.regenerate(session)
             session.permanent = True
             session.update(session_data)
             
