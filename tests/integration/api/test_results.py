@@ -195,3 +195,42 @@ def test_pdf_failure_returns_to_result_without_caching_failure(authenticated_cli
     cache_pdf.assert_not_called()
     with authenticated_client.session_transaction() as session:
         assert session['_flashes'][-1][0] == 'error'
+
+
+# --- Legacy share links: the stored token is compared in constant time, behaviour unchanged ------------------
+
+@pytest.fixture
+def legacy_shared_result(completed_result):
+    completed_result.share_token = uuid4().hex
+    db.session.commit()
+    return completed_result
+
+
+def test_legacy_share_link_still_opens_the_result_without_signing_in(client, legacy_shared_result, sample_patient):
+    response = client.get(f'/resultados/{legacy_shared_result.short_id}?token={legacy_shared_result.share_token}')
+    assert response.status_code == 200
+    assert sample_patient.name in response.get_data(as_text=True)
+
+
+@pytest.mark.parametrize('token', ['wrong', 'a' * 5000, 'çãõ-não-ascii', '%00', ''],
+                         ids=['wrong', 'very-long', 'non-ascii', 'nul', 'empty'])
+def test_wrong_legacy_tokens_are_refused_without_error(client, legacy_shared_result, sample_patient, token):
+    response = client.get(f'/resultados/{legacy_shared_result.short_id}', query_string={'token': token})
+    assert response.status_code in (302, 403, 404)
+    assert sample_patient.name not in response.get_data(as_text=True)
+
+
+def test_a_result_without_a_legacy_token_is_never_opened_by_a_token(client, completed_result, sample_patient):
+    assert completed_result.share_token is None
+    for token in ('None', 'null', '0'):
+        response = client.get(f'/resultados/{completed_result.short_id}', query_string={'token': token})
+        assert response.status_code in (302, 403, 404)
+        assert sample_patient.name not in response.get_data(as_text=True)
+
+
+def test_legacy_token_is_compared_with_the_constant_time_function(client, legacy_shared_result):
+    from app.blueprints.results import utils
+    with patch.object(utils, 'compare_digest', wraps=utils.compare_digest) as compare:
+        client.get(f'/resultados/{legacy_shared_result.short_id}?token={legacy_shared_result.share_token}')
+        client.get(f'/resultados/{legacy_shared_result.short_id}?token=wrong')
+    assert compare.call_count == 2
