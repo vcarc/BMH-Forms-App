@@ -287,38 +287,5 @@
 <script>
 // Accordion functionality is now handled by TabToggle component loaded in base.html
 // TabToggle automatically detects content-section class and uses simple show/hide style
-
-// Debug TabToggle initialization
-document.addEventListener('DOMContentLoaded', () => {
-    console.log('=== DEBUGGING TERMS PAGE ACCORDIONS ===');
-    
-    // Check if TabToggle is loaded
-    console.log('TabToggle available:', window.TabToggle ? 'YES' : 'NO');
-    
-    // Check accordion buttons
-    const buttons = document.querySelectorAll('[data-accordion-trigger]');
-    console.log('Found accordion buttons:', buttons.length);
-    
-    buttons.forEach((btn, index) => {
-        console.log(`Button ${index}:`, {
-            trigger: btn.getAttribute('data-accordion-trigger'),
-            target: btn.getAttribute('data-accordion-target'),
-            hasInstance: !!btn.tabToggleInstance,
-            classes: Array.from(btn.classList)
-        });
-        
-        const targetId = btn.getAttribute('data-accordion-target');
-        if (targetId) {
-            const content = document.querySelector(targetId);
-            if (content) {
-                console.log(`Content ${targetId}:`, {
-                    classes: Array.from(content.classList),
-                    hidden: content.classList.contains('hidden'),
-                    visible: !content.classList.contains('hidden')
-                });
-            }
-        }
-    });
-});
 </script>
 {% endblock %} 
