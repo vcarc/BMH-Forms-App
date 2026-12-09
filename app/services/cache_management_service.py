@@ -30,6 +30,10 @@ class CacheTTL:
     STATIC_DATA = 86400      # 1 day - for form questions, completed results, PDFs
     MEMBERS = 180            # 3 minutes - for member lists and counts
 
+class UnsupportedCacheTarget(ValueError):
+    """A component or page that cache clearing does not know."""
+
+
 class CacheManagementService:
     """
     Simplified cache management for small app.
@@ -308,12 +312,13 @@ class CacheManagementService:
                 logger.info("Form management has no specific caching - no clearing needed")
                 
             else:
-                # Unknown URL - clear all caches as fallback
-                logger.warning(f"Unknown URL path {url_path} - clearing all caches")
-                cache.clear()
+                # Unknown URL: refuse; emptying every cache is only done by the explicit clear-all action
+                raise UnsupportedCacheTarget(f"Unsupported URL path: {url_path!r}")
                 
             logger.info(f"Cleared URL caches for: {url_path}")
             
+        except UnsupportedCacheTarget:
+            raise
         except Exception as e:
             logger.error(f"Error clearing URL caches for {url_path}: {str(e)}")
             raise
@@ -361,12 +366,13 @@ class CacheManagementService:
                 logger.info("Auth sessions are not cached in optimized strategy - no clearing needed")
                 
             else:
-                # Unknown component - clear all caches as fallback
-                logger.warning(f"Unknown component {component} - clearing all caches")
-                cache.clear()
+                # Unknown component: refuse; emptying every cache is only done by the explicit clear-all action
+                raise UnsupportedCacheTarget(f"Unsupported component: {component!r}")
                 
             logger.info(f"Cleared component caches for: {component}")
             
+        except UnsupportedCacheTarget:
+            raise
         except Exception as e:
             logger.error(f"Error clearing component caches for {component}: {str(e)}")
             raise

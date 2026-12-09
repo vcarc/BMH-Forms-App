@@ -2,6 +2,7 @@ from flask import render_template, request, redirect, url_for, flash, session, j
 from app.logging_config import describe_error
 from app.services.professionals_import_service import IMPORT_FAILED
 from app import db
+from app.services.cache_management_service import UnsupportedCacheTarget
 from app.models import User, CVSMember, Patient, FormResult, ResultEmailLog, OTPCode, EmailVerificationToken, PasswordResetToken, UserResponse
 from app.blueprints.admin import bp
 from flask_login import current_user
@@ -933,6 +934,8 @@ def clear_url_caches(url_path):
             'success': True,
             'message': f'Caches da página {url_path} limpos com sucesso'
         })
+    except UnsupportedCacheTarget:
+        return jsonify({'success': False, 'message': 'Página de cache não suportada.'}), 400
     except Exception as e:
         logger.error(f"Error clearing URL caches for {url_path}: {str(e)}")
         return jsonify({
@@ -965,171 +968,10 @@ def clear_component_caches(component):
             'success': True,
             'message': message
         })
+    except UnsupportedCacheTarget:
+        return jsonify({'success': False, 'message': 'Componente de cache não suportado.'}), 400
     except Exception as e:
         logger.error(f"Error clearing component caches for {component}: {str(e)}")
-        return jsonify({
-            'success': False,
-            'message': 'Não foi possível limpar o cache. Tente novamente.'
-        }), 500
-
-# ============================================================================
-# LEGACY ENDPOINTS (for backward compatibility)
-# ============================================================================
-
-@bp.route('/cache/clear/members', methods=['POST'])
-@admin_required
-def clear_member_caches():
-    """Clear all member-related caches (legacy endpoint)"""
-    try:
-        from app.services.cache_management_service import CacheManagementService
-        cache_service = CacheManagementService()
-        
-        cache_service.clear_component_caches('members')
-        
-        logger.info("Admin cleared member caches (legacy)")
-        
-        return jsonify({
-            'success': True,
-            'message': 'Caches de membros limpos com sucesso'
-        })
-    except Exception as e:
-        logger.error(f"Error clearing member caches: {str(e)}")
-        return jsonify({
-            'success': False,
-            'message': 'Não foi possível limpar o cache. Tente novamente.'
-        }), 500
-
-@bp.route('/cache/clear/patients', methods=['POST'])
-@admin_required
-def clear_patient_caches():
-    """Clear all patient-related caches (legacy endpoint)"""
-    try:
-        from app.services.cache_management_service import CacheManagementService
-        cache_service = CacheManagementService()
-        
-        cache_service.clear_component_caches('patients')
-        
-        logger.info("Admin cleared patient caches (legacy)")
-        
-        return jsonify({
-            'success': True,
-            'message': 'Caches de pacientes limpos com sucesso'
-        })
-    except Exception as e:
-        logger.error(f"Error clearing patient caches: {str(e)}")
-        return jsonify({
-            'success': False,
-            'message': 'Não foi possível limpar o cache. Tente novamente.'
-        }), 500
-
-@bp.route('/cache/clear/dashboard', methods=['POST'])
-@admin_required
-def clear_dashboard_caches():
-    """Clear all dashboard-related caches (legacy endpoint)"""
-    try:
-        from app.services.cache_management_service import CacheManagementService
-        cache_service = CacheManagementService()
-        
-        cache_service.clear_url_caches('/dashboard')
-        
-        logger.info("Admin cleared dashboard caches (legacy)")
-        
-        return jsonify({
-            'success': True,
-            'message': 'Caches do dashboard limpos com sucesso'
-        })
-    except Exception as e:
-        logger.error(f"Error clearing dashboard caches: {str(e)}")
-        return jsonify({
-            'success': False,
-            'message': 'Não foi possível limpar o cache. Tente novamente.'
-        }), 500
-
-@bp.route('/cache/clear/forms', methods=['POST'])
-@admin_required
-def clear_form_caches():
-    """Clear all form-related caches (legacy endpoint)"""
-    try:
-        from app.services.cache_management_service import CacheManagementService
-        cache_service = CacheManagementService()
-        
-        # Clear all form URLs
-        for form_num in range(1, 5):
-            cache_service.clear_url_caches(f'/form{form_num}')
-        
-        logger.info("Admin cleared form caches (legacy)")
-        
-        return jsonify({
-            'success': True,
-            'message': 'Caches de formulários limpos com sucesso'
-        })
-    except Exception as e:
-        logger.error(f"Error clearing form caches: {str(e)}")
-        return jsonify({
-            'success': False,
-            'message': 'Não foi possível limpar o cache. Tente novamente.'
-        }), 500
-
-@bp.route('/cache/clear/results', methods=['POST'])
-@admin_required
-def clear_results_cache():
-    """Clear results-related caches (legacy endpoint)"""
-    try:
-        from app.services.cache_management_service import CacheManagementService
-        
-        cache_service = CacheManagementService()
-        cache_service.clear_component_caches('form_results')
-        
-        logger.info("Admin cleared results caches (legacy)")
-        
-        return jsonify({
-            'success': True,
-            'message': 'Cache de resultados limpo com sucesso!'
-        })
-    except Exception as e:
-        logger.error(f"Error clearing results cache: {str(e)}")
-        return jsonify({
-            'success': False,
-            'message': 'Não foi possível limpar o cache. Tente novamente.'
-        }), 500
-
-@bp.route('/cache/clear/admin', methods=['POST'])
-@admin_required
-def clear_admin_cache():
-    """Clear admin-related caches."""
-    try:
-        from app.services.cache_management_service import CacheManagementService
-        
-        cache_service = CacheManagementService()
-        cache_service.clear_all_caches()  # For now, clear all - can be made more specific
-        
-        return jsonify({
-            'success': True,
-            'message': 'Cache de admin limpo com sucesso!'
-        })
-    except Exception as e:
-        logger.error(f"Error clearing admin cache: {str(e)}")
-        return jsonify({
-            'success': False,
-            'message': 'Não foi possível limpar o cache. Tente novamente.'
-        }), 500
-
-@bp.route('/cache/clear/auth', methods=['POST'])
-@admin_required
-def clear_auth_cache():
-    """Clear authentication-related caches."""
-    try:
-        from app.services.cache_management_service import CacheManagementService
-        
-        cache_service = CacheManagementService()
-        cache_service.clear_all_caches()  # For now, clear all - can be made more specific
-        
-        return jsonify({
-            'success': True,
-            'message': 'Cache de autenticação limpo com sucesso!'
-        })
-    except Exception as e:
-        logger.error(f"Error clearing auth cache: {str(e)}")
         return jsonify({
             'success': False,
             'message': 'Não foi possível limpar o cache. Tente novamente.'
