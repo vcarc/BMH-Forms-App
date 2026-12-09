@@ -5,7 +5,7 @@ Tests cache operations for the simplified API: form questions, results, members,
 
 import pytest
 from unittest.mock import patch, MagicMock
-from app.services.cache_management_service import CacheManagementService, CacheTTL
+from app.services.cache_management_service import CacheManagementService, CacheTTL, UnsupportedCacheTarget
 
 
 class TestCacheManagementService:
@@ -209,10 +209,18 @@ class TestCacheManagementService:
         mock_clear_pdf.assert_called_once()
 
     @patch('app.services.cache_management_service.cache')
-    def test_clear_component_caches_unknown_clears_all(self, mock_cache):
-        """clear_component_caches for unknown component clears all."""
-        self.service.clear_component_caches('unknown_component')
-        mock_cache.clear.assert_called_once()
+    def test_clear_component_caches_unknown_is_refused_and_clears_nothing(self, mock_cache):
+        """An unknown component is refused; only the explicit clear-all empties every cache."""
+        with pytest.raises(UnsupportedCacheTarget):
+            self.service.clear_component_caches('unknown_component')
+        mock_cache.clear.assert_not_called()
+        mock_cache.delete.assert_not_called()
+
+    @patch('app.services.cache_management_service.cache')
+    def test_clear_url_caches_unknown_is_refused_and_clears_nothing(self, mock_cache):
+        with pytest.raises(UnsupportedCacheTarget):
+            self.service.clear_url_caches('/nao-existe')
+        mock_cache.clear.assert_not_called()
 
     # ---------------------------------------------------------------------------
     # get_cache_stats
