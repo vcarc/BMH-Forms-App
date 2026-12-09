@@ -519,14 +519,33 @@ with app.app_context():
             probe.bind(('127.0.0.1', 0))
             return probe.getsockname()[1]
 
-    def phpmyadmin_login(self, user, password, **extra):
-        """Log in through the published loopback port, as an SSH tunnel would reach it: whether the page that answers is still the login form."""
+    def phpmyadmin_session(self, user, password, **extra):
+        """Log in through the published loopback port, as an SSH tunnel would reach it. Returns a function that requests a path with the session cookies, or
+        None when the login form comes back (the login was refused)."""
         base = f"http://127.0.0.1:{self.environment['PHPMYADMIN_PORT']}/index.php"
         opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
-        token = re.search(r'name="token" value="([^"]+)"', opener.open(base, timeout=30).read().decode()).group(1)
-        fields = dict({'pma_username': user, 'pma_password': password, 'server': '1', 'token': token}, **extra)
-        page = opener.open(base, urllib.parse.urlencode(fields).encode(), timeout=30).read().decode()
-        return 'name="pma_username"' not in page
+        token = lambda page: re.search(r'name="token" value="([^"]+)"', page).group(1)
+
+        def request(route='', fields=None, files=None):
+            url = base + route
+            data, headers = None, {}
+            if files:
+                boundary = uuid4().hex
+                parts = [f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode() for name, value in (fields or {}).items()]
+                parts += [f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"; filename="{name}.sql"\r\nContent-Type: application/sql\r\n\r\n'.encode()
+                          + content + b'\r\n' for name, content in files.items()]
+                data, headers = b''.join(parts) + f'--{boundary}--\r\n'.encode(), {'Content-Type': f'multipart/form-data; boundary={boundary}'}
+            elif fields is not None:
+                data = urllib.parse.urlencode(fields, doseq=True).encode()
+            with opener.open(urllib.request.Request(url, data, headers), timeout=60) as response:
+                return response.read().decode(errors='replace')
+        login_page = request()
+        fields = dict({'pma_username': user, 'pma_password': password, 'server': '1', 'token': token(login_page)}, **extra)
+        page = request('', fields)
+        if 'name="pma_username"' in page:
+            return None
+        request.token = lambda: token(request('?route=/'))
+        return request
 
     def assert_phpmyadmin_is_private_and_takes_only_the_application_account(self):
         bindings = json.loads(self.docker('inspect', '-f', '{{json .NetworkSettings.Ports}}', self.compose('ps', '-q', 'phpmyadmin')))
@@ -540,10 +559,31 @@ with app.app_context():
             with self.assertRaises(OSError):
                 socket.create_connection((other, int(self.environment['PHPMYADMIN_PORT'])), timeout=3).close()
         # The application account logs in (and a server name posted in the form is ignored: the server is always db); root and an empty password do not.
-        self.assertTrue(self.phpmyadmin_login(self.environment['DB_USER'], self.environment['DB_PASSWORD'], pma_servername='example.invalid'))
-        self.assertFalse(self.phpmyadmin_login('root', self.environment['DB_ROOT_PASSWORD']))
-        self.assertFalse(self.phpmyadmin_login(self.environment['DB_USER'], ''))
-        self.assertFalse(self.phpmyadmin_login('root', ''))
+        session = self.phpmyadmin_session(self.environment['DB_USER'], self.environment['DB_PASSWORD'], pma_servername='example.invalid')
+        self.assertIsNotNone(session)
+        self.assertIsNone(self.phpmyadmin_session('root', self.environment['DB_ROOT_PASSWORD']))
+        self.assertIsNone(self.phpmyadmin_session(self.environment['DB_USER'], ''))
+        self.assertIsNone(self.phpmyadmin_session('root', ''))
+        # What the administrators use it for, through the same tunnel: import a SQL file, export it back, log out (a POST in phpMyAdmin 5.2). The table is
+        # synthetic and removed again, so the database the rest of the scenario checks is as it was.
+        table = 'rehearsal_pma_import'
+        try:
+            token = session.token()
+            imported = session('?route=/import', {'token': token, 'db': 'bmh_db', 'import_type': 'database', 'format': 'sql', 'charset_of_file': 'utf-8',
+                                                  'allow_interrupt': 'yes', 'skip_queries': '0', 'MAX_FILE_SIZE': '52428800'},
+                               {'import_file': f'CREATE TABLE {table} (id INT PRIMARY KEY, v VARCHAR(20));\nINSERT INTO {table} VALUES (1, "synthetic-row");\n'.encode()})
+            self.assertIn('Import has been successfully finished', imported)
+            self.assertEqual(self.sql(f'SELECT v FROM {table}'), 'synthetic-row')
+            exported = session('?route=/export', {'token': token, 'db': 'bmh_db', 'export_type': 'database', 'what': 'sql', 'quick_or_custom': 'quick',
+                                                  'output_format': 'sendit', 'compression': 'none', 'format': 'sql', 'filename_template': '@DATABASE@',
+                                                  'charset': 'utf-8', 'sql_structure_or_data': 'structure_and_data', 'table_select[]': table,
+                                                  'table_structure[]': table, 'table_data[]': table})
+            self.assertIn(f'CREATE TABLE `{table}`', exported)
+            self.assertIn('synthetic-row', exported)
+            session('?route=/logout', {'token': token})
+            self.assertNotIn('bmh_db', session('?route=/'))      # the cookies no longer open the database: the login form is back
+        finally:
+            self.sql(f'DROP TABLE IF EXISTS {table}')
         # Without Nginx's old body limit the limits are PHP's: they keep the imports the administrators do.
         limits = self.docker('exec', self.compose('ps', '-q', 'phpmyadmin'), 'php', '-r',
                              'echo ini_get("upload_max_filesize"), " ", ini_get("post_max_size"), " ", ini_get("memory_limit");')
