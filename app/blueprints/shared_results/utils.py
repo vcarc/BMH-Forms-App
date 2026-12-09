@@ -3,7 +3,7 @@ from app.email_service import send_email, get_patient_first_name
 from app.models import OTPCode
 from datetime import datetime, timedelta, timezone
 from app.services.time_service import TimeService
-import random
+import secrets
 
 
 def send_otp_email(email, otp):
@@ -24,8 +24,8 @@ def send_otp_email(email, otp):
 
 
 def generate_otp_code():
-    """Generate a 6-digit OTP code"""
-    return ''.join(random.choices('0123456789', k=6))
+    """Generate a 6-digit OTP code from the operating system's secure generator (leading zeros kept)."""
+    return f'{secrets.randbelow(10 ** 6):06d}'
 
 
 def create_otp_record(share_id, email, otp):
@@ -75,4 +75,18 @@ def validate_otp(share_id, email, otp):
     if expires_at < TimeService.get_current_utc():
         return False, 'Código expirado. Por favor, solicite um novo código.'
     
-    return True, otp_code 
+    return True, otp_code
+
+
+def claim_otp(otp_code):
+    """Consume a code in one conditional UPDATE that also enforces its expiry.
+
+    Of any concurrent requests exactly one gets True, and a code that expired after it was looked up is not consumed.
+    A code is valid until its expiry instant inclusive, as in validate_otp.
+    """
+    from app import db
+    now = TimeService.to_naive_utc(TimeService.get_current_utc())
+    claimed = OTPCode.query.filter(OTPCode.id == otp_code.id, OTPCode.is_used.is_(False),
+                                   OTPCode.expires_at >= now).update({'is_used': True}, synchronize_session=False)
+    db.session.commit()
+    return claimed == 1
