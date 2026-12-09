@@ -54,7 +54,6 @@
     limit_req_zone $binary_remote_addr zone=login:10m rate=5r/m;
     limit_req_zone $binary_remote_addr zone=api:10m rate=30r/m;
     limit_req_zone $binary_remote_addr zone=general:10m rate=100r/m;
-    limit_req_zone $binary_remote_addr zone=phpmyadmin:10m rate=300r/m;  # Interactive use: many clicks/assets
 
     # Security headers. "merge" keeps them in blocks that add their own headers
     # (the HTTPS server adds HSTS); by default nginx would drop them there.
@@ -73,16 +72,6 @@
         keepalive_timeout 1s;
     }
     proxy_connect_timeout 2s;
-
-    # phpMyAdmin is optional for the proxy: Nginx must start, validate and reload while its container is stopped (a restore window stops it on purpose)
-    # and notice when it comes back. `resolve` makes Nginx look the name up again through Docker's DNS instead of once when the configuration loads, which is
-    # also when `host not found in upstream` stopped Nginx. The zone name is not `phpmyadmin`: that is the rate-limit zone above.
-    resolver 127.0.0.11 valid=10s ipv6=off;
-    upstream phpmyadmin {
-        zone phpmyadmin_upstream 64k;
-        server phpmyadmin:80 resolve;
-        keepalive 16;
-    }
 
     # Requests for any other name, and requests by IP address, are closed without an answer.
     server {
@@ -166,59 +155,6 @@
         # Block health endpoint from external access (internal only)
         location /health {
             return 404;
-        }
-
-        # Internal: auth check for phpMyAdmin (admin-only). Cookie forwarded so Flask can validate session.
-        location = /admin/phpmyadmin-auth {
-            internal;
-            proxy_pass http://flask_app;
-            proxy_pass_request_body off;
-            proxy_set_header Content-Length "";
-            proxy_set_header Host $host;
-            proxy_set_header X-Real-IP $remote_addr;
-            proxy_set_header X-Forwarded-For $remote_addr;
-            proxy_set_header X-Forwarded-Proto $scheme;
-        }
-
-        # phpMyAdmin at /admin/phpmyadmin - admin-only (auth_request), then proxy (own zone: many assets per page)
-        location = /admin/phpmyadmin {
-            return 301 /admin/phpmyadmin/;
-        }
-        location /admin/phpmyadmin/ {
-            auth_request /admin/phpmyadmin-auth;
-            limit_req zone=phpmyadmin burst=50 nodelay;
-            # A location that names error_page does not inherit the server's, so the 403 page is repeated. The other codes are Nginx's own errors (proxy_intercept_errors
-            # is off, so phpMyAdmin's own answers pass unchanged): while the application is stopped the auth check cannot be asked and Nginx answers 500, and a stopped
-            # phpMyAdmin gives 502. Both show the maintenance page instead of a bare error. Authorization is not weakened: nothing is proxied unless the check says yes.
-            error_page 403 @error_403;
-            error_page 500 502 503 504 =503 /maintenance.html;
-
-            proxy_pass http://phpmyadmin/;
-            proxy_redirect http://phpmyadmin/ https://$host/admin/phpmyadmin/;
-            # Only rewrite relative paths that don't already have the prefix (avoids double /admin/phpmyadmin/ and 302 errors)
-            proxy_redirect ~^/(?!admin/phpmyadmin)(.*)$ https://$host/admin/phpmyadmin/$1;
-            proxy_set_header Host $host;
-            proxy_set_header X-Real-IP $remote_addr;
-            proxy_set_header X-Forwarded-For $remote_addr;
-            proxy_set_header X-Forwarded-Proto $scheme;
-            proxy_set_header X-Forwarded-Host $host;
-            proxy_set_header X-Forwarded-Prefix /admin/phpmyadmin;
-            proxy_set_header X-Forwarded-Script-Name /admin/phpmyadmin;
-
-            # Extended timeouts for database operations
-            proxy_connect_timeout 60s;
-            proxy_send_timeout 300s;
-            proxy_read_timeout 300s;
-
-            # Buffer settings for large responses
-            proxy_buffering on;
-            proxy_buffer_size 4k;
-            proxy_buffers 8 4k;
-            proxy_busy_buffers_size 8k;
-
-            # HTTP/1.1 with an empty Connection header lets Nginx keep connections to phpMyAdmin open
-            proxy_http_version 1.1;
-            proxy_set_header Connection "";
         }
 
         # Rate limiting for sensitive endpoints

@@ -50,7 +50,6 @@ services:
       DOMAIN: localhost
     depends_on:
       web: {condition: service_healthy}
-      phpmyadmin: {condition: service_started}
     restart: unless-stopped
     logging: *default-logging
 
