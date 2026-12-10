@@ -437,3 +437,38 @@ def test_legal_pages_write_nothing_to_the_console_and_their_accordions_work(cont
         trigger.click()
         target.wait_for(state="visible")
     assert messages == [], messages
+
+
+def fail_login(page, role, password="Wrong-password-1!"):
+    page.goto("/login")
+    page.locator("#email").fill(f"{role}@example.test")
+    page.locator("#password").fill(password)
+    with page.expect_navigation():
+        page.locator("#submitBtn").click()
+
+
+def test_users_on_one_address_log_in_after_wrong_passwords_cooldown_and_logout(context_factory):
+    """Three people behind one public address (a clinic): wrong passwords and a cooldown of one account never stop the others or a later correct login."""
+    owner_page = context_factory().new_page()
+    other_page = context_factory().new_page()
+    admin_page = context_factory().new_page()
+
+    fail_login(owner_page, "owner")
+    expect(owner_page.get_by_text("E-mail ou senha inválidos")).to_be_visible()
+    for _ in range(5):  # four free attempts, then the account is in its cooldown
+        fail_login(other_page, "other")
+    fail_login(other_page, "other")
+    expect(other_page.get_by_text("Muitas tentativas")).to_be_visible()
+
+    login(owner_page)  # one wrong password does not keep the owner out
+    login(admin_page, "admin")
+    assert admin_page.goto("/admin/importar").status == 200
+    login(other_page, "other")  # the correct password is accepted even during the cooldown
+    expect(other_page).to_have_url(re.compile(r"/home/$"))
+
+    owner_page.locator('a[href="/logout"]').first.click()
+    owner_page.wait_for_url("**/login")
+    for _ in range(3):  # navigation and refreshes of the login page are never refused
+        assert owner_page.reload().status == 200
+    login(owner_page)
+    expect(owner_page).to_have_url(re.compile(r"/home/$"))
