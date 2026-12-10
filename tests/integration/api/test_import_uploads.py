@@ -1,5 +1,7 @@
 """Malformed and misleading uploads to the admin imports are refused cleanly: no server error, no database change, no file left behind."""
 import io
+import os
+import time
 import zipfile
 
 import pytest
@@ -83,3 +85,36 @@ def test_confirming_a_malformed_upload_changes_nothing_and_removes_the_file(admi
     assert response.status_code == 302
     assert database_state() == before
     assert not stored.exists()
+
+
+def test_a_new_upload_removes_abandoned_files_but_keeps_another_review_in_progress(admin_client, import_directory):
+    """The scheduled clean-up runs in another container, so the web process sweeps its own temporary directory when an upload starts."""
+    abandoned = import_directory / 'results_import_old_patients.csv'
+    abandoned.write_text('Nome;Email\nMaria Souza;maria@example.test\n')
+    day_and_a_half_ago = time.time() - 36 * 3600
+    os.utime(abandoned, (day_and_a_half_ago, day_and_a_half_ago))
+    in_review = import_directory / 'professionals_import_other_admin.csv'
+    in_review.write_text('ID DAV;CPF;Nome do Profissional\n')
+
+    admin_client.post('/admin/importar-profissionais/validar', data={'csv_file': (io.BytesIO(b'ID DAV;CPF;Nome do Profissional\n'), 'new.csv')})
+
+    assert not abandoned.exists()
+    assert in_review.exists()
+
+
+def test_validating_again_replaces_the_earlier_upload_and_the_new_one_still_imports(admin_client, import_directory):
+    first = b'ID DAV;CPF;Nome do Profissional\nfirst;12345678901;Synthetic First\n'
+    second = b'ID DAV;CPF;Nome do Profissional\nsecond;12345678902;Synthetic Second\n'
+    admin_client.post('/admin/importar-profissionais/validar', data={'csv_file': (io.BytesIO(first), 'first.csv')})
+    with admin_client.session_transaction() as session:
+        earlier = session['professionals_import_temp_path']
+
+    admin_client.post('/admin/importar-profissionais/validar', data={'csv_file': (io.BytesIO(second), 'second.csv')})
+    with admin_client.session_transaction() as session:
+        current = session['professionals_import_temp_path']
+    assert [path.name for path in import_directory.iterdir()] == [os.path.basename(current)]
+    assert earlier != current
+
+    assert admin_client.post('/admin/importar-profissionais/confirmar').status_code == 302
+    assert [member.id_dav for member in CVSMember.query.all()] == ['second']
+    assert list(import_directory.iterdir()) == []

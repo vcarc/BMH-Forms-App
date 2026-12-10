@@ -33,6 +33,7 @@ import csv
 from io import StringIO
 import logging
 from app.email_service import send_email
+from app.tasks import cleanup_orphaned_import_temp_files_task
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +55,17 @@ def _discard_upload(path):
         os.remove(path)
     except OSError:
         pass
+
+
+def _start_import_upload(session_key):
+    """Before saving a new upload: delete the file this session validated earlier and did not confirm, and any upload abandoned for more than a day.
+
+    The scheduled clean-up runs in the scheduler container, which cannot see this container's temporary directory, so the web process sweeps here.
+    """
+    previous = session.pop(session_key, None)
+    if previous:
+        _discard_upload(previous)
+    cleanup_orphaned_import_temp_files_task()
 
 
 # AdminService instance for all admin operations
@@ -125,6 +137,7 @@ def professionals_import_validar():
         flash(err[1], 'error')
         return err[0]
     file = request.files['csv_file']
+    _start_import_upload('professionals_import_temp_path')
     temp_path = None
     try:
         temp_path = os.path.join(tempfile.gettempdir(), f'professionals_import_{uuid.uuid4().hex[:8]}_{secure_filename(file.filename) or "import.csv"}')
@@ -378,6 +391,7 @@ def results_import_validar():
     if not _allowed_import_extension(file.filename):
         flash('Por favor, envie um arquivo CSV ou Excel (.csv, .xlsx, .xls). Nenhuma outra extensão é aceita.', 'error')
         return redirect(url_for('admin.data_import') + '#resultados')
+    _start_import_upload('results_import_temp_path')
     temp_path = None
     try:
         temp_dir = tempfile.gettempdir()
