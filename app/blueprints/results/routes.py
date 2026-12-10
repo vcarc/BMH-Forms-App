@@ -3,7 +3,7 @@ from app.logging_config import UNEXPECTED_ERROR, describe_error
 from app.models import User, FormResult, Patient, ResultEmailLog
 from app.blueprints.results import bp
 from app.blueprints.forms.utils import get_form_result, delete_form_result, delete_form_result_by_short_id
-from app.blueprints.results.utils import send_result_email_with_pdf, check_result_access
+from app.blueprints.results.utils import send_result_email_with_pdf, check_result_access, is_internal_request
 from app.services.form_status_service import FormStatusService
 from app import db
 from datetime import datetime
@@ -291,7 +291,7 @@ def view_result(short_id):
         return redirect(url_for('auth.login'))
     
     # Check if this is an internal request (Playwright for PDF generation)
-    is_internal_request = is_print_mode and request.remote_addr in ['127.0.0.1', 'localhost']
+    internal = is_print_mode and is_internal_request()
     
     # Check cache first for completed result
     from app.services.cache_management_service import CacheManagementService
@@ -313,7 +313,7 @@ def view_result(short_id):
         }
     
     # Get user_id for template
-    if is_internal_request:
+    if internal:
         user_id = result.get('professional_id')
     else:
         user_id = session.get('user_id')
@@ -329,7 +329,7 @@ def view_result(short_id):
         professional_name=professional_name,
         is_shared_view=is_shared_view,
         is_print_mode=is_print_mode,
-        include_share_url=not is_internal_request,
+        include_share_url=not internal,
         user_id=user_id,
         form_result_obj=form_result
     )
