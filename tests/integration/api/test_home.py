@@ -26,3 +26,9 @@ def test_greeting_name_is_written_to_the_script_as_json(authenticated_client):
         assert '</script><script>alert(1)' not in page
         if expected:
             assert expected in page
+
+
+def test_the_test_page_for_flash_messages_is_not_served(client, authenticated_client):
+    """It rendered a template that does not exist, for anyone, signed in or not."""
+    assert client.get('/home/test-flash-display').status_code == 404
+    assert authenticated_client.get('/home/test-flash-display').status_code == 404
