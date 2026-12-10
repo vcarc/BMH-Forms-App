@@ -90,7 +90,7 @@ export function handleCancel(action, data, modal) {
                 modalForm.prepend(input);
             });
         }
-        
+
         // Handle form submission
         setTimeout(() => {
             const form = document.getElementById('cancel-form-modal-form');
