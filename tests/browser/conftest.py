@@ -98,3 +98,16 @@ def database():
 
     yield read
     engine.dispose()
+
+
+@pytest.fixture
+def database_write():
+    """Synthetic rows a journey needs, written the way an administrator's action would leave them."""
+    engine = create_engine("mysql+pymysql://bmh_test:synthetic-test-user@db/bmh_db")
+
+    def write(sql, **params):
+        with engine.begin() as connection:
+            connection.execute(text(sql), params)
+
+    yield write
+    engine.dispose()

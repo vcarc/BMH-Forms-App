@@ -14,6 +14,9 @@ class CriarContaWizard {
         this.initializeElements();
         this.attachEventListeners();
         this.initializeCustomCheckbox();
+        this.validatedCpf = null;
+        this.validatedStep2 = null;
+        if (this.form?.dataset.errorField) this.restoreAfterRejection();
         criarContaDebug.log('CriarContaWizard initialization complete');
     }
 
@@ -32,6 +35,9 @@ class CriarContaWizard {
         this.cpfMessage = document.getElementById('cpf-message');
         this.cpfStatus = document.getElementById('cpf-status');
         this.emailMessage = document.getElementById('email-message');
+        this.nameMessage = document.getElementById('name-message');
+        this.passwordMessage = document.getElementById('password-message');
+        this.termsMessage = document.getElementById('terms-message');
         this.formLoading = document.getElementById('form-loading');
         
         // Step indicators
@@ -116,8 +122,13 @@ class CriarContaWizard {
         this.btnBackStep1?.addEventListener('click', () => this.showStep(1));
         this.btnBackStep2?.addEventListener('click', () => this.showStep(2));
         
-        // Form submission
-        this.form?.addEventListener('submit', (e) => this.handleFormSubmission(e));
+        // Form submission. The form has no native validation (novalidate), so this listener is the one that stops an invalid
+        // form. It runs in the capture phase to come before the common submission handler, which would send the form.
+        this.form?.addEventListener('submit', (e) => this.handleFormSubmission(e), true);
+
+        // A message about a field goes away when the field changes
+        this.fullNameInput?.addEventListener('input', () => this.clearMessage(this.nameMessage));
+        this.passwordInput?.addEventListener('input', () => this.clearMessage(this.passwordMessage));
         
         // Terms checkbox
         this.termsCheckbox?.addEventListener('change', (e) => this.handleTermsChange(e));
@@ -178,6 +189,7 @@ class CriarContaWizard {
      */
     async checkExistingAccount(cpf) {
         this.showLoading(this.cpfStatus, true);
+        const checked = this.cpfInput.value;
         
         try {
             const response = await fetch('/verificar-cpf', {
@@ -185,18 +197,22 @@ class CriarContaWizard {
                 headers: {
                     'Content-Type': 'application/x-www-form-urlencoded',
                 },
-                body: `cpf=${this.cpfInput.value}`
+                body: `cpf=${checked}`
             });
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
             
             const data = await response.json();
             this.formLoading.classList.add('hidden');
             this.handleCPFValidationResponse(data);
+            if (data.valid) this.validatedCpf = checked;
+            return Boolean(data.valid);
             
         } catch (error) {
             criarContaDebug.error('Error:', error);
             this.formLoading.classList.add('hidden');
             this.showCPFError('Erro ao validar CPF. Tente novamente.');
             this.resetButtonState();
+            return false;
         }
     }
 
@@ -357,6 +373,7 @@ class CriarContaWizard {
                 },
                 body: `email=${encodeURIComponent(email)}`
             });
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
             
             const data = await response.json();
             
@@ -463,7 +480,7 @@ class CriarContaWizard {
     /**
      * Handle Step 1 Click
      */
-    handleStep1Click() {
+    async handleStep1Click() {
         const action = this.btnStep1.getAttribute('data-action');
         
         if (action === 'login') {
@@ -473,12 +490,21 @@ class CriarContaWizard {
             return;
         }
         
-        // Normal flow - validate CPF and proceed to step 2
-        if (this.cpfInput.value.replace(/\D/g, '').length === 11) {
-            this.showStep(2);
-        } else {
+        if (await this.validateStep1()) this.showStep(2);
+    }
+
+    /**
+     * Step 1 is valid when the server accepted this CPF (it is not asked again for a CPF it already accepted, so what the
+     * person edited in step 2 is not replaced by the registered data).
+     */
+    async validateStep1() {
+        const cpf = this.cpfInput.value;
+        if (this.validatedCpf === cpf) return true;
+        if (cpf.replace(/\D/g, '').length !== 11) {
             this.showCPFError('Por favor, insira um CPF válido');
+            return false;
         }
+        return this.checkExistingAccount(cpf);
     }
 
     /**
@@ -535,114 +561,149 @@ class CriarContaWizard {
         criarContaDebug.log('handleStep2Click called');
         
         const action = this.btnStep2.getAttribute('data-action');
-        criarContaDebug.log('Button action:', action);
-        criarContaDebug.log('Button element:', this.btnStep2);
-        
         if (action === 'login') {
-            criarContaDebug.log('Redirecting to login page');
             // Redirect to login page with prefilled email
-            const emailValue = this.emailInput.value;
-            window.location.href = `/login?email=${encodeURIComponent(emailValue)}`;
+            window.location.href = `/login?email=${encodeURIComponent(this.emailInput.value)}`;
             return;
         }
         
-        // Validate required fields
-        let isValid = true;
-        
-        criarContaDebug.log('Validating full name:', this.fullNameInput.value.trim());
-        if (!this.fullNameInput.value.trim()) {
-            criarContaDebug.log('Full name validation failed');
-            isValid = false;
+        if (await this.validateStep2()) this.showStep(3);
+    }
+
+    /**
+     * Step 2 is valid when the server accepted this name and this email. A request that fails is not a valid field.
+     */
+    async validateStep2() {
+        const current = `${this.fullNameInput.value}\n${this.emailInput.value}`;
+        if (this.validatedStep2 === current) return true;
+        const nameOk = await this.validateName();
+        const emailOk = await this.validateEmailForStep();
+        if (nameOk && emailOk) this.validatedStep2 = current;
+        return nameOk && emailOk;
+    }
+
+    async validateName() {
+        this.clearMessage(this.nameMessage);
+        try {
+            const data = await this.postField('/verificar-nome', 'full_name', this.fullNameInput.value);
+            if (!data.valid) this.showMessage(this.nameMessage, data.message);
+            return data.valid;
+        } catch (error) {
+            criarContaDebug.error('Error validating name:', error);
+            this.showMessage(this.nameMessage, 'Erro ao validar nome. Tente novamente.');
+            return false;
         }
-        
-        criarContaDebug.log('Validating email:', this.emailInput.value.trim());
-        if (!this.emailInput.value.trim()) {
-            criarContaDebug.log('Email validation failed - empty');
-            isValid = false;
+    }
+
+    async validateEmailForStep() {
+        const email = this.emailInput.value.trim();
+        this.emailMessage.textContent = '';
+        this.emailMessage.className = 'mt-1 text-sm';
+        if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+            this.showMessage(this.emailMessage, 'Por favor, insira um e-mail válido');
+            return false;
         }
-        
-        // Validate email format
-        const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-        const emailValid = emailRegex.test(this.emailInput.value);
-        criarContaDebug.log('Email format validation:', emailValid);
-        if (!emailValid) {
-            criarContaDebug.log('Email format validation failed');
-            this.validateEmail({ target: this.emailInput });
-            isValid = false;
-        }
-        
-        // Email uniqueness is already validated in real-time, so we just need to check
-        // if the current button state allows proceeding
-        criarContaDebug.log('Checking if action is "next":', action === 'next');
-        if (action !== 'next') {
-            criarContaDebug.log('Action is not "next", validation failed');
-            isValid = false;
-        }
-        
-        // Validate password if available
-        if (this.passwordInput && this.passwordInput.value) {
-            criarContaDebug.log('Password validation available');
-            if (window.passwordValidation) {
-                const passwordStrong = window.passwordValidation.checkPasswordStrength(this.passwordInput.value);
-                const passwordsMatch = window.passwordValidation.validatePasswords();
-                
-                criarContaDebug.log('Password strong:', passwordStrong);
-                criarContaDebug.log('Passwords match:', passwordsMatch);
-                
-                if (!passwordStrong || !passwordsMatch) {
-                    criarContaDebug.log('Password validation failed');
-                    isValid = false;
-                }
+        const data = await this.validateEmailUniqueness(email);
+        // A taken email is explained (with the login link) by handleEmailValidationResponse; any other refusal, and a
+        // request that failed, is shown here
+        if (!data.valid && !data.email_exists) this.showMessage(this.emailMessage, data.message);
+        return Boolean(data.valid);
+    }
+
+    async validateStep3() {
+        let valid = true;
+        this.clearMessage(this.passwordMessage);
+        try {
+            const data = await this.postField('/verificar-senha', 'password', this.passwordInput.value);
+            if (!data.valid) {
+                this.showMessage(this.passwordMessage, data.message);
+                valid = false;
             }
-        } else {
-            criarContaDebug.log('No password validation needed');
+        } catch (error) {
+            criarContaDebug.error('Error validating password:', error);
+            this.showMessage(this.passwordMessage, 'Erro ao validar senha. Tente novamente.');
+            valid = false;
         }
-        
-        criarContaDebug.log('Final validation result:', isValid);
-        
-        if (isValid) {
-            criarContaDebug.log('Proceeding to step 3');
-            this.showStep(3);
-        } else {
-            criarContaDebug.log('Validation failed, showing browser validation messages');
-            // Let browser handle validation messages
-            this.fullNameInput.reportValidity();
-            this.emailInput.reportValidity();
+        const mismatch = this.passwordInput.value !== this.confirmPasswordInput.value;
+        this.passwordMatch.classList.toggle('hidden', !mismatch);
+        if (mismatch) valid = false;
+        this.clearMessage(this.termsMessage);
+        if (!this.termsCheckbox.checked) {
+            this.showMessage(this.termsMessage, 'É necessário aceitar os Termos de Uso e a Política de Privacidade.');
+            valid = false;
+        }
+        return valid;
+    }
+
+    /**
+     * Ask one of the validation endpoints about a field; anything but a normal answer is an error for the caller.
+     */
+    async postField(url, name, value) {
+        const response = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: `${name}=${encodeURIComponent(value)}`
+        });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return response.json();
+    }
+
+    showMessage(element, message) {
+        element.textContent = message;
+        element.className = 'mt-1 text-sm text-red-500';
+    }
+
+    clearMessage(element) {
+        element.textContent = '';
+        element.className = 'mt-1 text-sm';
+    }
+
+    /**
+     * Handle Form Submission. Every step is checked again, so the form cannot be sent from a step that was not passed
+     * (the Enter key submits from any step). Only the server's checks on the final submission are binding.
+     */
+    handleFormSubmission(e) {
+        if (this.submitApproved) {
+            // The checks passed: let the common submission handler (reCAPTCHA, loading state) send the form
+            this.submitApproved = false;
+            this.formLoading.classList.remove('hidden');
+            return;
+        }
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        this.validateAndSubmit();
+    }
+
+    async validateAndSubmit() {
+        if (this.validating) return;
+        this.validating = true;
+        try {
+            if (!(await this.validateStep1())) return this.showStep(1);
+            if (!(await this.validateStep2())) return this.showStep(2);
+            if (!(await this.validateStep3())) return this.showStep(3);
+            this.submitApproved = true;
+            this.form.requestSubmit(this.btnCreate);
+        } finally {
+            this.validating = false;
         }
     }
 
     /**
-     * Handle Form Submission
+     * After the server rejected the submission the page holds the typed CPF, name and email (never the passwords) and the
+     * message next to the rejected field. Register the CPF again with the server (it brings back the member badge and the
+     * locked name), put the person's own values back, and open the step of the rejected field.
      */
-    handleFormSubmission(e) {
-        // Validate all fields before submission
-        let isValid = true;
-        
-        // Validate password requirements
-        if (window.passwordValidation) {
-            const passwordStrong = window.passwordValidation.checkPasswordStrength(this.passwordInput.value);
-            const passwordsMatch = window.passwordValidation.validatePasswords();
-            
-            if (!passwordStrong || !passwordsMatch) {
-                isValid = false;
-            }
+    async restoreAfterRejection() {
+        const steps = { cpf: 1, full_name: 2, email: 2 };
+        const step = steps[this.form.dataset.errorField] || 3;
+        const typedName = this.fullNameInput.value;
+        const typedEmail = this.emailInput.value;
+        if (this.cpfInput.value) {
+            await this.checkExistingAccount(this.cpfInput.value);
+            if (!this.fullNameInput.hasAttribute('readonly')) this.fullNameInput.value = typedName;
+            if (typedEmail) this.emailInput.value = typedEmail;
         }
-        
-        // Validate terms acceptance
-        if (!this.termsCheckbox.checked) {
-            isValid = false;
-        }
-        
-        if (!isValid) {
-            e.preventDefault();
-            return false;
-        }
-        
-        // Show loading state
-        this.formLoading.classList.remove('hidden');
-        
-        // Form will be submitted by FormSubmissionHandler
-        return true;
+        this.showStep(step);
     }
 
     /**
@@ -723,6 +784,7 @@ class CriarContaWizard {
      */
     handleTermsChange(e) {
         this.updateCheckboxAppearance(e.target.checked);
+        this.clearMessage(this.termsMessage);
     }
 
     /**
