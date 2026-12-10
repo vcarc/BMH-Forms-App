@@ -100,12 +100,35 @@ def csrf_token():
     response.headers['Cache-Control'] = 'no-store'
     return response
 
+TERMS_MESSAGE = 'É necessário aceitar os Termos de Uso e a Política de Privacidade.'
+
+
+def render_registration_form(field=None, message=None):
+    """Show the form again after a rejection: CPF, name and email are kept, passwords never are.
+
+    `field` names the rejected input (as in `validation_errors` of the service) so the page can reopen its step; the
+    message is rendered in place by the template. Without a field the message is flashed, as before.
+    """
+    if message and not field:
+        flash(message, 'error')
+    values = {
+        'cpf': request.form.get('cpf', '')[:20],
+        'full_name': request.form.get('full_name', '')[:150],
+        'email': request.form.get('email', '')[:254],
+    }
+    return render_template('auth/criar_conta.html', values=values, error_field=field, error_message=message)
+
+
 @bp.route('/criar-conta', methods=['GET', 'POST'])
 def criar_conta():
     """Registration route - thin controller delegating to AuthService"""
     auth_service = AuthService()
     
     if request.method == 'POST':
+        # The browser form checks this too, but only the server can enforce it
+        if not request.form.get('terms'):
+            return render_registration_form('terms', TERMS_MESSAGE)
+
         # Get form data
         cpf_raw = request.form.get('cpf', '')
         email_raw = request.form.get('email', '')
@@ -135,8 +158,9 @@ def criar_conta():
             flash('Conta criada com sucesso! Por favor, verifique seu email para confirmar sua conta.', 'success')
             return redirect(url_for('auth.login'))
         else:
-            flash(result['error_message'], 'error')
-            return redirect(url_for('auth.criar_conta'))
+            # The service names the rejected field; an error without one (for example a database failure) is flashed
+            field = next(iter(result.get('validation_errors') or {}), None)
+            return render_registration_form(field, result['error_message'])
     
     return render_template('auth/criar_conta.html')
 
@@ -146,6 +170,12 @@ def verificar_cpf():
     # The validate_cpf function now includes sanitization
     result = validate_cpf(cpf_raw)
     return result
+
+@bp.route('/verificar-nome', methods=['POST'])
+def verificar_nome():
+    """AJAX endpoint with the name rules of the final submission, so the form can check the name when it is typed."""
+    result = validate_name_format(request.form.get('full_name', ''))
+    return jsonify({'valid': result['valid'], 'message': result.get('message', '')})
 
 @bp.route('/verificar-senha', methods=['POST'])
 def verificar_senha():
