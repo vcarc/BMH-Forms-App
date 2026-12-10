@@ -7,6 +7,16 @@ from app.services.time_service import TimeService
 from .pdf_utils import generate_pdf_attachment_from_url
 
 
+def is_internal_request():
+    """Whether this request was made from the machine the application runs on (its own PDF renderer), not on behalf of a client.
+
+    It looks at the connecting peer, not at request.remote_addr: ProxyFix replaces that with the first X-Forwarded-For value, which anything that can
+    reach the application port can write.
+    """
+    peer = request.environ.get('werkzeug.proxy_fix.orig', {}).get('REMOTE_ADDR', request.remote_addr)
+    return peer in ['127.0.0.1', 'localhost']
+
+
 def check_result_access(form_result, allow_internal_request=False):
     """
     Check if the current request has access to a form result.
@@ -23,12 +33,12 @@ def check_result_access(form_result, allow_internal_request=False):
     share_id = request.args.get('share_id')
     
     # Allow internal requests from Playwright (localhost) for PDF generation
-    is_internal_request = allow_internal_request and request.remote_addr in ['127.0.0.1', 'localhost']
+    internal = allow_internal_request and is_internal_request()
     
     is_authorized = False
     is_shared_view = False
     
-    if is_internal_request:
+    if internal:
         is_authorized = True
     elif 'user_id' in session:
         user_id = session.get('user_id')
