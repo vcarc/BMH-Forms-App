@@ -16,7 +16,7 @@ class TestRegistrationFlow:
 
     def test_registration_with_invalid_cpf(self, client):
         """Test registration fails with invalid CPF"""
-        response = client.post('/criar-conta', data={
+        response = client.post('/criar-conta', data={'terms': 'on',
             'cpf': '000.000.000-00',
             'email': 'test@example.com',
             'full_name': 'Test User',
@@ -31,7 +31,7 @@ class TestRegistrationFlow:
 
     def test_registration_with_password_mismatch(self, client, sample_cvs_member):
         """Test registration fails with password mismatch"""
-        response = client.post('/criar-conta', data={
+        response = client.post('/criar-conta', data={'terms': 'on',
             'cpf': '123.456.789-01',
             'email': 'mismatch@example.com',
             'full_name': 'Synthetic Member',
@@ -49,7 +49,7 @@ class TestRegistrationFlow:
 
     def test_registration_with_weak_password(self, client, sample_cvs_member):
         """Test registration fails with weak password"""
-        response = client.post('/criar-conta', data={
+        response = client.post('/criar-conta', data={'terms': 'on',
             'cpf': '123.456.789-01',
             'email': 'weak@example.com',
             'full_name': 'Synthetic Member',
@@ -67,7 +67,7 @@ class TestRegistrationFlow:
 
     def test_registration_with_invalid_email(self, client, sample_cvs_member):
         """Test registration fails with invalid email format"""
-        response = client.post('/criar-conta', data={
+        response = client.post('/criar-conta', data={'terms': 'on',
             'cpf': '123.456.789-01',
             'email': 'invalid-email',
             'full_name': 'Synthetic Member',
@@ -82,7 +82,7 @@ class TestRegistrationFlow:
 
     def test_registration_non_cvs_member_blocked(self, client):
         """Test that non-CVS members cannot register"""
-        response = client.post('/criar-conta', data={
+        response = client.post('/criar-conta', data={'terms': 'on',
             'cpf': '999.888.777-66',  # Not in CVS database
             'email': 'notmember@example.com',
             'full_name': 'Not A Member',
@@ -506,7 +506,7 @@ class TestEmailConfirmationFlow:
         mock_send_email.return_value = True
 
         # Register a new user
-        response = client.post('/criar-conta', data={
+        response = client.post('/criar-conta', data={'terms': 'on',
             'cpf': '123.456.789-01',
             'email': 'newuser@example.com',
             'full_name': 'Synthetic Member',
@@ -636,7 +636,7 @@ class TestRegistrationEmailFlow:
         mock_send_email.return_value = False  # Email sending fails
 
         # Attempt registration
-        response = client.post('/criar-conta', data={
+        response = client.post('/criar-conta', data={'terms': 'on',
             'cpf': '123.456.789-01',
             'email': 'emailfail@example.com',
             'full_name': 'Synthetic Member',
@@ -664,7 +664,7 @@ class TestRegistrationEmailFlow:
                 patch('app.blueprints.auth.utils.send_email') as mock_send:
             mock_config.return_value = False
 
-            response = client.post('/criar-conta', data={
+            response = client.post('/criar-conta', data={'terms': 'on',
                 'cpf': '123.456.789-01',
                 'email': 'noemail@example.com',
                 'full_name': 'Synthetic Member',

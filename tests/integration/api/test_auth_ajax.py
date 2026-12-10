@@ -114,7 +114,7 @@ class TestRegistrationWizardFlow:
         assert identity['valid'] is True
         assert validate(client, '/verificar-email', email=email)['valid'] is True
         assert validate(client, '/verificar-senha', password=PASSWORD)['valid'] is True
-        response = client.post('/criar-conta', data={
+        response = client.post('/criar-conta', data={'terms': 'on',
             'cpf': sample_cvs_member.cpf, 'email': email,
             'full_name': identity['full_name'], 'password': PASSWORD,
             'confirm_password': PASSWORD, 'is_cvs_member': 'true', 'id_dav': identity['id_dav'],
@@ -134,7 +134,7 @@ class TestRegistrationWizardFlow:
         assert identity['valid'] is True
         assert validate(client, '/verificar-email', email=preregistered_user.email)['valid'] is True
         assert validate(client, '/verificar-senha', password=PASSWORD)['valid'] is True
-        response = client.post('/criar-conta', data={
+        response = client.post('/criar-conta', data={'terms': 'on',
             'cpf': preregistered_user.cpf, 'email': identity['email'],
             'full_name': identity['full_name'], 'password': PASSWORD,
             'confirm_password': PASSWORD, 'is_cvs_member': 'false',
@@ -154,7 +154,7 @@ class TestRegistrationWizardFlow:
         assert identity['valid'] is True
         assert validate(client, '/verificar-senha', password=PASSWORD)['valid'] is True
         assert validate(client, '/verificar-email', email=sample_user.email)['valid'] is False
-        response = client.post('/criar-conta', data={
+        response = client.post('/criar-conta', data={'terms': 'on',
             'cpf': sample_cvs_member.cpf, 'email': sample_user.email,
             'full_name': identity['full_name'], 'password': PASSWORD,
             'confirm_password': PASSWORD, 'is_cvs_member': 'true',
@@ -165,3 +165,102 @@ class TestRegistrationWizardFlow:
         assert User.query.filter_by(cpf=sample_cvs_member.cpf).first() is None
         db.session.expire_all()
         assert sample_user.check_password('TestPassword123!')
+
+
+class TestNameValidationEndpoint:
+    def test_accepted_names(self, client):
+        for name in ['Maria da Silva', 'João Dávila-Souza', 'Ana Jr.']:
+            assert validate(client, '/verificar-nome', full_name=name) == {'valid': True, 'message': ''}
+
+    def test_refused_names_carry_the_message_of_the_final_submission(self, client):
+        for fields, message in [
+            ({'full_name': 'Maria 2'}, 'Nome contém caracteres inválidos.'),
+            ({'full_name': 'Maria <b>'}, 'Nome contém caracteres inválidos.'),
+            ({'full_name': 'M'}, 'Nome deve ter pelo menos 2 caracteres.'),
+            ({'full_name': ''}, 'Nome completo é obrigatório.'),
+            ({'invalid_field': 'synthetic'}, 'Nome completo é obrigatório.'),
+        ]:
+            data = validate(client, '/verificar-nome', **fields)
+            assert data == {'valid': False, 'message': message}, fields
+
+    def test_endpoint_has_the_csrf_protection_of_the_other_validation_endpoints(self, app, monkeypatch):
+        monkeypatch.setitem(app.config, 'WTF_CSRF_ENABLED', True)
+        response = app.test_client().post('/verificar-nome', data={'full_name': 'Maria'})
+        assert response.status_code == 400
+
+
+class TestRegistrationForm:
+    """The form has no native validation: the page carries the messages, the server enforces every rule."""
+
+    FIELDS = {
+        'cpf': '123.456.789-09', 'full_name': 'Maria da Silva', 'email': 'maria@example.com',
+        'password': PASSWORD, 'confirm_password': PASSWORD, 'terms': 'on', 'recaptcha_token': 'token-never-returned',
+    }
+
+    def submit(self, client, **changes):
+        data = {**self.FIELDS, **changes}
+        return client.post('/criar-conta', data={key: value for key, value in data.items() if value is not None})
+
+    def test_form_has_no_native_validation(self, client):
+        page = client.get('/criar-conta').get_data(as_text=True)
+        assert '<form id="registration-form"' in page and 'novalidate' in page
+        assert 'data-error-field' not in page
+
+    @pytest.mark.parametrize('terms', [None, ''])
+    def test_unchecked_terms_are_rejected_by_the_server(self, client, sample_cvs_member, terms):
+        response = self.submit(client, cpf=sample_cvs_member.cpf, terms=terms)
+        page = response.get_data(as_text=True)
+        assert response.status_code == 200
+        assert 'É necessário aceitar os Termos de Uso e a Política de Privacidade.' in page
+        assert 'data-error-field="terms"' in page
+        assert User.query.count() == 0
+
+    @pytest.mark.parametrize('changes, field, message', [
+        ({'full_name': 'Maria 2'}, 'full_name', 'Nome contém caracteres inválidos.'),
+        ({'full_name': ''}, 'full_name', 'Nome completo é obrigatório.'),
+        ({'email': 'invalid'}, 'email', None),
+        ({'password': 'weak', 'confirm_password': 'weak'}, 'password', None),
+        ({'confirm_password': PASSWORD + 'x'}, 'confirm_password', None),
+        ({'cpf': '000.000.000-00'}, 'cpf', None),
+    ])
+    def test_rejected_submission_reopens_the_step_of_the_field_and_keeps_the_permitted_values(
+            self, client, changes, field, message):
+        response = self.submit(client, **changes)
+        page = response.get_data(as_text=True)
+        assert response.status_code == 200
+        assert f'data-error-field="{field}"' in page
+        if message:
+            assert message in page
+        # The mismatch message is part of the page and only unhidden for this field
+        assert ('id="password-match" class="mt-1 text-sm text-red-500"' in page) == (field == 'confirm_password')
+        sent = {**self.FIELDS, **changes}
+        for name, key in [('cpf', 'cpf'), ('full_name', 'full_name'), ('email', 'email')]:
+            assert f'value="{sent[key]}"' in page
+        assert PASSWORD not in page and 'token-never-returned' not in page
+        assert User.query.count() == 0
+
+    def test_kept_values_are_escaped(self, client):
+        response = self.submit(client, full_name='Maria 2 <script>alert("x")</script>\'', email='a"><b>@example.com')
+        page = response.get_data(as_text=True)
+        assert '<script>alert' not in page and '<b>@example.com' not in page
+        assert 'value="Maria 2 &lt;script&gt;alert(&#34;x&#34;)&lt;/script&gt;&#39;"' in page
+
+    def test_kept_values_are_limited_in_length(self, client):
+        page = self.submit(client, full_name='A1' * 500).get_data(as_text=True)
+        assert 'A1' * 75 in page and 'A1' * 76 not in page
+
+    def test_error_without_a_field_is_flashed_and_still_keeps_the_values(self, client, monkeypatch):
+        from app.services.auth_service import AuthService
+        monkeypatch.setattr(AuthService, 'register_user', lambda *args, **kwargs: {
+            'success': False, 'user': None, 'validation_errors': {},
+            'error_message': 'Erro ao criar conta. Por favor, tente novamente.'})
+        page = self.submit(client).get_data(as_text=True)
+        assert 'Erro ao criar conta. Por favor, tente novamente.' in page
+        assert 'data-error-field="form"' in page and 'value="Maria da Silva"' in page
+
+    def test_complete_registration_still_succeeds(self, client, sample_cvs_member):
+        email = f'complete-{uuid4().hex}@example.com'
+        response = self.submit(client, cpf=sample_cvs_member.cpf, full_name=sample_cvs_member.full_name,
+                               email=email, is_cvs_member='true')
+        assert response.status_code == 302 and response.headers['Location'].endswith('/login')
+        assert User.query.filter_by(email=email).one().check_password(PASSWORD)
