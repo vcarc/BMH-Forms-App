@@ -118,3 +118,46 @@ def test_validating_again_replaces_the_earlier_upload_and_the_new_one_still_impo
     assert admin_client.post('/admin/importar-profissionais/confirmar').status_code == 302
     assert [member.id_dav for member in CVSMember.query.all()] == ['second']
     assert list(import_directory.iterdir()) == []
+
+
+def results_rows(professional_email):
+    from tests.integration.services.test_form_results_import_service import _csv_with_header, _minimal_csv_row
+    return _csv_with_header(_minimal_csv_row(professional_email, 'davila@example.test', name="Maria D'Ávila-Souza"))
+
+
+def as_xlsx(csv_text):
+    import pandas as pd
+    buffer = io.BytesIO()
+    pd.read_csv(io.StringIO(csv_text), sep=';', dtype=str).to_excel(buffer, index=False)
+    return buffer.getvalue()
+
+
+@pytest.mark.parametrize('extension', ['csv', 'xlsx'])
+def test_a_legitimate_results_file_is_previewed_then_imported(admin_client, import_directory, confirmed_user, extension):
+    text = results_rows(confirmed_user.email)
+    content = text.encode() if extension == 'csv' else as_xlsx(text)
+
+    admin_client.post('/admin/importar-resultados/validar', data={'results_csv': (io.BytesIO(content), f'results.{extension}')})
+    with admin_client.session_transaction() as session:
+        assert session['results_import_validation']['errors'] == []
+    assert FormResult.query.count() == 0
+
+    assert admin_client.post('/admin/importar-resultados/confirmar').status_code == 302
+    patient = Patient.query.one()
+    # The results import applies its own title-case rule to names; the accent and punctuation survive the CSV and Excel paths.
+    from app.services.form_results_import_service import _normalize_name
+    assert (patient.name, patient.professional_id) == (_normalize_name("Maria D'Ávila-Souza"), confirmed_user.id)
+    assert FormResult.query.count() == 4
+    assert list(import_directory.iterdir()) == []
+
+
+def test_a_legitimate_professionals_excel_file_is_previewed_then_imported(admin_client, import_directory):
+    content = as_xlsx("ID DAV;CPF;Nome do Profissional\nXLSX1;12345678903;João D'Ávila & Filhos\n")
+
+    admin_client.post('/admin/importar-profissionais/validar', data={'csv_file': (io.BytesIO(content), 'professionals.xlsx')})
+    assert CVSMember.query.count() == 0
+    assert admin_client.post('/admin/importar-profissionais/confirmar').status_code == 302
+
+    member = CVSMember.query.one()
+    assert (member.id_dav, member.cpf, member.full_name) == ('XLSX1', '12345678903', "João D'Ávila & Filhos")
+    assert list(import_directory.iterdir()) == []
