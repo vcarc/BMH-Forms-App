@@ -48,6 +48,14 @@ def _allowed_import_extension(filename):
     return ext in ALLOWED_IMPORT_EXTENSIONS
 
 
+def _discard_upload(path):
+    """Delete an uploaded import file that will not be confirmed."""
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
 # AdminService instance for all admin operations
 admin_service = AdminService()
 
@@ -117,6 +125,7 @@ def professionals_import_validar():
         flash(err[1], 'error')
         return err[0]
     file = request.files['csv_file']
+    temp_path = None
     try:
         temp_path = os.path.join(tempfile.gettempdir(), f'professionals_import_{uuid.uuid4().hex[:8]}_{secure_filename(file.filename) or "import.csv"}')
         file.save(temp_path)
@@ -130,6 +139,8 @@ def professionals_import_validar():
             flash('Validação concluída. Revise o relatório e clique em "Confirmar importação" para importar.', 'success')
     except Exception as e:
         logger.error("Professionals import validation failed: %s", describe_error(e))
+        if temp_path:
+            _discard_upload(temp_path)
         flash('Não foi possível validar o arquivo. Tente novamente.', 'error')
     return redirect(url_for('admin.data_import') + '#profissionais')
 
@@ -367,6 +378,7 @@ def results_import_validar():
     if not _allowed_import_extension(file.filename):
         flash('Por favor, envie um arquivo CSV ou Excel (.csv, .xlsx, .xls). Nenhuma outra extensão é aceita.', 'error')
         return redirect(url_for('admin.data_import') + '#resultados')
+    temp_path = None
     try:
         temp_dir = tempfile.gettempdir()
         safe_name = secure_filename(file.filename) or 'import.csv'
@@ -384,6 +396,8 @@ def results_import_validar():
             flash('Validação concluída. Revise o relatório e clique em "Confirmar importação" para importar.', 'success')
     except Exception as e:
         logger.error("Results import validation failed: %s", describe_error(e))
+        if temp_path:
+            _discard_upload(temp_path)
         flash('Não foi possível validar o arquivo. Tente novamente.', 'error')
     return redirect(url_for('admin.data_import') + '#resultados')
 
