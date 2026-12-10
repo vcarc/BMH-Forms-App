@@ -97,3 +97,18 @@ def test_the_same_requests_reach_their_views_with_a_valid_token_so_the_refusal_a
         if csrf_app.reached != [endpoint] or response.status_code != 200:
             rejected.append((endpoint, method, response.status_code))
     assert not rejected, rejected
+
+
+def test_a_signed_in_professional_is_turned_away_from_every_administrator_route(app, authenticated_client):
+    """The administrator pages and actions are found from the route table, so a new one cannot miss the check."""
+    served = []
+    checked = 0
+    for endpoint, method, path in requests_for(app):
+        if not endpoint.startswith('admin.'):
+            continue
+        checked += 1
+        response = authenticated_client.open(path, method=method)
+        if response.status_code != 302 or response.location.startswith('/admin'):
+            served.append((endpoint, method, response.status_code))
+    assert checked > 30
+    assert not served, f'a professional who is not an administrator was served: {served}'
