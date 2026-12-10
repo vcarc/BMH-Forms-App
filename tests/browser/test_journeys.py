@@ -472,3 +472,37 @@ def test_users_on_one_address_log_in_after_wrong_passwords_cooldown_and_logout(c
         assert owner_page.reload().status == 200
     login(owner_page)
     expect(owner_page).to_have_url(re.compile(r"/home/$"))
+
+
+def test_a_private_result_is_not_served_to_a_forged_internal_address(context_factory):
+    """From inside the network, straight at the application port and through Nginx, a forged X-Forwarded-For opens nothing; the renderer's own PDF still works."""
+    import ssl
+    import urllib.error
+    import urllib.request
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *arguments, **keywords):
+            return None
+
+    opener = urllib.request.build_opener(NoRedirect, urllib.request.HTTPSHandler(context=ssl._create_unverified_context()))
+
+    def fetch(url, headers):
+        try:
+            with opener.open(urllib.request.Request(url, headers=headers), timeout=15) as response:
+                return response.status, response.read().decode()
+        except urllib.error.HTTPError as error:
+            return error.code, ""
+
+    spoofed = {"X-Forwarded-For": "127.0.0.1"}
+    for url in ("http://web:5000/resultados/stack000?print_mode=1", "https://nginx/resultados/stack000?print_mode=1"):
+        for headers in ({}, spoofed, {"X-Forwarded-For": "localhost", "X-Real-IP": "127.0.0.1"}):
+            status, body = fetch(url, headers)
+            assert status == 302 and "Private Patient" not in body, (url, headers, status)
+
+    page = context_factory().new_page()
+    login(page)
+    page.goto("/resultados/stack000")
+    expect(page.get_by_text("Private Patient").first).to_be_visible()
+    with page.expect_download() as download:
+        page.evaluate("() => { window.location.href = '/resultados/stack000/pdf'; }")
+    assert download.value.suggested_filename.endswith(".pdf")
