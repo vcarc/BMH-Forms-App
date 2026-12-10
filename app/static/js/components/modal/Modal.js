@@ -86,7 +86,8 @@ class Modal {
             // Description
             if (options.description !== undefined && this.description) {
                 if (options.description) {
-                    this.description.innerHTML = options.description;
+                    // Plain text: the callers put names and emails in it.
+                    this.description.textContent = options.description;
                     this.description.classList.remove('hidden');
                 } else {
                     this.description.classList.add('hidden');
