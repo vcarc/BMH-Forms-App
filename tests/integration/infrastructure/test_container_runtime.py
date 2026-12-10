@@ -316,6 +316,22 @@ print(json.dumps(headers))
             self.assertIn("default-src 'self'", headers['content-security-policy'], path)
             self.assertIn('https://www.google.com', headers['content-security-policy'], path)  # reCAPTCHA keeps working
 
+    def test_body_up_to_one_megabyte_reaches_the_application_and_larger_is_refused(self):
+        result = json.loads(self.probe(r"""import json, ssl, sys, urllib.request, urllib.error
+context = ssl._create_unverified_context()
+def post(path, size):
+    request = urllib.request.Request('https://' + sys.argv[1] + path, data=b'x' * size, headers={'Content-Type': 'text/csv'})
+    try:
+        with urllib.request.urlopen(request, context=context, timeout=10) as response:
+            return response.status
+    except urllib.error.HTTPError as error:
+        return error.code
+paths = ('/admin/importar-profissionais/validar', '/admin/importar-resultados/validar', '/login')
+print(json.dumps({path: [post(path, 900 * 1024), post(path, 1100 * 1024)] for path in paths}))
+""", self.domain))
+        for path, (inside, outside) in result.items():
+            self.assertEqual((inside, outside), (200, 413), path)
+
     def test_tls_1_2_only_client_connects_with_rsa_and_ecdsa_certificates(self):
         # Certbot issues ECDSA certificates: a cipher list without ECDSA suites fails every TLS 1.2 handshake.
         probe = ("import socket, ssl, sys\n"
