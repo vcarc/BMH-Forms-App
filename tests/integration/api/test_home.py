@@ -16,7 +16,8 @@ def test_home_access_with_login(authenticated_client):
 
 
 def test_greeting_name_is_written_to_the_script_as_json(authenticated_client):
-    for name, expected in [("D'Angelo", 'window.timeGreetingUserName = "D\\u0027angelo";'),
+    for name, expected in [("D'Ávila Souza", 'window.timeGreetingUserName = "D\\u0027\\u00c1vila";'),
+                           ("Ana-Maria da Silva", 'window.timeGreetingUserName = "Ana-Maria";'),
                            ('</script><script>alert(1)', None)]:
         with authenticated_client.session_transaction() as session:
             session['full_name'] = name

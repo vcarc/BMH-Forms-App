@@ -105,23 +105,17 @@ class GreetingService:
     @staticmethod
     def format_first_name(full_name: str) -> str:
         """
-        Format full name to get properly capitalized first name.
+        First word of the full name, as stored. Names are formatted when they are validated (D'Ávila, Ana-Maria), so
+        they are not capitalized again here.
         
         Args:
             full_name: User's full name
             
         Returns:
-            str: Formatted first name or "Usuário" if empty
+            str: First name or "Usuário" if empty
         """
-        if not full_name:
-            return "Usuário"
-        
-        name_parts = full_name.split()
-        if not name_parts:
-            return "Usuário"
-        first_name = name_parts[0]
-            
-        return first_name[0].upper() + first_name[1:].lower()
+        name_parts = (full_name or '').split()
+        return name_parts[0] if name_parts else "Usuário"
     
     @staticmethod
     def get_cached_greeting(user_name: str) -> str:

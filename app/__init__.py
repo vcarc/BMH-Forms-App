@@ -275,12 +275,7 @@ def create_app(test_config=None):
     @app.context_processor
     def utility_processor():
         from flask import request
-        
-        def format_first_name(full_name):
-            if not full_name:
-                return "Usuário"
-            first_name = full_name.split()[0]
-            return first_name[0].upper() + first_name[1:].lower() if first_name else "Usuário"
+        from app.services.greeting_service import GreetingService
         
         def get_greeting():
             """Get time-appropriate greeting with user name."""
@@ -312,7 +307,7 @@ def create_app(test_config=None):
         from app.services.time_service import TimeService
             
         return dict(
-            format_first_name=format_first_name,
+            format_first_name=GreetingService.format_first_name,
             get_greeting=get_greeting,
             get_greeting_icon=get_greeting_icon,
             is_form_response_page=is_form_response_page,
