@@ -74,7 +74,8 @@ class TestContainerRuntime(unittest.TestCase):
             (cls.root / directory).mkdir(parents=True)
         (cls.root / 'routing/web.conf').write_text('server web:5000;\n')
         (cls.root / 'challenge/.well-known/acme-challenge/probe').write_text('synthetic-acme-probe')
-        (cls.root / 'synthetic_app.py').write_text('''import time
+        (cls.root / 'synthetic_app.py').write_text('''import json
+import time
 
 def create_app():
     def app(environ, start_response):
@@ -82,6 +83,10 @@ def create_app():
         if path == '/slow':
             print('SYNTHETIC_REQUEST_STARTED', flush=True)
             time.sleep(3)
+        if path.endswith('/echo'):
+            names = ('HTTP_X_FORWARDED_FOR', 'HTTP_X_REAL_IP', 'HTTP_X_FORWARDED_PROTO', 'HTTP_HOST')
+            start_response('200 OK', [('Content-Type', 'application/json')])
+            return [json.dumps({name: environ.get(name) for name in names}).encode()]
         start_response('200 OK', [('Content-Type', 'text/plain')])
         return [b'synthetic response']
     return app
@@ -271,6 +276,26 @@ print(json.dumps(dict(
 """, self.domain))
         for name, statuses in result.items():
             self.assertEqual(set(statuses), {200}, name)
+
+    def test_forwarded_headers_written_by_the_client_never_reach_the_application(self):
+        """Through the real Nginx, in every kind of location: the application sees the address Nginx saw and the protocol Nginx used."""
+        result = json.loads(self.probe(r"""import json, socket, ssl, sys, urllib.request
+context = ssl._create_unverified_context()
+own = socket.gethostbyname(socket.gethostname())
+spoof = {'X-Forwarded-For': '203.0.113.7, 198.51.100.9', 'X-Real-IP': '203.0.113.7', 'X-Forwarded-Proto': 'http', 'Forwarded': 'for=203.0.113.7'}
+seen = {}
+for path in ('/echo', '/static/echo', '/admin/echo', '/avaliacoes/echo'):
+    request = urllib.request.Request('https://' + sys.argv[1] + path, headers=spoof)
+    with urllib.request.urlopen(request, context=context, timeout=5) as response:
+        seen[path] = json.loads(response.read())
+print(json.dumps(dict(own=own, seen=seen)))
+""", self.domain))
+        self.assertEqual(len(result['seen']), 4)
+        for path, headers in result['seen'].items():
+            self.assertEqual(headers['HTTP_X_FORWARDED_FOR'], result['own'], path)
+            self.assertEqual(headers['HTTP_X_REAL_IP'], result['own'], path)
+            self.assertEqual(headers['HTTP_X_FORWARDED_PROTO'], 'https', path)
+            self.assertEqual(headers['HTTP_HOST'], self.domain, path)
 
     def test_tls_1_2_only_client_connects_with_rsa_and_ecdsa_certificates(self):
         # Certbot issues ECDSA certificates: a cipher list without ECDSA suites fails every TLS 1.2 handshake.
