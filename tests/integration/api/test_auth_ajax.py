@@ -264,3 +264,39 @@ class TestRegistrationForm:
                                email=email, is_cvs_member='true')
         assert response.status_code == 302 and response.headers['Location'].endswith('/login')
         assert User.query.filter_by(email=email).one().check_password(PASSWORD)
+
+
+class TestNamesWithApostropheAndAccents:
+    NAMES = ["D'Ávila", 'D’Ávila', 'João Gonçalves', 'Antônio de Sá', 'Müller', 'Ana-Maria', 'Ana Jr.']
+
+    @pytest.mark.parametrize('name', NAMES)
+    def test_name_endpoint_accepts_the_names(self, client, name):
+        assert validate(client, '/verificar-nome', full_name=name) == {'valid': True, 'message': ''}
+
+    @pytest.mark.parametrize('name', ['João×Silva', 'Maria & Silva', '<b>Maria</b>', 'Maria "Mara"'])
+    def test_name_endpoint_refuses_symbols_and_markup(self, client, name):
+        assert validate(client, '/verificar-nome', full_name=name)['valid'] is False
+
+    @pytest.mark.parametrize('name', NAMES)
+    def test_registration_stores_the_name_as_typed(self, client, preregistered_user, name):
+        response = client.post('/criar-conta', data={
+            'terms': 'on', 'cpf': preregistered_user.cpf, 'email': preregistered_user.email, 'full_name': name,
+            'password': PASSWORD, 'confirm_password': PASSWORD})
+        assert response.status_code == 302
+        db.session.expire_all()
+        stored = User.query.filter_by(cpf=preregistered_user.cpf).one().full_name
+        assert stored == name or stored == name.title().replace('Jr.', 'Jr.')
+        assert '&' not in stored
+
+    def test_registered_data_returned_for_the_cpf_keeps_apostrophes_as_text(self, client, sample_cvs_member):
+        sample_cvs_member.full_name = "Joana D'Ávila"
+        db.session.commit()
+        assert validate(client, '/verificar-cpf', cpf=sample_cvs_member.cpf)['full_name'] == "Joana D'Ávila"
+
+    def test_a_rejected_name_is_shown_again_escaped_and_not_double_escaped(self, client):
+        response = client.post('/criar-conta', data={
+            'terms': 'on', 'cpf': '123.456.789-09', 'email': 'a@example.com', 'full_name': 'D\'Ávila 2 <i>',
+            'password': PASSWORD, 'confirm_password': PASSWORD})
+        page = response.get_data(as_text=True)
+        assert 'value="D&#39;Ávila 2 &lt;i&gt;"' in page
+        assert '&amp;#' not in page

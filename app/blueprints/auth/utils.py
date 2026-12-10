@@ -1,5 +1,6 @@
 import re
 import secrets
+import unicodedata
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Tuple, Optional
@@ -66,6 +67,14 @@ def validate_email_format(email):
     
     return {'valid': True, 'email': clean_email}
 
+NAME_PUNCTUATION = "-'\u2019."
+
+def is_name_character(character):
+    """Whether a character may appear in a person's name."""
+    if character.isspace() or character in NAME_PUNCTUATION:
+        return True
+    return character.isalpha() and unicodedata.name(character, '').startswith('LATIN')
+
 def validate_name_format(full_name):
     """
     Validate full name format and length.
@@ -79,16 +88,17 @@ def validate_name_format(full_name):
     if not full_name:
         return {'valid': False, 'message': 'Nome completo é obrigatório.'}
     
-    # Sanitize and apply reasonable length limit
-    clean_name = sanitize_input(full_name, max_length=150)
+    # NFC makes composed and decomposed accents the same text. The name is kept as plain text, not HTML-escaped: the
+    # character check below is what keeps markup out, and every output escapes for its own context.
+    clean_name = sanitize_input(unicodedata.normalize('NFC', str(full_name)), max_length=150, allow_html=True)
     
     # Check minimum length (at least 2 characters)
     if len(clean_name) < 2:
         return {'valid': False, 'message': 'Nome deve ter pelo menos 2 caracteres.'}
     
-    # Basic name format validation (letters, spaces, hyphens, apostrophes)
-    name_pattern = r'^[a-zA-ZÀ-ÿ\s\-\'\.]+$'
-    if not re.match(name_pattern, clean_name):
+    # Letters of the Latin alphabet (accented ones included), spaces, hyphens, apostrophes (straight or typographic)
+    # and periods. Symbols such as × and ÷ are not letters.
+    if not all(is_name_character(character) for character in clean_name):
         return {'valid': False, 'message': 'Nome contém caracteres inválidos.'}
     
     # Apply proper Portuguese name formatting
@@ -129,15 +139,19 @@ def format_portuguese_name(name):
             
         # Always capitalize the first word
         if i == 0:
-            formatted_words.append(clean_word.capitalize())
+            formatted_words.append(capitalize_name_word(clean_word))
         # Check if it's a lowercase particle (preposition/conjunction)
         elif clean_word.lower() in lowercase_particles:
             formatted_words.append(clean_word.lower())
         # Regular name part - capitalize
         else:
-            formatted_words.append(clean_word.capitalize())
+            formatted_words.append(capitalize_name_word(clean_word))
     
     return ' '.join(formatted_words)
+
+def capitalize_name_word(word):
+    """Capitalize a word and each part of it after a hyphen, apostrophe or period (D'Ávila, Ana-Maria, Jr.)."""
+    return ''.join(part.capitalize() for part in re.split("([-'\u2019.])", word))
 
 # Legacy constant for backward compatibility - use get_rate_limit_config() instead
 RATE_LIMIT_CONFIGS = {
@@ -346,13 +360,13 @@ def validate_cpf(cpf, validation_mode='user_registration'):
         }
         # If they're also a CVS member, include that info
         if member:
-            result['full_name'] = sanitize_input(member.full_name, max_length=150)
+            result['full_name'] = sanitize_input(member.full_name, max_length=150, allow_html=True)
             result['id_dav'] = sanitize_input(member.id_dav, max_length=50)
             result['is_cvs_member'] = True
             result['name_readonly'] = True  # CVS member names should be read-only
         # Otherwise use the existing user's info
         else:
-            result['full_name'] = sanitize_input(existing_user.full_name, max_length=150)
+            result['full_name'] = sanitize_input(existing_user.full_name, max_length=150, allow_html=True)
             result['is_cvs_member'] = False
             result['name_readonly'] = False
         
@@ -373,7 +387,7 @@ def validate_cpf(cpf, validation_mode='user_registration'):
             'is_cvs_member': bool(member.id_dav),
             'name_readonly': bool(member.id_dav)  # CVS member names should be read-only
         }
-        result['full_name'] = sanitize_input(member.full_name, max_length=150)
+        result['full_name'] = sanitize_input(member.full_name, max_length=150, allow_html=True)
         result['id_dav'] = sanitize_input(member.id_dav, max_length=50) if member.id_dav else None
         
         # CVS members don't have emails in the database, so no email pre-filling

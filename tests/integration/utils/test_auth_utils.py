@@ -4,6 +4,8 @@ Tests all validation, sanitization, and security functions
 """
 
 
+import pytest
+
 from app.blueprints.auth.utils import (
     sanitize_input,
     validate_email_format,
@@ -133,6 +135,42 @@ class TestNameValidation:
             assert result['name'] == expected_output, f"Expected '{expected_output}', got '{result['name']}' for input '{input_name}'"
     
     
+    @pytest.mark.parametrize('typed, stored', [
+        ("D'Ávila", "D'Ávila"), ("D\u2019Ávila", "D\u2019Ávila"), ("d'ávila", "D'Ávila"), ("D'ÁVILA", "D'Ávila"),
+        ("o'neill", "O'Neill"), ("João Gonçalves", "João Gonçalves"), ("Antônio de Sá", "Antônio de Sá"),
+        ("Maria da Conceição", "Maria da Conceição"), ("José Luís Araújo", "José Luís Araújo"),
+        ("Ângela", "Ângela"), ("Müller", "Müller"), ("Ana-Maria", "Ana-Maria"), ("ana-maria", "Ana-Maria"),
+        ("ANA-MARIA DA SILVA-SOUZA", "Ana-Maria da Silva-Souza"), ("Ana Jr.", "Ana Jr."), ("ana jr.", "Ana Jr."),
+        ("ÁÀÂÃÉÊÍÓÔÕÚÜÇ", "Áàâãéêíóôõúüç"), ("áàâãéêíóôõúüç", "Áàâãéêíóôõúüç"),
+        # decomposed accents are the same name as composed ones
+        ("Joa\u0303o Gonc\u0327alves", "João Gonçalves"), ("Mu\u0308ller", "Müller"), ("A\u0302ngela", "Ângela"),
+    ])
+    def test_brazilian_names_are_accepted_and_stored_as_plain_text(self, app_context, typed, stored):
+        result = validate_name_format(typed)
+        assert result == {'valid': True, 'name': stored}
+        assert '&' not in result['name'] and '#' not in result['name']
+
+    def test_decomposed_and_composed_accents_give_the_same_stored_name(self, app_context):
+        assert validate_name_format('Jose\u0301')['name'] == validate_name_format('José')['name'] == 'José'
+
+    @pytest.mark.parametrize('typed', [
+        '123 Invalid', 'Maria 2', 'Maria2', '<b>Maria</b>', '<script>alert(1)</script>', 'Maria & Silva', 'Maria "Mara"',
+        'Maria;Silva', 'Maria,Silva', 'Maria_Silva', 'Maria/Silva', 'Maria@Silva', 'Maria#', 'Maria (Mara)',
+        # symbols inside the old À-ÿ range, and other characters that are not letters of the Latin alphabet
+        'João×Silva', 'João ÷ Silva', 'Maria\u00aa', 'Maria\u00ba', 'Maria\u00b2', 'Maria\u00a9', '√Maria', 'Maria ∑',
+        'Maria 😀', 'Мария', '日本語', 'Maria\u200bSilva', '\u0301Maria',
+    ])
+    def test_symbols_markup_and_other_alphabets_are_still_rejected(self, app_context, typed):
+        result = validate_name_format(typed)
+        assert result['valid'] is False
+        assert result['message'] == 'Nome contém caracteres inválidos.'
+
+    def test_length_limits_are_kept(self, app_context):
+        assert validate_name_format('A')['message'] == 'Nome deve ter pelo menos 2 caracteres.'
+        assert validate_name_format('  A  ')['valid'] is False
+        assert len(validate_name_format('a' * 200)['name']) == 150
+        assert validate_name_format('Ál')['valid'] is True
+
     def test_invalid_names(self, app_context):
         """Test invalid name formats"""
         invalid_names = [
