@@ -5,6 +5,15 @@
 
 class PatientCard {
     /**
+     * Text made safe to write into HTML, in element text and in a quoted attribute.
+     * @param {*} value - Patient data (names and emails come from imports and may contain any character)
+     * @returns {string}
+     */
+    static escape(value) {
+        return String(value ?? '').replace(/[&<>"']/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+    }
+
+    /**
      * Generate complete patient card HTML
      * @param {Object} patient - Patient data object
      * @returns {string} HTML string for patient card
@@ -35,8 +44,8 @@ class PatientCard {
             <div class="sm:hidden">
                 <div class="flex justify-between items-start">
                     <div class="flex-1 min-w-0 pr-3">
-                        <h3 class="text-lg font-medium text-gray-900 truncate">${patient.name}</h3>
-                        <p class="text-sm text-gray-600 truncate">${patient.email}</p>
+                        <h3 class="text-lg font-medium text-gray-900 truncate">${PatientCard.escape(patient.name)}</h3>
+                        <p class="text-sm text-gray-600 truncate">${PatientCard.escape(patient.email)}</p>
                         ${lastFormSentText ? `<p class="text-xs text-gray-500 mt-1">${lastFormSentText}</p>` : ''}
                         <div class="mt-2">
                             <div class="text-sm font-medium text-gray-900">${patient.progress.current}/${patient.progress.total} formulários</div>
@@ -46,7 +55,7 @@ class PatientCard {
                     <div class="flex-shrink-0">
                         <button data-action="delete-patient" 
                                 data-patient-id="${patient.id}" 
-                                data-patient-name="${patient.name}"
+                                data-patient-name="${PatientCard.escape(patient.name)}"
                                 class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-red-600 hover:bg-red-700 rounded-md transition-colors duration-200 whitespace-nowrap">
                             Excluir
                         </button>
@@ -64,8 +73,8 @@ class PatientCard {
             <!-- Desktop Layout -->
             <div class="hidden sm:flex sm:justify-between sm:items-center">
                 <div class="flex-1 min-w-0">
-                    <h3 class="text-lg font-medium text-gray-900 truncate">${patient.name}</h3>
-                    <p class="text-sm text-gray-600 truncate">${patient.email}</p>
+                    <h3 class="text-lg font-medium text-gray-900 truncate">${PatientCard.escape(patient.name)}</h3>
+                    <p class="text-sm text-gray-600 truncate">${PatientCard.escape(patient.email)}</p>
                     ${lastFormSentText ? `<p class="text-xs text-gray-500 mt-1">${lastFormSentText}</p>` : ''}
                 </div>
                 <div class="flex items-center sibling-space-x-4 flex-shrink-0">
@@ -75,7 +84,7 @@ class PatientCard {
                     </div>
                     <button data-action="delete-patient" 
                             data-patient-id="${patient.id}" 
-                            data-patient-name="${patient.name}"
+                            data-patient-name="${PatientCard.escape(patient.name)}"
                             class="inline-flex items-center px-3 py-1 text-xs font-medium text-white bg-red-600 hover:bg-red-700 rounded-md transition-colors duration-200 h-[26px] whitespace-nowrap">
                         Excluir
                     </button>

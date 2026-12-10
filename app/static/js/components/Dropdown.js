@@ -358,10 +358,12 @@ class Dropdown {
     createBadge(value, text) {
         const badge = document.createElement('div');
         badge.className = 'bg-gray-100 px-2 rounded-md flex items-center text-sm h-[25px] my-1 md:my-0';
-        badge.innerHTML = `
-            ${text}
-            <button type="button" class="ml-1 text-gray-500 hover:text-gray-700 md:p-0 p-1" data-value="${value}">×</button>
-        `;
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'ml-1 text-gray-500 hover:text-gray-700 md:p-0 p-1';
+        remove.dataset.value = value;
+        remove.textContent = '×';
+        badge.append(text, ' ', remove);
 
         const removeHandler = this.handleBadgeRemove.bind(this, value);
         badge.querySelector('button').addEventListener('click', removeHandler);

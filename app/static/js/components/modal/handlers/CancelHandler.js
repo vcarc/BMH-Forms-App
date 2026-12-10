@@ -38,19 +38,15 @@ export function handleCancel(action, data, modal) {
             parsedFormIds = formIds.split(',').map(id => id.trim()).join(',');
         }
         
-        // Build form inputs
-        const formInputsHTML = formData 
-            ? Object.entries(formData).map(([key, value]) => 
-                `<input type="hidden" name="${key}" value="${value}">`
-            ).join('')
-            : `<input type="hidden" name="formIds" value="${parsedFormIds || ''}">`;
+        // The hidden inputs and the description carry data from the page: they are filled in below as values and text, never parsed as HTML.
+        const hiddenFields = formData ? Object.entries(formData) : [['formIds', parsedFormIds || '']];
         
         const bodyHTML = `
             <div class="text-center">
                 <svg class="mx-auto mb-4 text-orange-500 w-12 h-12" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path>
                 </svg>
-                <p class="text-sm text-gray-600 mb-4">${finalDescription}</p>
+                <p class="text-sm text-gray-600 mb-4" data-cancel-description></p>
                 <div class="bg-yellow-50 border border-yellow-300 rounded-lg p-3 mb-4">
                     <div class="flex flex-col items-center text-center">
                         <div class="text-sm">
@@ -60,7 +56,6 @@ export function handleCancel(action, data, modal) {
                     </div>
                 </div>
                 <form id="cancel-form-modal-form" method="POST" action="${cancelUrl}" class="flex justify-center sibling-space-x-3 mt-4">
-                    ${formInputsHTML}
                     <button type="button" data-action="cancel" class="px-4 py-2 bg-gray-200 hover:bg-gray-300 text-gray-800 rounded-lg text-sm">
                         Voltar
                     </button>
@@ -82,6 +77,19 @@ export function handleCancel(action, data, modal) {
                 }
             }
         });
+        
+        const description = document.querySelector('#app-modal [data-cancel-description]');
+        if (description) description.textContent = finalDescription;
+        const modalForm = document.getElementById('cancel-form-modal-form');
+        if (modalForm) {
+            hiddenFields.forEach(([name, value]) => {
+                const input = document.createElement('input');
+                input.type = 'hidden';
+                input.name = name;
+                input.value = value;
+                modalForm.prepend(input);
+            });
+        }
         
         // Handle form submission
         setTimeout(() => {

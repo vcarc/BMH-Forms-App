@@ -4,6 +4,7 @@
  * Follows established app architecture with single class pattern
  */
 
+const escapeHtml = (value) => window.PatientCard.escape(value);
 const debug = window.debugLogger || { log: () => {}, warn: () => {}, info: () => {}, error: (...a) => console.error(...a) };
 
 class DatabaseManager {
@@ -717,8 +718,8 @@ class DatabaseManager {
         // Build header HTML (title element is already a div with flex-1, so we just need the content)
         const patientCount = data.patients.length;
         const headerHTML = `
-            <h3 class="text-lg sm:text-xl font-semibold text-gray-900 truncate">Pacientes de ${data.professional.name}</h3>
-            <p class="text-sm text-gray-600 truncate">${data.professional.email}</p>
+            <h3 class="text-lg sm:text-xl font-semibold text-gray-900 truncate">Pacientes de ${escapeHtml(data.professional.name)}</h3>
+            <p class="text-sm text-gray-600 truncate">${escapeHtml(data.professional.email)}</p>
             <p class="text-xs text-gray-500 mt-1">${patientCount} paciente${patientCount !== 1 ? 's' : ''} cadastrado${patientCount !== 1 ? 's' : ''}</p>
         `;
         
@@ -736,7 +737,7 @@ class DatabaseManager {
                     class="w-full sm:w-auto px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 transition-colors text-sm"
                     data-action="delete-all-patients"
                     data-professional-id="${data.professional.id}"
-                    data-professional-name="${data.professional.name}">
+                    data-professional-name="${escapeHtml(data.professional.name)}">
                 Excluir Todos os Pacientes
             </button>
         ` : '<div></div>';
@@ -831,7 +832,7 @@ class DatabaseManager {
             html += `
                 <div class="flex justify-between items-center py-2 px-3 bg-gray-50 rounded-lg">
                     <div>
-                        <span class="font-medium text-gray-900">${result.form_name_display}</span>
+                        <span class="font-medium text-gray-900">${escapeHtml(result.form_name_display)}</span>
                         <span class="text-sm text-gray-500 ml-2 timestamp-local" data-utc="${result.created_at}" data-format="datetime">${result.created_at}</span>
                     </div>
                     <span class="px-3 py-1 text-xs rounded-full font-medium ${statusClass}">${statusText}</span>
@@ -975,7 +976,7 @@ class DatabaseManager {
         if (container) {
             container.innerHTML = `
                 <div class="text-center py-8 text-red-600">
-                    <p>Erro: ${message}</p>
+                    <p>Erro: ${escapeHtml(message)}</p>
                     <button onclick="window.location.reload()" class="mt-2 text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] px-3 py-1 rounded text-sm">
                         Tentar Novamente
                     </button>
@@ -1067,10 +1068,10 @@ class DatabaseManager {
 
             tableHTML += `
                 <tr class="patient-row hover:bg-gray-50 transition-colors duration-200" 
-                    data-patient-name="${patient.name.toLowerCase()}" 
-                    data-professional-name="${professional.name.toLowerCase()}">
-                    <td class="px-4 py-3 text-sm font-medium text-gray-900">${patient.name}</td>
-                    <td class="px-4 py-3 text-sm text-gray-500">${patient.email}</td>
+                    data-patient-name="${escapeHtml(patient.name.toLowerCase())}" 
+                    data-professional-name="${escapeHtml(professional.name.toLowerCase())}">
+                    <td class="px-4 py-3 text-sm font-medium text-gray-900">${escapeHtml(patient.name)}</td>
+                    <td class="px-4 py-3 text-sm text-gray-500">${escapeHtml(patient.email)}</td>
                     <td class="px-4 py-3 text-sm text-gray-500">
                         ${patient.last_form_sent 
                             ? `<span class="timestamp-local" data-utc="${patient.last_form_sent}" data-format="datetime">${patient.last_form_sent}</span>`
