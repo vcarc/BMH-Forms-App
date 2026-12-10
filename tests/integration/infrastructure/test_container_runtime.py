@@ -247,6 +247,30 @@ print(json.dumps(dict(accepted=statuses.count(200), rejected=statuses.count(429)
         self.assertGreater(result['accepted'], 0, result)
         self.assertGreater(result['rejected'], 0, result)
         self.assertIn('by zone "general"', docker('logs', self.nginx))
+        # The login page has no limit of its own: its only limit is the general one.
+        self.assertNotIn('by zone "login"', docker('logs', self.nginx))
+
+    def probe(self, code, *arguments):
+        """Run a Python client on the same network as the Nginx under test; its output is what the test reads."""
+        return docker('run', '--rm', '--network', self.network, '--entrypoint', 'python', self.web_image, '-c', code, *arguments)
+
+    def test_clinic_behind_one_address_is_not_limited_on_the_login_page_or_the_checks_or_admin(self):
+        """What a clinic with one public address does: a dozen logins, registration checks and admin pages in a row are all served. The old login limit (5 a minute) would have refused most.
+
+        The tests that use Nginx's limits share one probe address, so the ones that send requests sort before the 80-request burst test."""
+        result = json.loads(self.probe(r"""import json, ssl, sys, urllib.request
+context = ssl._create_unverified_context()
+def get(path, data=None):
+    request = urllib.request.Request('https://' + sys.argv[1] + path, data=data)
+    with urllib.request.urlopen(request, context=context, timeout=5) as response:
+        return response.status
+print(json.dumps(dict(
+    login=[get('/login') for _ in range(10)],
+    registration_checks=[get('/verificar-cpf', b'cpf=1') for _ in range(10)],
+    admin=[get('/admin/importar') for _ in range(5)])))
+""", self.domain))
+        for name, statuses in result.items():
+            self.assertEqual(set(statuses), {200}, name)
 
     def test_tls_1_2_only_client_connects_with_rsa_and_ecdsa_certificates(self):
         # Certbot issues ECDSA certificates: a cipher list without ECDSA suites fails every TLS 1.2 handshake.

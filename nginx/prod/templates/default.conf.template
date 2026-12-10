@@ -51,7 +51,6 @@
     # Rate limiting
     # Rate limit rejections are not outages: 429 keeps them apart from the 503 maintenance page.
     limit_req_status 429;
-    limit_req_zone $binary_remote_addr zone=login:10m rate=5r/m;
     limit_req_zone $binary_remote_addr zone=api:10m rate=30r/m;
     limit_req_zone $binary_remote_addr zone=general:10m rate=100r/m;
 
@@ -155,12 +154,6 @@
         # Block health endpoint from external access (internal only)
         location /health {
             return 404;
-        }
-
-        # Rate limiting for sensitive endpoints
-        location /auth/login {
-            limit_req zone=login burst=3 nodelay;
-            proxy_pass http://flask_app;
         }
 
         # Import validar/confirmar can take a long time (large CSV)
