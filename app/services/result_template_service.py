@@ -204,7 +204,8 @@ class ResultTemplateService:
     def _add_share_url(template_vars, form_result_obj, user_id):
         """Add share URL if user has permission."""
         is_professional = str(user_id) == form_result_obj.professional_id
-        is_admin = session.get('is_admin', False)
+        from app.blueprints.admin.decorators import current_user_is_admin  # imported here: the admin blueprint imports this service
+        is_admin = current_user_is_admin()
         
         if is_professional or is_admin:
             if not form_result_obj.share_id:

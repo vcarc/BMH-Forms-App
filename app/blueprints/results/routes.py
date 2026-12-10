@@ -5,6 +5,7 @@ from app.blueprints.results import bp
 from app.blueprints.forms.utils import get_form_result, delete_form_result, delete_form_result_by_short_id
 from app.blueprints.results.utils import send_result_email_with_pdf, check_result_access, is_internal_request
 from app.services.form_status_service import FormStatusService
+from app.blueprints.admin.decorators import current_user_is_admin
 from app import db
 from datetime import datetime
 import json
@@ -21,7 +22,7 @@ def delete_result(short_id):
         return redirect(url_for('dashboard.index'))
     
     user_id = session['user_id']
-    is_admin = session.get('is_admin', False)
+    is_admin = current_user_is_admin()
     
     # Check if multiple forms are being deleted (batch delete)
     form_ids_raw = request.form.get('formIds')
@@ -358,7 +359,7 @@ def regenerate_share_token(short_id):
         return jsonify({'success': False, 'error': 'Usuário não autenticado'}), 401
     
     user_id = session['user_id']
-    is_admin = session.get('is_admin', False)
+    is_admin = current_user_is_admin()
     
     # Get the form result by short_id
     from app.models import FormResult
@@ -401,7 +402,7 @@ def prepare_send_result(short_id):
         return redirect(url_for('auth.login'))
     
     user_id = session['user_id']
-    is_admin = session.get('is_admin', False)
+    is_admin = current_user_is_admin()
     
     # Get the form result by short_id
     from app.models import FormResult
@@ -493,7 +494,7 @@ def result_resend_confirm():
     
     # Check authorization
     user_id = session['user_id']
-    if str(user_id) != form_result.professional_id and not session.get('is_admin'):
+    if str(user_id) != form_result.professional_id and not current_user_is_admin():
         flash('Não autorizado.', 'error')
         return redirect(url_for('dashboard.index'))
     
