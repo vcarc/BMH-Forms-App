@@ -6,6 +6,8 @@ from flask import has_request_context, request, g
 import sys
 import time
 
+from log_redaction import redact_target
+
 # Returned in place of an exception's text by operations whose other errors are specific, useful messages.
 UNEXPECTED_ERROR = 'Não foi possível concluir a operação. Tente novamente.'
 
@@ -137,8 +139,9 @@ def setup_logging(app):
             response_time = time.time() - getattr(g, 'start_time', time.time())
             
             # Log to access log with simple format
+            target = redact_target(request.path, request.query_string)
             access_logger.info(
-                f"{request.remote_addr} - {request.method} {request.url} - "
+                f"{request.remote_addr} - {request.method} {target} - "
                 f"{response.status_code} - {response_time:.3f}s - "
                 f"{request.user_agent.string[:100]}"
             )
@@ -147,7 +150,7 @@ def setup_logging(app):
             if response.status_code >= 400:
                 user_email = getattr(g, 'user_email', 'Anonymous')
                 app.logger.warning(
-                    f"HTTP {response.status_code} - {request.method} {request.url} - "
+                    f"HTTP {response.status_code} - {request.method} {target} - "
                     f"User: {user_email} - IP: {request.remote_addr}"
                 )
         

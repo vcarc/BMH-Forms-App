@@ -77,7 +77,7 @@ RUN groupadd -r -g 10001 appuser && useradd -r -u 10001 -g appuser appuser \
     && mkdir -p logs app/static/tmp \
     && chown appuser:appuser /app logs app/static/tmp
 COPY --chown=appuser:appuser app/ ./app/
-COPY --chown=appuser:appuser config.py gunicorn.conf.py run_scheduler.py ./
+COPY --chown=appuser:appuser config.py gunicorn.conf.py log_redaction.py run_scheduler.py ./
 COPY --chown=appuser:appuser migrations/ ./migrations/
 COPY --from=css-builder --chown=appuser:appuser /build/app/static/dist/css ./app/static/dist/css
 ARG BMH_VERSION=dev

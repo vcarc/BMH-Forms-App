@@ -27,14 +27,7 @@ def get_form_info(patient):
             
             if latest_form:
                 form_info[form_name]['timestamp'] = latest_form.created_at
-        
-        # Debug: Print form timestamps from FormResult
-        print(f"DEBUG: Patient {patient.name} form timestamps from FormResult:")
-        for form_name, info in form_info.items():
-            print(f"DEBUG: {form_name}: {info['timestamp']}")
-    else:
-        print("DEBUG: No patient provided to get_form_info")
-    
+
     return form_info
 
 def send_forms_email(recipient_email, patient_name, selected_forms, form_links, professional_name, professional_email=None):
@@ -56,12 +49,6 @@ def send_forms_email(recipient_email, patient_name, selected_forms, form_links, 
         }
         
         forms_list = "\n".join(f"- {form_names.get(form, form)}" for form in selected_forms)
-        
-        # Debug email content
-        print(f"DEBUG: Email to {recipient_email}")
-        print(f"DEBUG: Form count: {len(selected_forms)}")
-        print(f"DEBUG: First form link: {form_links[0]}")
-        print(f"DEBUG: Forms list: {forms_list}")
         
         # Render email template
         html_body = render_template('forms_management/emails/send_forms.html',
