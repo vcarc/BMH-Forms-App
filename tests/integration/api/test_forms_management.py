@@ -227,3 +227,31 @@ def test_email_failure_is_reported_without_success_message(authenticated_client,
         category, message = session['_flashes'][-1]
     assert category == 'error'
     assert 'Erro ao enviar e-mail' in message
+
+
+@pytest.mark.parametrize('name', ["D'Ávila", 'D’Ávila', 'João Gonçalves', 'Müller'])
+def test_patient_names_with_apostrophes_and_accents_are_stored_sent_and_shown_as_text(
+        authenticated_client, mail, name):
+    email = f'new-{uuid4().hex}@example.test'
+    response = authenticated_client.post('/avaliacoes/', data={
+        'form_type': 'new_patient', 'patient_email': email, 'patient_name': name, 'forms': ['form1']},
+        follow_redirects=True)
+    patient = Patient.query.one()
+    assert patient.name == name
+    assert mail.call_args.args[1] == name
+    page = response.get_data(as_text=True)
+    assert 'com sucesso para ' + name.replace("'", '&#39;') in page and '&amp;#' not in page
+    # Sending again to the same patient passes the stored name on unchanged
+    mail.reset_mock()
+    authenticated_client.post('/avaliacoes/', data={
+        'form_type': 'existing_patient', 'recipient_email': email, 'forms': ['form2']})
+    assert mail.call_args.args[1] == name
+
+
+@pytest.mark.parametrize('name', ['João×Silva', 'Maria 2', '<b>Maria</b>', 'Maria & Silva'])
+def test_invalid_patient_names_are_still_refused(authenticated_client, mail, name):
+    response = authenticated_client.post('/avaliacoes/', data={
+        'form_type': 'new_patient', 'patient_email': f'new-{uuid4().hex}@example.test', 'patient_name': name,
+        'forms': ['form1']})
+    assert response.status_code == 302
+    assert Patient.query.count() == 0 and mail.call_count == 0

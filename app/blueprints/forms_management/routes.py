@@ -1,12 +1,11 @@
 from flask import render_template, request, redirect, url_for, session, flash, current_app
-from markupsafe import Markup
 from app.logging_config import UNEXPECTED_ERROR, describe_error
 from app.services.form_status_service import FORMS_NOT_CREATED
 from app import db
 from app.models import Patient, FormResult
 from app.blueprints.forms_management import bp
 from app.blueprints.forms_management.utils import is_email_configured, get_form_info, send_forms_email
-from app.blueprints.auth.utils import sanitize_input, validate_email_format, validate_name_format
+from app.blueprints.auth.utils import validate_email_format, validate_name_format
 from app.services.cache_management_service import CacheManagementService
 # SimpleFormStateManager removed - using FormStatusService instead
 import json
@@ -54,7 +53,7 @@ def index():
             if not patient:
                 flash('Paciente não encontrado.', 'error')
                 return redirect(url_for('forms_management.index'))
-            patient_name = sanitize_input(patient.name, max_length=100)
+            patient_name = patient.name
         else:  # new_patient
             recipient_email_raw = request.form.get('patient_email', '')
             patient_name_raw = request.form.get('patient_name', '')
@@ -267,7 +266,7 @@ def index():
         
         try:
             db.session.commit()
-            success_message = f'Formulário{"s" if len(selected_forms) > 1 else ""} enviado{"s" if len(selected_forms) > 1 else ""} com sucesso para {Markup(patient_name).unescape()}!'
+            success_message = f'Formulário{"s" if len(selected_forms) > 1 else ""} enviado{"s" if len(selected_forms) > 1 else ""} com sucesso para {patient_name}!'
             # print(f"DEBUG: Success message: {success_message}")
             flash(success_message, 'success')
         except Exception as e:

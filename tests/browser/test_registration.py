@@ -200,3 +200,24 @@ def test_server_rejection_of_the_password_reopens_the_last_step_with_the_earlier
     expect(page.locator("#cpf")).to_have_value(preregistered["cpf"])
     expect(page.locator("#full-name")).to_have_value("Maria Silva")
     expect(page.locator("#email")).to_have_value(preregistered["email"])
+
+
+@pytest.mark.parametrize("name", ["D'Ávila", "D’Ávila", "João Gonçalves", "Antônio de Sá", "Müller", "Ana-Maria", "Ana Jr."])
+def test_names_with_accents_and_apostrophes_advance_to_the_password_step(context_factory, preregistered, name):
+    page, _ = open_form(context_factory)
+    pass_step_one(page, preregistered["cpf"])
+    pass_step_two(page, name, preregistered["email"])
+    expect(page.locator("#name-message")).to_have_text("")
+    expect(page.locator("#full-name")).to_have_value(name)
+
+
+@pytest.mark.parametrize("name", ["João×Silva", "Maria & Silva", "<b>Maria</b>"])
+def test_names_with_symbols_or_markup_do_not_advance(context_factory, preregistered, name):
+    page, _ = open_form(context_factory)
+    pass_step_one(page, preregistered["cpf"])
+    page.locator("#full-name").fill(name)
+    page.locator("#email").fill(preregistered["email"])
+    expect(page.locator("#btn-step2")).to_have_attribute("data-action", "next")
+    next_step(page, 2)
+    expect(page.locator("#name-message")).to_have_text("Nome contém caracteres inválidos.")
+    expect(page.locator("#step3")).to_be_hidden()
