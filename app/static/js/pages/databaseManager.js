@@ -1068,7 +1068,7 @@ class DatabaseManager {
 
             tableHTML += `
                 <tr class="patient-row hover:bg-gray-50 transition-colors duration-200" 
-                    data-patient-name="${escapeHtml(patient.name.toLowerCase())}" 
+                    data-patient-name="${escapeHtml(patient.name.toLowerCase())}"
                     data-professional-name="${escapeHtml(professional.name.toLowerCase())}">
                     <td class="px-4 py-3 text-sm font-medium text-gray-900">${escapeHtml(patient.name)}</td>
                     <td class="px-4 py-3 text-sm text-gray-500">${escapeHtml(patient.email)}</td>
