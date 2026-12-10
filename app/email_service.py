@@ -21,6 +21,12 @@ def is_email_configured(settings=None):
                current_app.config['MAIL_USERNAME'] and 
                current_app.config['MAIL_PASSWORD'])
 
+def _masked(recipients):
+    """The recipients as the log may show them (a****@g****.com)."""
+    from app.blueprints.auth.utils import mask_email
+    return [mask_email(recipient) for recipient in recipients]
+
+
 def send_email(subject, recipients, html_body, custom_settings=None, attachments=None, reply_to=None):
     """Send email with bounded socket operations and verified STARTTLS."""
     server = None
@@ -34,7 +40,7 @@ def send_email(subject, recipients, html_body, custom_settings=None, attachments
             return False
             
         # Log email configuration for debugging
-        logging.info(f"Sending email to {recipients}")
+        logging.info(f"Sending email to {_masked(recipients)}")
         logging.info(f"MAIL_SERVER: {settings['MAIL_SERVER']}")
         logging.info(f"MAIL_PORT: {settings['MAIL_PORT']}")
         logging.info(f"MAIL_USERNAME exists: {bool(settings['MAIL_USERNAME'])}")
@@ -83,7 +89,7 @@ def send_email(subject, recipients, html_body, custom_settings=None, attachments
             # report a failed send and encourage a duplicate submission.
             logging.warning("SMTP connection ended before QUIT completed after message acceptance")
         
-        logging.info(f"Email sent successfully to {recipients}")
+        logging.info(f"Email sent successfully to {_masked(recipients)}")
         return True
         
     except Exception as e:

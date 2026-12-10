@@ -1,10 +1,16 @@
 from io import BytesIO
+import re
 import secrets
 
 from pypdf import PdfReader, PdfWriter
 from pypdf.constants import UserAccessPermissions
 from flask import make_response
 from email.mime.application import MIMEApplication
+
+
+def _safe(text):
+    """Text for the log with the query string of every address in it hidden: result addresses carry the share token, and errors quote the address."""
+    return re.sub(r'(https?://[^\s\'"?]+)\?[^\s\'"]*', r'\1?[redacted]', str(text))
 
 
 def restrict_pdf_editing(pdf_data):
@@ -36,7 +42,7 @@ def run_playwright_in_process(url):
     import tempfile
     import os
     
-    print(f"[PLAYWRIGHT] Starting PDF generation for URL: {url}")
+    print(f"[PLAYWRIGHT] Starting PDF generation for URL: {_safe(url)}")
 
     # Chromium's own sandbox stays on. Only a development container that runs as root can turn it off
     # (BMH_CHROMIUM_SANDBOX=false in docker-compose.yml): Chromium refuses to sandbox as root.
@@ -164,9 +170,9 @@ if __name__ == "__main__":
             if result.returncode != 0:
                 print(f"[PLAYWRIGHT] Script failed with return code: {result.returncode}")
                 print(f"[PLAYWRIGHT] ========== FULL STDOUT ==========")
-                print(result.stdout if result.stdout else "(empty)")
+                print(_safe(result.stdout) if result.stdout else "(empty)")
                 print(f"[PLAYWRIGHT] ========== FULL STDERR ==========")
-                print(result.stderr if result.stderr else "(empty)")
+                print(_safe(result.stderr) if result.stderr else "(empty)")
                 print(f"[PLAYWRIGHT] ================================")
                 
                 # Combine both outputs for better error reporting
@@ -185,7 +191,7 @@ if __name__ == "__main__":
                 
                 raise Exception(f"Playwright script failed (return code {result.returncode}):\n{error_output}")
             
-            print(f"[PLAYWRIGHT] Script output: {result.stdout}")
+            print(f"[PLAYWRIGHT] Script output: {_safe(result.stdout)}")
             
             # Read the generated PDF
             if os.path.exists(temp_pdf_path):
@@ -220,7 +226,7 @@ def generate_pdf_response_from_url(short_id, patient_name, form_display_name, to
         share_id: Optional share_id for new shared results system
     """
     print(f"[PDF] Generating PDF from URL for result: {short_id}")
-    print(f"[PDF] Patient: {patient_name}, Form: {form_display_name}")
+    print(f"[PDF] Form: {form_display_name}")
     
     try:
         # Generate URL to result page with print mode enabled
@@ -233,7 +239,7 @@ def generate_pdf_response_from_url(short_id, patient_name, form_display_name, to
         elif share_id:
             # Add share_id parameter for new shared results system
             result_url += f"&share_id={share_id}"
-        print(f"[PDF] Loading URL: {result_url}")
+        print(f"[PDF] Loading URL: {_safe(result_url)}")
         
         # Run Playwright in a separate process - gives 100% print preview accuracy
         # This avoids threading issues while keeping superior rendering
@@ -249,17 +255,17 @@ def generate_pdf_response_from_url(short_id, patient_name, form_display_name, to
         return response
         
     except ImportError as e:
-        print(f"[PDF] ERROR: playwright not available: {str(e)}")
+        print(f"[PDF] ERROR: playwright not available: {_safe(e)}")
         raise Exception("PDF generation failed: playwright not installed")
     except Exception as e:
         error_msg = str(e)
-        print(f"[PDF] ERROR: {error_msg}")
+        print(f"[PDF] ERROR: {_safe(error_msg)}")
         import traceback
         full_traceback = traceback.format_exc()
-        print(f"[PDF] Full Traceback:\n{full_traceback}")
+        print(f"[PDF] Full Traceback:\n{_safe(full_traceback)}")
         # If error message is long, also log it separately
         if len(error_msg) > 1000:
-            print(f"[PDF] Full Error Message (first 2000 chars):\n{error_msg[:2000]}")
+            print(f"[PDF] Full Error Message (first 2000 chars):\n{_safe(error_msg[:2000])}")
         raise
 
 
@@ -274,7 +280,7 @@ def generate_pdf_attachment_from_url(short_id, patient_name, form_display_name):
         # Generate URL to result page with print mode enabled
         # Note: results blueprint is registered with /resultados prefix
         result_url = f"http://localhost:5000/resultados/{short_id}?print_mode=1"
-        print(f"[PDF ATTACHMENT] Loading URL: {result_url}")
+        print(f"[PDF ATTACHMENT] Loading URL: {_safe(result_url)}")
         
         # Run Playwright in a separate process - gives 100% print preview accuracy
         # This avoids threading issues while keeping superior rendering
@@ -290,7 +296,7 @@ def generate_pdf_attachment_from_url(short_id, patient_name, form_display_name):
         return pdf_attachment
         
     except Exception as e:
-        print(f"[PDF ATTACHMENT] Error: {str(e)}")
+        print(f"[PDF ATTACHMENT] Error: {_safe(e)}")
         import traceback
-        print(f"[PDF ATTACHMENT] Traceback: {traceback.format_exc()}")
+        print(f"[PDF ATTACHMENT] Traceback: {_safe(traceback.format_exc())}")
         return None

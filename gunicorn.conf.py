@@ -2,6 +2,10 @@
 import os
 import signal
 
+from gunicorn.glogging import Logger
+
+from log_redaction import redact_path, redact_referer, redact_target
+
 bind = '0.0.0.0:5000'
 workers = int(os.environ.get('GUNICORN_WORKERS') or 2)
 threads = int(os.environ.get('GUNICORN_THREADS') or 2)
@@ -13,6 +17,22 @@ max_requests_jitter = 100
 accesslog = '-'
 errorlog = '-'
 loglevel = 'info'
+
+
+class RedactingLogger(Logger):
+    """Gunicorn's own access log names the request line and the Referer, so it hides what the application's logs hide (log_redaction.py)."""
+
+    def atoms(self, resp, req, environ, request_time):
+        atoms = super().atoms(resp, req, environ, request_time)
+        path, query = environ.get('PATH_INFO', ''), environ.get('QUERY_STRING', '')
+        atoms['U'] = redact_path(path)
+        atoms['q'] = '[redacted]' if query else ''
+        atoms['r'] = f"{environ['REQUEST_METHOD']} {redact_target(path, query)} {environ['SERVER_PROTOCOL']}"
+        atoms['f'] = atoms['{referer}i'] = redact_referer(environ.get('HTTP_REFERER'))
+        return atoms
+
+
+logger_class = RedactingLogger
 
 
 def post_fork(server, worker):

@@ -28,7 +28,7 @@ def get_required_forms_for_patient(patient):
         forms = service.get_patient_forms(patient.id)
         return [form['form_name'] for form in forms['pending']]
     except Exception as e:
-        logger.error(f"Error getting required forms for patient {patient.email}: {str(e)}")
+        logger.error(f"Error getting required forms for patient {patient.id}: {str(e)}")
         return []
 
 def get_current_active_form(patient, professional_id):
@@ -47,7 +47,7 @@ def get_current_active_form(patient, professional_id):
         from .services import FormService
         return FormService.get_session_aware_active_form(patient.id, professional_id)
     except Exception as e:
-        logger.error(f"Error getting current active form for patient {patient.email}: {str(e)}")
+        logger.error(f"Error getting current active form for patient {patient.id}: {str(e)}")
         return None
 
 def create_form_blueprint(form_name, questions_module):

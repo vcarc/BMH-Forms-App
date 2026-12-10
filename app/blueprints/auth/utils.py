@@ -819,7 +819,7 @@ def send_confirmation_email(user, token):
     first_name = user.full_name.split()[0] if user.full_name else "Usuário"
     
     try:
-        logging.info(f"Sending confirmation email to {user.email}")
+        logging.info(f"Sending confirmation email to {mask_email(user.email)}")
         
         # Render email template (already exists!)
         html_body = render_template('auth/emails/confirmation.html',
@@ -834,14 +834,12 @@ def send_confirmation_email(user, token):
         )
         
         if success:
-            logging.info(f"Confirmation email sent successfully to {user.email}")
-            print(f"Confirmation email sent to {user.email}")
+            logging.info(f"Confirmation email sent successfully to {mask_email(user.email)}")
         
         return success
         
     except Exception as e:
         logging.error(f"Error sending confirmation email: {str(e)}")
-        print(f"Error sending confirmation email: {str(e)}")
         return False
 
 def send_reset_email(user, token):
@@ -856,7 +854,7 @@ def send_reset_email(user, token):
     first_name = user.full_name.split()[0] if user.full_name else "Usuário"
     
     try:
-        logging.info(f"Sending password reset email to {user.email}")
+        logging.info(f"Sending password reset email to {mask_email(user.email)}")
         
         # Render email template (already exists!)
         html_body = render_template('auth/emails/reset_password.html',
@@ -871,14 +869,12 @@ def send_reset_email(user, token):
         )
         
         if success:
-            logging.info(f"Password reset email sent successfully to {user.email}")
-            print(f"Password reset email sent to {user.email}")
+            logging.info(f"Password reset email sent successfully to {mask_email(user.email)}")
         
         return success
         
     except Exception as e:
         logging.error(f"Error sending reset email: {str(e)}")
-        print(f"Error sending reset email: {str(e)}")
         return False
 
 def verify_recaptcha(recaptcha_token, action='forgot_password'):
