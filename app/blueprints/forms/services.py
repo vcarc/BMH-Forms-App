@@ -250,12 +250,12 @@ class FormService:
                 patient_id = context.get('patient_id')
                 is_self_evaluation = patient_id is None
                 
-                logger.debug("Intro resume check: form=%s, token=%s, status=%s, patient_id=%s", 
-                           form_name, token[:8], form_result.submission_status if form_result else 'None', patient_id)
+                logger.debug("Intro resume check: form=%s, form_result=%s, status=%s, patient_id=%s",
+                           form_name, form_result.id if form_result else 'None', form_result.submission_status if form_result else 'None', patient_id)
                 
                 if form_result and form_result.submission_status != 'pending':
                     # Form is not pending (completed/cancelled), don't resume
-                    logger.debug("Form %s with token %s is not pending (status: %s), skipping resume", form_name, token[:8], form_result.submission_status)
+                    logger.debug("Form %s (form_result=%s) is not pending (status: %s), skipping resume", form_name, form_result.id, form_result.submission_status)
                 elif form_result and form_result.submission_status == 'pending':
                     # Form is pending - check for progress to resume
                     # IMPORTANT: Only use session answers if the session token matches the current token
@@ -286,8 +286,8 @@ class FormService:
                             db.session.expire_all()
                             form_result = FormResult.get_by_form_token(token)
                             
-                            logger.debug("All questions answered: form=%s, token=%s, status=%s", 
-                                       form_name, token[:8], form_result.submission_status if form_result else 'None')
+                            logger.debug("All questions answered: form=%s, form_result=%s, status=%s",
+                                       form_name, form_result.id if form_result else 'None', form_result.submission_status if form_result else 'None')
                             
                             # Only redirect to completion page if form is already completed
                             # If form is still pending, redirect to last question so user can submit

@@ -1383,10 +1383,10 @@ class FormStatusService:
             if form_result:
                 form_result.submission_status = 'completed'
                 db.session.commit()
-                logger.info(f"Marked form instance {form_token or form_name} as completed for patient {patient_id}")
+                logger.info(f"Marked form {form_name} as completed for patient {patient_id}")
                 return True
             else:
-                logger.warning(f"No pending form result found for patient {patient_id}, form {form_name}, token {form_token}")
+                logger.warning(f"No pending form result found for patient {patient_id}, form {form_name}")
                 return False
                 
         except Exception as e:
@@ -1620,7 +1620,7 @@ class FormStatusService:
             ).first()
             
             if not current_form:
-                logger.warning(f"Current form not found for token {current_form_token}, using fallback")
+                logger.warning("Current form instance not found, using fallback")
                 return {'completed': 1, 'total': 1, 'remaining': 0}
             
             # 2. Get all forms from current batch (same created_at and professional)
@@ -1734,7 +1734,7 @@ class FormStatusService:
                 ).first()
             
             if not current_form:
-                logger.warning(f"Current form not found for token {current_form_token}, using fallback")
+                logger.warning("Current form instance not found, using fallback")
                 return {'completed': 1, 'total': 1, 'remaining': 0}
             
             # --------------------------------------------------------------------
@@ -1951,7 +1951,7 @@ class FormStatusService:
                 return False, "Status do formulário inválido", None
             
         except Exception as e:
-            logger.error(f"Error validating form instance access for token {form_token}: {str(e)}")
+            logger.error(f"Error validating form instance access: {str(e)}")
             return False, "Erro interno do sistema", None
 
     def validate_form_instance_access_for_completion(self, form_token: str) -> Tuple[bool, str, Optional[Dict]]:
@@ -2000,7 +2000,7 @@ class FormStatusService:
             if not form_result:
                 return False, "Link expirado ou inválido", None
             
-            logger.debug("Completion page validation: form_token=%s, status=%s", form_token[:8], form_result.submission_status)
+            logger.debug("Completion page validation: form_result=%s, status=%s", form_result.id, form_result.submission_status)
             
             # --------------------------------------------------------------------
             # STEP 2: Only allow completed forms for completion page
@@ -2029,7 +2029,7 @@ class FormStatusService:
                 return False, "Status do formulário inválido", None
             
         except Exception as e:
-            logger.error(f"Error validating form instance access for completion for token {form_token}: {str(e)}")
+            logger.error(f"Error validating form instance access for completion: {str(e)}")
             return False, "Erro interno do sistema", None
     
     # ========================================================================

@@ -58,8 +58,7 @@ class ResponseHelper:
                 response_data.update(data)
             if redirect_url:
                 response_data['redirect_url'] = redirect_url
-            
-            logger.info(f"Returning JSON success: {response_data}")
+
             return jsonify(response_data)
         else:
             if redirect_url:
