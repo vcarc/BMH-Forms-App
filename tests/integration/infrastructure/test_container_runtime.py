@@ -297,6 +297,25 @@ print(json.dumps(dict(own=own, seen=seen)))
             self.assertEqual(headers['HTTP_X_FORWARDED_PROTO'], 'https', path)
             self.assertEqual(headers['HTTP_HOST'], self.domain, path)
 
+    def test_headers_security_and_permissions_policy_are_on_real_https_responses(self):
+        result = json.loads(self.probe(r"""import json, ssl, sys, urllib.request, urllib.error
+context = ssl._create_unverified_context()
+headers = {}
+for path in ('/login', '/static/echo', '/echo'):
+    with urllib.request.urlopen('https://' + sys.argv[1] + path, context=context, timeout=5) as response:
+        headers[path] = dict(response.headers.items())
+print(json.dumps(headers))
+""", self.domain))
+        for path, headers in result.items():
+            headers = {name.lower(): value for name, value in headers.items()}
+            self.assertEqual(headers['permissions-policy'], 'camera=(), microphone=(), geolocation=(), payment=()', path)
+            self.assertEqual(headers['x-frame-options'], 'SAMEORIGIN', path)
+            self.assertEqual(headers['x-content-type-options'], 'nosniff', path)
+            self.assertEqual(headers['referrer-policy'], 'strict-origin-when-cross-origin', path)
+            self.assertEqual(headers['strict-transport-security'], 'max-age=31536000; includeSubDomains', path)
+            self.assertIn("default-src 'self'", headers['content-security-policy'], path)
+            self.assertIn('https://www.google.com', headers['content-security-policy'], path)  # reCAPTCHA keeps working
+
     def test_tls_1_2_only_client_connects_with_rsa_and_ecdsa_certificates(self):
         # Certbot issues ECDSA certificates: a cipher list without ECDSA suites fails every TLS 1.2 handshake.
         probe = ("import socket, ssl, sys\n"
