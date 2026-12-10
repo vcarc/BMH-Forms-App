@@ -203,6 +203,8 @@ class CriarContaWizard {
             
             const data = await response.json();
             this.formLoading.classList.add('hidden');
+            // The answer to a CPF that has since been replaced says nothing about the one in the field
+            if (this.cpfInput.value !== checked) return false;
             this.handleCPFValidationResponse(data);
             if (data.valid) this.validatedCpf = checked;
             return Boolean(data.valid);

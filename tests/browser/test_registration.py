@@ -221,3 +221,20 @@ def test_names_with_symbols_or_markup_do_not_advance(context_factory, preregiste
     next_step(page, 2)
     expect(page.locator("#name-message")).to_have_text("Nome contém caracteres inválidos.")
     expect(page.locator("#step3")).to_be_hidden()
+
+
+def test_a_late_answer_about_a_replaced_cpf_does_not_overwrite_the_current_one(context_factory, preregistered):
+    page, _ = open_form(context_factory)
+    unknown = "529.982.247-25"
+
+    def slow_when_unknown(route):
+        if "cpf=" + unknown in route.request.post_data:
+            page.wait_for_timeout(1500)
+        route.continue_()
+
+    page.route("**/verificar-cpf", slow_when_unknown)
+    page.locator("#cpf").fill(unknown)
+    page.locator("#cpf").fill(preregistered["cpf"])
+    expect(page.locator("#cpf-message")).to_have_text("CPF válido")
+    page.wait_for_timeout(2500)
+    expect(page.locator("#cpf-message")).to_have_text("CPF válido")

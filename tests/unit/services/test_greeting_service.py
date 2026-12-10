@@ -50,13 +50,17 @@ def test_all_hours_select_exact_greeting_and_icon(app):
                 }, hour
 
 
-def test_first_name_handles_empty_whitespace_case_and_accents():
+def test_first_name_is_the_stored_first_word_and_is_not_capitalized_again():
     for name, expected in [
         (None, "Usuário"),
         ("", "Usuário"),
         ("   ", "Usuário"),
-        ("JOÃO SILVA", "João"),
-        ("  MARIA Santos ", "Maria"),
+        ("João Silva", "João"),
+        ("  Maria Santos ", "Maria"),
+        ("D'Ávila Souza", "D'Ávila"),
+        ("D\u2019Ávila Souza", "D\u2019Ávila"),
+        ("Ana-Maria da Silva", "Ana-Maria"),
+        ("Ângela", "Ângela"),
     ]:
         assert GreetingService.format_first_name(name) == expected
 
@@ -65,7 +69,7 @@ def test_greeting_data_contains_exact_composed_values(greeting_cache):
     with patch.object(
         GreetingService, "get_current_time_period", return_value="afternoon"
     ):
-        assert GreetingService.get_greeting_data("MARIA Santos") == {
+        assert GreetingService.get_greeting_data("Maria Santos") == {
             "greeting_text": "Boa tarde, Maria!",
             "icon": {
                 "src": "/static/images/greetings/sun-clouds-icon.png",
