@@ -4,6 +4,7 @@ from app.models import User, Patient, FormResult
 from datetime import datetime, timezone
 from hmac import compare_digest
 from app.services.time_service import TimeService
+from app.blueprints.admin.decorators import current_user_is_admin
 from .pdf_utils import generate_pdf_attachment_from_url
 
 
@@ -42,7 +43,7 @@ def check_result_access(form_result, allow_internal_request=False):
         is_authorized = True
     elif 'user_id' in session:
         user_id = session.get('user_id')
-        is_admin = session.get('is_admin', False)
+        is_admin = current_user_is_admin()
         if is_admin or str(user_id) == form_result.professional_id:
             is_authorized = True
     elif token:
