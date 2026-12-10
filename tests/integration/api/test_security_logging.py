@@ -1,10 +1,12 @@
 """What the application writes to its logs and to stdout: operational facts, never credentials, patient names or full email addresses."""
+import importlib
 import logging
 from unittest.mock import patch
 
 import pytest
 
 from app.blueprints.results import pdf_utils
+from tests.integration.workflows.test_patient_form_journey import pending_form, start, url  # noqa: F401  (pending_form is a fixture)
 
 SECRETS = ('SECRET-RESET-TOKEN', 'SECRET-CONFIRM-TOKEN', 'SECRET-SHARE-TOKEN', 'SECRET-SHARE-ID', 'SECRET-QUERY-TOKEN', 'Maria+Souza', 'maria.souza@example.test')
 
@@ -75,3 +77,26 @@ def test_the_forms_email_and_confirmation_email_leave_no_names_addresses_or_link
     everything = capsys.readouterr().out + '\n'.join(captured)
     for secret in ('SECRET-SHARE-TOKEN', 'SECRET-CONFIRM-TOKEN', 'maria.souza@example.test', 'Maria Souza'):
         assert secret not in everything, secret
+
+
+def test_a_patient_form_journey_logs_no_part_of_the_form_token(client, pending_form, caplog):
+    """The form token is the patient's credential for the link: not even a prefix of it is logged."""
+    token = pending_form.form_token
+    caplog.set_level(logging.DEBUG)
+
+    start(client, pending_form)
+    questions = importlib.import_module(f'app.blueprints.forms.{pending_form.form_name}.questions').QUESTIONS
+    for number in range(1, len(questions) + 1):
+        assert client.post(url(pending_form, 'save-answer'), json={'question_id': number, 'answer': 3}).status_code == 200
+        if number == 2:
+            assert client.get(url(pending_form, 'intro')).status_code == 302  # resume
+    completed = client.post(url(pending_form, 'complete'), json={})
+    assert completed.status_code == 200 and completed.json['success']
+    client.get(completed.json['redirect_url'])
+    client.get(url(pending_form, 'intro'))  # a completed form's link
+    client.get(f'/{pending_form.form_name}/intro?token={token[:-1]}x&prof={pending_form.professional_id}')  # a wrong token
+
+    text = '\n'.join(record.getMessage() for record in caplog.records)
+    assert token[:8] not in text and token[-8:] not in text
+    # Operators still see which form a session was for.
+    assert f'Created session for {pending_form.form_name}' in text

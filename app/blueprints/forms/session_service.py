@@ -146,7 +146,7 @@ class FormSessionService:
             session[cls.SESSION_KEY][form_name] = session_data
             session.modified = True  # Required for Flask to persist changes
             
-            logger.info("Created session for %s, token: %s...", form_name, token[:8])
+            logger.info("Created session for %s", form_name)
             return True
             
         except Exception as e:
@@ -261,10 +261,9 @@ class FormSessionService:
                 
                 # Always clear (intentional for self-evaluation cleanup)
                 if session_token == token:
-                    logger.info("Cleared session for %s with matching token %s...", form_name, token[:8])
+                    logger.info("Cleared session for %s (matching token)", form_name)
                 else:
-                    logger.info("Cleared session for %s (token mismatch: %s vs %s, clearing anyway)", 
-                              form_name, session_token[:8] if session_token else 'None', token[:8])
+                    logger.info("Cleared session for %s (token mismatch, clearing anyway)", form_name)
                 
                 del session[cls.SESSION_KEY][form_name]
                 session.modified = True
@@ -370,9 +369,7 @@ class FormSessionService:
         tokens_match = session_token == expected_token
         
         if not tokens_match:
-            logger.debug("Token mismatch for %s: session_token=%s, expected_token=%s", 
-                       form_name, session_token[:8] if session_token else 'None', 
-                       expected_token[:8])
+            logger.debug("Token mismatch for %s", form_name)
         
         return tokens_match
     

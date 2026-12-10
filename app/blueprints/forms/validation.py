@@ -150,7 +150,7 @@ class FormValidator:
             return True, "", context
             
         except Exception as e:
-            logger.error("Error validating token %s: %s", token[:8] if token else 'None', e, exc_info=True)
+            logger.error("Error validating form token: %s", e, exc_info=True)
             return False, "Internal validation error", None
     
     # ========================================================================
