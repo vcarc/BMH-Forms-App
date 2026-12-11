@@ -1,4 +1,4 @@
 # Production runtime: app deps + WSGI server
 -r base.in
 
-gunicorn>=23,<24
+gunicorn>=27,<28
