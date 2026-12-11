@@ -1,54 +1,23 @@
 // Progress Tracking Module
 export class ProgressTracker {
-    constructor() {
-        this.progressBar = document.getElementById('progress-bar');
-        this.progressPercentage = document.getElementById('progress-percentage');
-        
-        // Safely get values with fallbacks
-        const totalQuestionsElement = document.getElementById('total-questions');
-        const currentQuestionElement = document.getElementById('current-question');
-        const isLastQuestionElement = document.getElementById('is-last-question');
-        
-        this.totalQuestions = totalQuestionsElement ? parseInt(totalQuestionsElement.value) : 0;
-        this.currentQuestion = currentQuestionElement ? parseInt(currentQuestionElement.value) : 0;
-        this.isLastQuestion = isLastQuestionElement ? isLastQuestionElement.value === 'true' : false;
-    }
-
-    // Update progress bar and percentage
+    // The question view is swapped in after the page loads (the introduction has no progress bar), so the elements and
+    // values are read from the page each time progress is drawn rather than once at start-up.
     updateProgress() {
-        // Only update if we have valid data
-        if (this.totalQuestions === 0) {
-            return; // No progress to show
+        const total = parseInt(document.getElementById('total-questions')?.value, 10);
+        const current = parseInt(document.getElementById('current-question')?.value, 10);
+        if (!total || !current) {
+            return; // Not on a question
         }
-        
-        const percentage = this.isLastQuestion ? 99 : ((this.currentQuestion - 1) / this.totalQuestions * 100);
-        
-        if (this.progressBar) {
-            this.progressBar.style.width = `${percentage}%`;
+        const isLast = document.getElementById('is-last-question')?.value === 'true';
+        const percentage = isLast ? 99 : (current - 1) / total * 100;
+
+        const bar = document.getElementById('progress-bar');
+        if (bar) {
+            bar.style.width = `${percentage}%`;
         }
-        
-        if (this.progressPercentage) {
-            this.progressPercentage.textContent = `${Math.round(percentage)}%`;
+        const label = document.getElementById('progress-percentage');
+        if (label) {
+            label.textContent = `${Math.round(percentage)}%`;
         }
     }
-
-    // Check if current question is the last one
-    isLastQuestionCheck() {
-        return this.isLastQuestion;
-    }
-
-    // Get current question number
-    getCurrentQuestion() {
-        return this.currentQuestion;
-    }
-
-    // Get total number of questions
-    getTotalQuestions() {
-        return this.totalQuestions;
-    }
-
-    // Calculate percentage complete
-    getPercentageComplete() {
-        return this.isLastQuestion ? 99 : Math.round(((this.currentQuestion - 1) / this.totalQuestions * 100));
-    }
-} 
+}

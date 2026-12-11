@@ -45,6 +45,22 @@ def choose_form(form, name):
     form.locator(".dropdown-container").click()
 
 
+def assert_progress(page, number):
+    """The bar shows the share of questions already answered (99% on the last one), as text and as the bar's real filled width."""
+    total = int(page.locator("#total-questions").input_value())
+    expected = 99 if number == total else int((number - 1) / total * 100 + 0.5)
+    expect(page.locator("#current-question")).to_have_value(str(number))
+    expect(page.locator("#progress-percentage")).to_have_text(f"{expected}%")
+    filled = page.evaluate("""() => {
+        const bar = document.getElementById('progress-bar');
+        const style = getComputedStyle(bar);
+        return {share: bar.getBoundingClientRect().width / bar.parentElement.getBoundingClientRect().width * 100,
+                colour: style.backgroundColor, visible: style.display !== 'none' && style.visibility !== 'hidden'};
+    }""")
+    assert abs(filled["share"] - expected) <= 1, (number, total, filled)
+    assert filled["visible"] and filled["colour"] not in ("rgba(0, 0, 0, 0)", "transparent"), filled
+
+
 def answer(page, number, value="3"):
     expect(page.locator("#current-question")).to_have_value(str(number))
     page.locator(f'input[name="answer"][value="{value}"]').check()
@@ -93,14 +109,16 @@ def test_issue_resume_complete_and_view_questionnaire(
     saves = []
     answering.on("request", lambda request: saves.append(request.post_data_json)
                  if request.method == "POST" and "/save-answer" in request.url else None)
-    answering.goto(link)
+    # Opened at once, as a patient would from the email: the form is committed before the email is sent.
+    opened = answering.goto(link)
+    assert opened.ok and "maintenance" not in answering.url, (opened.status, answering.url)
     if form_name in ('form1', 'form2', 'form4'):
         for viewport in ({"width": 1365, "height": 900}, {"width": 390, "height": 844}):
             answering.set_viewport_size(viewport)
             assert_pointer_focus_without_outline_flash(answering, '#start-button')
             assert_keyboard_focus_ring(answering, '#start-button')
     answering.locator("#start-button").click()
-    expect(answering.locator("#current-question")).to_have_value("1")
+    assert_progress(answering, 1)
     if form_name in ('form1', 'form2', 'form4'):
         for viewport in ({"width": 1365, "height": 900}, {"width": 390, "height": 844}):
             answering.set_viewport_size(viewport)
@@ -116,13 +134,19 @@ def test_issue_resume_complete_and_view_questionnaire(
     expect(answering.locator('#current-question')).to_have_value('1')
     answering.locator('input[name="answer"][value="3"]').check()
     navigate_without_button_color_flash(answering, '#next-button', 2)
+    assert_progress(answering, 2)
     answer(answering, 2)
-    expect(answering.locator("#current-question")).to_have_value("3")
+    assert_progress(answering, 3)
     navigate_without_button_color_flash(answering, '#back-button', 2)
+    assert_progress(answering, 2)
+    answering.locator("#next-button").click()
+    assert_progress(answering, 3)
+    answering.locator("#back-button").click()
+    assert_progress(answering, 2)
     # Reopening the original emailed link recovers the last answered question.
     answering.goto("/login")
     answering.goto(link)
-    expect(answering.locator("#current-question")).to_have_value("2")
+    assert_progress(answering, 2)
     expect(answering.locator('input[name="answer"][value="3"]')).to_be_checked()
     rows = database(
         "SELECT id, form_token, submission_status FROM form_result WHERE user_identifier=:email",
@@ -136,17 +160,17 @@ def test_issue_resume_complete_and_view_questionnaire(
     )
     total = int(answering.locator("#total-questions").input_value())
     for number in range(2, total + 1):
+        assert_progress(answering, number)
         if number == total:
-            expect(answering.locator('#current-question')).to_have_value(str(number))
             for viewport in ({"width": 1365, "height": 900}, {"width": 390, "height": 844}):
                 answering.set_viewport_size(viewport)
                 assert_pointer_focus_without_outline_flash(answering, '#next-button')
                 assert_keyboard_focus_ring(answering, '#next-button')
         answer(answering, number)
     answering.wait_for_url("**/completion*")
-    # Two initial answers, then question 2 through the end after resuming.
+    # Questions 1 and 2, question 2 again on the extra step forward, then question 2 through the end after resuming.
     # Reinitializing the same DOM must not register duplicate submit handlers.
-    assert len(saves) == total + 1
+    assert len(saves) == total + 2
     assert all(save["answer"] == 3 for save in saves)
     row = database(
         "SELECT submission_status, short_id, result_data FROM form_result WHERE id=:id",
