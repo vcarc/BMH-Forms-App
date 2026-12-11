@@ -103,7 +103,7 @@ def test_the_code_is_checked_in_portuguese_before_it_is_sent_and_the_button_reco
     checks = []
     page.on("request", lambda request: checks.append(request) if request.method == "POST" and "/verify-share/" in request.url else None)
 
-    for value, message in (("", HELP), ("123", "O código tem 6 dígitos."), ("12a45b", "O código tem 6 dígitos.")):
+    for value, message in (("", "Campo obrigatório"), ("123", "O código tem 6 dígitos"), ("12a45b", "O código tem 6 dígitos")):
         field.fill(value)
         button.click()
         expect(form.get_by_text(message)).to_be_visible()
@@ -145,7 +145,7 @@ def test_the_email_field_is_checked_in_portuguese_before_a_code_is_requested(con
     assert form.evaluate("form => form.noValidate")
     requests = []
     page.on("request", lambda request: requests.append(request) if "/request-otp/" in request.url else None)
-    for value, message in (("", "Digite seu email."), ("not-an-email", "Digite um email válido.")):
+    for value, message in (("", "Campo obrigatório"), ("not-an-email", "E-mail inválido")):
         page.locator("#email").fill(value)
         button.click()
         expect(form.get_by_text(message)).to_be_visible()
