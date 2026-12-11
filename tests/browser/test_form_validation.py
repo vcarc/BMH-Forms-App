@@ -18,10 +18,13 @@ def assert_refused(page, form, button, messages):
     sent = []
     page.on("request", lambda request: sent.append(request.url) if request.method == "POST" else None)
     button.click()
-    for message in messages:
-        shown = form.locator("xpath=..").get_by_role("alert").filter(has_text=message).first
-        expect(shown).to_be_visible()
-        assert shown.evaluate("element => getComputedStyle(element).color") in RED, message
+    # One message per invalid field: the same wording on two fields must appear twice.
+    for message in set(messages):
+        shown = form.locator("xpath=..").get_by_role("alert").filter(has_text=message)
+        expect(shown).to_have_count(messages.count(message))
+        for element in shown.all():
+            expect(element).to_be_visible()
+            assert element.evaluate("element => getComputedStyle(element).color") in RED, message
     assert sent == [] and page.url == url
     expect(button).to_have_text(label)
     expect(button).to_be_enabled()
@@ -39,7 +42,7 @@ def open_page(context_factory, role, path):
 CASES = {
     "login-empty": (None, "/login", "#loginForm", {}, ["Campo obrigatório", "Campo obrigatório"]),
     "login-malformed-email": (None, "/login", "#loginForm", {"#email": "nao-e-um-email", "#password": "qualquer"}, ["E-mail inválido"]),
-    "new-patient-empty": ("owner", "/avaliacoes/", "#new-patient-form", {}, ["Campo obrigatório"]),
+    "new-patient-empty": ("owner", "/avaliacoes/", "#new-patient-form", {}, ["Campo obrigatório", "Campo obrigatório"]),
     "new-patient-malformed-email": ("owner", "/avaliacoes/", "#new-patient-form",
                                     {'[name="patient_name"]': "Ana D'Ávila", '[name="patient_email"]': "ana-sem-arroba"}, ["E-mail inválido"]),
     "existing-patient-not-chosen": ("owner", "/avaliacoes/", "#existing-patient-form", {}, ["Selecione um paciente"]),
