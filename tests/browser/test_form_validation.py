@@ -1,0 +1,90 @@
+"""Forms explain a missing or malformed value in Portuguese, under the field, instead of the browser's own tooltip in its interface language;
+nothing is sent and no button is left loading. The rules are the ones the templates already declare."""
+
+import pytest
+from playwright.sync_api import expect
+
+from tests.browser.helpers import login
+
+pytestmark = pytest.mark.needs_browser
+
+RED = ("rgb(239, 68, 68)", "rgb(220, 38, 38)")
+
+
+def assert_refused(page, form, button, messages):
+    """Submits the form and checks the Portuguese messages, that nothing was sent, and that the button is as it was."""
+    assert form.evaluate("form => form.noValidate"), "the browser's own tooltip must not be used"
+    url, label = page.url, button.inner_text()
+    sent = []
+    page.on("request", lambda request: sent.append(request.url) if request.method == "POST" else None)
+    button.click()
+    for message in messages:
+        shown = form.locator("xpath=..").get_by_text(message, exact=True).first
+        expect(shown).to_be_visible()
+        assert shown.evaluate("element => getComputedStyle(element).color") in RED, message
+    assert sent == [] and page.url == url
+    expect(button).to_have_text(label)
+    expect(button).to_be_enabled()
+    assert "opacity-75" not in (button.get_attribute("class") or "")
+
+
+def open_page(context_factory, role, path):
+    page = context_factory().new_page()
+    if role:
+        login(page, role)
+    page.goto(path)
+    return page
+
+
+CASES = {
+    "login-empty": (None, "/login", "#loginForm", {}, ["Digite o email.", "Digite a senha."]),
+    "login-malformed-email": (None, "/login", "#loginForm", {"#email": "nao-e-um-email", "#password": "qualquer"}, ["Digite um email válido."]),
+    "new-patient-empty": ("owner", "/avaliacoes/", "#new-patient-form", {}, ["Preencha este campo.", "Digite o email."]),
+    "new-patient-malformed-email": ("owner", "/avaliacoes/", "#new-patient-form",
+                                    {'[name="patient_name"]': "Ana D'Ávila", '[name="patient_email"]': "ana-sem-arroba"}, ["Digite um email válido."]),
+    "existing-patient-not-chosen": ("owner", "/avaliacoes/", "#existing-patient-form", {}, ["Selecione um paciente."]),
+    "test-email-empty": ("admin", "/admin/testar-email", "#test-email-form", {}, ["Digite o email."]),
+}
+
+
+@pytest.mark.parametrize("case", CASES)
+def test_an_invalid_form_is_explained_in_portuguese_and_nothing_is_sent(context_factory, case):
+    role, path, form_selector, fills, messages = CASES[case]
+    page = open_page(context_factory, role, path)
+    if form_selector == "#new-patient-form":
+        page.locator("#new-patient-tab").click()
+    form = page.locator(form_selector)
+    for selector, value in fills.items():
+        form.locator(selector).fill(value)
+    assert_refused(page, form, form.locator('button[type="submit"]').first, messages)
+
+
+def test_security_settings_reuse_their_helper_text_and_a_valid_value_is_submitted(context_factory):
+    page = open_page(context_factory, "admin", "/admin/seguranca")
+    page.locator('[data-tab-target="content-settings"]').click()
+    score = page.locator('input[aria-describedby="recaptcha-score-help"]')
+    form = score.locator("xpath=ancestor::form")
+    helper = page.locator("#recaptcha-score-help")
+    before = score.input_value()
+    score.fill("7")
+    url = page.url
+    form.locator('button[type="submit"]').click()
+    # The existing helper turns red instead of a second message appearing.
+    expect(helper).to_have_text("Valor entre 0.0 e 1.0 (padrão: 0.5)")
+    assert helper.evaluate("element => getComputedStyle(element).color") in RED
+    assert page.url == url
+    score.fill(before or "0.5")
+    assert helper.evaluate("element => getComputedStyle(element).color") not in RED
+
+    attempts_form = page.locator("form", has_text="Número de tentativas sem atraso").first
+    attempts = attempts_form.locator('input[type="number"]')
+    original = attempts.input_value()
+    attempts.fill("")
+    assert_refused(page, attempts_form, attempts_form.locator('button[type="submit"]'), ["Preencha este campo."])
+
+    # A valid value is submitted. The request is stopped before it reaches the server: saving this setting is not part of this check.
+    attempts.fill(original)
+    page.route("**/admin/security/update-setting", lambda route: route.abort())
+    with page.expect_request("**/admin/security/update-setting") as request:
+        attempts_form.locator('button[type="submit"]').click()
+    assert f"setting_value={original}" in request.value.post_data

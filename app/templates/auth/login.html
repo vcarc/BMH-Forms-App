@@ -16,7 +16,7 @@
         <!-- Login Box with white background -->
         <div class="bg-white rounded-xl border border-gray-200 p-8 shadow-lg">
             
-            <form id="loginForm" method="POST" action="{{ url_for('auth.login') }}"
+            <form id="loginForm" method="POST" action="{{ url_for('auth.login') }}" data-validate
                   data-csrf-url="{{ url_for('auth.csrf_token') }}"
                   {% if is_rate_limited %}
                   data-rate-limited="true"
