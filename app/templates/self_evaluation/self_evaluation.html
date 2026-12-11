@@ -16,7 +16,7 @@
     <!-- Form Selection Content -->
     <div class="w-full max-w-4xl mx-auto">
         <div class="bg-white rounded-xl border border-gray-200 shadow-lg p-6">
-            <form method="POST" action="{{ url_for('self_evaluation.start') }}" class="sibling-space-y-6" data-loading-form data-loading-text="Iniciando..." data-no-spinner>
+            <form method="POST" action="{{ url_for('self_evaluation.start') }}" data-validate class="sibling-space-y-6" data-loading-form data-loading-text="Iniciando..." data-no-spinner>
                 <input type="hidden" hidden name="csrf_token" value="{{ csrf_token() }}">
                 <div>
                     <label class="block text-sm font-medium text-[#333333] mb-2">Selecione o(s) formulário(s) que deseja preencher</label>

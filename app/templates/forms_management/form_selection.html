@@ -49,7 +49,7 @@
             </div>
             
             <!-- Existing Patient Form -->
-                            <form id="existing-patient-form" method="POST" action="{{ url_for('forms_management.index') }}" class="sibling-space-y-6" data-loading-form data-loading-text="Enviando..." data-no-spinner>
+                            <form id="existing-patient-form" data-validate method="POST" action="{{ url_for('forms_management.index') }}" class="sibling-space-y-6" data-loading-form data-loading-text="Enviando..." data-no-spinner>
                 <input type="hidden" hidden name="csrf_token" value="{{ csrf_token() }}">
                 <input type="hidden" name="form_type" value="existing_patient">
                 
@@ -69,7 +69,7 @@
                                data-search-placeholder="Digite para pesquisar pacientes..."
                                data-search-no-results="Nenhum paciente encontrado">
                         <select id="patient-select" name="recipient_email" 
-                                class="hidden"
+                                class="hidden" data-message-required="Selecione um paciente."
                                 required>
                             <option value="">Selecione um paciente</option>
                             {% for person in people %}
@@ -137,7 +137,7 @@
             </form>
             
             <!-- New Patient Form -->
-                            <form id="new-patient-form" method="POST" action="{{ url_for('forms_management.index') }}" class="hidden sibling-space-y-6" data-loading-form data-loading-text="Enviando..." data-no-spinner>
+                            <form id="new-patient-form" data-validate method="POST" action="{{ url_for('forms_management.index') }}" class="hidden sibling-space-y-6" data-loading-form data-loading-text="Enviando..." data-no-spinner>
                 <input type="hidden" hidden name="csrf_token" value="{{ csrf_token() }}">
                 <input type="hidden" name="form_type" value="new_patient">
                 

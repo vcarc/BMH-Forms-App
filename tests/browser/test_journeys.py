@@ -14,6 +14,7 @@ from uuid import uuid4
 import pytest
 from playwright.sync_api import expect
 
+from tests.browser.test_form_validation import assert_refused
 from tests.browser.helpers import (
     login, assert_pointer_focus_without_outline_flash, assert_keyboard_focus_ring,
     navigate_without_button_color_flash,
@@ -428,6 +429,9 @@ def test_password_reset_email_new_password_and_single_use_token(context_factory)
     context = context_factory()
     page = context.new_page()
     page.goto("/esqueci-senha")
+    assert_refused(page, page.locator("#forgotPasswordForm"), page.locator("#submitBtn"), ["Digite o email."])
+    page.locator("#email").fill("reset-sem-arroba")
+    assert_refused(page, page.locator("#forgotPasswordForm"), page.locator("#submitBtn"), ["Digite um email válido."])
     page.locator("#email").fill("reset@example.test")
     page.locator("#submitBtn").click()
     message = message_for(context, "reset@example.test")
@@ -435,6 +439,8 @@ def test_password_reset_email_new_password_and_single_use_token(context_factory)
         r'https://nginx/reset-password/[^\s"<>]+', html.unescape(message["HTML"])
     ).group(0)
     page.goto(link)
+    assert_refused(page, page.locator("#resetPasswordForm"), page.locator('#resetPasswordForm button[type="submit"]'),
+                   ["Digite a senha."])
     page.locator("#password").fill("ChangedPass456!")
     page.locator("#confirm-password").fill("ChangedPass456!")
     page.locator('button[type="submit"]').click()
