@@ -440,7 +440,7 @@ def test_password_reset_email_new_password_and_single_use_token(context_factory)
     ).group(0)
     page.goto(link)
     assert_refused(page, page.locator("#resetPasswordForm"), page.locator('#resetPasswordForm button[type="submit"]'),
-                   ["Campo obrigatório"])
+                   ["Campo obrigatório", "Campo obrigatório"])
     page.locator("#password").fill("ChangedPass456!")
     page.locator("#confirm-password").fill("ChangedPass456!")
     page.locator('button[type="submit"]').click()
