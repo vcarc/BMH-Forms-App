@@ -193,6 +193,7 @@ with ThreadPoolExecutor(8) as pool:
         failed = [result for result in results if result[2] != 200]
         self.assertEqual(failed, [], f'{len(failed)} of {len(results)} requests failed while workers recycled')
         log = docker('logs', web)
+        self.assertNotIn('Control server error', log)
         self.assertGreaterEqual(log.count('Autorestarting worker'), 10, 'workers did not recycle')
         self.assertGreaterEqual(log.count('Booting worker'), 10, 'recycled workers were not replaced')
         recorded = docker('exec', web, 'cat', '/tmp/recorded-posts').split()

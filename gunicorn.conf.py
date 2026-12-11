@@ -14,6 +14,9 @@ timeout = int(os.environ.get('GUNICORN_TIMEOUT') or 120)
 keepalive = 2
 max_requests = 1000
 max_requests_jitter = 100
+# Gunicorn 25.1+ opens a runtime control socket for the gunicornc tool, in the home directory by default. Nothing here uses it, and the
+# application user cannot write there, so it only logged a permission error at start-up.
+control_socket_disable = True
 accesslog = '-'
 errorlog = '-'
 loglevel = 'info'
