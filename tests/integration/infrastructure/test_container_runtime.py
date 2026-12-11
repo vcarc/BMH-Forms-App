@@ -83,6 +83,10 @@ def create_app():
         if path == '/slow':
             print('SYNTHETIC_REQUEST_STARTED', flush=True)
             time.sleep(3)
+        if path == '/record' and environ['REQUEST_METHOD'] == 'POST':
+            body = environ['wsgi.input'].read(int(environ.get('CONTENT_LENGTH') or 0))
+            with open('/tmp/recorded-posts', 'ab') as log:
+                log.write(body + b'\\n')
         if path.endswith('/echo'):
             names = ('HTTP_X_FORWARDED_FOR', 'HTTP_X_REAL_IP', 'HTTP_X_FORWARDED_PROTO', 'HTTP_HOST')
             start_response('200 OK', [('Content-Type', 'application/json')])
@@ -100,7 +104,7 @@ def create_app():
     domain = 'synthetic.example.test'
 
     @classmethod
-    def start_nginx(cls, name, tls, alias=None):
+    def start_nginx(cls, name, tls, alias=None, routing='routing'):
         """Nginx as docker-compose.prod.yml runs it: read-only, the official image's start-up, only DOMAIN, the bundle folder mounted read-only."""
         options = ['--network-alias', alias] if alias else []
         docker('run', '--detach', '--name', name, '--network', cls.network, *options,
@@ -108,7 +112,7 @@ def create_app():
                '--cap-drop', 'ALL', '--cap-add', 'CHOWN', '--cap-add', 'SETUID', '--cap-add', 'SETGID', '--cap-add', 'NET_BIND_SERVICE',
                '--security-opt', 'no-new-privileges:true',
                '--mount', f'type=bind,source={tls},target=/etc/nginx/tls,readonly',
-               '--mount', f'type=bind,source={cls.root}/routing,target=/etc/nginx/routing,readonly',
+               '--mount', f'type=bind,source={cls.root}/{routing},target=/etc/nginx/routing,readonly',
                '--mount', f'type=bind,source={cls.root}/challenge,target=/var/www/certbot,readonly',
                '--env', 'DOMAIN=' + cls.domain, cls.nginx_image)
 
@@ -145,10 +149,57 @@ def create_app():
 
     @classmethod
     def cleanup(cls):
-        for name in (cls.nginx, cls.web, cls.nginx + '-ec'):
+        for name in (cls.nginx, cls.web, cls.nginx + '-ec', cls.nginx + '-recycle', cls.web + '-recycle'):
             subprocess.run(['docker', 'rm', '--force', name], capture_output=True)
         subprocess.run(['docker', 'network', 'rm', cls.network], capture_output=True)
         cls.temporary.cleanup()
+
+    def test_no_request_is_lost_or_repeated_while_workers_recycle(self):
+        """Gunicorn replaces a worker after max_requests. The threaded worker that production runs (2 workers, 2 threads) must answer or hand on every
+        connection while it stops: Gunicorn 23 closed one it had already accepted, and Nginx, with a single upstream server, showed the maintenance page.
+        Recycling is forced to every 3 requests here only; production keeps its own max_requests."""
+        web, nginx = self.web + '-recycle', self.nginx + '-recycle'
+        (self.root / 'routing-recycle').mkdir(exist_ok=True)
+        (self.root / 'routing-recycle/web.conf').write_text('server web-recycle:5000;\n')
+        docker('run', '--detach', '--init', '--name', web, '--network', self.network, '--network-alias', 'web-recycle',
+               '--mount', f'type=bind,source={self.root}/synthetic_app.py,target=/app/app/__init__.py,readonly',
+               '--env', 'GUNICORN_WORKERS=2', '--env', 'GUNICORN_THREADS=2',
+               '--env', 'GUNICORN_CMD_ARGS=--max-requests 3 --max-requests-jitter 0', self.web_image)
+        eventually(lambda: docker('logs', web).count('Booting worker') >= 2)
+        self.start_nginx(nginx, self.root / 'tls', routing='routing-recycle')
+        eventually(lambda: 'ready for start up' in docker('logs', nginx))
+        probe = r"""import http.client, json, socket, ssl, sys
+from concurrent.futures import ThreadPoolExecutor
+context = ssl._create_unverified_context()
+address, host, first = sys.argv[1], sys.argv[2], int(sys.argv[3])
+def call(number):
+    post = number % 2 == 0
+    try:
+        connection = http.client.HTTPSConnection(host, 443, timeout=10, context=context)
+        connection.sock = context.wrap_socket(socket.create_connection((address, 443), timeout=10), server_hostname=host)
+        connection.request('POST' if post else 'GET', '/record' if post else '/page', body=str(number) if post else None)
+        response = connection.getresponse()
+        response.read()
+        return number, post, response.status
+    except Exception as error:
+        return number, post, type(error).__name__
+with ThreadPoolExecutor(8) as pool:
+    print(json.dumps(list(pool.map(call, range(first, first + 45)))))
+"""
+        # Six clients at once, each from its own address and within the general limit's burst (50), so Nginx's rate limit never answers instead.
+        clients = [subprocess.Popen(['docker', 'run', '--rm', '--network', self.network, '--entrypoint', 'python', self.web_image, '-c', probe,
+                                     nginx, self.domain, str(first)], stdout=subprocess.PIPE, text=True) for first in range(0, 270, 45)]
+        results = [result for client in clients for result in json.loads(client.communicate()[0])]
+        failed = [result for result in results if result[2] != 200]
+        self.assertEqual(failed, [], f'{len(failed)} of {len(results)} requests failed while workers recycled')
+        log = docker('logs', web)
+        self.assertGreaterEqual(log.count('Autorestarting worker'), 10, 'workers did not recycle')
+        self.assertGreaterEqual(log.count('Booting worker'), 10, 'recycled workers were not replaced')
+        recorded = docker('exec', web, 'cat', '/tmp/recorded-posts').split()
+        sent = [str(number) for number, post, _ in results if post]
+        self.assertEqual(sorted(recorded, key=int), sorted(sent, key=int), 'a state-changing request was lost or processed twice')
+        # Nothing was retried behind the client's back: Nginx sent each request to the application once.
+        self.assertEqual(docker('logs', nginx).count('upstream prematurely closed') + docker('logs', nginx).count('recv() failed'), 0)
 
     def test_access_log_hides_link_tokens_query_strings_and_referers_and_routing_is_unchanged(self):
         """Real requests through the built image: the redacting maps in the template must be accepted and must change only what is logged."""
