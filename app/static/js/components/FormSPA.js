@@ -658,17 +658,6 @@ export class FormSPA {
         // Update form fields
         this.updateField('#current-question', doc);
         this.updateField('#is-last-question', doc);
-        
-        // Update progress tracker
-        const newCurrentQuestion = doc.querySelector('#current-question');
-        if (newCurrentQuestion) {
-            this.components.progress.currentQuestion = parseInt(newCurrentQuestion.value);
-        }
-        
-        const newIsLastQuestion = doc.querySelector('#is-last-question');
-        if (newIsLastQuestion) {
-            this.components.progress.isLastQuestion = newIsLastQuestion.value === 'true';
-        }
     }
 
     /**
