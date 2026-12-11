@@ -151,7 +151,8 @@ document.addEventListener('DOMContentLoaded', function() {
             showEmailError('Digite seu email.');
             return;
         }
-        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        // The browser's own type="email" rule, as before; only the message is ours.
+        if (document.getElementById('email').validity.typeMismatch) {
             showEmailError('Digite um email válido.');
             return;
         }
