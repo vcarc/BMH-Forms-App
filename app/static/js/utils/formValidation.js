@@ -10,20 +10,18 @@
         const v = field.validity;
         if (field.dataset.messageRequired && v.valueMissing) return field.dataset.messageRequired;
         if (v.valueMissing) {
-            if (field.type === 'file') return 'Selecione um arquivo.';
-            if (field.tagName === 'SELECT') return 'Selecione pelo menos uma opção.';
-            if (field.type === 'email') return 'Digite o email.';
-            if (field.type === 'password') return 'Digite a senha.';
-            return 'Preencha este campo.';
+            if (field.type === 'file') return 'Selecione um arquivo';
+            if (field.tagName === 'SELECT') return 'Selecione uma opção';
+            return 'Campo obrigatório';
         }
-        if (v.typeMismatch && field.type === 'email') return 'Digite um email válido.';
-        if (v.tooShort) return `Use pelo menos ${field.minLength} caracteres.`;
+        if (v.typeMismatch && field.type === 'email') return 'E-mail inválido';
+        if (v.tooShort) return `Use pelo menos ${field.minLength} caracteres`;
         if (v.rangeUnderflow || v.rangeOverflow) {
-            if (field.min !== '' && field.max !== '') return `Informe um valor entre ${field.min} e ${field.max}.`;
-            return v.rangeUnderflow ? `Informe um valor maior ou igual a ${field.min}.` : `Informe um valor menor ou igual a ${field.max}.`;
+            if (field.min !== '' && field.max !== '') return `Informe um valor entre ${field.min} e ${field.max}`;
+            return v.rangeUnderflow ? `Informe um valor maior ou igual a ${field.min}` : `Informe um valor menor ou igual a ${field.max}`;
         }
-        if (v.badInput || v.stepMismatch) return 'Informe um número válido.';
-        return 'Verifique este campo.';
+        if (v.badInput || v.stepMismatch) return 'Número inválido';
+        return 'Valor inválido';
     }
 
     // An existing helper (aria-describedby) turns red and keeps its own text; otherwise a message goes under the field, or under the element

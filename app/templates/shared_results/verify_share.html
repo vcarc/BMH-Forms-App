@@ -148,12 +148,12 @@ document.addEventListener('DOMContentLoaded', function() {
         e.preventDefault();
         const email = document.getElementById('email').value.trim();
         if (!email) {
-            showEmailError('Digite seu email.');
+            showEmailError('Campo obrigatório');
             return;
         }
         // The browser's own type="email" rule, as before; only the message is ours.
         if (document.getElementById('email').validity.typeMismatch) {
-            showEmailError('Digite um email válido.');
+            showEmailError('E-mail inválido');
             return;
         }
         showEmailError('');
@@ -205,11 +205,11 @@ document.addEventListener('DOMContentLoaded', function() {
         e.preventDefault();
         const otp = document.getElementById('otp').value.trim();
         if (!otp) {
-            showOtpMessage(OTP_HELP, true);
+            showOtpMessage('Campo obrigatório', true);
             return;
         }
         if (!/^\d{6}$/.test(otp)) {
-            showOtpMessage('O código tem 6 dígitos. Digite apenas os números.', true);
+            showOtpMessage('O código tem 6 dígitos', true);
             return;
         }
         showOtpMessage(OTP_HELP, false);

@@ -19,7 +19,7 @@ def assert_refused(page, form, button, messages):
     page.on("request", lambda request: sent.append(request.url) if request.method == "POST" else None)
     button.click()
     for message in messages:
-        shown = form.locator("xpath=..").get_by_text(message, exact=True).first
+        shown = form.locator("xpath=..").get_by_role("alert").filter(has_text=message).first
         expect(shown).to_be_visible()
         assert shown.evaluate("element => getComputedStyle(element).color") in RED, message
     assert sent == [] and page.url == url
@@ -37,13 +37,13 @@ def open_page(context_factory, role, path):
 
 
 CASES = {
-    "login-empty": (None, "/login", "#loginForm", {}, ["Digite o email.", "Digite a senha."]),
-    "login-malformed-email": (None, "/login", "#loginForm", {"#email": "nao-e-um-email", "#password": "qualquer"}, ["Digite um email válido."]),
-    "new-patient-empty": ("owner", "/avaliacoes/", "#new-patient-form", {}, ["Preencha este campo.", "Digite o email."]),
+    "login-empty": (None, "/login", "#loginForm", {}, ["Campo obrigatório", "Campo obrigatório"]),
+    "login-malformed-email": (None, "/login", "#loginForm", {"#email": "nao-e-um-email", "#password": "qualquer"}, ["E-mail inválido"]),
+    "new-patient-empty": ("owner", "/avaliacoes/", "#new-patient-form", {}, ["Campo obrigatório"]),
     "new-patient-malformed-email": ("owner", "/avaliacoes/", "#new-patient-form",
-                                    {'[name="patient_name"]': "Ana D'Ávila", '[name="patient_email"]': "ana-sem-arroba"}, ["Digite um email válido."]),
-    "existing-patient-not-chosen": ("owner", "/avaliacoes/", "#existing-patient-form", {}, ["Selecione um paciente."]),
-    "test-email-empty": ("admin", "/admin/testar-email", "#test-email-form", {}, ["Digite o email."]),
+                                    {'[name="patient_name"]': "Ana D'Ávila", '[name="patient_email"]': "ana-sem-arroba"}, ["E-mail inválido"]),
+    "existing-patient-not-chosen": ("owner", "/avaliacoes/", "#existing-patient-form", {}, ["Selecione um paciente"]),
+    "test-email-empty": ("admin", "/admin/testar-email", "#test-email-form", {}, ["Campo obrigatório"]),
 }
 
 
@@ -80,7 +80,7 @@ def test_security_settings_reuse_their_helper_text_and_a_valid_value_is_submitte
     attempts = attempts_form.locator('input[type="number"]')
     original = attempts.input_value()
     attempts.fill("")
-    assert_refused(page, attempts_form, attempts_form.locator('button[type="submit"]'), ["Preencha este campo."])
+    assert_refused(page, attempts_form, attempts_form.locator('button[type="submit"]'), ["Campo obrigatório"])
 
     # A valid value is submitted. The request is stopped before it reaches the server: saving this setting is not part of this check.
     attempts.fill(original)
