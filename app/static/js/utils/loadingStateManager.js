@@ -116,12 +116,18 @@ class LoadingStateManager {
             button.disabled = true;
             button.classList.add('opacity-75', 'cursor-not-allowed');
             if (spinner) spinner.classList.remove('hidden');
-            if (textElement) textElement.textContent = loadingText;
+            if (textElement) {
+                if (textElement.dataset.idleText === undefined) textElement.dataset.idleText = textElement.textContent;
+                textElement.textContent = loadingText;
+            }
         } else {
             button.disabled = false;
             button.classList.remove('opacity-75', 'cursor-not-allowed');
             if (spinner) spinner.classList.add('hidden');
-            // Note: Original text should be restored by caller if needed
+            if (textElement && textElement.dataset.idleText !== undefined) {
+                textElement.textContent = textElement.dataset.idleText;
+                delete textElement.dataset.idleText;
+            }
         }
     }
 

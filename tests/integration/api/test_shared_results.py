@@ -298,3 +298,21 @@ def test_the_expiry_policy_is_unchanged_ten_minutes_from_issuance(client, shared
     from app.blueprints.shared_results.utils import create_otp_record
     row = create_otp_record(shared_result.share_id, shared_result.recipient_email, '123456')
     assert row.expires_at == (TimeService.get_current_utc() + timedelta(minutes=10)).replace(tzinfo=None)
+
+
+@pytest.mark.parametrize('email,sent', [(None, True), ('unrelated@example.test', False)], ids=['sent', 'refused'])
+def test_a_code_request_from_the_page_leaves_no_message_for_other_tabs(client, shared_result, email, sent):
+    """The page shows the JSON answer itself; a flashed copy would wait in the shared session and appear on whatever page any tab opens next."""
+    with patch('app.blueprints.shared_results.routes.send_otp_email', return_value=True):
+        response = client.post(f'/request-otp/{shared_result.share_id}', data={'email': email or shared_result.recipient_email}, headers=AJAX)
+    assert response.json['success'] is sent
+    with client.session_transaction() as session:
+        assert not session.get('_flashes')
+
+
+def test_a_code_request_without_the_page_script_still_reports_by_flash(client, shared_result):
+    with patch('app.blueprints.shared_results.routes.send_otp_email', return_value=True):
+        response = client.post(f'/request-otp/{shared_result.share_id}', data={'email': shared_result.recipient_email})
+    assert response.status_code == 302
+    with client.session_transaction() as session:
+        assert [tuple(item) for item in session.get('_flashes', [])] == [('success', 'Código enviado com sucesso!')]

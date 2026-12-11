@@ -89,41 +89,35 @@ def request_otp(share_id):
     """Request a new OTP code for result verification"""
     form_result = FormResult.query.filter_by(share_id=share_id).first()
     
-    if not form_result:
-        flash('Link inválido ou expirado.', 'error')
-        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
-            return jsonify({'success': False, 'error': 'Link inválido ou expirado.'}), 404
+    # A request from the page's own script gets its message in the JSON answer. Flashing it as well would leave it in the session, shared by
+    # every tab, and the next page opened anywhere would show it.
+    is_ajax = request.headers.get('X-Requested-With') == 'XMLHttpRequest'
+
+    def answer(message, category, status):
+        if is_ajax:
+            return jsonify({'success': True} if category == 'success' else {'success': False, 'error': message}), status
+        flash(message, category)
         return redirect(url_for('shared_results.verify_share', share_id=share_id))
-    
+
+    if not form_result:
+        return answer('Link inválido ou expirado.', 'error', 404)
+
     email = request.form.get('email')
     if not email:
-        flash('Email é obrigatório.', 'error')
-        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
-            return jsonify({'success': False, 'error': 'Email é obrigatório.'}), 400
-        return redirect(url_for('shared_results.verify_share', share_id=share_id))
-        
+        return answer('Email é obrigatório.', 'error', 400)
+
     # Validate that the email matches the intended recipient
     if form_result.recipient_email and email.lower() != form_result.recipient_email.lower():
-        flash('Email não autorizado para acessar este resultado.', 'error')
-        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
-            return jsonify({'success': False, 'error': 'Email não autorizado para acessar este resultado.'}), 403
-        return redirect(url_for('shared_results.verify_share', share_id=share_id))
-    
+        return answer('Email não autorizado para acessar este resultado.', 'error', 403)
+
     # Generate new OTP code and create record
     otp = generate_otp_code()
-    otp_code = create_otp_record(share_id, email, otp)
-    
+    create_otp_record(share_id, email, otp)
+
     # Send OTP email using utils (will automatically get patient name)
     if send_otp_email(email, otp):
-        flash('Código enviado com sucesso!', 'success')
-        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
-            return jsonify({'success': True})
-        return redirect(url_for('shared_results.verify_share', share_id=share_id))
-    else:
-        flash('Erro ao enviar código.', 'error')
-        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
-            return jsonify({'success': False, 'error': 'Erro ao enviar código.'}), 500
-        return redirect(url_for('shared_results.verify_share', share_id=share_id))
+        return answer('Código enviado com sucesso!', 'success', 200)
+    return answer('Erro ao enviar código.', 'error', 500)
 
 
 @bp.route('/view-shared-result/<share_id>')
