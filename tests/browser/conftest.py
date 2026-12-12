@@ -46,7 +46,8 @@ def browser(browser_artifacts):
 def context_factory(browser, request):
     contexts = []
     errors = []
-    def make():
+    def make(allowed_hosts=()):
+        """allowed_hosts: hosts whose requests the test answers itself (page.route), so none leaves the stack."""
         context = browser.new_context(
             base_url="https://nginx",
             ignore_https_errors=True,
@@ -59,7 +60,7 @@ def context_factory(browser, request):
         # The internal Compose network prevents egress. Report unexpected requests too.
         context.on('request', lambda request: errors.append('Unexpected browser host: ' + request.url)
                    if urlsplit(request.url).scheme in ('http', 'https')
-                   and urlsplit(request.url).hostname != 'nginx' else None)
+                   and urlsplit(request.url).hostname not in ('nginx', *allowed_hosts) else None)
         context.on(
             "page",
             lambda page: page.on("pageerror", lambda error: errors.append(str(error))),

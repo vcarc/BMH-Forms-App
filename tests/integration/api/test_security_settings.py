@@ -5,10 +5,13 @@ The clock is controlled, so delays and the one-hour expiry are checked without w
 """
 import json
 import os
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 import pytest
+import requests
 from sqlalchemy import text
 from sqlalchemy.engine import URL
 
@@ -23,6 +26,8 @@ pytestmark = [pytest.mark.needs_mysql,
 
 PASSWORD = 'Synthetic-Pass-123!'
 PROFESSIONAL, OTHER, ADMIN = 'professional@example.test', 'colleague@example.test', 'admin@example.test'
+# Professionals of one clinic, signing in at the same time from one address.
+CLINIC = [f'clinic{number}@example.test' for number in range(12)]
 COOLDOWN = 'Muitas tentativas. Aguarde antes de tentar novamente.'
 # Written by a panel save on staging on 2026-12-11: no delay schedule, so every login failed with KeyError.
 STAGING_ROW = '{"free_attempts": 4, "session_key": "login_attempts"}'
@@ -53,8 +58,9 @@ def mysql_app():
     with application.app_context():
         db.drop_all()
         db.create_all()
-        for index, (email, admin) in enumerate(((PROFESSIONAL, False), (OTHER, False), (ADMIN, True)), 1):
-            user = User(email=email, full_name=f'Synthetic User {index}', cpf=f'3000000000{index}',
+        people = [(PROFESSIONAL, False), (OTHER, False), (ADMIN, True)] + [(email, False) for email in CLINIC]
+        for index, (email, admin) in enumerate(people, 1):
+            user = User(email=email, full_name=f'Synthetic User {index}', cpf=f'300000000{index:02d}',
                         is_confirmed=True, is_cvs_member=True, is_admin=admin)
             user.set_password(PASSWORD)
             db.session.add(user)
@@ -294,3 +300,221 @@ def test_health_reports_whether_the_stored_settings_can_be_read(site, row, healt
     if not healthy:
         # Login still works on the defaults for the field it cannot read.
         assert_signed_in(site, PROFESSIONAL)
+
+
+# ---- CAPTCHA before the password, once protection is active ----
+# Google's verification is replaced by these answers, so the tests decide every score and failure. A token reads
+# "pass:<score>:<action>:<unique>"; Google accepts each token once, as the real service does.
+
+class FakeGoogle:
+    def __init__(self):
+        self.used, self.lock, self.calls = set(), threading.Lock(), 0
+
+    def __call__(self, url, data, timeout):
+        token = data['response']
+        with self.lock:
+            self.calls += 1
+            reused = token in self.used
+            self.used.add(token)
+        if token == 'outage':
+            raise requests.exceptions.ConnectionError('Google unreachable')
+        if token == 'bad-gateway':
+            return Answer(None)
+        if reused:
+            return Answer({'success': False, 'error-codes': ['timeout-or-duplicate']})
+        if token.startswith('pass:'):
+            _, score, action, _ = token.split(':')
+            return Answer({'success': True, 'score': float(score), 'action': action})
+        return Answer({'success': False, 'error-codes': ['invalid-input-response']})
+
+
+class Answer:
+    def __init__(self, body):
+        self.body = body
+
+    def json(self):
+        if self.body is None:
+            raise json.JSONDecodeError('not JSON', '<html>', 0)
+        return self.body
+
+
+TOKENS = iter(range(10 ** 6))
+REFUSED = 'Falha na verificação de segurança. Tente novamente.'
+
+
+def token(score=0.9, action='login'):
+    return f'pass:{score}:{action}:{next(TOKENS)}'
+
+
+@pytest.fixture
+def google(site):
+    site.config.update(RECAPTCHA_SITE_KEY='synthetic-site-key', RECAPTCHA_SECRET_KEY='synthetic-secret')
+    fake = FakeGoogle()
+    try:
+        with patch('app.blueprints.auth.utils.requests.post', side_effect=fake):
+            yield fake
+    finally:
+        site.config.update(RECAPTCHA_SITE_KEY=None, RECAPTCHA_SECRET_KEY=None)
+
+
+def submit(site, email, password=PASSWORD, captcha=None):
+    client = site.test_client()
+    data = {'email': email, 'password': password}
+    if captcha:
+        data['recaptcha_token'] = captcha
+    response = client.post('/login', data=data)
+    return client, response
+
+
+def signed_in(response):
+    return response.status_code == 302 and response.location.endswith('/home/')
+
+
+def failures(site, email=PROFESSIONAL):
+    with site.app_context():
+        rows = db.session.execute(text('SELECT attempt_count, attempted_at FROM security_attempts WHERE email = :email '
+                                       'ORDER BY attempt_count'), {'email': email}).all()
+        db.session.remove()
+    return [tuple(row) for row in rows]
+
+
+def reach_threshold(site, clock, email=PROFESSIONAL):
+    """The default threshold (5): four wrong passwords make the next attempt need the CAPTCHA."""
+    for _ in range(4):
+        clock['value'] += timedelta(seconds=1)
+        _, response = submit(site, email, 'wrong-password')
+        assert response.status_code == 200
+    assert attempts(site, email)['requires_captcha']
+
+
+def test_before_the_threshold_no_captcha_is_asked(site, clock, google):
+    for _ in range(3):
+        clock['value'] += timedelta(seconds=1)
+        submit(site, PROFESSIONAL, 'wrong-password')
+    _, response = submit(site, PROFESSIONAL)
+    assert signed_in(response) and google.calls == 0
+    _, response = submit(site, ADMIN)
+    assert signed_in(response)
+
+
+@pytest.mark.parametrize('captcha', [None, 'invalid-token', 'reused', token(action='forgot_password'), token(score=0.4)],
+                         ids=['missing', 'invalid', 'reused', 'other-action', 'score-below-minimum'])
+def test_past_the_threshold_a_right_password_without_a_passing_captcha_is_refused_unchecked(site, clock, google, captcha):
+    reach_threshold(site, clock)
+    if captcha == 'reused':
+        # Google has already answered for this token once.
+        captcha = token()
+        google.used.add(captcha)
+    before = failures(site)
+    with patch.object(User, 'check_password', autospec=True, side_effect=User.check_password) as checked:
+        _, response = submit(site, PROFESSIONAL, captcha=captcha)
+    assert response.status_code == 200 and REFUSED in response.get_data(as_text=True)
+    assert PASSWORD not in response.get_data(as_text=True)
+    assert checked.call_count == 0, 'the password must not be checked without a passing CAPTCHA'
+    # Nothing is recorded: no new failure, no new or longer delay.
+    assert failures(site) == before
+    # The refusal page loads the CAPTCHA, so the next submission gets a fresh token and signs in.
+    assert 'data-requires-captcha="true"' in response.get_data(as_text=True)
+    _, response = submit(site, PROFESSIONAL, captcha=token())
+    assert signed_in(response)
+
+
+def test_the_stored_permissive_minimum_score_is_used_and_an_equal_score_passes(site, clock, google):
+    store(site, '0.1', key='recaptcha_minimum_score')
+    with site.app_context():
+        db.session.execute(text("UPDATE security_settings SET setting_type = 'float' WHERE setting_key = 'recaptcha_minimum_score'"))
+        db.session.commit()
+        db.session.remove()
+    reach_threshold(site, clock)
+    assert REFUSED in submit(site, PROFESSIONAL, captcha=token(score=0.09))[1].get_data(as_text=True)
+    assert signed_in(submit(site, PROFESSIONAL, captcha=token(score=0.1))[1])
+    reach_threshold(site, clock, OTHER)
+    # 0.3 is below the configuration's own default (0.5) but above the stored 0.1.
+    assert signed_in(submit(site, OTHER, captcha=token(score=0.3))[1])
+
+
+def test_a_score_at_the_default_minimum_passes(site, clock, google):
+    reach_threshold(site, clock)
+    assert signed_in(submit(site, PROFESSIONAL, captcha=token(score=0.5))[1])
+
+
+@pytest.mark.parametrize('captcha', ['outage', 'bad-gateway'])
+def test_google_unavailable_lets_the_password_decide(site, clock, google, captcha):
+    reach_threshold(site, clock)
+    assert REFUSED not in submit(site, PROFESSIONAL, 'wrong-password', captcha=captcha)[1].get_data(as_text=True)
+    assert signed_in(submit(site, PROFESSIONAL, captcha=captcha)[1])
+
+
+def test_during_a_delay_the_right_password_with_the_captcha_signs_in_and_a_failed_captcha_changes_nothing(site, clock, google):
+    reach_threshold(site, clock)
+    clock['value'] += timedelta(seconds=1)
+    _, response = submit(site, PROFESSIONAL, 'wrong-password', captcha=token())
+    assert COOLDOWN in response.get_data(as_text=True)
+    delay = attempts(site, PROFESSIONAL)
+    assert delay['is_in_cooldown'] and delay['requires_captcha']
+    before = failures(site)
+    # A wrong password with a passing CAPTCHA is still refused by the delay, and not recorded.
+    assert COOLDOWN in submit(site, PROFESSIONAL, 'wrong-password', captcha=token())[1].get_data(as_text=True)
+    # A failed CAPTCHA neither records a failure nor moves the end of the delay.
+    assert REFUSED in submit(site, PROFESSIONAL, captcha='invalid-token')[1].get_data(as_text=True)
+    assert failures(site) == before
+    assert attempts(site, PROFESSIONAL)['remaining_seconds'] == delay['remaining_seconds']
+    # Another account is not affected.
+    assert signed_in(submit(site, OTHER)[1])
+    # The owner, with the right password and a passing CAPTCHA, does not wait.
+    assert signed_in(submit(site, PROFESSIONAL, captcha=token())[1])
+    assert failures(site) == []
+
+
+def test_a_threshold_above_the_free_attempts_is_reached(site, clock, google):
+    store(site, '{"free_attempts": 2, "delay_schedule": {"3": 1}, "captcha_threshold": 4}')
+    for _ in range(3):
+        clock['value'] += timedelta(seconds=1)
+        submit(site, PROFESSIONAL, 'wrong-password', captcha=token())
+    # The delay ends; the three failures of the hour still count towards the threshold.
+    clock['value'] += timedelta(minutes=1, seconds=1)
+    info = attempts(site, PROFESSIONAL)
+    assert not info['is_in_cooldown'] and info['requires_captcha']
+    assert REFUSED in submit(site, PROFESSIONAL)[1].get_data(as_text=True)
+    assert signed_in(submit(site, PROFESSIONAL, captcha=token())[1])
+
+
+def test_an_administrator_clearing_the_attempts_restores_login_without_captcha(site, clock, google):
+    reach_threshold(site, clock)
+    admin = submit(site, ADMIN)[0]
+    response = admin.post('/admin/security/clear-attempts', data={'email': PROFESSIONAL})
+    assert response.status_code == 302 and failures(site) == []
+    assert signed_in(submit(site, PROFESSIONAL)[1])
+
+
+def test_with_recaptcha_disabled_the_password_decides_as_before(site, clock, google):
+    store(site, 'false', key='recaptcha_enabled')
+    with site.app_context():
+        db.session.execute(text("UPDATE security_settings SET setting_type = 'bool' WHERE setting_key = 'recaptcha_enabled'"))
+        db.session.commit()
+        db.session.remove()
+    for _ in range(4):
+        clock['value'] += timedelta(seconds=1)
+        submit(site, PROFESSIONAL, 'wrong-password')
+    assert not attempts(site, PROFESSIONAL)['requires_captcha']
+    assert signed_in(submit(site, PROFESSIONAL)[1]) and google.calls == 0
+
+
+def test_a_clinic_signs_in_at_once_while_one_account_is_protected(site, clock, google):
+    reach_threshold(site, clock)
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        clinic = list(pool.map(lambda email: signed_in(submit(site, email)[1]), CLINIC))
+        # Concurrent guesses at the protected account, each without a passing CAPTCHA: none is checked or recorded.
+        before = failures(site)
+        guesses = list(pool.map(lambda _: submit(site, PROFESSIONAL, captcha='invalid-token')[1].get_data(as_text=True), range(8)))
+    assert all(clinic)
+    assert all(REFUSED in page for page in guesses)
+    assert failures(site) == before
+
+
+def test_one_token_sent_concurrently_signs_in_at_most_once(site, clock, google):
+    reach_threshold(site, clock)
+    shared = token()
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        results = list(pool.map(lambda _: signed_in(submit(site, PROFESSIONAL, captcha=shared)[1]), range(5)))
+    assert results.count(True) == 1
