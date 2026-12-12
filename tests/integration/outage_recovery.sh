@@ -12,3 +12,19 @@ for service in redis db; do
   docker compose unpause "$service"
   docker compose exec -T web python /test-support/assert_health.py 200
 done
+
+# Recreate the application on the same database, as a deployment does: the security settings an administrator saved
+# during the browser tests are read again, login works for an administrator and a professional, and the row is unchanged.
+settings() {
+  docker compose exec -T -e MYSQL_PWD=synthetic-test-user db \
+    mysql -ubmh_test -N bmh_db -e "SELECT setting_value FROM security_settings WHERE setting_key = 'rate_limit_login'"
+}
+before=$(settings)
+test -n "$before"
+docker compose up -d --no-deps --force-recreate --wait web
+docker compose exec -T web python /test-support/assert_health.py 200
+# Nginx resolves the application's address when it loads its configuration.
+docker compose exec -T nginx nginx -s reload
+docker compose run --rm --no-deps browser python -m pytest -q -p no:cacheprovider --timeout=180 \
+  tests/browser/test_form_validation.py -k test_security_settings
+test "$(settings)" = "$before"
