@@ -52,7 +52,7 @@
     # Rate limit rejections are not outages: 429 keeps them apart from the 503 maintenance page.
     limit_req_status 429;
     limit_req_zone $binary_remote_addr zone=api:10m rate=30r/m;
-    limit_req_zone $binary_remote_addr zone=general:10m rate=100r/m;
+    limit_req_zone $binary_remote_addr zone=general:10m rate=300r/m;
 
     # Security headers. "merge" keeps them in blocks that add their own headers
     # (the HTTPS server adds HSTS); by default nginx would drop them there.
@@ -173,7 +173,7 @@
 
         # General rate limiting
         location / {
-            limit_req zone=general burst=50 nodelay;
+            limit_req zone=general burst=100 nodelay;
             proxy_pass http://flask_app;
 
             # Timeouts
