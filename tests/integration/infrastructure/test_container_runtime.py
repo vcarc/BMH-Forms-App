@@ -282,30 +282,40 @@ print(json.dumps(statuses))
             self.assertEqual(result, 'refused', name)
 
     def test_production_rate_limit_rejects_excess_requests(self):
-        # A concurrent burst exceeds the configured allowance even on a slow runner.
+        """Per address: 300 requests a minute with a burst of 100 on pages, 30 with 10 on /admin/, none on static files; excess is refused at once (429).
+
+        One address making 100 requests at once (about 20 professionals of one clinic opening five pages each) is served in full;
+        the old general limit (burst 50) refused about half. Concurrent bursts are used, so the result does not depend on the runner's speed."""
+        # The earlier tests use the same probe address; at 5 a second, the general allowance is full again after 20 seconds.
+        time.sleep(21)
         probe = r"""import concurrent.futures, json, ssl, sys, urllib.request, urllib.error
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, request, fp, code, message, headers, newurl):
         return None
 opener = urllib.request.build_opener(NoRedirect, urllib.request.HTTPSHandler(context=ssl._create_unverified_context()))
-def request(_):
+def request(path):
     try:
-        with opener.open(sys.argv[1], timeout=3) as response:
+        with opener.open('https://' + sys.argv[1] + path, timeout=5) as response:
             return response.status
     except urllib.error.HTTPError as error:
         return error.code
-with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
-    statuses = list(pool.map(request, range(80)))
-# Rate limited requests are rejected with status 429.
-print(json.dumps(dict(accepted=statuses.count(200), rejected=statuses.count(429))))
+def burst(path, count):
+    with concurrent.futures.ThreadPoolExecutor(max_workers=25) as pool:
+        statuses = list(pool.map(request, [path] * count))
+    return dict(accepted=sum(status != 429 for status in statuses), rejected=statuses.count(429))
+print(json.dumps(dict(clinic=burst('/login', 100), excess=burst('/login', 80),
+                      static=burst('/static/releases/any/app.css', 150), admin=burst('/admin/importar', 20))))
 """
-        result = json.loads(docker('run', '--rm', '--network', self.network, '--entrypoint', 'python',
-                                  self.web_image, '-c', probe, 'https://' + self.domain + '/login'))
-        self.assertGreater(result['accepted'], 0, result)
-        self.assertGreater(result['rejected'], 0, result)
-        self.assertIn('by zone "general"', docker('logs', self.nginx))
+        result = json.loads(self.probe(probe, self.domain))
+        self.assertEqual(result['clinic'], dict(accepted=100, rejected=0), result)
+        self.assertGreater(result['excess']['rejected'], 0, result)
+        self.assertEqual(result['static']['rejected'], 0, result)
+        self.assertGreater(result['admin']['rejected'], 0, result)
+        logs = docker('logs', self.nginx)
+        self.assertIn('by zone "general"', logs)
+        self.assertIn('by zone "api"', logs)
         # The login page has no limit of its own: its only limit is the general one.
-        self.assertNotIn('by zone "login"', docker('logs', self.nginx))
+        self.assertNotIn('by zone "login"', logs)
 
     def probe(self, code, *arguments):
         """Run a Python client on the same network as the Nginx under test; its output is what the test reads."""

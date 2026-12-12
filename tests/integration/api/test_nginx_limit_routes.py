@@ -17,3 +17,11 @@ def test_every_rate_limited_location_matches_a_route_of_the_application(app):
         else:
             matching = [rule for rule in rules if rule.startswith(path)]
         assert matching, f'location {modifier} {path} limits requests, but the application has no such route'
+
+
+def test_the_limits_are_per_address_and_refuse_excess_at_once():
+    """Pages: 300 a minute, burst 100, for professionals sharing a clinic's address; /admin/: 30 a minute, burst 10; no login-only limit."""
+    zones = dict(re.findall(r'limit_req_zone \$binary_remote_addr zone=(\w+):10m rate=(\d+r/m);', CONFIG))
+    assert zones == {'api': '30r/m', 'general': '300r/m'}
+    assert sorted(re.findall(r'limit_req zone=(\w+ burst=\d+) nodelay;', CONFIG)) == ['api burst=10'] * 2 + ['general burst=100']
+    assert 'limit_req_status 429;' in CONFIG

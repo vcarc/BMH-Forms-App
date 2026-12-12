@@ -8,7 +8,7 @@ import json
 
 from application import create_stack_app, create_stack_migration_app
 from app.extensions import db
-from app.models import User, Patient, FormResult, UserResponse
+from app.models import User, Patient, FormResult, SecuritySettings, UserResponse
 from app.services.time_service import TimeService
 
 migration_app = create_stack_migration_app()
@@ -84,6 +84,8 @@ with app.app_context():
                     answer=str(answer),
                 )
             )
+    # The stack has reCAPTCHA keys; it stays off unless a test turns it on (test_login_protection).
+    SecuritySettings.set_setting('recaptcha_enabled', False, 'bool')
     db.session.commit()
     # Re-running upgrades on a populated current schema must preserve data.
     initialize_database(migration_app)
