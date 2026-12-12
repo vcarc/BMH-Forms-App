@@ -1038,93 +1038,109 @@ def security_panel():
                          security_settings=security_settings,
                          blocked_users=blocked_users)
 
+# The settings the security panel saves, their stored type, and the ranges its form already allows.
+SECURITY_SETTING_TYPES = {
+    'recaptcha_enabled': 'bool',
+    'recaptcha_minimum_score': 'float',
+    'rate_limit_login': 'json',
+    'rate_limit_forgot_password': 'json',
+    'password_policy': 'json',
+}
+RATE_LIMIT_FIELDS = {
+    'free_attempts_field': ('free_attempts', 0, 20),
+    'captcha_threshold_field': ('captcha_threshold', 1, 20),
+}
+DELAY_MINUTES_RANGE = (1, 60)
+PASSWORD_POLICY_FIELDS = {
+    'min_length_field': ('min_length', int),
+    'max_length_field': ('max_length', int),
+    'requires_uppercase_field': ('requires_uppercase', bool),
+    'requires_lowercase_field': ('requires_lowercase', bool),
+    'requires_number_field': ('requires_number', bool),
+    'requires_special_field': ('requires_special', bool),
+}
+
+
+def whole_number(text, minimum=None, maximum=None):
+    """The submitted whole number; ValueError when it is missing, not a number or out of range."""
+    value = int(text)
+    if (minimum is not None and value < minimum) or (maximum is not None and value > maximum):
+        raise ValueError('out of range')
+    return value
+
+
+def updated_security_setting(setting_key, form):
+    """The complete value to store: the settings in effect with the one submitted field changed.
+
+    Raises ValueError for a malformed submission, so nothing is stored.
+    """
+    from app.blueprints.auth.utils import load_rate_limit_config
+    from app.services.security_management_service import SecurityManagementService
+    setting_type = SECURITY_SETTING_TYPES[setting_key]
+    if setting_type == 'bool':
+        if form.get('setting_value') not in ('true', 'false'):
+            raise ValueError('not a yes or no')
+        return form['setting_value'] == 'true'
+    if setting_type == 'float':
+        value = float(form.get('setting_value', ''))
+        if not 0 <= value <= 1:
+            raise ValueError('out of range')
+        return value
+    if setting_key == 'password_policy':
+        value = SecurityManagementService()._get_password_policy()
+        marker = next((marker for marker in PASSWORD_POLICY_FIELDS if form.get(marker)), None)
+        if marker is None:
+            raise ValueError('no field')
+        field, kind = PASSWORD_POLICY_FIELDS[marker]
+        if kind is bool:
+            if form.get('setting_value') not in ('true', 'false'):
+                raise ValueError('not a yes or no')
+            value[field] = form['setting_value'] == 'true'
+        else:
+            value[field] = whole_number(form.get('setting_value'), minimum=0)
+        return value
+    # Rate limits: start from what is in effect, so every field is stored, numbered keys included.
+    value, _ = load_rate_limit_config(setting_key.removeprefix('rate_limit_'))
+    if form.get('delay_schedule_field'):
+        attempt = whole_number(form.get('attempt_number'), minimum=1)
+        value['delay_schedule'][attempt] = whole_number(form.get('delay_minutes'), *DELAY_MINUTES_RANGE)
+        value['delay_schedule'] = dict(sorted(value['delay_schedule'].items()))
+        return value
+    marker = next((marker for marker in RATE_LIMIT_FIELDS if form.get(marker)), None)
+    if marker is None:
+        raise ValueError('no field')
+    field, minimum, maximum = RATE_LIMIT_FIELDS[marker]
+    value[field] = whole_number(form.get('setting_value'), minimum, maximum)
+    return value
+
+
 @bp.route('/security/update-setting', methods=['POST'])
 @admin_required
 def update_security_setting():
     """Update a security setting"""
     from app.services.security_management_service import SecurityManagementService
-    from app.models import SecuritySettings
-    import json
-    
+
     setting_key = request.form.get('setting_key')
-    setting_type = request.form.get('setting_type', 'string')
-    
     if not setting_key:
         flash('Chave de configuração é obrigatória.', 'error')
         return redirect(url_for('admin.security_panel') + '#settings')
-    
-    # Get admin user ID
-    admin_id = session.get('user_id')
-    
-    # Handle JSON settings (rate limits, password policy) - need to merge with existing
-    if setting_type == 'json':
-        # Get existing value
-        existing_value = SecuritySettings.get_setting(setting_key, None)
-        if existing_value and isinstance(existing_value, dict):
-            # Merge with new value
-            new_value = existing_value.copy()
-        else:
-            # Get default from config
-            from flask import current_app
-            if setting_key.startswith('rate_limit_'):
-                attempt_type = setting_key.replace('rate_limit_', '')
-                default_configs = current_app.config.get('DEFAULT_RATE_LIMIT_CONFIGS', {})
-                new_value = default_configs.get(attempt_type, {}).copy()
-            elif setting_key == 'password_policy':
-                new_value = current_app.config.get('DEFAULT_PASSWORD_POLICY', {}).copy()
-            else:
-                new_value = {}
-        
-        # Update specific field
-        if request.form.get('free_attempts_field'):
-            new_value['free_attempts'] = int(request.form.get('setting_value', 0))
-        elif request.form.get('captcha_threshold_field'):
-            new_value['captcha_threshold'] = int(request.form.get('setting_value', 0))
-        elif request.form.get('delay_schedule_field'):
-            attempt_number = int(request.form.get('attempt_number', 0))
-            delay_minutes = int(request.form.get('delay_minutes', 0))
-            if 'delay_schedule' not in new_value:
-                new_value['delay_schedule'] = {}
-            new_value['delay_schedule'][attempt_number] = delay_minutes
-        elif request.form.get('min_length_field'):
-            new_value['min_length'] = int(request.form.get('setting_value', 8))
-        elif request.form.get('max_length_field'):
-            new_value['max_length'] = int(request.form.get('setting_value', 128))
-        elif request.form.get('requires_uppercase_field'):
-            new_value['requires_uppercase'] = request.form.get('setting_value') == 'true'
-        elif request.form.get('requires_lowercase_field'):
-            new_value['requires_lowercase'] = request.form.get('setting_value') == 'true'
-        elif request.form.get('requires_number_field'):
-            new_value['requires_number'] = request.form.get('setting_value') == 'true'
-        elif request.form.get('requires_special_field'):
-            new_value['requires_special'] = request.form.get('setting_value') == 'true'
-        
-        # Ensure required fields are present for rate limits
-        if setting_key.startswith('rate_limit_'):
-            if 'session_key' not in new_value:
-                attempt_type = setting_key.replace('rate_limit_', '')
-                new_value['session_key'] = f'{attempt_type}_attempts'
-        
-        setting_value = new_value
-    elif setting_type == 'bool':
-        # Convert string 'true'/'false' to boolean
-        setting_value = request.form.get('setting_value') == 'true'
-    else:
-        setting_value = request.form.get('setting_value')
-    
+    if setting_key not in SECURITY_SETTING_TYPES:
+        flash('Configuração desconhecida. Nada foi alterado.', 'error')
+        return redirect(url_for('admin.security_panel') + '#settings')
+    try:
+        setting_value = updated_security_setting(setting_key, request.form)
+    except (TypeError, ValueError):
+        flash('Valor inválido. Nada foi alterado.', 'error')
+        return redirect(url_for('admin.security_panel') + '#settings')
+
     service = SecurityManagementService()
     success, message = service.update_security_setting(
         setting_key=setting_key,
         value=setting_value,
-        setting_type=setting_type,
-        admin_id=admin_id
+        setting_type=SECURITY_SETTING_TYPES[setting_key],
+        admin_id=session.get('user_id')
     )
-    
-    if success:
-        flash(message, 'success')
-    else:
-        flash(message, 'error')
-    
+    flash(message, 'success' if success else 'error')
     return redirect(url_for('admin.security_panel') + '#settings')
 
 @bp.route('/security/clear-attempts', methods=['POST'])

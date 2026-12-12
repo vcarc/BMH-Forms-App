@@ -23,6 +23,17 @@ from flask import current_app
 logger = logging.getLogger(__name__)
 
 
+# Shown in the security panel; the password checks at registration and reset are separate and unchanged.
+PASSWORD_POLICY_DEFAULTS = {
+    'min_length': 8,
+    'max_length': 128,
+    'requires_uppercase': True,
+    'requires_lowercase': True,
+    'requires_number': True,
+    'requires_special': True,
+}
+
+
 class SecurityManagementService:
     """
     Security management service for admin operations.
@@ -332,24 +343,12 @@ class SecurityManagementService:
         }
     
     def _get_password_policy(self) -> Dict:
-        """Get password policy from database first, then config defaults"""
-        app = current_app._get_current_object()
-        
-        # Try to get from database
+        """The stored password policy over the defaults, field by field; a missing field keeps its default."""
         db_policy = SecuritySettings.get_setting('password_policy', None)
-        if db_policy and isinstance(db_policy, dict):
-            return db_policy
-        
-        # Fallback to config defaults
-        default_policy = app.config.get('DEFAULT_PASSWORD_POLICY', {
-            'min_length': 8,
-            'max_length': 128,
-            'requires_uppercase': True,
-            'requires_lowercase': True,
-            'requires_number': True,
-            'requires_special': True
-        })
-        return default_policy
+        policy = dict(PASSWORD_POLICY_DEFAULTS)
+        if isinstance(db_policy, dict):
+            policy.update(db_policy)
+        return policy
     
     def _mask_key(self, key: str, visible_chars: int = 4) -> str:
         """Mask a secret key showing only first and last few characters"""
