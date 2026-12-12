@@ -154,7 +154,13 @@ def create_app(test_config=None):
             # Check Redis connection (if configured)
             if app.config.get('CACHE_TYPE') == 'RedisCache':
                 cache.get('health_check')
-            
+
+            # Login reads these settings on every attempt: one that cannot be read is not ready for traffic.
+            from app.blueprints.auth.utils import RATE_LIMIT_CONFIGS, load_rate_limit_config
+            for attempt_type in RATE_LIMIT_CONFIGS:
+                if load_rate_limit_config(attempt_type)[1]:
+                    raise RuntimeError(f'Stored {attempt_type} rate limit settings cannot be read')
+
             return jsonify(payload), 200
         except Exception as e:
             app.logger.error(f'Health check failed: {str(e)}')
