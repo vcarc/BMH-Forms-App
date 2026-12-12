@@ -1,6 +1,8 @@
 """Forms explain a missing or malformed value in Portuguese, under the field, instead of the browser's own tooltip in its interface language;
 nothing is sent and no button is left loading. The rules are the ones the templates already declare."""
 
+import json
+
 import pytest
 from playwright.sync_api import expect
 
@@ -62,7 +64,7 @@ def test_an_invalid_form_is_explained_in_portuguese_and_nothing_is_sent(context_
     assert_refused(page, form, form.locator('button[type="submit"]').first, messages)
 
 
-def test_security_settings_reuse_their_helper_text_and_a_valid_value_is_submitted(context_factory):
+def test_security_settings_reuse_their_helper_text_and_a_valid_value_is_saved(context_factory, database):
     page = open_page(context_factory, "admin", "/admin/seguranca")
     page.locator('[data-tab-target="content-settings"]').click()
     score = page.locator('input[aria-describedby="recaptcha-score-help"]')
@@ -85,9 +87,14 @@ def test_security_settings_reuse_their_helper_text_and_a_valid_value_is_submitte
     attempts.fill("")
     assert_refused(page, attempts_form, attempts_form.locator('button[type="submit"]'), ["Campo obrigatório"])
 
-    # A valid value is submitted. The request is stopped before it reaches the server: saving this setting is not part of this check.
+    # A valid value is saved: the value in effect, so the rest of the suite runs on the same settings.
     attempts.fill(original)
-    page.route("**/admin/security/update-setting", lambda route: route.abort())
-    with page.expect_request("**/admin/security/update-setting") as request:
-        attempts_form.locator('button[type="submit"]').click()
-    assert f"setting_value={original}" in request.value.post_data
+    attempts_form.locator('button[type="submit"]').click()
+    expect(page.get_by_text("Configuração atualizada com sucesso.")).to_be_visible()
+    page.locator('[data-tab-target="content-settings"]').click()
+    expect(page.locator("form", has_text="Número de tentativas sem atraso").first.locator('input[type="number"]')).to_have_value(original)
+    # The whole setting is stored, not only the field saved, so login keeps working.
+    row = json.loads(database("SELECT setting_value FROM security_settings WHERE setting_key = 'rate_limit_login'")[0]["setting_value"])
+    assert row["free_attempts"] == int(original) and row["delay_schedule"] and "captcha_threshold" in row
+    for role in ("admin", "owner"):
+        login(context_factory().new_page(), role)
