@@ -166,28 +166,13 @@ class TestConfiguration(unittest.TestCase):
             for key, value in actual.items()
         }
         self.assertEqual(actual, expected)
-        # These were development-only; inheritance must not change production fallbacks.
+        # Security defaults live in the code that applies them, the same in every environment.
         self.assertNotIn("DEFAULT_RATE_LIMIT_CONFIGS", app.config)
         self.assertNotIn("DEFAULT_PASSWORD_POLICY", app.config)
         # Only routes that name a limit are limited; there is no application-wide daily cap.
         self.assertNotIn("RATELIMIT_DEFAULT", app.config)
 
     def test_mutable_settings_are_isolated_between_applications(self):
-        with patch("dotenv.load_dotenv"):
-            first, second = Flask("first"), Flask("second")
-            configure_app(first, env="development")
-            configure_app(second, env="development")
-        first.config["DEFAULT_PASSWORD_POLICY"]["min_length"] = 999
-        first.config["DEFAULT_RATE_LIMIT_CONFIGS"]["login"]["delay_schedule"][5] = 999
-        self.assertEqual(second.config["DEFAULT_PASSWORD_POLICY"]["min_length"], 8)
-        self.assertEqual(
-            second.config["DEFAULT_RATE_LIMIT_CONFIGS"]["login"]["delay_schedule"][5], 1
-        )
-        self.assertEqual(DevelopmentConfig.DEFAULT_PASSWORD_POLICY["min_length"], 8)
-        self.assertEqual(
-            DevelopmentConfig.DEFAULT_RATE_LIMIT_CONFIGS["login"]["delay_schedule"][5],
-            1,
-        )
         with patch.object(ProductionConfig, "init_app"):
             first, second = Flask("prod-first"), Flask("prod-second")
             configure_app(first, env="production")

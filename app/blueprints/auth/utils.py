@@ -1,3 +1,4 @@
+import copy
 import re
 import secrets
 import unicodedata
@@ -153,7 +154,7 @@ def capitalize_name_word(word):
     """Capitalize a word and each part of it after a hyphen, apostrophe or period (D'Ávila, Ana-Maria, Jr.)."""
     return ''.join(part.capitalize() for part in re.split("([-'\u2019.])", word))
 
-# Legacy constant for backward compatibility - use get_rate_limit_config() instead
+# The defaults in every environment; get_rate_limit_config() applies the stored settings over them.
 RATE_LIMIT_CONFIGS = {
     'login': {
         'free_attempts': 4,
@@ -169,34 +170,68 @@ RATE_LIMIT_CONFIGS = {
     }
 }
 
+def is_count(value):
+    """A stored count: a whole number, not negative (JSON true/false are not counts)."""
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+def read_delay_schedule(value):
+    """A stored delay schedule with whole-number keys, or None when it cannot be read.
+
+    JSON stores the attempt numbers as text ("5"); the login checks look them up as numbers.
+    """
+    if not isinstance(value, dict) or not value:
+        return None
+    try:
+        schedule = {int(attempt): minutes for attempt, minutes in value.items()}
+    except (TypeError, ValueError):
+        return None
+    if len(schedule) != len(value) or not all(attempt > 0 and is_count(minutes) for attempt, minutes in schedule.items()):
+        return None
+    return dict(sorted(schedule.items()))
+
+def load_rate_limit_config(attempt_type='login'):
+    """The settings in effect: each stored field over the default, one field at a time.
+
+    Returns (config, unreadable). A missing field takes its default; so does one that cannot be read,
+    and its name is listed in unreadable. The stored row itself is never changed here.
+    """
+    from app.models import SecuritySettings
+    config = copy.deepcopy(RATE_LIMIT_CONFIGS[attempt_type])
+    row = SecuritySettings.query.filter_by(setting_key=f'rate_limit_{attempt_type}').first()
+    if row is None or row.setting_value is None:
+        return config, []
+    try:
+        stored = json.loads(row.setting_value)
+    except ValueError:
+        return config, ['setting']
+    if not isinstance(stored, dict):
+        return config, ['setting']
+    unreadable = []
+    for field in ('free_attempts', 'captcha_threshold'):
+        if field in stored:
+            if is_count(stored[field]):
+                config[field] = stored[field]
+            else:
+                unreadable.append(field)
+    if 'delay_schedule' in stored:
+        schedule = read_delay_schedule(stored['delay_schedule'])
+        if schedule is None:
+            unreadable.append('delay_schedule')
+        else:
+            config['delay_schedule'] = schedule
+    return config, unreadable
+
 def get_rate_limit_config(attempt_type='login'):
-    """
-    Get rate limit configuration with priority: Database → Config → Default
-    Returns config dict for the specified attempt type
-    """
+    """The rate limit settings in effect for login or forgot_password; the defaults when the database cannot answer."""
     try:
-        from app.models import SecuritySettings
-        from flask import current_app
-        
-        # Try to get from database first
-        db_config = SecuritySettings.get_setting(f'rate_limit_{attempt_type}', None)
-        if db_config and isinstance(db_config, dict):
-            # Ensure session_key is set (required for compatibility)
-            if 'session_key' not in db_config:
-                db_config['session_key'] = RATE_LIMIT_CONFIGS.get(attempt_type, {}).get('session_key', f'{attempt_type}_attempts')
-            return db_config
-    except Exception as e:
-        # Fall through to config defaults
-        pass
-    
-    # Fallback to config defaults
-    try:
-        from flask import current_app
-        default_configs = current_app.config.get('DEFAULT_RATE_LIMIT_CONFIGS', RATE_LIMIT_CONFIGS)
-        return default_configs.get(attempt_type, RATE_LIMIT_CONFIGS.get(attempt_type, {}))
+        config, unreadable = load_rate_limit_config(attempt_type)
     except Exception:
-        # Last resort: use hardcoded defaults
-        return RATE_LIMIT_CONFIGS.get(attempt_type, {})
+        logging.warning('Rate limit settings could not be read; the defaults apply')
+        return copy.deepcopy(RATE_LIMIT_CONFIGS[attempt_type])
+    if unreadable:
+        logging.warning('Stored %s rate limit fields cannot be read and use their defaults: %s',
+                        attempt_type, ', '.join(unreadable))
+    return config
 
 def development_recaptcha_bypass():
     """Local substitute; neither debug mode nor a production flag enables it."""

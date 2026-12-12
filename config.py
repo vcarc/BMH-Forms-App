@@ -71,29 +71,6 @@ class DevelopmentConfig(BaseConfig):
     CACHE_TIMEOUT_DATABASE_MANAGER = 180
     CACHE_TIMEOUT_PATIENTS = 60
     CACHE_TIMEOUT_FORM_RESULTS = 30
-    DEFAULT_RATE_LIMIT_CONFIGS = {
-        "login": {
-            "free_attempts": 4,
-            "delay_schedule": {5: 1, 6: 3, 7: 10},
-            "captcha_threshold": 5,
-            "session_key": "login_attempts",
-        },
-        "forgot_password": {
-            "free_attempts": 0,
-            "delay_schedule": {1: 1, 2: 3, 3: 10},
-            "captcha_threshold": 2,
-            "session_key": "reset_attempts",
-        },
-    }
-
-    DEFAULT_PASSWORD_POLICY = {
-        "min_length": 8,
-        "max_length": 128,
-        "requires_uppercase": True,
-        "requires_lowercase": True,
-        "requires_number": True,
-        "requires_special": True,
-    }
 
     def __init__(self):
         self.SECRET_KEY = os.environ.get("SECRET_KEY") or os.urandom(32).hex()
