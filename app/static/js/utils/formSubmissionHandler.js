@@ -189,7 +189,7 @@ class RecaptchaHandler {
 
         if (!this.siteKey) {
             formSubmissionDebug.error('reCAPTCHA site key missing on form');
-            this.showError('Configuração de segurança indisponível. Tente novamente mais tarde.');
+            this.showError('Verificação de segurança indisponível');
             return false;
         }
 
@@ -197,7 +197,7 @@ class RecaptchaHandler {
             const grecaptchaInstance = await this.waitForGrecaptcha();
 
             if (!grecaptchaInstance) {
-                this.showError('Não foi possível carregar a verificação de segurança. Atualize a página.');
+                this.showError('A verificação de segurança não carregou, atualize a página');
                 return false;
             }
 
@@ -221,7 +221,7 @@ class RecaptchaHandler {
             return true;
         } catch (error) {
             formSubmissionDebug.error('reCAPTCHA error:', error);
-            this.showError('Falha na verificação de segurança. Atualize a página e tente novamente.');
+            this.showError('A verificação de segurança falhou, tente novamente');
             return false;
         }
     }

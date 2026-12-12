@@ -912,11 +912,13 @@ def send_reset_email(user, token):
         logging.error(f"Error sending reset email: {str(e)}")
         return False
 
-def verify_recaptcha(recaptcha_token, action='forgot_password'):
+def verify_recaptcha(recaptcha_token, action='forgot_password', require_action=False):
     """
     Verify reCAPTCHA v3 token with Google's API
     Returns (is_valid, score, error_message)
-    Checks database setting first - if disabled, allows request even if keys exist
+    Checks database setting first - if disabled, allows request even if keys exist.
+    require_action: refuse a token made for another action (login passes True).
+    Google unreachable, or refusing our own secret, lets the request through: an outage of the check is not a user's failure.
     """
     if development_recaptcha_bypass():
         current_app.logger.info("Development-only reCAPTCHA bypass enabled")
@@ -976,6 +978,9 @@ def verify_recaptcha(recaptcha_token, action='forgot_password'):
         # Check if verification was successful
         if not result.get('success', False):
             error_codes = result.get('error-codes', [])
+            if any(code in ('missing-input-secret', 'invalid-input-secret') for code in error_codes):
+                current_app.logger.error(f"reCAPTCHA secret refused by Google: {error_codes}; allowing request")
+                return True, 1.0, None
             current_app.logger.warning(f"reCAPTCHA verification failed: {error_codes}, score: {score}")
             # Return the score even on failure for risk assessment purposes
             return False, score, f"reCAPTCHA verification failed: {', '.join(error_codes)}"
@@ -984,6 +989,8 @@ def verify_recaptcha(recaptcha_token, action='forgot_password'):
         returned_action = result.get('action', '')
         if action and returned_action != action:
             current_app.logger.warning(f"reCAPTCHA action mismatch: expected '{action}', got '{returned_action}'")
+            if require_action:
+                return False, score, 'reCAPTCHA action mismatch'
         
         # Check if score meets minimum threshold
         if score < minimum_score:
@@ -1025,6 +1032,9 @@ def get_db_attempts(email, attempt_type='login'):
     expiration_cutoff = current_time - timedelta(hours=1)
     
     valid_attempts = []
+    # Failures within the hour, including those whose delay has ended: the CAPTCHA threshold counts these,
+    # so a threshold above the free attempts is still reached.
+    recent_failures = 0
     for attempt in all_attempts:
         attempt_count = attempt.attempt_count
         attempt_time = attempt.attempted_at
@@ -1038,6 +1048,7 @@ def get_db_attempts(email, attempt_type='login'):
         if attempt_time < expiration_cutoff:
             # Attempt is older than 1 hour - skip it (will be cleaned up by scheduled task)
             continue
+        recent_failures += 1
         
         # Only apply delays after free attempts are exhausted
         if attempt_count <= free_attempts:
@@ -1093,7 +1104,8 @@ def get_db_attempts(email, attempt_type='login'):
                     'delay_minutes': delay_minutes,
                     'remaining_minutes': remaining_min,
                     'remaining_seconds': remaining_sec,
-                    'requires_captcha': (attempts_count >= config['captcha_threshold']) and is_recaptcha_configured()
+                    # During a delay every attempt needs the CAPTCHA, so a right password can still sign in, but not by guessing.
+                    'requires_captcha': is_recaptcha_configured()
                 }
             else:
                 # Cooldown expired but user still has attempts > free_attempts
@@ -1132,7 +1144,7 @@ def get_db_attempts(email, attempt_type='login'):
                 'delay_minutes': delay_minutes,
                 'remaining_minutes': max(0, int(remaining_time.total_seconds() / 60)),
                 'remaining_seconds': max(0, int(remaining_time.total_seconds() % 60)),
-                'requires_captcha': (attempts_count >= config['captcha_threshold']) and is_recaptcha_configured()
+                'requires_captcha': is_recaptcha_configured()
             }
     
     # Determine next delay and CAPTCHA requirement
@@ -1140,7 +1152,7 @@ def get_db_attempts(email, attempt_type='login'):
     next_delay_minutes = delay_schedule.get(next_attempt_count, max(delay_schedule.values())) if next_attempt_count > free_attempts else 0
     
     # Only require CAPTCHA if it's configured
-    requires_captcha = (next_attempt_count >= config['captcha_threshold']) and is_recaptcha_configured()
+    requires_captcha = (recent_failures + 1 >= config['captcha_threshold']) and is_recaptcha_configured()
     
     return {
         'has_recent_request': attempts_count > 0,
