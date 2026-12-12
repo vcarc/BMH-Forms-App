@@ -111,18 +111,12 @@ class AuthService:
                 'template_context': {'prefill_email': email}
             }
         
-        # CRITICAL: Check password FIRST before rate limiting
-        # This ensures legitimate users with correct passwords can always login,
-        # even if they're in cooldown (they may have been unblocked or cooldown expired)
-        user = User.query.filter_by(email=email).first()
-        password_correct = user and user.check_password(password)
-        
-        # Get rate limiting info
+        # Order: the account's failures, then the CAPTCHA when protection is active, then the password.
+        # Protection is active from the configured threshold (failures within the hour) and during a delay.
         login_rate_limit = get_login_attempts_db(email)
         free_attempts = login_rate_limit['free_attempts']
         requires_captcha = login_rate_limit['requires_captcha']
-        
-        # Log rate limit state for debugging (DEBUG level - only shows when debugging)
+
         current_app.logger.debug(
             f"Login attempt for {mask_email(email)}: "
             f"is_in_cooldown={login_rate_limit.get('is_in_cooldown', False)}, "
@@ -130,42 +124,36 @@ class AuthService:
             f"free_attempts={free_attempts}, "
             f"requires_captcha={requires_captcha}"
         )
-        
-        # Handle based on password result
+
+        if requires_captcha:
+            recaptcha_valid, recaptcha_score, error_msg = verify_recaptcha(recaptcha_token, 'login', require_action=True)
+            if not recaptcha_valid:
+                # The password is not checked and nothing is recorded: a refused CAPTCHA neither tests a guess
+                # nor adds to the account's failures or delays. A new submission gets a new token.
+                current_app.logger.warning(
+                    f"Login refused before the password check: reCAPTCHA failed for {mask_email(email)} "
+                    f"(error: {error_msg}, score: {recaptcha_score})"
+                )
+                return {
+                    'success': False,
+                    'user': None,
+                    'error_type': 'captcha_failed',
+                    'error_message': 'Falha na verificação de segurança. Tente novamente.',
+                    'flash_message': 'Falha na verificação de segurança. Tente novamente.',
+                    'flash_category': 'error',
+                    'template_context': {
+                        'requires_captcha': True,
+                        'captcha_site_key': current_app.config.get('RECAPTCHA_SITE_KEY'),
+                        'prefill_email': email
+                    }
+                }
+
+        user = User.query.filter_by(email=email).first()
+        password_correct = user and user.check_password(password)
+
         if password_correct:
-            # CORRECT PASSWORD - Use reCAPTCHA score for risk assessment, not hard blocking
-            # This ensures legitimate users can always login with correct credentials
-            if requires_captcha:
-                recaptcha_valid, recaptcha_score, error_msg = verify_recaptcha(recaptcha_token, 'login')
-                
-                # Log reCAPTCHA score for security monitoring (but don't block)
-                if recaptcha_score is not None:
-                    if recaptcha_score < 0.3:
-                        current_app.logger.warning(
-                            f"Very low reCAPTCHA score for successful login: {mask_email(email)} "
-                            f"(score: {recaptcha_score:.2f}) - Consider requiring additional verification"
-                        )
-                    elif recaptcha_score < 0.5:
-                        current_app.logger.info(
-                            f"Low reCAPTCHA score for successful login: {mask_email(email)} "
-                            f"(score: {recaptcha_score:.2f})"
-                        )
-                    else:
-                        current_app.logger.info(
-                            f"Successful login with good reCAPTCHA score: {mask_email(email)} "
-                            f"(score: {recaptcha_score:.2f})"
-                        )
-                
-                # If reCAPTCHA token is missing or invalid, log but don't block
-                if not recaptcha_valid:
-                    current_app.logger.warning(
-                        f"reCAPTCHA verification failed for successful login: {mask_email(email)} "
-                        f"(error: {error_msg}) - Allowing login but logging for security"
-                    )
-            
-            # Always allow login with correct password (reCAPTCHA is just for risk assessment)
+            # A right password signs in, during a delay too: past the threshold it has passed the CAPTCHA above.
             clear_login_attempts_db(email)
-            
             return {
                 'success': True,
                 'user': user,
@@ -176,41 +164,25 @@ class AuthService:
                 'template_context': {}
             }
         else:
-            # WRONG PASSWORD - Industry Standard Flow:
-            # 1. Check cooldown first (if in cooldown, block immediately)
-            # 2. If not in cooldown, verify CAPTCHA if required
-            # 3. If CAPTCHA fails, block without recording attempt (protects rate limit)
-            # 4. If CAPTCHA passes (or not required), record attempt
-            # 5. After recording, check if cooldown was triggered
-            
-            # Step 1: Check cooldown FIRST (highest priority)
-            # If user is in cooldown, block immediately - cooldown message takes priority
+            # WRONG PASSWORD: refused at once during a delay; otherwise recorded, which may start a delay.
             is_cooldown, cooldown_msg, remaining_min, remaining_sec = check_rate_limit_cooldown(
                 login_rate_limit,
                 action_name='tentar novamente'
             )
-            
-            # Additional safeguard: Check is_in_cooldown flag directly
             if not is_cooldown and login_rate_limit.get('is_in_cooldown', False):
                 remaining_min = login_rate_limit.get('remaining_minutes', 0)
                 remaining_sec = login_rate_limit.get('remaining_seconds', 0)
                 is_cooldown = True
-                current_app.logger.debug(
-                    f"Cooldown detected via direct flag check: {mask_email(email)}"
-                )
-            
+
             if is_cooldown:
-                # User is in cooldown - show time remaining (cooldown message takes priority)
                 if remaining_min is None:
                     remaining_min = login_rate_limit.get('remaining_minutes', 0)
                 if remaining_sec is None:
                     remaining_sec = login_rate_limit.get('remaining_seconds', 0)
-                
                 current_app.logger.info(
                     f"Login blocked: user in cooldown: {mask_email(email)} "
                     f"(remaining: {remaining_min}m {remaining_sec}s)"
                 )
-                
                 return {
                     'success': False,
                     'user': None,
@@ -225,107 +197,18 @@ class AuthService:
                         'prefill_email': email
                     }
                 }
-            
-            # Step 2: Check if next attempt would trigger cooldown
-            # If so, we need to record the attempt even if CAPTCHA fails, so cooldown can trigger
-            current_attempts = login_rate_limit.get('attempts_count', 0)
-            next_attempt_count = current_attempts + 1
-            would_trigger_cooldown = next_attempt_count > free_attempts
-            
-            # Step 3: Verify CAPTCHA if required
-            # verify_recaptcha() already uses the minimum score from security settings
-            # It returns False if score < configured minimum (from database or config)
-            # Industry standard: Trust the verification result - it's already configured via settings
-            captcha_failed = False
-            if requires_captcha:
-                recaptcha_valid, recaptcha_score, error_msg = verify_recaptcha(recaptcha_token, 'login')
-                
-                if not recaptcha_valid:
-                    captcha_failed = True
-                    
-                    # If this attempt would trigger cooldown, record it anyway so cooldown can trigger
-                    # This ensures cooldown always happens when it should, even if CAPTCHA fails
-                    if would_trigger_cooldown:
-                        current_app.logger.info(
-                            f"CAPTCHA failed but recording attempt to trigger cooldown: {mask_email(email)} "
-                            f"(error: {error_msg}, score: {recaptcha_score}, next_attempt={next_attempt_count})"
-                        )
-                        # Record the attempt so cooldown can trigger
-                        record_login_attempt_db(email)
-                        
-                        # Get updated attempt information after recording
-                        updated_rate_limit = get_login_attempts_db(email)
-                        
-                        # Check if user is now in cooldown after this attempt
-                        is_cooldown, cooldown_msg, remaining_min, remaining_sec = check_rate_limit_cooldown(
-                            updated_rate_limit,
-                            action_name='tentar novamente'
-                        )
-                        
-                        if is_cooldown:
-                            # User has exceeded free attempts and is now in cooldown
-                            return {
-                                'success': False,
-                                'user': None,
-                                'error_type': 'cooldown',
-                                'error_message': 'Muitas tentativas. Aguarde antes de tentar novamente.',
-                                'flash_message': 'Muitas tentativas. Aguarde antes de tentar novamente.',
-                                'flash_category': 'warning',
-                                'rate_limit_info': {
-                                    'is_rate_limited': True,
-                                    'remaining_minutes': remaining_min,
-                                    'remaining_seconds': remaining_sec
-                                },
-                                'template_context': {
-                                    'is_rate_limited': True,
-                                    'remaining_minutes': remaining_min,
-                                    'remaining_seconds': remaining_sec,
-                                    'prefill_email': email
-                                }
-                            }
-                    
-                    # If not triggering cooldown, block without recording attempt (protects rate limit)
-                    current_app.logger.warning(
-                        f"Login blocked: wrong password + reCAPTCHA failed: {mask_email(email)} "
-                        f"(error: {error_msg}, score: {recaptcha_score}) - Blocked without consuming rate limit"
-                    )
-                    return {
-                        'success': False,
-                        'user': None,
-                        'error_type': 'captcha_failed',
-                        'error_message': 'Falha na verificação de segurança. Tente novamente.',
-                        'flash_message': 'Falha na verificação de segurança. Tente novamente.',
-                        'flash_category': 'error',
-                        'template_context': {
-                            'requires_captcha': True,
-                            'captcha_site_key': current_app.config.get('RECAPTCHA_SITE_KEY'),
-                            'prefill_email': email
-                        }
-                    }
-                
-                # Log score for monitoring (verification passed, so score >= configured minimum)
-                if recaptcha_score is not None:
-                    current_app.logger.debug(
-                        f"Login attempt with reCAPTCHA score: {mask_email(email)} "
-                        f"(score: {recaptcha_score:.2f})"
-                    )
-            
-            # Step 4: Rate limiting (record attempt and check cooldown)
-            # CAPTCHA passed (or not required) - record the attempt
-            # Note: If CAPTCHA failed but would trigger cooldown, attempt was already recorded above
-            if not captcha_failed:
-                record_login_attempt_db(email)
-            
+
+            record_login_attempt_db(email)
+
             # Get updated attempt information after recording
             updated_rate_limit = get_login_attempts_db(email)
             current_attempts = updated_rate_limit['attempts_count']
-            
-            # Check if user is now in cooldown after this attempt
+
             is_cooldown, cooldown_msg, remaining_min, remaining_sec = check_rate_limit_cooldown(
                 updated_rate_limit,
                 action_name='tentar novamente'
             )
-            
+
             if is_cooldown:
                 # User has exceeded free attempts and is now in cooldown
                 return {
@@ -347,7 +230,7 @@ class AuthService:
                         'prefill_email': email
                     }
                 }
-            
+
             # Calculate remaining attempts before cooldown
             # Cooldown starts when attempt_count > free_attempts (attempt free_attempts+1 triggers cooldown)
             # Show attempts as: free_attempts, free_attempts-1, ..., 2, 1 (never 0)
