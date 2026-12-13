@@ -65,8 +65,7 @@ def open_popup(page, name):
     expect(popup).to_be_visible()
     expect(popup.locator("[data-modal-title]")).to_have_text("Enviar link de cadastro")
     expect(popup.get_by_text(name, exact=True)).to_be_visible()
-    expect(popup.get_by_text("Selecione como deseja enviar o link de cadastro.")).to_be_visible()
-    expect(popup.get_by_text("O email fica salvo no cadastro.")).to_be_visible()
+    expect(popup.get_by_text("Selecione como deseja enviar o link de cadastro")).to_be_visible()
     return popup
 
 
@@ -85,7 +84,7 @@ def test_whatsapp_opens_with_the_message_ready_and_changes_nothing(context_facto
     page.on("request", lambda request: posts.append(request.url) if request.method == "POST" else None)
     popup = open_popup(page, people["without_email"]["name"])
     expect(popup.locator("#account-link-email")).to_have_value("")
-    popup.get_by_role("button", name="Enviar pelo WhatsApp").click()
+    popup.get_by_role("button", name="WhatsApp").click()
     opened = page.evaluate("window.openedUrl")
     assert opened.startswith("https://wa.me/?text=")
     message = parse_qs(urlsplit(opened).query)["text"][0]
@@ -94,11 +93,12 @@ def test_whatsapp_opens_with_the_message_ready_and_changes_nothing(context_facto
                        "Para criar sua conta, acesse o link abaixo e:\n"
                        "1. Informe seu CPF\n2. Confira seu nome e email\n3. Crie uma senha\n\n"
                        f"{account_url}\n\n"
-                       "Após o cadastro, você receberá um email para confirmar sua conta.")
-    # Nothing sent to the server, no notification, nothing saved; Cancelar closes.
+                       "Após o cadastro, você receberá um email para confirmar sua conta.\n\n"
+                       "Atenciosamente,\nEquipe 360BMH / Casa dos Insights")
+    # Nothing sent to the server, no notification, nothing saved; the close button closes it.
     assert posts == []
     expect(page.locator("[role=alert]", has_text="enviado")).to_have_count(0)
-    popup.get_by_role("button", name="Cancelar").click()
+    popup.locator("[data-modal-close]").click()
     expect(popup).to_be_hidden()
     assert database("SELECT email FROM user WHERE cpf = :cpf", cpf=people["without_email"]["cpf"])[0]["email"] is None
 
@@ -108,7 +108,7 @@ def test_an_accented_name_with_an_apostrophe_is_encoded_safely(context_factory, 
     page.evaluate("window.open = (url) => { window.openedUrl = url; return null; }")
     popup = open_popup(page, people["with_email"]["name"])
     expect(popup.locator("#account-link-email")).to_have_value(people["with_email"]["email"])
-    popup.get_by_role("button", name="Enviar pelo WhatsApp").click()
+    popup.get_by_role("button", name="WhatsApp").click()
     opened = page.evaluate("window.openedUrl")
     assert "'" not in opened and " " not in opened
     assert parse_qs(urlsplit(opened).query)["text"][0].startswith("Olá, Ana! Seja bem-vindo(a) ao 360BMH.")
