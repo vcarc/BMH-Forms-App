@@ -492,6 +492,66 @@ class AdminService:
             logger.error("Error editing member: %s", describe_error(e))
             return False, 'Não foi possível atualizar o usuário. Tente novamente.'
     
+    ACCOUNT_LINK_RESEND_SECONDS = 60
+    ACCOUNT_ALREADY_CREATED = 'Este profissional já criou a conta. Nada foi alterado.'
+    EMAIL_IN_USE = 'Um usuário com este email já existe.'
+
+    def send_account_link(self, member_id: str, email: str) -> Tuple[str, str]:
+        """Save the email of a professional without an account and send them the link to the account creation page.
+
+        Saving does what Editar does with an email: it sets the pre-registered user's email, or creates the pre-registered
+        user of a CVS member imported without one. The professional can still use another email when creating the account.
+        Returns (flash category, message).
+        """
+        from app.blueprints.auth.utils import validate_email_format, send_account_creation_email
+        checked = validate_email_format((email or '').strip())
+        if not checked['valid']:
+            return 'error', checked['message']
+        email = checked['email']
+        # The row is locked until the commit: an account created meanwhile is seen here and never modified.
+        if str(member_id).startswith('user_'):
+            user = User.query.filter_by(id=int(str(member_id)[5:])).with_for_update().first() if str(member_id)[5:].isdigit() else None
+            member = None
+            if user is None:
+                return 'error', 'Usuário não encontrado.'
+        else:
+            member = db.session.get(CVSMember, int(member_id)) if str(member_id).isdigit() else None
+            if member is None:
+                return 'error', 'Usuário não encontrado.'
+            user = User.query.filter_by(cpf=member.cpf).with_for_update().first()
+        cpf = user.cpf if user else member.cpf
+        if user is not None and user.password_hash:
+            db.session.rollback()
+            return 'error', self.ACCOUNT_ALREADY_CREATED
+        if User.query.filter(User.email == email, User.cpf != cpf).first():
+            db.session.rollback()
+            return 'error', self.EMAIL_IN_USE
+        # Atomic in Redis: of simultaneous requests for one professional, one sends.
+        guard = f'account-link:{cpf}'
+        if not cache.add(guard, True, timeout=self.ACCOUNT_LINK_RESEND_SECONDS):
+            db.session.rollback()
+            return 'warning', 'O link já foi enviado há pouco. Aguarde um minuto para reenviar.'
+        try:
+            if user is None:
+                user = User(full_name=member.full_name, cpf=cpf, email=email, is_cvs_member=bool(member.id_dav),
+                            is_preregistered=True, password_hash=None)
+                db.session.add(user)
+            else:
+                user.email = email
+            db.session.commit()
+        except IntegrityError:
+            # Another request took the email, or the account was created at the same moment.
+            db.session.rollback()
+            cache.delete(guard)
+            existing = User.query.filter_by(cpf=cpf).first()
+            return 'error', self.ACCOUNT_ALREADY_CREATED if existing and existing.password_hash else self.EMAIL_IN_USE
+        self.cache_service.invalidate_member_caches()
+        if send_account_creation_email(user):
+            return 'success', f'Link de cadastro enviado para {email}.'
+        # The email stays saved; a retry needs no wait.
+        cache.delete(guard)
+        return 'error', 'Email salvo, mas não foi possível enviar o link. Tente novamente.'
+
     def delete_member(self, member_id: str) -> Tuple[bool, str]:
         """Delete a member and all associated data."""
         try:

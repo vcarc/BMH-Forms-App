@@ -1,0 +1,30 @@
+{% extends "emails/base_email.html" %}
+
+{% block greeting_continuation %},{% endblock %}
+
+{% block email_content %}
+<p>Seja bem-vindo(a) ao 360BMH.</p>
+<p>Para criar sua conta, acesse o link abaixo e:</p>
+<ol style="padding-left: 20px;">
+    <li>Informe seu CPF</li>
+    <li>Confira seu nome e email</li>
+    <li>Crie uma senha</li>
+</ol>
+
+<p style="text-align: left; padding-top: 10px; padding-bottom: 10px;">
+    <a href="{{ account_url }}" style="display: inline-block; background-color: #eee651; color: #333333; padding: 12px 24px; text-decoration: none; border-radius: 4px; font-weight: bold;">
+        Criar Conta
+    </a>
+</p>
+
+<p>Após o cadastro, você receberá um email para confirmar sua conta.</p>
+<p>Se você já criou sua conta, basta entrar com seu email e senha.</p>
+{% endblock %}
+
+{% block email_footer %}
+<hr style="border: none; border-top: 1px solid #eee;">
+<p style="font-size: 12px; color: #666;">
+    Atenciosamente,<br>
+    Equipe 360BMH / Casa dos Insights
+</p>
+{% endblock %}

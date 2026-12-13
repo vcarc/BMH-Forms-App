@@ -201,6 +201,9 @@ class DatabaseManager {
             case 'edit-member':
                 this.showEditMemberModal(target);
                 break;
+            case 'send-account-link':
+                this.showAccountLinkModal(target);
+                break;
             case 'delete-member':
                 this.showDeleteMemberModal(target);
                 break;
@@ -395,6 +398,56 @@ class DatabaseManager {
     /**
      * Show edit member modal
      */
+    /**
+     * "Enviar link": the account creation link by email (saved and sent by the server) or WhatsApp (opened here, nothing saved).
+     */
+    async showAccountLinkModal(button) {
+        const container = document.getElementById('members-tables-container');
+        const { modal } = await import('../components/modal/Modal.js');
+        const body = `
+            <form id="account-link-form" method="POST" data-validate novalidate class="text-left">
+                <input type="hidden" name="csrf_token">
+                <p class="text-sm font-medium text-gray-900" id="account-link-name"></p>
+                <p class="text-sm text-gray-600 mb-4">Selecione como deseja enviar o link de cadastro.</p>
+                <label for="account-link-email" class="block text-sm font-medium text-gray-700 mb-1">Email</label>
+                <input type="email" id="account-link-email" name="email" required placeholder="nome@exemplo.com"
+                       class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-hidden focus:ring-2 focus:ring-[#eee651] focus:border-[#eee651]">
+                <p class="text-xs text-gray-500 mt-1">O email fica salvo no cadastro.</p>
+                <div class="flex flex-col sm:flex-row gap-2 mt-4">
+                    <button type="submit" id="account-link-send-email" class="flex-1 px-4 py-2 bg-[#eee651] hover:bg-[#e8da2d] text-[#333333] rounded-lg text-sm font-medium">
+                        <span>Enviar por email</span>
+                    </button>
+                    <button type="button" id="account-link-whatsapp" class="flex-1 px-4 py-2 bg-gray-200 hover:bg-gray-300 text-gray-800 rounded-lg text-sm">
+                        Enviar pelo WhatsApp
+                    </button>
+                </div>
+            </form>`;
+        modal.show({ title: 'Enviar link de cadastro', body, hideConfirm: true });
+
+        // Names and emails come from imports: set as values and text, never written into the markup.
+        const form = document.getElementById('account-link-form');
+        const name = button.dataset.name || '';
+        form.action = container.dataset.accountLinkUrl.replace('MEMBER_ID', encodeURIComponent(button.dataset.id));
+        form.querySelector('[name="csrf_token"]').value = document.querySelector('meta[name="csrf-token"]')?.content || '';
+        document.getElementById('account-link-name').textContent = name;
+        document.getElementById('account-link-email').value = button.dataset.email || '';
+
+        form.addEventListener('submit', () => {
+            const submit = document.getElementById('account-link-send-email');
+            window.loadingStateManager?.setLoadingState(submit, null, submit.querySelector('span'), true);
+        });
+        // WhatsApp opens with the message ready; the administrator chooses the contact and sends it. Nothing is saved or reported.
+        document.getElementById('account-link-whatsapp').addEventListener('click', () => {
+            const firstName = name.trim().split(/\s+/)[0] || '';
+            const message = `Olá, ${firstName}! Seja bem-vindo(a) ao 360BMH.\n\n`
+                + 'Para criar sua conta, acesse o link abaixo e:\n'
+                + '1. Informe seu CPF\n2. Confira seu nome e email\n3. Crie uma senha\n\n'
+                + `${container.dataset.accountUrl}\n\n`
+                + 'Após o cadastro, você receberá um email para confirmar sua conta.';
+            window.open(`https://wa.me/?text=${encodeURIComponent(message)}`, '_blank', 'noopener');
+        });
+    }
+
     async showEditMemberModal(button) {
         // Extract member data from button attributes
         const memberData = {
