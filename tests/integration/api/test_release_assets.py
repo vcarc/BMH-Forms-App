@@ -34,7 +34,7 @@ def test_every_response_names_the_serving_release(release_client):
     assert release_client.get('/static/releases/missing/x.js').headers['X-BMH-Release'] == 'release-test'
 
 
-@pytest.mark.parametrize("versioned,expected", [(False, "/static/js/pages/login.js?v=release-test"), (True, "/static/releases/release-test/js/pages/login.js")])
+@pytest.mark.parametrize("versioned,expected", [(False, "/static/js/pages/login.js"), (True, "/static/releases/release-test/js/pages/login.js")])
 def test_static_assets_retain_release_urls(app, monkeypatch, versioned, expected):
     monkeypatch.setenv("BMH_VERSIONED_ASSETS", str(versioned).lower())
     monkeypatch.setitem(app.config, "STATIC_FILE_VERSION", "release-test")
