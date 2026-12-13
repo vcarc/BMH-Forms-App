@@ -43,12 +43,12 @@ def create_app(test_config=None):
     # Custom template filter for versioned static files
     @app.template_filter('static_versioned')
     def static_versioned(filename):
-        """Add version query parameter to static file URLs for cache busting"""
+        """Release builds serve static files from a versioned folder; development uses the plain path, so every module has one URL."""
         from flask import url_for
         version = app.config.get('STATIC_FILE_VERSION', '1.0.0')
         if os.getenv('BMH_VERSIONED_ASSETS') == 'true':
             return url_for('static', filename=f'releases/{version}/{filename}')
-        return url_for('static', filename=filename, v=version)
+        return url_for('static', filename=filename)
 
     # Direct container requests serve only this image. Public release assets are
     # served by nginx from retained current/previous snapshots.

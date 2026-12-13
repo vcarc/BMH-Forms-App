@@ -30,6 +30,14 @@ x-development-app: &development-app
     - REDIS_URL=redis://redis:6379/0  # Override with password-less Redis for development
     - AWS_EC2_METADATA_DISABLED=true
     - PLAYWRIGHT_BROWSERS_PATH=/ms-playwright  # Path for Playwright browsers
+    # Local email always goes to Mailpit, whatever .env holds: these win over env_file, and config.py's
+    # load_dotenv() does not override variables that are already set. Mailpit accepts any login without TLS.
+    - MAIL_SERVER=mailpit
+    - MAIL_PORT=1025
+    - MAIL_USE_TLS=False
+    - MAIL_USERNAME=local-development
+    - MAIL_PASSWORD=local-development
+    - MAIL_DEFAULT_SENDER=sender@example.test
 
 services:
   # Serve the local app over HTTP and HTTPS.
