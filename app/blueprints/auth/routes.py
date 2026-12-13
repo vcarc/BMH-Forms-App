@@ -306,11 +306,11 @@ def forgot_password():
         
         if result['success']:
             # Show flash messages from service
-            if result.get('flash_messages'):
-                for category, message in result['flash_messages']:
-                    flash(message, category)
-            else:
-                flash('Se um usuário com este email existir, um link de redefinição será enviado.', 'info')
+            # One flash: the page shows each one at the same place. A warning follows the confirmation, never replaces it.
+            category, message = 'info', 'Se um usuário com este email existir, um link de redefinição será enviado.'
+            for warning_category, warning in result.get('flash_messages', []):
+                category, message = warning_category, f'{message} {warning}'
+            flash(message, category)
             
             # Render template with context
             template_context = result.get('template_context', {})

@@ -1024,212 +1024,100 @@ def verify_recaptcha(recaptcha_token, action='forgot_password', require_action=F
         current_app.logger.error(f"reCAPTCHA response parsing failed: {e}")
         return True, 1.0, None  # Allow on parsing errors to avoid blocking users
 
+# A failure history ends after an hour without a recorded failure; failures refused during a cooldown are not recorded.
+HISTORY_INACTIVITY = timedelta(hours=1)
+# Failures beyond the free attempts: the first 5 use the first configured delay, the next 10 the second, the rest the third.
+DELAY_TIERS = (5, 15)
+
+
+def _as_utc(moment):
+    return moment.replace(tzinfo=timezone.utc) if moment and moment.tzinfo is None else moment
+
+
+def attempt_history(email, attempt_type, now):
+    """The current failure history of one email and attempt type, newest first.
+
+    It runs back from now while no two consecutive failures (nor the newest and now) are more than an hour apart.
+    Older rows belong to an earlier history: they are ignored whether or not the scheduled cleanup has removed them.
+    The stored attempt_count is not used, so rows written by earlier versions count the same way.
+    """
+    history = []
+    later = now
+    rows = SecurityAttempt.query.filter_by(email=email, attempt_type=attempt_type).order_by(
+        SecurityAttempt.attempted_at.desc(), SecurityAttempt.id.desc())
+    for row in rows:
+        moment = _as_utc(row.attempted_at)
+        if moment is None or later - moment > HISTORY_INACTIVITY:
+            break
+        history.append(moment)
+        later = moment
+    return history
+
+
+def delay_for_failure(number, free_attempts, delay_schedule):
+    """Minutes of delay after the given failure number (0 within the free attempts).
+
+    The configured delays, in the order of their attempt numbers, give three tiers: the first, the second and the
+    last. A schedule with fewer entries repeats its last delay; the delays are never read from the failure number itself.
+    """
+    beyond = number - free_attempts
+    if beyond <= 0:
+        return 0
+    delays = [minutes for _, minutes in sorted(delay_schedule.items())]
+    tiers = (delays[0], delays[min(1, len(delays) - 1)], delays[-1])
+    return tiers[sum(beyond > limit for limit in DELAY_TIERS)]
+
+
 def get_db_attempts(email, attempt_type='login'):
-    """
-    Database-based rate limiting that replicates exact session behavior
-    Returns dict with same structure as get_session_attempts
-    """
+    """Rate limit state of one email and attempt type, from its current failure history."""
     config = get_rate_limit_config(attempt_type)
     free_attempts = config['free_attempts']
     delay_schedule = config['delay_schedule']
-    
     current_time = TimeService.get_current_utc()
-    
-    # Get all attempts for this email and type, ordered by time
-    all_attempts = SecurityAttempt.query.filter_by(
-        email=email,
-        attempt_type=attempt_type
-    ).order_by(SecurityAttempt.attempted_at.desc()).all()
-    
-    # Clean up old attempts based on progressive delays AND automatic expiration
-    # Industry best practice: Automatically expire all attempts after 1 hour
-    # This fully unblocks users (rate limiting + CAPTCHA reset) and prevents permanent blocks
-    # After 1 hour, users start fresh: no rate limiting, no CAPTCHA requirement
-    # Note: Database cleanup task still removes old records after 30 days for maintenance
-    expiration_cutoff = current_time - timedelta(hours=1)
-    
-    valid_attempts = []
-    # Failures within the hour, including those whose delay has ended: the CAPTCHA threshold counts these,
-    # so a threshold above the free attempts is still reached.
-    recent_failures = 0
-    for attempt in all_attempts:
-        attempt_count = attempt.attempt_count
-        attempt_time = attempt.attempted_at
-        
-        # Ensure attempt_time is timezone-aware for comparison
-        if attempt_time and attempt_time.tzinfo is None:
-            attempt_time = attempt_time.replace(tzinfo=timezone.utc)
-        
-        # Automatic expiration: Remove attempts older than 1 hour (industry best practice)
-        # This fully unblocks users and prevents permanent blocks
-        if attempt_time < expiration_cutoff:
-            # Attempt is older than 1 hour - skip it (will be cleaned up by scheduled task)
-            continue
-        recent_failures += 1
-        
-        # Only apply delays after free attempts are exhausted
-        if attempt_count <= free_attempts:
-            # Free attempts expire after 1 hour (handled above)
-            valid_attempts.append(attempt)
-        else:
-            # Determine cooldown period for this attempt
-            delay_minutes = delay_schedule.get(attempt_count, max(delay_schedule.values()))
-            cutoff_time = current_time - timedelta(minutes=delay_minutes)
-            
-            # Keep attempt if still within cooldown period (and not expired by 1-hour rule)
-            if attempt_time > cutoff_time:
-                valid_attempts.append(attempt)
-    
-    attempts_count = len(valid_attempts)
-    
-    # Check if user is currently in cooldown
-    # Use valid_attempts (already filtered by 1-hour expiration) to check cooldown
-    # This ensures users are fully unblocked after 1 hour (cooldown + CAPTCHA reset)
-    if valid_attempts:
-        # Get the most recent valid attempt (already filtered by 1-hour expiration)
-        latest_attempt = valid_attempts[0]  # Already ordered by desc
-        latest_time = latest_attempt.attempted_at
-        latest_count = latest_attempt.attempt_count
-        
-        # Ensure latest_time is timezone-aware for comparison
-        if latest_time and latest_time.tzinfo is None:
-            latest_time = latest_time.replace(tzinfo=timezone.utc)
-        
-        # Only check cooldown if this attempt is beyond free attempts
-        if latest_count > free_attempts:
-            # Calculate when user can try again based on this latest attempt
-            delay_minutes = delay_schedule.get(latest_count, max(delay_schedule.values()))
-            time_until_reset = latest_time + timedelta(minutes=delay_minutes)
-            remaining_time = time_until_reset - current_time
-            
-            if remaining_time.total_seconds() > 0:
-                # User is in cooldown from the latest attempt
-                remaining_min = max(0, int(remaining_time.total_seconds() / 60))
-                remaining_sec = max(0, int(remaining_time.total_seconds() % 60))
-                # Log cooldown detection at DEBUG level (only for troubleshooting)
-                logging.debug(
-                    f"get_db_attempts: User in cooldown - email={email[:10]}..., "
-                    f"latest_count={latest_count}, free_attempts={free_attempts}, "
-                    f"remaining={remaining_min}m {remaining_sec}s"
-                )
-                return {
-                    'has_recent_request': True,
-                    'is_in_cooldown': True,
-                    'attempts_count': attempts_count,
-                    'free_attempts': free_attempts,
-                    'latest_attempt_count': latest_count,
-                    'delay_minutes': delay_minutes,
-                    'remaining_minutes': remaining_min,
-                    'remaining_seconds': remaining_sec,
-                    # During a delay every attempt needs the CAPTCHA, so a right password can still sign in, but not by guessing.
-                    'requires_captcha': is_recaptcha_configured()
-                }
-            else:
-                # Cooldown expired but user still has attempts > free_attempts
-                # Log at DEBUG level (only for troubleshooting)
-                logging.debug(
-                    f"get_db_attempts: Cooldown expired - email={email[:10]}..., "
-                    f"latest_count={latest_count}, free_attempts={free_attempts}, "
-                    f"remaining_time={remaining_time.total_seconds()}s"
-                )
-    
-    # Fallback: Check if user has exceeded free attempts based on valid attempts count
-    # This handles edge cases where all attempts have expired but we still want to track the count
-    if attempts_count > free_attempts and valid_attempts:
-        # Get the most recent valid attempt to calculate remaining time
-        latest_valid_attempt = valid_attempts[0]  # Already ordered by desc
-        latest_time = latest_valid_attempt.attempted_at
-        latest_count = latest_valid_attempt.attempt_count
-        
-        # Ensure latest_time is timezone-aware for comparison
-        if latest_time and latest_time.tzinfo is None:
-            latest_time = latest_time.replace(tzinfo=timezone.utc)
-        
-        # Calculate when user can try again
-        delay_minutes = delay_schedule.get(latest_count, max(delay_schedule.values()))
-        time_until_reset = latest_time + timedelta(minutes=delay_minutes)
-        remaining_time = time_until_reset - current_time
-        
-        if remaining_time.total_seconds() > 0:
-            # User is in cooldown
+
+    history = attempt_history(email, attempt_type, current_time)
+    attempts_count = len(history)
+
+    if history:
+        delay_minutes = delay_for_failure(attempts_count, free_attempts, delay_schedule)
+        remaining_time = history[0] + timedelta(minutes=delay_minutes) - current_time
+        if delay_minutes and remaining_time.total_seconds() > 0:
+            logging.debug(f"get_db_attempts: {mask_email(email)} in cooldown after failure {attempts_count}")
             return {
                 'has_recent_request': True,
                 'is_in_cooldown': True,
                 'attempts_count': attempts_count,
                 'free_attempts': free_attempts,
-                'latest_attempt_count': latest_count,
+                'latest_attempt_count': attempts_count,
                 'delay_minutes': delay_minutes,
                 'remaining_minutes': max(0, int(remaining_time.total_seconds() / 60)),
                 'remaining_seconds': max(0, int(remaining_time.total_seconds() % 60)),
+                # During a delay every attempt needs the CAPTCHA, so a right password can still sign in, but not by guessing.
                 'requires_captcha': is_recaptcha_configured()
             }
-    
-    # Determine next delay and CAPTCHA requirement
-    next_attempt_count = attempts_count + 1
-    next_delay_minutes = delay_schedule.get(next_attempt_count, max(delay_schedule.values())) if next_attempt_count > free_attempts else 0
-    
-    # Only require CAPTCHA if it's configured
-    requires_captcha = (recent_failures + 1 >= config['captcha_threshold']) and is_recaptcha_configured()
-    
+
     return {
         'has_recent_request': attempts_count > 0,
         'is_in_cooldown': False,
         'attempts_count': attempts_count,
         'free_attempts': free_attempts,
-        'next_delay_minutes': next_delay_minutes,
-        'requires_captcha': requires_captcha
+        'next_delay_minutes': delay_for_failure(attempts_count + 1, free_attempts, delay_schedule),
+        'requires_captcha': (attempts_count + 1 >= config['captcha_threshold']) and is_recaptcha_configured()
     }
 
+
 def record_db_attempt(email, attempt_type='login', was_successful=False, failure_reason=None):
-    """Record attempt in database with same logic as session system"""
-    # Get the maximum attempt_count from existing valid attempts to ensure continuity
-    # This handles cases where old attempts have expired
-    config = get_rate_limit_config(attempt_type)
-    free_attempts = config['free_attempts']
-    delay_schedule = config['delay_schedule']
+    """Record a failure as the next one of the current history; rows of an ended history are removed first."""
     current_time = TimeService.get_current_utc()
-    
-    # Get all attempts to find max attempt_count from valid attempts only
-    all_attempts = SecurityAttempt.query.filter_by(
-        email=email,
-        attempt_type=attempt_type
-    ).all()
-    
-    max_attempt_count = 0
-    valid_attempts_count = 0
-    for attempt in all_attempts:
-        attempt_time = attempt.attempted_at
-        if attempt_time and attempt_time.tzinfo is None:
-            attempt_time = attempt_time.replace(tzinfo=timezone.utc)
-        
-        # Check if this attempt is still valid (same logic as get_db_attempts)
-        is_valid = False
-        if attempt.attempt_count <= free_attempts:
-            # Free attempts never expire
-            is_valid = True
-        else:
-            delay_minutes = delay_schedule.get(attempt.attempt_count, max(delay_schedule.values()))
-            cutoff_time = current_time - timedelta(minutes=delay_minutes)
-            if attempt_time > cutoff_time:
-                is_valid = True
-        
-        if is_valid:
-            max_attempt_count = max(max_attempt_count, attempt.attempt_count)
-            valid_attempts_count += 1
-    
-    # Next attempt number should be max + 1, or valid_attempts_count + 1, whichever is higher
-    # This ensures we don't reuse attempt numbers from expired attempts
-    next_attempt_number = max(max_attempt_count + 1, valid_attempts_count + 1)
-    
-    # Record the attempt (failure_reason column will be added via migration)
-    attempt = SecurityAttempt(
+    history = attempt_history(email, attempt_type, current_time)
+    if not history:
+        SecurityAttempt.query.filter_by(email=email, attempt_type=attempt_type).delete()
+    db.session.add(SecurityAttempt(
         email=email,
         attempt_type=attempt_type,
         was_successful=was_successful,
-        attempt_count=next_attempt_number
-    )
-    
-    db.session.add(attempt)
+        attempt_count=len(history) + 1
+    ))
     db.session.commit()
 
 def clear_db_attempts(email, attempt_type='login'):
