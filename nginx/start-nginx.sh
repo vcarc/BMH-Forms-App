@@ -16,7 +16,8 @@ if [ ! -f /etc/nginx/ssl/cert.pem ] || [ ! -f /etc/nginx/ssl/key.pem ]; then
         -keyout /etc/nginx/ssl/key.pem \
         -out /etc/nginx/ssl/cert.pem \
         -subj "/C=BR/ST=SP/L=SaoPaulo/O=BMH/OU=IT/CN=localhost" \
-        -addext "subjectAltName=DNS:localhost,DNS:127.0.0.1,IP:127.0.0.1"
+        -addext "subjectAltName=DNS:localhost,DNS:127.0.0.1,IP:127.0.0.1" \
+        -addext "extendedKeyUsage=serverAuth"
 fi
 
 if [ -n "$DOMAIN" ]; then
