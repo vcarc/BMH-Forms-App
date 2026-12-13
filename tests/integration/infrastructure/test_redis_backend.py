@@ -63,6 +63,23 @@ class TestRedisBackend(unittest.TestCase):
             cache.delete('result')
             self.assertIsNone(self.client.get(self.prefix + 'result'))
 
+    def test_add_lets_exactly_one_of_simultaneous_requests_through_until_it_expires(self):
+        """The resend guard of "Enviar link" (cache.add): two workers, several threads, one Redis key."""
+        from concurrent.futures import ThreadPoolExecutor
+        caches = [self.make_cache() for _ in range(2)]
+
+        def attempt(index):
+            app, cache = caches[index % 2]
+            with app.app_context():
+                return cache.add('account-link:401.002.003-20', True, timeout=60)
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(attempt, range(16)))
+        self.assertEqual(results.count(True), 1)
+        self.assertGreater(self.client.ttl(self.prefix + 'account-link:401.002.003-20'), 0)
+        self.client.expire(self.prefix + 'account-link:401.002.003-20', 0)
+        self.assertTrue(attempt(0))
+
     def test_wrong_credentials_are_rejected(self):
         invalid = Redis(host='127.0.0.1', port=self.client.connection_pool.connection_kwargs['port'],
                         password='wrong-synthetic-password', socket_timeout=1)
