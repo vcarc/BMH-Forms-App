@@ -461,6 +461,34 @@ docker-compose exec web flask create-admin
 open http://localhost:5000
 ```
 
+**Local HTTPS**
+
+On its first start, the development Nginx creates a self-signed certificate for `localhost`, `127.0.0.1` and `::1` in `nginx/ssl/` (git-ignored, valid 825 days). Restarts keep it. A missing, unreadable, mismatched or expired pair is replaced automatically. Staging and production never use it.
+
+Trust it once per computer so the browser shows https://localhost as secure:
+
+```bash
+# macOS (login keychain; asks for your password)
+security add-trusted-cert -r trustRoot -p ssl -k ~/Library/Keychains/login.keychain-db nginx/ssl/cert.pem
+
+# Linux (Chrome and Chromium; needs libnss3-tools)
+certutil -d sql:$HOME/.pki/nssdb -A -t "P,," -n bmh-localhost -i nginx/ssl/cert.pem
+
+# Windows (current user)
+certutil -user -addstore Root nginx\ssl\cert.pem
+```
+
+Then quit the browser completely (Cmd+Q on macOS) and reopen it: an open browser keeps an earlier "Proceed anyway" decision, which still shows "Not secure". Firefox keeps its own list: import the file under Settings › Privacy & Security › Certificates.
+
+Verify:
+
+```bash
+openssl x509 -in nginx/ssl/cert.pem -noout -subject -enddate -ext subjectAltName
+security verify-cert -c nginx/ssl/cert.pem -p ssl -s localhost   # macOS: "certificate verification successful"
+```
+
+Renew: delete `nginx/ssl/cert.pem` and `nginx/ssl/key.pem`, run `docker compose restart nginx`, remove the old certificate from the trust store and trust the new one. Nginx logs a warning when fewer than 30 days remain.
+
 **Development Workflow**
 ```bash
 # View logs
