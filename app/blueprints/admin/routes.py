@@ -1113,6 +1113,8 @@ def updated_security_setting(setting_key, form):
     value, _ = load_rate_limit_config(setting_key.removeprefix('rate_limit_'))
     if form.get('delay_schedule_field'):
         attempt = whole_number(form.get('attempt_number'), minimum=1)
+        if attempt not in value['delay_schedule']:
+            raise ValueError('not a delay in the schedule')
         value['delay_schedule'][attempt] = whole_number(form.get('delay_minutes'), *DELAY_MINUTES_RANGE)
         value['delay_schedule'] = dict(sorted(value['delay_schedule'].items()))
         return value

@@ -16,7 +16,7 @@ from app.models import (
 )
 from app.services.time_service import TimeService
 from app.blueprints.auth.utils import (
-    RATE_LIMIT_CONFIGS, get_db_attempts, clear_db_attempts, is_recaptcha_configured, get_rate_limit_config
+    RATE_LIMIT_CONFIGS, get_db_attempts, clear_db_attempts, is_recaptcha_configured, get_rate_limit_config, mask_email
 )
 from flask import current_app
 
@@ -186,11 +186,11 @@ class SecurityManagementService:
                 ).delete()
                 db.session.commit()
             
-            logger.info(f"Cleared {cleared_count} security attempts for {email}")
+            logger.info(f"Cleared {cleared_count} security attempts for {mask_email(email)}")
             return True, 'Usuário desbloqueado com sucesso.', cleared_count
         except Exception as e:
             db.session.rollback()
-            logger.error(f"Error clearing security attempts for {email}: {str(e)}")
+            logger.error(f"Error clearing security attempts for {mask_email(email)}: {str(e)}")
             return False, 'Não foi possível limpar as tentativas de acesso. Tente novamente.', 0
     
     # ============================================================================

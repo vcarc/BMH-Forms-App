@@ -35,7 +35,10 @@ from app.blueprints.auth.utils import (
     get_reset_attempts_db,
     record_reset_attempt_db,
     check_rate_limit_cooldown,
-    format_cooldown_time_message
+    format_cooldown_time_message,
+    get_rate_limit_config,
+    delay_for_failure,
+    DELAY_TIERS
 )
 
 logger = logging.getLogger(__name__)
@@ -541,14 +544,17 @@ class AuthService:
                     }
                 }
         
-        # Show progressive warning messages based on what the NEXT delay will be
-        next_attempt_number = current_attempts + 1
+        # Before the request that starts a longer delay, say how long it will be. The count is per email, whether or
+        # not an account exists, so the warning reveals nothing about registration.
         flash_messages = []
-        if current_attempts == 1:  # This will be attempt #2 - warn about 3 minute delay
-            flash_messages.append(('info', 'Atenção: Após esta tentativa, você precisará aguardar 3 minutos.'))
-        elif current_attempts == 2:  # This will be attempt #3 - warn about 10 minute delay
-            flash_messages.append(('warning', 'Última tentativa antes do bloqueio de 10 minutos!'))
-        
+        config = get_rate_limit_config('forgot_password')
+        delay_now = delay_for_failure(current_attempts, config['free_attempts'], config['delay_schedule'])
+        delay_next = session_rate_limit['next_delay_minutes']
+        if delay_now and delay_next > delay_now:
+            last_tier = current_attempts + 1 - config['free_attempts'] > DELAY_TIERS[-1]
+            flash_messages.append(('warning' if last_tier else 'info',
+                                   f"Atenção: Após esta tentativa, você precisará aguardar {delay_next} minuto{'s' if delay_next != 1 else ''}."))
+
         # Record the attempt
         record_reset_attempt_db(email)
         

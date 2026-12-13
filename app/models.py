@@ -444,29 +444,29 @@ class SecurityAttempt(db.Model):
     @classmethod
     def cleanup_old_attempts(cls, hours_to_keep=1):
         """
-        Remove attempts older than specified hours to prevent database bloat.
-        Default is 1 hour - this automatically unblocks users after expiration.
-        When attempts are deleted, users disappear from the blocked users panel.
+        Remove the failure histories that have ended: those of an email and attempt type whose newest failure is older
+        than hours_to_keep (the inactivity that ends a history). A history still in progress is kept whole, so the
+        cleanup never shortens it, whenever it runs. Removed users disappear from the blocked users panel.
         """
+        from sqlalchemy import func
         from app.services.time_service import TimeService
         cutoff_date = TimeService.get_current_utc() - timedelta(hours=hours_to_keep)
-        
+
         # Normalize to naive datetime for database comparison (MySQL stores naive datetimes)
         cutoff_date_naive = TimeService.to_naive_utc(cutoff_date)
-        
-        old_attempts = cls.query.filter(
-            cls.attempted_at < cutoff_date_naive
-        ).all()
-        
-        for attempt in old_attempts:
-            db.session.delete(attempt)
-        
-        if old_attempts:
+
+        ended = db.session.query(cls.email, cls.attempt_type).group_by(cls.email, cls.attempt_type).having(
+            func.max(cls.attempted_at) < cutoff_date_naive).all()
+        removed = 0
+        for email, attempt_type in ended:
+            removed += cls.query.filter_by(email=email, attempt_type=attempt_type).delete()
+
+        if removed:
             db.session.commit()
-            print(f"Cleaned up {len(old_attempts)} expired security attempts (older than {hours_to_keep} hour(s))")
-        
-        return len(old_attempts)
-    
+            print(f"Cleaned up {removed} expired security attempts (older than {hours_to_keep} hour(s))")
+
+        return removed
+
     def __repr__(self):
         return f'<SecurityAttempt {self.email} - {self.attempt_type} - #{self.attempt_count}>'
 
