@@ -1050,6 +1050,8 @@ RATE_LIMIT_FIELDS = {
     'free_attempts_field': ('free_attempts', 0, 20),
     'captcha_threshold_field': ('captcha_threshold', 1, 20),
 }
+# Fewer free login attempts would delay people after ordinary typing mistakes. Stored lower values still apply.
+LOGIN_FREE_ATTEMPTS_MINIMUM = 4
 DELAY_MINUTES_RANGE = (1, 60)
 PASSWORD_POLICY_FIELDS = {
     'min_length_field': ('min_length', int),
@@ -1110,6 +1112,8 @@ def updated_security_setting(setting_key, form):
     if marker is None:
         raise ValueError('no field')
     field, minimum, maximum = RATE_LIMIT_FIELDS[marker]
+    if setting_key == 'rate_limit_login' and field == 'free_attempts':
+        minimum = LOGIN_FREE_ATTEMPTS_MINIMUM
     value[field] = whole_number(form.get('setting_value'), minimum, maximum)
     return value
 

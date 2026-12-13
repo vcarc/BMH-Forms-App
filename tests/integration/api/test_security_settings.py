@@ -224,8 +224,9 @@ def test_repeated_delay_saves_keep_one_key_per_attempt_and_the_other_fields(site
     assert raw.count('"4"') == 1
     assert json.loads(raw) == {'free_attempts': 2, 'delay_schedule': {'3': 2, '4': 8, '5': 15},
                                'captcha_threshold': 4, 'session_key': 'login_attempts'}
-    assert save(admin, setting_value='0', free_attempts_field='true').status_code == 302
-    assert json.loads(stored(site))['free_attempts'] == 0
+    # An explicit zero, where the panel allows it (password reset), is stored as zero, not replaced by a default.
+    assert save(admin, setting_key='rate_limit_forgot_password', setting_value='0', free_attempts_field='true').status_code == 302
+    assert json.loads(stored(site, 'rate_limit_forgot_password'))['free_attempts'] == 0
     assert json.loads(stored(site))['delay_schedule'] == {'3': 2, '4': 8, '5': 15}
     assert_signed_in(site, PROFESSIONAL)
 
@@ -518,3 +519,64 @@ def test_one_token_sent_concurrently_signs_in_at_most_once(site, clock, google):
     with ThreadPoolExecutor(max_workers=5) as pool:
         results = list(pool.map(lambda _: signed_in(submit(site, PROFESSIONAL, captcha=shared)[1]), range(5)))
     assert results.count(True) == 1
+
+
+# ---- Free login attempts: 4 to 20 when an administrator saves; stored values below 4 still apply ----
+
+@pytest.mark.parametrize('value', ['0', '1', '2', '3', '21', '3.5', 'abc', ''])
+def test_free_login_attempts_outside_4_to_20_are_refused_and_change_nothing(site, value):
+    store(site, CUSTOM_ROW)
+    admin = assert_signed_in(site, ADMIN)
+    # A direct request, without the panel's form validation.
+    response = save(admin, setting_value=value, free_attempts_field='true')
+    assert 'Nada foi alterado.' in admin.get(response.location).get_data(as_text=True)
+    assert stored(site) == CUSTOM_ROW
+    assert_signed_in(site, PROFESSIONAL)
+
+
+@pytest.mark.parametrize('value', [4, 20])
+def test_free_login_attempts_of_4_and_20_are_saved_and_login_works(site, value):
+    store(site, STAGING_ROW)
+    admin = assert_signed_in(site, ADMIN)
+    assert save(admin, setting_value=str(value), free_attempts_field='true').status_code == 302
+    assert json.loads(stored(site))['free_attempts'] == value
+    assert_signed_in(site, PROFESSIONAL)
+    assert_signed_in(site, ADMIN)
+
+
+def test_the_panel_field_asks_for_4_to_20(site):
+    page = assert_signed_in(site, ADMIN).get('/admin/seguranca').get_data(as_text=True)
+    # The login form comes first; its number input is the last one before its free_attempts_field marker.
+    login_field = page.split('name="free_attempts_field"', 1)[0].rsplit('<input type="number"', 1)[1]
+    assert 'min="4"' in login_field and 'max="20"' in login_field
+
+
+def test_a_stored_value_below_4_still_applies_and_other_settings_stay_editable(site, clock):
+    row = '{"free_attempts": 2, "delay_schedule": {"3": 1}, "captcha_threshold": 5}'
+    store(site, row)
+    for _ in range(2):
+        assert COOLDOWN not in fail(site, clock)
+    assert COOLDOWN in fail(site, clock)
+    admin = assert_signed_in(site, ADMIN)
+    assert save(admin, setting_value='6', captcha_threshold_field='true').status_code == 302
+    assert json.loads(stored(site)) == {'free_attempts': 2, 'delay_schedule': {'3': 1}, 'captcha_threshold': 6,
+                                        'session_key': 'login_attempts'}
+    assert save(admin, delay_schedule_field='true', attempt_number='3', delay_minutes='2').status_code == 302
+    assert json.loads(stored(site))['free_attempts'] == 2
+
+
+@pytest.mark.parametrize('free', [4, 6])
+def test_login_messages_follow_the_configured_attempts_and_delay(site, clock, free):
+    store(site, json.dumps({'free_attempts': free, 'delay_schedule': {str(free + 1): 7}, 'captcha_threshold': 20}))
+    for remaining in range(free, 0, -1):
+        page = fail(site, clock)
+        word = 'tentativa' if remaining == 1 else 'tentativas'
+        assert f'Restam {remaining} {word}.' in page and COOLDOWN not in page
+    # The next failure starts the configured delay; the countdown shows exactly it.
+    page = fail(site, clock)
+    assert COOLDOWN in page
+    assert 'data-remaining-minutes="7"' in page and 'data-remaining-seconds="0"' in page
+    assert '<span id="countdown">7:00</span>' in page
+    clock['value'] += timedelta(minutes=7, seconds=1)
+    assert not attempts(site, PROFESSIONAL)['is_in_cooldown']
+    assert_signed_in(site, PROFESSIONAL)
