@@ -7,3 +7,5 @@ CREATE DATABASE bmh_injection_test;
 GRANT ALL ON bmh_injection_test.* TO 'bmh_test'@'%';
 CREATE DATABASE bmh_security_settings_test;
 GRANT ALL ON bmh_security_settings_test.* TO 'bmh_test'@'%';
+CREATE DATABASE bmh_account_link_test;
+GRANT ALL ON bmh_account_link_test.* TO 'bmh_test'@'%';
