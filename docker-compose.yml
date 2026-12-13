@@ -46,7 +46,6 @@ services:
       - ./nginx/ssl:/etc/nginx/ssl
       - ./app/static:/app/static:ro
     environment:
-      SSL_MODE: development
       DOMAIN: localhost
     depends_on:
       web: {condition: service_healthy}
