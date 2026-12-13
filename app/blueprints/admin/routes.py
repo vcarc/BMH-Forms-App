@@ -275,6 +275,14 @@ def add_member():
         
     return redirect(url_for('admin.cvs_database'))
 
+@bp.route('/enviar-link-cadastro/<member_id>', methods=['POST'])
+@admin_required
+def send_account_link(member_id):
+    """Save the email and send the account creation link to a professional without an account."""
+    category, message = admin_service.send_account_link(member_id, request.form.get('email'))
+    flash(message, category)
+    return redirect(url_for('admin.cvs_database'))
+
 @bp.route('/editar-membro', methods=['POST'])
 @admin_required
 def edit_member():

@@ -877,6 +877,23 @@ def send_confirmation_email(user, token):
         logging.error(f"Error sending confirmation email: {str(e)}")
         return False
 
+def send_account_creation_email(user):
+    """Send the link to the account creation page (no token: the page itself checks the CPF). Returns whether it was sent."""
+    if not is_email_configured():
+        logging.error("Email is not configured properly. Cannot send account creation email.")
+        return False
+    first_name = user.full_name.split()[0] if user.full_name else None
+    try:
+        html_body = render_template('auth/emails/account_creation.html', patient_first_name=first_name,
+                                    account_url=url_for('auth.criar_conta', _external=True))
+        sent = send_email(subject='Crie sua conta - 360BMH', recipients=[user.email], html_body=html_body)
+    except Exception as error:
+        logging.error(f"Account creation email to {mask_email(user.email)} failed: {type(error).__name__}")
+        return False
+    if not sent:
+        logging.error(f"Account creation email to {mask_email(user.email)} was not sent")
+    return bool(sent)
+
 def send_reset_email(user, token):
     """Send an email with password reset link to the user"""
     # First check if email is configured
