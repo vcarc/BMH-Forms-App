@@ -86,6 +86,8 @@ def test_security_settings_reuse_their_helper_text_and_a_valid_value_is_saved(co
     original = attempts.input_value()
     attempts.fill("")
     assert_refused(page, attempts_form, attempts_form.locator('button[type="submit"]'), ["Campo obrigatório"])
+    attempts.fill("3")
+    assert_refused(page, attempts_form, attempts_form.locator('button[type="submit"]'), ["Informe um valor entre 4 e 20"])
 
     # A valid value is saved: the value in effect, so the rest of the suite runs on the same settings.
     attempts.fill(original)
