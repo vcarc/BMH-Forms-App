@@ -54,6 +54,60 @@ class TestRollingDeploy(DeployHarness):
         self.assertFalse(self.ran(lambda a: '--scale' in a or a[:1] == ['backup'] or 'app.database' in a))
         self.assertFalse(self.ran(lambda a: a[-2:] == ['-s', 'reload']))
 
+    def test_same_image_with_changed_settings_is_released_rolling(self):
+        # Configure rewrote .env from Parameter Store (for example a new reCAPTCHA secret); the image is the same.
+        self.live(R2)
+        self.env['BMH_FAKE_CONFIG_WEB'] = 'new-settings'
+        self.env['BMH_FAKE_CONFIG_SCHEDULER'] = 'new-settings'
+        result = self.deploy(R2)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('web: the configuration changed (same image).', result.stdout)
+        self.assertNotIn('already running', result.stdout)
+        self.assertEqual(self.web_images(), [R2])
+        self.assertNotIn('web-old', [c['id'] for c in self.running('web')])
+        self.assertLess(self.index(lambda a: '--scale' in a), self.index(lambda a: a == ['stop', '--time', '150', 'web-old']))
+        self.assertEqual(self.running('scheduler')[0]['hash'], f'{R2}#new-settings')
+        self.assertFalse(self.ran(lambda a: a[:1] == ['backup'] or ('app.database' in a and '--check' not in a)))
+        self.assertIn(R2, self.state['images'])
+        # The next run finds the settings applied and changes nothing.
+        before = [dict(c) for c in self.state['containers']]
+        again = self.deploy(R2)
+        self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+        self.assertIn('already running', again.stdout)
+        self.assertEqual(self.state['containers'], before)
+
+    def test_changed_scheduler_settings_alone_also_release(self):
+        self.live(R2)
+        self.env['BMH_FAKE_CONFIG_SCHEDULER'] = 'new-settings'
+        result = self.deploy(R2)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('scheduler: the configuration changed (same image).', result.stdout)
+        self.assertEqual(self.running('scheduler')[0]['hash'], f'{R2}#new-settings')
+
+    def test_unreadable_configuration_hash_stops_before_anything_changes(self):
+        for failure in ('--hash=web', '--hash=scheduler'):
+            with self.subTest(failure=failure):
+                self.live(R2)
+                before = [dict(c) for c in self.state['containers']]
+                self.env['BMH_FAIL'] = failure
+                result = self.deploy(R2)
+                self.env.pop('BMH_FAIL')
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('could not compute the configuration hash', result.stderr)
+                self.assertEqual(self.state['containers'], before)
+                self.assertFalse(self.ran(lambda a: '--scale' in a or a[-2:] == ['-s', 'reload']))
+
+    def test_failed_settings_release_keeps_the_old_container_serving(self):
+        self.live(R2)
+        self.env['BMH_FAKE_CONFIG_WEB'] = 'new-settings'
+        self.env['BMH_PARTIAL_SCALE'] = '1'
+        result = self.deploy(R2)
+        self.env.pop('BMH_PARTIAL_SCALE')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual([c['id'] for c in self.state['containers'] if c['service'] == 'web'], ['web-old'])
+        self.assertEqual(self.deploy(R2).returncode, 0)
+        self.assertNotIn('web-old', [c['id'] for c in self.running('web')])
+
     def test_unhealthy_candidate_is_removed_and_old_release_keeps_serving(self):
         self.live(R1)
         self.state['registry'][R2] = image('r2', healthy=False)
