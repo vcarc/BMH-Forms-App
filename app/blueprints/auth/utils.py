@@ -1107,17 +1107,12 @@ def get_db_attempts(email, attempt_type='login'):
 
 
 def record_db_attempt(email, attempt_type='login', was_successful=False, failure_reason=None):
-    """Record a failure as the next one of the current history; rows of an ended history are removed first.
+    """Record a failure as the next one of the current history.
 
-    Only rows older than the inactivity limit are removed (an ended history has nothing newer), so a parallel
-    request's failure recorded a moment ago is never deleted.
+    Rows of an earlier, ended history stay until the scheduled cleanup: they are behind a gap of more than an hour, so
+    they are not counted. Nothing is deleted here, so parallel requests never remove each other's failures.
     """
-    current_time = TimeService.get_current_utc()
-    history = attempt_history(email, attempt_type, current_time)
-    if not history:
-        SecurityAttempt.query.filter(
-            SecurityAttempt.email == email, SecurityAttempt.attempt_type == attempt_type,
-            SecurityAttempt.attempted_at < TimeService.to_naive_utc(current_time - HISTORY_INACTIVITY)).delete()
+    history = attempt_history(email, attempt_type, TimeService.get_current_utc())
     db.session.add(SecurityAttempt(
         email=email,
         attempt_type=attempt_type,

@@ -84,24 +84,13 @@ def test_whole_second_timestamps_keep_the_order_of_failures(mysql):
     assert state['is_in_cooldown'] is True and state['delay_minutes'] == 1
 
 
-def test_a_new_history_replaces_the_rows_of_an_ended_one(mysql):
+def test_a_new_history_ignores_and_keeps_the_rows_of_an_ended_one(mysql):
     for minutes_ago in (130, 125, 120):
         add('returning@example.test', 'login', minutes_ago)
-    add('returning@example.test', 'forgot_password', 120)
     db.session.commit()
     record_login_attempt_db('returning@example.test')
-    assert [row.attempt_count for row in SecurityAttempt.query.filter_by(email='returning@example.test', attempt_type='login')] == [1]
-    assert SecurityAttempt.query.filter_by(email='returning@example.test', attempt_type='forgot_password').count() == 1
-
-
-def test_a_new_history_never_deletes_a_parallel_requests_fresh_failure(mysql, monkeypatch):
-    import app.blueprints.auth.utils as utils
-    add('parallel@example.test', 'login', 120)   # an ended history
-    add('parallel@example.test', 'login', 0)     # a parallel request's failure, recorded a moment ago
-    db.session.commit()
-    # This request read the history before that failure existed: it found none and starts a new one.
-    monkeypatch.setattr(utils, 'attempt_history', lambda *args: [])
-    record_login_attempt_db('parallel@example.test')
-    minutes_ago = sorted(round((NOW.replace(tzinfo=None) - row.attempted_at).total_seconds() / 60)
-                         for row in SecurityAttempt.query.filter_by(email='parallel@example.test'))
-    assert minutes_ago == [0, 0]
+    rows = SecurityAttempt.query.filter_by(email='returning@example.test', attempt_type='login').order_by(SecurityAttempt.id)
+    assert [row.attempt_count for row in rows] == [1, 1, 1, 1]
+    assert get_login_attempts_db('returning@example.test')['attempts_count'] == 1
+    # The cleanup keeps them while the new history is active, as it keeps any active history whole.
+    assert SecurityAttempt.cleanup_old_attempts(hours_to_keep=1) == 0
