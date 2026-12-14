@@ -155,7 +155,7 @@ def test_the_history_resets_after_an_hour_without_a_recorded_failure(client, clo
     assert get_login_attempts_db(account.email)['attempts_count'] == 0
     response = login(client, account.email)
     assert 'Restam 4 tentativas' in ' '.join(flashes(response))
-    assert SecurityAttempt.query.filter_by(email=account.email).count() == 1
+    assert get_login_attempts_db(account.email)['attempts_count'] == 1
 
 
 def test_persistent_failures_keep_the_top_tier_for_more_than_an_hour(client, clock, account):
