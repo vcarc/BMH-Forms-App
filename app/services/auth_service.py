@@ -35,7 +35,6 @@ from app.blueprints.auth.utils import (
     get_reset_attempts_db,
     record_reset_attempt_db,
     check_rate_limit_cooldown,
-    format_cooldown_time_message,
     get_rate_limit_config,
     delay_for_failure,
     DELAY_TIERS
@@ -511,16 +510,17 @@ class AuthService:
         
         def cooldown_answer(rate_limit):
             """The countdown during a delay, or None: nothing is recorded and no email is sent."""
-            is_cooldown, cooldown_msg, remaining_min, remaining_sec = check_rate_limit_cooldown(
+            is_cooldown, _, remaining_min, remaining_sec = check_rate_limit_cooldown(
                 rate_limit,
                 action_name='tentar novamente'
             )
             if not is_cooldown:
                 return None
+            # The same fixed text as login: the button's live countdown shows the time, so the message never goes stale.
             return {
                 'success': False,
-                'error_message': cooldown_msg,
-                'flash_message': cooldown_msg,
+                'error_message': 'Muitas tentativas. Aguarde antes de tentar novamente.',
+                'flash_message': 'Muitas tentativas. Aguarde antes de tentar novamente.',
                 'flash_category': 'warning',
                 'template_context': {
                     'is_rate_limited': True,
