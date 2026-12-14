@@ -59,6 +59,8 @@ class BaseConfig:
     SESSION_PERMANENT = True
     SESSION_USE_SIGNER = True
     SESSION_SQLALCHEMY_TABLE = "flask_sessions"
+    # A CSRF token stays valid while its session lives (PERMANENT_SESSION_LIFETIME); logout clears it with the session.
+    WTF_CSRF_TIME_LIMIT = None
     CACHE_TYPE = "RedisCache"
     FORM_LINK_EXPIRATION_HOURS = 168
 
@@ -115,7 +117,6 @@ class ProductionConfig(BaseConfig):
     """Production defaults; the secrets come from the container environment."""
 
     WTF_CSRF_ENABLED = True
-    WTF_CSRF_TIME_LIMIT = 3600
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = "Lax"
     PERMANENT_SESSION_LIFETIME = timedelta(hours=8)

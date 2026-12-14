@@ -83,18 +83,54 @@ def test_expired_csrf_does_not_mutate(protected_app, monkeypatch):
         assert 'user_timezone' not in session
 
 
-@pytest.mark.parametrize('bad', ['expired', 'missing', 'forged'])
-def test_login_with_a_bad_token_is_rejected_but_shows_the_form(protected_app, confirmed_user, monkeypatch, bad):
+def test_every_config_keeps_a_token_valid_for_its_session():
+    from config import DevelopmentConfig, ProductionConfig, TestingConfig
+
+    assert [c.WTF_CSRF_TIME_LIMIT for c in (DevelopmentConfig, TestingConfig, ProductionConfig)] == [None] * 3
+
+
+def test_a_token_older_than_an_hour_is_accepted_in_its_session(protected_app, monkeypatch):
     import time
     from itsdangerous import TimestampSigner
 
     now = int(time.time())
     monkeypatch.setattr(TimestampSigner, 'get_timestamp', lambda self: now)
     client = protected_app.test_client()
+    value = token(client)
+    now += 2 * 3600
+
+    response = client.post('/api/timezone', json={'timezone': 'UTC'}, headers={'X-CSRFToken': value})
+
+    assert response.status_code == 200
+    with client.session_transaction() as session:
+        assert session['user_timezone'] == 'UTC'
+
+
+def test_a_token_from_before_logout_is_rejected(protected_app):
+    client = protected_app.test_client()
+    value = token(client)
+    client.get('/logout')
+
+    response = client.post('/api/timezone', json={'timezone': 'UTC'}, headers={'X-CSRFToken': value})
+
+    assert response.status_code == 400
+    with client.session_transaction() as session:
+        assert 'user_timezone' not in session
+
+
+@pytest.mark.parametrize('bad', ['expired', 'missing', 'forged'])
+def test_login_with_a_bad_token_is_rejected_but_shows_the_form(protected_app, confirmed_user, monkeypatch, bad):
+    import time
+    from itsdangerous import TimestampSigner
+
+    now = int(time.time())
+    monkeypatch.setitem(protected_app.config, 'WTF_CSRF_TIME_LIMIT', 60)  # tokens expire only when a limit is set
+    monkeypatch.setattr(TimestampSigner, 'get_timestamp', lambda self: now)
+    client = protected_app.test_client()
     data = {'email': confirmed_user.email, 'password': 'ConfirmedPass123!'}
     if bad != 'missing':
         data['csrf_token'] = token(client) if bad == 'expired' else 'forged'
-    now += protected_app.config.get('WTF_CSRF_TIME_LIMIT', 3600) + 1
+    now += 61
 
     response = client.post('/login', data=data)
 
