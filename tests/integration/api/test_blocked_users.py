@@ -27,12 +27,23 @@ def blocked_email(app_context):
     return email
 
 
-def test_valid_password_bypasses_failed_attempt_cooldown(client, confirmed_user):
+def test_a_valid_password_waits_for_the_cooldown_and_then_signs_in(client, confirmed_user, monkeypatch):
+    now = datetime(2026, 1, 15, 12, tzinfo=timezone.utc)
+    monkeypatch.setattr(TimeService, "get_current_utc", staticmethod(lambda: now))
     email = confirmed_user.email
     for _ in range(5):
         record_login_attempt_db(email)
     assert get_login_attempts_db(email)['is_in_cooldown'] is True
 
+    response = client.post('/login', data={'email': email, 'password': 'ConfirmedPass123!'})
+
+    assert response.status_code == 200
+    assert 'Muitas tentativas' in response.get_data(as_text=True)
+    assert get_login_attempts_db(email)['attempts_count'] == 5
+    with client.session_transaction() as session:
+        assert 'user_id' not in session
+
+    now += timedelta(minutes=1, seconds=1)
     response = client.post('/login', data={'email': email, 'password': 'ConfirmedPass123!'})
 
     assert response.status_code == 302
