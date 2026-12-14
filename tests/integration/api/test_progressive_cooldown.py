@@ -249,6 +249,9 @@ def test_forgot_password_warns_before_each_longer_delay_whether_or_not_the_email
             assert len(shown) == 1 and shown[0].startswith(CONFIRMATION)
             if shown[0] != CONFIRMATION:
                 messages[request_number] = shown[0].removeprefix(CONFIRMATION).strip()
+                # The warning names the delay this very request has just started.
+                started = get_reset_attempts_db(email)
+                assert started['is_in_cooldown'] and f"aguardar {started['delay_minutes']} minutos" in messages[request_number]
         assert messages == {
             free + 6: 'Atenção: Após esta tentativa, você precisará aguardar 4 minutos.',
             free + 16: 'Atenção: Após esta tentativa, você precisará aguardar 12 minutos.',
@@ -280,6 +283,15 @@ def test_a_schedule_with_fewer_delays_repeats_its_last_one(client, clock, settin
     settings('login', free_attempts=4, delay_schedule={'5': 2, '6': 6}, captcha_threshold=5)
     actual = [fail_after_cooldown(client, clock, account.email, get_login_attempts_db) for _ in range(21)]
     assert actual == [0] * 4 + [2] * 5 + [6] * 12
+
+
+def test_a_schedule_with_more_delays_uses_the_first_second_and_last_as_the_panel_shows(client, admin_client, clock, settings, account):
+    settings('login', free_attempts=4, delay_schedule={'5': 2, '6': 4, '7': 6, '8': 9}, captcha_threshold=5)
+    assert panel_labels(admin_client)[:4] == ['Tentativas 5–9', 'Tentativas 10–19', 'Tentativa 7 (não utilizada)', 'Tentativas 20+']
+    with client.session_transaction() as session:  # the same client: sign the administrator out
+        session.clear()
+    actual = [fail_after_cooldown(client, clock, account.email, get_login_attempts_db) for _ in range(21)]
+    assert actual == [0] * 4 + [2] * 5 + [4] * 10 + [9] * 2
 
 
 def test_saving_a_delay_accepts_only_the_attempts_already_in_the_schedule(admin_client, settings):
