@@ -106,7 +106,6 @@ class RecaptchaHandler {
         this.scriptLoadTimeout = 8000;
         this.scriptPollInterval = 150;
         this.scriptReadyPromise = null;
-        this.errorMessageElement = null;
     }
 
     async waitForGrecaptcha() {
@@ -147,58 +146,23 @@ class RecaptchaHandler {
         return this.scriptReadyPromise;
     }
 
-    getOrCreateErrorElement() {
-        if (this.errorMessageElement) {
-            return this.errorMessageElement;
-        }
-
-        const messageEl = document.createElement('p');
-        messageEl.className = 'mt-2 text-sm text-red-600 recaptcha-inline-error';
-        messageEl.setAttribute('role', 'alert');
-        messageEl.style.display = 'none';
-
-        const submitBtn = this.form.querySelector('[type="submit"]');
-        if (submitBtn) {
-            submitBtn.insertAdjacentElement('beforebegin', messageEl);
-        } else {
-            this.form.appendChild(messageEl);
-        }
-
-        this.errorMessageElement = messageEl;
-        return messageEl;
-    }
-
-    showError(message) {
-        if (!this.requiresCaptcha) return;
-        const el = this.getOrCreateErrorElement();
-        el.textContent = message;
-        el.style.display = 'block';
-    }
-
-    clearError() {
-        if (this.errorMessageElement) {
-            this.errorMessageElement.textContent = '';
-            this.errorMessageElement.style.display = 'none';
-        }
-    }
-
+    /**
+     * Puts a fresh token in the form when the CAPTCHA is required. Without one (Google's script blocked or not
+     * loaded, or the token refused) the form is still sent: the server decides and answers with the existing
+     * messages and countdown, so the browser never blocks a submission on its own.
+     */
     async executeRecaptcha() {
         if (!this.requiresCaptcha) {
-            return true;
-        }
-
-        if (!this.siteKey) {
-            formSubmissionDebug.error('reCAPTCHA site key missing on form');
-            this.showError('Verificação de segurança indisponível');
-            return false;
+            return;
         }
 
         try {
+            if (!this.siteKey) {
+                throw new Error('reCAPTCHA site key missing on form');
+            }
             const grecaptchaInstance = await this.waitForGrecaptcha();
-
             if (!grecaptchaInstance) {
-                this.showError('A verificação de segurança não carregou, atualize a página');
-                return false;
+                throw new Error('reCAPTCHA script not available');
             }
 
             const token = await new Promise((resolve, reject) => {
@@ -209,20 +173,14 @@ class RecaptchaHandler {
                 });
             });
 
-            if (!token) {
-                throw new Error('Empty reCAPTCHA token returned');
-            }
-
             if (this.tokenInput) {
-                this.tokenInput.value = token;
+                this.tokenInput.value = token || '';
             }
-
-            this.clearError();
-            return true;
         } catch (error) {
-            formSubmissionDebug.error('reCAPTCHA error:', error);
-            this.showError('A verificação de segurança falhou, tente novamente');
-            return false;
+            formSubmissionDebug.error('reCAPTCHA unavailable; the server decides:', error);
+            if (this.tokenInput) {
+                this.tokenInput.value = '';
+            }
         }
     }
 }
@@ -304,12 +262,8 @@ export class FormSubmissionHandler {
         try {
             await this.refreshCsrfToken();
 
-            // Execute reCAPTCHA if required
-            const recaptchaSuccess = await this.recaptcha.executeRecaptcha();
-            
-            if (!recaptchaSuccess) {
-                throw new Error('reCAPTCHA verification failed');
-            }
+            // Adds a CAPTCHA token when one is required and can be obtained; the form is sent either way.
+            await this.recaptcha.executeRecaptcha();
 
             // Call custom handler if provided
             if (this.options.customHandler) {

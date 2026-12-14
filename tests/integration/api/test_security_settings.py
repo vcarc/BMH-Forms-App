@@ -90,14 +90,14 @@ def site(mysql_app, clock):
     return mysql_app
 
 
-def store(site, row, key='rate_limit_login'):
+def store(site, row, key='rate_limit_login', setting_type='json'):
     """Put a row exactly as a real database holds it, bypassing the application."""
     if row is None:
         return
     with site.app_context():
         db.session.execute(text('INSERT INTO security_settings (setting_key, setting_value, setting_type, updated_at) '
                                 'VALUES (:key, :value, :type, :now)'),
-                           {'key': key, 'value': row, 'type': 'json', 'now': START.replace(tzinfo=None)})
+                           {'key': key, 'value': row, 'type': setting_type, 'now': START.replace(tzinfo=None)})
         db.session.commit()
         db.session.remove()
 
@@ -162,9 +162,12 @@ def test_wrong_passwords_follow_the_stored_schedule_and_expire(site, clock, name
     info = attempts(site, PROFESSIONAL)
     assert info['is_in_cooldown'] and info['delay_minutes'] == schedule[first]
     assert COOLDOWN in fail(site, clock)
-    # A colleague on the same address is not affected, and the owner's right password still works.
+    # A colleague on the same address is not affected; the owner's right password waits for the delay, then works.
     assert not attempts(site, OTHER)['has_recent_request']
     assert_signed_in(site, OTHER)
+    _, response = log_in(site, PROFESSIONAL)
+    assert COOLDOWN in response.get_data(as_text=True)
+    clock['value'] += timedelta(minutes=schedule[first])
     assert_signed_in(site, PROFESSIONAL)
     # Signing in clears the failures; fail again to check how the delay ends.
     for _ in range(free + 1):
@@ -350,6 +353,8 @@ def token(score=0.9, action='login'):
 @pytest.fixture
 def google(site):
     site.config.update(RECAPTCHA_SITE_KEY='synthetic-site-key', RECAPTCHA_SECRET_KEY='synthetic-secret')
+    # reCAPTCHA is off unless an administrator turns it on: these tests run with it on.
+    store(site, 'true', key='recaptcha_enabled', setting_type='bool')
     fake = FakeGoogle()
     try:
         with patch('app.blueprints.auth.utils.requests.post', side_effect=fake):
@@ -443,10 +448,12 @@ def test_a_score_at_the_default_minimum_passes(site, clock, google):
 def test_google_unavailable_lets_the_password_decide(site, clock, google, captcha):
     reach_threshold(site, clock)
     assert REFUSED not in submit(site, PROFESSIONAL, 'wrong-password', captcha=captcha)[1].get_data(as_text=True)
+    # That wrong password started the first delay; once it has passed, the right password signs in.
+    clock['value'] += timedelta(minutes=1, seconds=1)
     assert signed_in(submit(site, PROFESSIONAL, captcha=captcha)[1])
 
 
-def test_during_a_delay_the_right_password_with_the_captcha_signs_in_and_a_failed_captcha_changes_nothing(site, clock, google):
+def test_during_a_delay_only_the_countdown_answers_and_after_it_the_right_password_signs_in(site, clock, google):
     reach_threshold(site, clock)
     clock['value'] += timedelta(seconds=1)
     _, response = submit(site, PROFESSIONAL, 'wrong-password', captcha=token())
@@ -456,13 +463,15 @@ def test_during_a_delay_the_right_password_with_the_captcha_signs_in_and_a_faile
     before = failures(site)
     # A wrong password with a passing CAPTCHA is still refused by the delay, and not recorded.
     assert COOLDOWN in submit(site, PROFESSIONAL, 'wrong-password', captcha=token())[1].get_data(as_text=True)
-    # A failed CAPTCHA neither records a failure nor moves the end of the delay.
-    assert REFUSED in submit(site, PROFESSIONAL, captcha='invalid-token')[1].get_data(as_text=True)
+    # The right password with a failed or a passing CAPTCHA gets the countdown too: nothing recorded, the end unchanged.
+    for captcha in ('invalid-token', token()):
+        assert COOLDOWN in submit(site, PROFESSIONAL, captcha=captcha)[1].get_data(as_text=True)
     assert failures(site) == before
     assert attempts(site, PROFESSIONAL)['remaining_seconds'] == delay['remaining_seconds']
     # Another account is not affected.
     assert signed_in(submit(site, OTHER)[1])
-    # The owner, with the right password and a passing CAPTCHA, does not wait.
+    # After the delay, the right password with a passing CAPTCHA signs in.
+    clock['value'] += timedelta(minutes=1, seconds=1)
     assert signed_in(submit(site, PROFESSIONAL, captcha=token())[1])
     assert failures(site) == []
 
@@ -489,9 +498,8 @@ def test_an_administrator_clearing_the_attempts_restores_login_without_captcha(s
 
 
 def test_with_recaptcha_disabled_the_password_decides_as_before(site, clock, google):
-    store(site, 'false', key='recaptcha_enabled')
     with site.app_context():
-        db.session.execute(text("UPDATE security_settings SET setting_type = 'bool' WHERE setting_key = 'recaptcha_enabled'"))
+        db.session.execute(text("UPDATE security_settings SET setting_value = 'false' WHERE setting_key = 'recaptcha_enabled'"))
         db.session.commit()
         db.session.remove()
     for _ in range(4):
