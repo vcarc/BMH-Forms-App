@@ -377,7 +377,7 @@
                                             {% set free = security_settings.rate_limiting.login.free_attempts %}{% for attempt, minutes in security_settings.rate_limiting.login.delay_schedule|dictsort %}
                                             <form method="POST" action="{{ url_for('admin.update_security_setting') }}" data-validate data-validation-anchor class="flex items-center justify-between py-1">
                 <input type="hidden" hidden name="csrf_token" value="{{ csrf_token() }}">
-                                                <span class="text-xs text-gray-500">{% if loop.last %}Tentativas {{ free + [1, 6, 16][[loop.index0, 2]|min] }}+{% elif loop.index0 < 2 %}Tentativas {{ free + [1, 6][loop.index0] }}–{{ free + [5, 15][loop.index0] }}{% else %}Tentativa {{ attempt }}{% endif %}:</span>
+                                                <span class="text-xs text-gray-500">{% if loop.last %}Tentativas {{ free + [1, 6, 16][[loop.index0, 2]|min] }}+{% elif loop.index0 < 2 %}Tentativas {{ free + [1, 6][loop.index0] }}–{{ free + [5, 15][loop.index0] }}{% else %}Tentativa {{ attempt }} (não utilizada){% endif %}:</span>
                                                 <div class="flex items-center gap-2">
                                                     <input type="number" 
                                                            name="delay_minutes" 
@@ -461,7 +461,7 @@
                                             {% set free = security_settings.rate_limiting.forgot_password.free_attempts %}{% for attempt, minutes in security_settings.rate_limiting.forgot_password.delay_schedule|dictsort %}
                                             <form method="POST" action="{{ url_for('admin.update_security_setting') }}" data-validate data-validation-anchor class="flex items-center justify-between py-1">
                 <input type="hidden" hidden name="csrf_token" value="{{ csrf_token() }}">
-                                                <span class="text-xs text-gray-500">{% if loop.last %}Tentativas {{ free + [1, 6, 16][[loop.index0, 2]|min] }}+{% elif loop.index0 < 2 %}Tentativas {{ free + [1, 6][loop.index0] }}–{{ free + [5, 15][loop.index0] }}{% else %}Tentativa {{ attempt }}{% endif %}:</span>
+                                                <span class="text-xs text-gray-500">{% if loop.last %}Tentativas {{ free + [1, 6, 16][[loop.index0, 2]|min] }}+{% elif loop.index0 < 2 %}Tentativas {{ free + [1, 6][loop.index0] }}–{{ free + [5, 15][loop.index0] }}{% else %}Tentativa {{ attempt }} (não utilizada){% endif %}:</span>
                                                 <div class="flex items-center gap-2">
                                                     <input type="number" 
                                                            name="delay_minutes" 
