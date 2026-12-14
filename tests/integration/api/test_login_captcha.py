@@ -263,3 +263,112 @@ def test_on_forgot_password_refuses_without_recording_and_answers_alike(client, 
     assert get_reset_attempts_db(email)['is_in_cooldown'] is False
     assert flashes(client.post('/esqueci-senha', data={'email': email, 'recaptcha_token': 'token'})) == CONFIRMATION
     assert rows(email, 'forgot_password') == 2
+
+
+# ---- Security panel: the badge shows what applies, the button the saved choice ----
+
+def panel_status(admin_client):
+    html = admin_client.get('/admin/seguranca').get_data(as_text=True)
+    form = html[html.index('value="recaptcha_enabled"') - 1500:html.index('value="recaptcha_enabled"') + 900]
+    badge = re.findall(r'>\s*(Ativo|Desativado)\s*</span>', form)[-1]
+    button = re.search(r'>\s*(Ativar|Desativar)\s*</button>', form).group(1)
+    return badge, button
+
+
+@pytest.mark.parametrize('saved, keys, expected', [
+    (None, True, ('Desativado', 'Ativar')),      # the default: off, keys or not
+    (False, True, ('Desativado', 'Ativar')),
+    (True, True, ('Ativo', 'Desativar')),
+    (True, False, ('Desativado', 'Desativar')),  # saved as on, but a key is missing: nothing applies
+])
+def test_panel_badge_shows_the_effective_status_and_the_button_the_saved_choice(admin_client, google, monkeypatch, app_context,
+                                                                                 saved, keys, expected):
+    if saved is not None:
+        SecuritySettings.set_setting('recaptcha_enabled', saved, 'bool')
+    if not keys:
+        monkeypatch.setitem(app_context.config, 'RECAPTCHA_SECRET_KEY', None)
+    assert panel_status(admin_client) == expected
+
+
+# ---- Password reset: the new password and the cleared failures are saved together ----
+
+def reset(client, account, password=NEW_PASSWORD):
+    token = generate_reset_token(account)
+    return client.post(f'/redefinir-senha/{token}', data={'password': password, 'confirm_password': password})
+
+
+@pytest.mark.parametrize('failures', [0, 6])
+def test_a_completed_reset_saves_the_password_and_clears_the_failures(client, clock, account, failures):
+    for _ in range(failures):
+        wait_out(clock, account.email)
+        login(client, account.email)
+    wait_out(clock, account.email)
+    assert reset(client, account).status_code == 302
+    db.session.expire_all()
+    assert account.check_password(NEW_PASSWORD) and rows(account.email) == 0
+    assert login(client, account.email, NEW_PASSWORD, token='').status_code == 302
+
+
+@pytest.mark.parametrize('failing', ['clearing', 'commit'])
+def test_a_reset_that_fails_keeps_both_the_old_password_and_the_failures(client, clock, account, monkeypatch, failing):
+    for _ in range(5):
+        login(client, account.email)
+    token = generate_reset_token(account)
+    service = __import__('app.services.auth_service', fromlist=['x'])
+    if failing == 'clearing':
+        def broken(email):
+            SecurityAttempt.query.filter_by(email=email, attempt_type='login').delete()
+            raise RuntimeError('database unavailable')
+        monkeypatch.setattr(service, 'clear_login_attempts_db', broken)
+    else:
+        # The commit that would save the password and the cleared failures together fails.
+        real_clear = service.clear_login_attempts_db
+
+        def fail():
+            raise RuntimeError('database unavailable')
+
+        def clear_then_fail_commit(email):
+            db.session.commit = fail
+            try:
+                real_clear(email)
+            finally:
+                del db.session.commit
+        monkeypatch.setattr(service, 'clear_login_attempts_db', clear_then_fail_commit)
+    response = client.post(f'/redefinir-senha/{token}', data={'password': NEW_PASSWORD, 'confirm_password': NEW_PASSWORD})
+    assert 'Erro ao redefinir senha' in response.get_data(as_text=True)
+    db.session.rollback()
+    db.session.expire_all()
+    assert account.check_password(PASSWORD) and not account.check_password(NEW_PASSWORD)
+    assert rows(account.email) == 5
+
+
+# ---- Recovery journeys, end to end ----
+
+def test_on_persistent_captcha_failure_recovers_through_forgot_password_and_reset(client, clock, captcha_on, account):
+    for _ in range(6):
+        wait_out(clock, account.email)
+        login(client, account.email)
+    captcha_on.answer = 'invalid'
+    wait_out(clock, account.email)
+    assert flashes(login(client, account.email, PASSWORD)) == REFUSED
+    # The first forgot-password request needs no CAPTCHA: the email goes out although the CAPTCHA keeps failing.
+    captcha_on.action = 'forgot_password'
+    assert flashes(client.post('/esqueci-senha', data={'email': account.email, 'recaptcha_token': ''})) == CONFIRMATION
+    clock.advance(minutes=2)
+    assert flashes(client.post('/esqueci-senha', data={'email': account.email, 'recaptcha_token': ''})) == REFUSED
+    assert rows(account.email, 'forgot_password') == 1
+    assert reset(client, account).status_code == 302
+    assert rows(account.email) == 0
+    captcha_on.action = 'login'
+    assert login(client, account.email, NEW_PASSWORD, token='').status_code == 302
+    assert signed_in(client)
+
+
+def test_off_a_forgotten_password_recovers_through_forgot_password_and_reset(client, clock, google, account):
+    for _ in range(6):
+        wait_out(clock, account.email)
+        login(client, account.email, token='')
+    assert flashes(client.post('/esqueci-senha', data={'email': account.email})) == CONFIRMATION
+    assert reset(client, account).status_code == 302
+    assert login(client, account.email, NEW_PASSWORD, token='').status_code == 302
+    assert google.calls == 0

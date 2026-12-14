@@ -180,3 +180,28 @@ def test_parallel_password_reset_requests_send_one_email(site, mode):
     data_action[0] = 'login'
     assert sent.call_count == 1
     assert rows(site, EMAIL, 'forgot_password') == 1
+
+
+@pytest.mark.parametrize('clearing', ['works', 'fails'])
+def test_a_password_reset_and_its_cleared_failures_are_saved_together(site, monkeypatch, clearing):
+    from app.blueprints.auth.utils import generate_reset_token
+    failures(site, EMAIL, minutes_ago=0, count=5)
+    with site.app_context():
+        token = generate_reset_token(User.query.filter_by(email=EMAIL).first())
+        db.session.remove()
+    service = importlib.import_module('app.services.auth_service')
+    if clearing == 'fails':
+        def broken(email):
+            SecurityAttempt.query.filter_by(email=email, attempt_type='login').delete()
+            raise RuntimeError('database unavailable')
+        monkeypatch.setattr(service, 'clear_login_attempts_db', broken)
+    with site.test_client() as client:
+        client.post(f'/redefinir-senha/{token}', data={'password': 'Reset-Pass-456!', 'confirm_password': 'Reset-Pass-456!'})
+    with site.app_context():
+        user = User.query.filter_by(email=EMAIL).first()
+        saved = user.check_password('Reset-Pass-456!'), user.check_password(PASSWORD)
+        db.session.remove()
+    if clearing == 'works':
+        assert saved == (True, False) and rows(site, EMAIL) == 0
+    else:
+        assert saved == (False, True) and rows(site, EMAIL) == 5
