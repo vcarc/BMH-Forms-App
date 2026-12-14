@@ -655,12 +655,12 @@ class AuthService:
             }
         
         try:
-            # Update password
+            # The new password and the clearing of the login failures are saved together: the helper commits the
+            # session when it deletes rows, and the commit below saves the password when there were none. A failure
+            # before either commit rolls both back. The forgot-password history stays, so requests remain limited.
             user.set_password(new_password)
-            db.session.commit()
-            # Only once the new password is saved: the email owner may sign in again without the login failures'
-            # restrictions. The forgot-password history stays, so requests remain limited.
             clear_login_attempts_db(user.email)
+            db.session.commit()
 
             return {
                 'success': True,
