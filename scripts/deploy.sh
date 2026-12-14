@@ -251,6 +251,16 @@ release_is_running_and_healthy() {
     [ "$redis_changed" = false ] || return 1
     [ "$(running_image web)" = "$image" ] || return 1
     [ "$(running_image scheduler)" = "$image" ] || return 1
+    # Same image, but the settings Configure rendered from Parameter Store into .env may have changed: Compose's hash covers them.
+    local service running planned
+    for service in web scheduler; do
+        running=$(running_hash "$service") && [ -n "$running" ] || die "Could not read the configuration label of the $service container; nothing was changed."
+        planned=$(BMH_APP_IMAGE=$image planned_hash "$service") || die "Compose could not compute the configuration hash of $service; nothing was changed."
+        if [ "$running" != "$planned" ]; then
+            echo "$service: the configuration changed (same image)."
+            return 1
+        fi
+    done
     [ "$(health "$old_web")" = healthy ] || return 1
     [ "$(health "$(dc ps -q scheduler)")" = healthy ]
 }
