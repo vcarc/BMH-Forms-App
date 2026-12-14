@@ -77,13 +77,46 @@ def test_a_refused_or_expired_token_is_explained_and_a_fresh_token_signs_in(cont
     page.wait_for_url("**/home/")
 
 
-def test_a_captcha_script_that_cannot_load_is_explained_without_sending_or_leaving_the_button_loading(context_factory, protection):
-    page = login_page(context_factory, script_loads=False)
+def failures(database):
+    return database("SELECT COUNT(*) AS count FROM security_attempts WHERE email = :email", email=EMAIL)[0]["count"]
+
+
+@pytest.mark.parametrize("problem", ["script blocked", "token refused by the browser"])
+def test_without_a_token_the_form_is_still_sent_and_the_server_answers_with_its_message(context_factory, protection, database, problem):
+    page = login_page(context_factory, script_loads=problem != "script blocked")
     reach_threshold(page)
-    sent = []
-    page.on("request", lambda request: sent.append(request.url) if request.method == "POST" else None)
-    submit(page, PASSWORD)
-    # The handler waits up to 8 seconds for the script before giving up.
-    expect(page.get_by_role("alert").filter(has_text="A verificação de segurança falhou, tente novamente")).to_be_visible(timeout=15000)
+    if problem != "script blocked":
+        page.evaluate("() => { window.grecaptcha.execute = () => Promise.reject(new Error('refused')) }")
+    before = failures(database)
+    with page.expect_request(lambda request: request.method == "POST" and request.url.endswith("/login"), timeout=15000):
+        submit(page, PASSWORD)
+    expect(page.get_by_text(REFUSED)).to_be_visible()
+    # The browser shows no message of its own, the password was not checked and nothing was counted.
+    expect(page.locator(".recaptcha-inline-error")).to_have_count(0)
+    assert failures(database) == before
+    assert "/home/" not in page.url
     assert_usable(page)
-    assert not [url for url in sent if url.endswith("/login")]
+
+
+def test_with_captcha_on_a_cooldown_shows_the_countdown_and_a_right_password_waits(context_factory, protection, database):
+    page = login_page(context_factory)
+    reach_threshold(page)
+    submit(page, "wrong-password")
+    expect(page.get_by_text("Muitas tentativas")).to_be_visible()
+    expect(page.locator("#submitBtn")).to_be_disabled()
+    expect(page.locator("#submitBtn")).to_contain_text("Aguarde")
+    assert failures(database) == 5
+
+
+def test_with_captcha_off_google_is_never_asked_and_the_cooldown_still_applies(context_factory, database_write):
+    page = login_page(context_factory)
+    asked = []
+    page.on("request", lambda request: asked.append(request.url) if GOOGLE in request.url else None)
+    for remaining in (4, 3, 2, 1):
+        submit(page, "wrong-password")
+        expect(page.get_by_text(f"Restam {remaining} tentativa")).to_be_visible()
+    expect(page.locator("#loginForm")).not_to_have_attribute("data-requires-captcha", "true")
+    submit(page, "wrong-password")
+    expect(page.get_by_text("Muitas tentativas")).to_be_visible()
+    database_write("DELETE FROM security_attempts WHERE email = :email", email=EMAIL)
+    assert asked == []

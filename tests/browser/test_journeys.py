@@ -477,8 +477,9 @@ def fail_login(page, role, password="Wrong-password-1!"):
         page.locator("#submitBtn").click()
 
 
-def test_users_on_one_address_log_in_after_wrong_passwords_cooldown_and_logout(context_factory):
-    """Three people behind one public address (a clinic): wrong passwords and a cooldown of one account never stop the others or a later correct login."""
+def test_users_on_one_address_log_in_after_wrong_passwords_cooldown_and_logout(context_factory, database_write):
+    """Three people behind one public address (a clinic): wrong passwords and a cooldown of one account never stop the others;
+    the account in its cooldown waits it out, even with the correct password."""
     owner_page = context_factory().new_page()
     other_page = context_factory().new_page()
     admin_page = context_factory().new_page()
@@ -493,7 +494,11 @@ def test_users_on_one_address_log_in_after_wrong_passwords_cooldown_and_logout(c
     login(owner_page)  # one wrong password does not keep the owner out
     login(admin_page, "admin")
     assert admin_page.goto("/admin/importar").status == 200
-    login(other_page, "other")  # the correct password is accepted even during the cooldown
+    fail_login(other_page, "other", password="SyntheticPass123!")  # the correct password waits for the cooldown
+    expect(other_page.get_by_text("Muitas tentativas")).to_be_visible()
+    expect(other_page).to_have_url(re.compile(r"/login$"))
+    database_write("DELETE FROM security_attempts WHERE email = :email", email="other@example.test")
+    login(other_page, "other")  # once it has ended (here: cleared, as after the wait), the account signs in
     expect(other_page).to_have_url(re.compile(r"/home/$"))
 
     owner_page.locator('a[href="/logout"]').first.click()

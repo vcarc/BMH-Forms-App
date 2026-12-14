@@ -63,6 +63,44 @@ class AuthService:
     # LOGIN OPERATIONS
     # ============================================================================
     
+    def _login_cooldown(self, email: str, rate_limit: Dict) -> Dict:
+        """The existing countdown answer: no password check and nothing recorded."""
+        remaining_min = rate_limit.get('remaining_minutes', 0)
+        remaining_sec = rate_limit.get('remaining_seconds', 0)
+        current_app.logger.info(
+            f"Login blocked: user in cooldown: {mask_email(email)} (remaining: {remaining_min}m {remaining_sec}s)"
+        )
+        return {
+            'success': False,
+            'user': None,
+            'error_type': 'cooldown',
+            'error_message': 'Muitas tentativas. Aguarde antes de tentar novamente.',
+            'flash_message': 'Muitas tentativas. Aguarde antes de tentar novamente.',
+            'flash_category': 'warning',
+            'template_context': {
+                'is_rate_limited': True,
+                'remaining_minutes': remaining_min,
+                'remaining_seconds': remaining_sec,
+                'prefill_email': email
+            }
+        }
+
+    def _login_captcha_failed(self, email: str) -> Dict:
+        """The existing refused-CAPTCHA answer: no password check and nothing recorded, so it never extends a restriction."""
+        return {
+            'success': False,
+            'user': None,
+            'error_type': 'captcha_failed',
+            'error_message': 'Falha na verificação de segurança. Tente novamente.',
+            'flash_message': 'Falha na verificação de segurança. Tente novamente.',
+            'flash_category': 'error',
+            'template_context': {
+                'requires_captcha': True,
+                'captcha_site_key': current_app.config.get('RECAPTCHA_SITE_KEY'),
+                'prefill_email': email
+            }
+        }
+
     def authenticate_user(self, email: str, password: str, recaptcha_token: str = None) -> Dict:
         """
         Authenticate a user with email and password.
@@ -114,49 +152,55 @@ class AuthService:
                 'template_context': {'prefill_email': email}
             }
         
-        # Order: the account's failures, then the CAPTCHA when protection is active, then the password.
-        # Protection is active from the configured threshold (failures within the hour) and during a delay.
+        # Order: a running cooldown answers alone; from the CAPTCHA threshold a passing CAPTCHA comes before the
+        # password. Neither a cooldown nor a refused CAPTCHA checks the password or records anything.
         login_rate_limit = get_login_attempts_db(email)
         free_attempts = login_rate_limit['free_attempts']
-        requires_captcha = login_rate_limit['requires_captcha']
-
         current_app.logger.debug(
             f"Login attempt for {mask_email(email)}: "
             f"is_in_cooldown={login_rate_limit.get('is_in_cooldown', False)}, "
             f"attempts_count={login_rate_limit.get('attempts_count', 0)}, "
             f"free_attempts={free_attempts}, "
-            f"requires_captcha={requires_captcha}"
+            f"requires_captcha={login_rate_limit['requires_captcha']}"
         )
+        if login_rate_limit.get('is_in_cooldown'):
+            return self._login_cooldown(email, login_rate_limit)
 
-        if requires_captcha:
-            recaptcha_valid, recaptcha_score, error_msg = verify_recaptcha(recaptcha_token, 'login', require_action=True)
-            if not recaptcha_valid:
-                # The password is not checked and nothing is recorded: a refused CAPTCHA neither tests a guess
-                # nor adds to the account's failures or delays. A new submission gets a new token.
+        captcha_verified = False
+        if login_rate_limit['requires_captcha']:
+            # Asked of Google before the account is locked, so the lock never waits for the network.
+            captcha_verified, recaptcha_score, error_msg = verify_recaptcha(recaptcha_token, 'login', require_action=True)
+            if not captcha_verified:
                 current_app.logger.warning(
                     f"Login refused before the password check: reCAPTCHA failed for {mask_email(email)} "
                     f"(error: {error_msg}, score: {recaptcha_score})"
                 )
-                return {
-                    'success': False,
-                    'user': None,
-                    'error_type': 'captcha_failed',
-                    'error_message': 'Falha na verificação de segurança. Tente novamente.',
-                    'flash_message': 'Falha na verificação de segurança. Tente novamente.',
-                    'flash_category': 'error',
-                    'template_context': {
-                        'requires_captcha': True,
-                        'captcha_site_key': current_app.config.get('RECAPTCHA_SITE_KEY'),
-                        'prefill_email': email
-                    }
-                }
+                return self._login_captcha_failed(email)
 
         user = User.query.filter_by(email=email).first()
+        if user:
+            # One attempt at a time per account: a fresh transaction takes the account's row lock before reading the
+            # failures, so a parallel request waits and then sees the failure this one records. Recording or clearing
+            # commits, which releases the lock. An unknown email has no row and no password to guess.
+            # The id is kept first: reading it after the commit would reload the row before the lock and fix the
+            # transaction's snapshot too early (MySQL REPEATABLE READ), hiding a parallel request's failure.
+            user_id = user.id
+            db.session.commit()
+            user = User.query.filter_by(id=user_id).with_for_update().first()
+            login_rate_limit = get_login_attempts_db(email)
+            if login_rate_limit.get('is_in_cooldown'):
+                db.session.commit()
+                return self._login_cooldown(email, login_rate_limit)
+            if login_rate_limit['requires_captcha'] and not captcha_verified:
+                db.session.commit()
+                return self._login_captcha_failed(email)
+
         password_correct = user and user.check_password(password)
 
         if password_correct:
-            # A right password signs in, during a delay too: past the threshold it has passed the CAPTCHA above.
+            # Past the threshold a right password has passed the CAPTCHA above.
             clear_login_attempts_db(email)
+            db.session.commit()
             return {
                 'success': True,
                 'user': user,
@@ -167,40 +211,7 @@ class AuthService:
                 'template_context': {}
             }
         else:
-            # WRONG PASSWORD: refused at once during a delay; otherwise recorded, which may start a delay.
-            is_cooldown, cooldown_msg, remaining_min, remaining_sec = check_rate_limit_cooldown(
-                login_rate_limit,
-                action_name='tentar novamente'
-            )
-            if not is_cooldown and login_rate_limit.get('is_in_cooldown', False):
-                remaining_min = login_rate_limit.get('remaining_minutes', 0)
-                remaining_sec = login_rate_limit.get('remaining_seconds', 0)
-                is_cooldown = True
-
-            if is_cooldown:
-                if remaining_min is None:
-                    remaining_min = login_rate_limit.get('remaining_minutes', 0)
-                if remaining_sec is None:
-                    remaining_sec = login_rate_limit.get('remaining_seconds', 0)
-                current_app.logger.info(
-                    f"Login blocked: user in cooldown: {mask_email(email)} "
-                    f"(remaining: {remaining_min}m {remaining_sec}s)"
-                )
-                return {
-                    'success': False,
-                    'user': None,
-                    'error_type': 'cooldown',
-                    'error_message': 'Muitas tentativas. Aguarde antes de tentar novamente.',
-                    'flash_message': 'Muitas tentativas. Aguarde antes de tentar novamente.',
-                    'flash_category': 'warning',
-                    'template_context': {
-                        'is_rate_limited': True,
-                        'remaining_minutes': remaining_min,
-                        'remaining_seconds': remaining_sec,
-                        'prefill_email': email
-                    }
-                }
-
+            # WRONG PASSWORD: recorded, which may start a delay.
             record_login_attempt_db(email)
 
             # Get updated attempt information after recording
@@ -498,18 +509,14 @@ class AuthService:
         
         email = email_validation['email']
         
-        # Get rate limiting info
-        session_rate_limit = get_reset_attempts_db(email)
-        current_attempts = session_rate_limit['attempts_count']
-        
-        # Check cooldown using DRY helper function
-        is_cooldown, cooldown_msg, remaining_min, remaining_sec = check_rate_limit_cooldown(
-            session_rate_limit,
-            action_name='tentar novamente'
-        )
-        
-        if is_cooldown:
-            # User is blocked - show cooldown message
+        def cooldown_answer(rate_limit):
+            """The countdown during a delay, or None: nothing is recorded and no email is sent."""
+            is_cooldown, cooldown_msg, remaining_min, remaining_sec = check_rate_limit_cooldown(
+                rate_limit,
+                action_name='tentar novamente'
+            )
+            if not is_cooldown:
+                return None
             return {
                 'success': False,
                 'error_message': cooldown_msg,
@@ -521,6 +528,25 @@ class AuthService:
                     'remaining_seconds': remaining_sec
                 }
             }
+
+        def captcha_failed_answer():
+            """Not recorded, like login: a refused CAPTCHA never extends the wait."""
+            return {
+                'success': False,
+                'error_message': 'Falha na verificação de segurança. Tente novamente.',
+                'flash_message': 'Falha na verificação de segurança. Tente novamente.',
+                'flash_category': 'error',
+                'template_context': {
+                    'requires_captcha': True,
+                    'captcha_site_key': current_app.config.get('RECAPTCHA_SITE_KEY')
+                }
+            }
+
+        session_rate_limit = get_reset_attempts_db(email)
+        current_attempts = session_rate_limit['attempts_count']
+        answer = cooldown_answer(session_rate_limit)
+        if answer:
+            return answer
         
         # reCAPTCHA verification for attempts 2+ (progressive protection)
         requires_captcha = (current_attempts >= 1) and is_recaptcha_configured()
@@ -529,21 +555,28 @@ class AuthService:
             is_valid, score, error_msg = verify_recaptcha(recaptcha_token, 'forgot_password')
             
             if not is_valid:
-                # Record failed attempt with reCAPTCHA failure reason
-                failure_reason = 'recaptcha_missing' if not recaptcha_token else 'recaptcha_failed'
-                record_reset_attempt_db(email, failure_reason=failure_reason)
                 current_app.logger.warning(f"reCAPTCHA failed for {mask_email(email)}: {error_msg}")
-                return {
-                    'success': False,
-                    'error_message': 'Falha na verificação de segurança. Tente novamente.',
-                    'flash_message': 'Falha na verificação de segurança. Tente novamente.',
-                    'flash_category': 'error',
-                    'template_context': {
-                        'requires_captcha': True,
-                        'captcha_site_key': current_app.config.get('RECAPTCHA_SITE_KEY')
-                    }
-                }
-        
+                return captcha_failed_answer()
+
+        user = User.query.filter_by(email=email).first()
+        if user:
+            # One request at a time per account, as login: the row lock comes first in a fresh transaction, so the
+            # failures read next include a parallel request's. Recording commits and releases it before any email.
+            # The id is kept first: reading it after the commit would reload the row before the lock and fix the
+            # transaction's snapshot too early (MySQL REPEATABLE READ), hiding a parallel request's failure.
+            user_id = user.id
+            db.session.commit()
+            user = User.query.filter_by(id=user_id).with_for_update().first()
+            session_rate_limit = get_reset_attempts_db(email)
+            current_attempts = session_rate_limit['attempts_count']
+            answer = cooldown_answer(session_rate_limit)
+            if answer:
+                db.session.commit()
+                return answer
+            if current_attempts >= 1 and is_recaptcha_configured() and not requires_captcha:
+                db.session.commit()
+                return captcha_failed_answer()
+
         # Before the request that starts a longer delay, say how long it will be. The count is per email, whether or
         # not an account exists, so the warning reveals nothing about registration.
         flash_messages = []
@@ -562,9 +595,7 @@ class AuthService:
         updated_session_rate_limit = get_reset_attempts_db(email)
         next_requires_captcha = updated_session_rate_limit.get('requires_captcha', False)
         
-        # Now check if user exists and send email if appropriate
-        user = User.query.filter_by(email=email).first()
-        
+        # The account was looked up above: send only to a completed, confirmed account.
         # Only send reset email to users who have:
         # 1. Completed registration (have password_hash)
         # 2. Confirmed their email
@@ -627,7 +658,10 @@ class AuthService:
             # Update password
             user.set_password(new_password)
             db.session.commit()
-            
+            # Only once the new password is saved: the email owner may sign in again without the login failures'
+            # restrictions. The forgot-password history stays, so requests remain limited.
+            clear_login_attempts_db(user.email)
+
             return {
                 'success': True,
                 'error_message': None,

@@ -111,7 +111,7 @@ class TestRateLimitProxy(unittest.TestCase):
             self.assertNotIn('$proxy_add_x_forwarded_for', config)
             self.assertIn('proxy_set_header X-Forwarded-For $remote_addr;', config)
 
-    def test_valid_credentials_still_bypass_account_cooldown(self):
+    def test_a_cooldown_answers_without_checking_the_password(self):
         import app.blueprints.auth  # Match the factory's blueprint import order.
         from app.services.auth_service import AuthService
         user = MagicMock()
@@ -120,14 +120,17 @@ class TestRateLimitProxy(unittest.TestCase):
         with app.test_request_context('/auth/login'), \
                 patch('app.services.auth_service.User') as users, \
                 patch('app.services.auth_service.get_login_attempts_db', return_value={
-                    'free_attempts': 4, 'requires_captcha': False,
+                    'free_attempts': 4, 'requires_captcha': False, 'remaining_minutes': 2, 'remaining_seconds': 5,
                     'is_in_cooldown': True, 'attempts_count': 10}), \
-                patch('app.services.auth_service.clear_login_attempts_db') as clear:
+                patch('app.services.auth_service.clear_login_attempts_db') as clear, \
+                patch('app.services.auth_service.record_login_attempt_db') as record:
             users.query.filter_by.return_value.first.return_value = user
             result = AuthService().authenticate_user('person@example.com', 'valid-password')
-            self.assertTrue(result['success'])
-            clear.assert_called_once_with('person@example.com')
-
+            self.assertFalse(result['success'])
+            self.assertEqual(result['error_type'], 'cooldown')
+            user.check_password.assert_not_called()
+            clear.assert_not_called()
+            record.assert_not_called()
 
 if __name__ == '__main__':
     unittest.main()
