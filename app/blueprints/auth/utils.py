@@ -243,57 +243,25 @@ def development_recaptcha_bypass():
 
 def is_recaptcha_configured():
     """
-    Check if reCAPTCHA is properly configured and enabled.
-    Priority: Database override → Config keys check
-    If disabled in database, returns False even if keys exist in environment.
+    True only when an administrator has turned reCAPTCHA on in the Security panel and both keys are set.
+
+    Off by default: without that saved choice, or when it cannot be read, login and forgot password never depend on
+    CAPTCHA tokens, Google or the keys. A saved choice is never changed here.
     """
     if development_recaptcha_bypass():
         return False
     try:
         from app.models import SecuritySettings
-        from flask import current_app
-        
-        # Check database override first - if explicitly disabled, return False
-        try:
-            db_enabled = SecuritySettings.get_setting('recaptcha_enabled', None)
-            if db_enabled is False:
-                # Explicitly disabled in database, even if keys exist
-                return False
-        except Exception:
-            # Table doesn't exist, continue to check keys
-            pass
-        
-        # If enabled in DB or not set, check if keys exist
-        secret_key = current_app.config.get('RECAPTCHA_SECRET_KEY')
-        site_key = current_app.config.get('RECAPTCHA_SITE_KEY')
-        
-        # Check if keys exist and are not empty
-        if not secret_key or not site_key:
+        if SecuritySettings.get_setting('recaptcha_enabled', None) is not True:
             return False
-            
-        # Check for common placeholder values that should be treated as unconfigured
-        placeholder_values = [
-            'your_site_key_here',
-            'your_secret_key_here', 
-            'YOUR_SITE_KEY_HERE',
-            'YOUR_SECRET_KEY_HERE',
-            'placeholder',
-            'PLACEHOLDER'
-        ]
-        
-        if secret_key in placeholder_values or site_key in placeholder_values:
-            return False
-            
-        # If enabled in DB or not set, and keys are valid, return True
-        return True
     except Exception:
-        # On error, fall back to checking keys only
-        try:
-            secret_key = current_app.config.get('RECAPTCHA_SECRET_KEY')
-            site_key = current_app.config.get('RECAPTCHA_SITE_KEY')
-            return bool(secret_key and site_key)
-        except:
-            return False
+        return False
+
+    secret_key = current_app.config.get('RECAPTCHA_SECRET_KEY')
+    site_key = current_app.config.get('RECAPTCHA_SITE_KEY')
+    placeholder_values = ['your_site_key_here', 'your_secret_key_here', 'YOUR_SITE_KEY_HERE', 'YOUR_SECRET_KEY_HERE',
+                          'placeholder', 'PLACEHOLDER']
+    return bool(secret_key and site_key) and secret_key not in placeholder_values and site_key not in placeholder_values
 
 def validate_cpf(cpf, validation_mode='user_registration'):
     """
@@ -935,36 +903,22 @@ def verify_recaptcha(recaptcha_token, action='forgot_password', require_action=F
     Returns (is_valid, score, error_message)
     Checks database setting first - if disabled, allows request even if keys exist.
     require_action: refuse a token made for another action (login passes True).
-    Google unreachable, or refusing our own secret, lets the request through: an outage of the check is not a user's failure.
+    Google unreachable or an unreadable answer lets the request through: an outage of the check is not a user's failure.
+    Google refusing our own secret is refused, so a configuration mistake never turns protection off.
     """
     if development_recaptcha_bypass():
         current_app.logger.info("Development-only reCAPTCHA bypass enabled")
         return True, 1.0, None
-    # Check database setting first - if disabled, allow request
-    try:
-        from app.models import SecuritySettings
-        db_enabled = SecuritySettings.get_setting('recaptcha_enabled', None)
-        if db_enabled is False:
-            current_app.logger.info("reCAPTCHA disabled in database - allowing request")
-            return True, 1.0, None
-    except Exception:
-        pass  # Fall through to key check
-    
-    # Check if reCAPTCHA is configured
-    secret_key = current_app.config.get('RECAPTCHA_SECRET_KEY')
-    site_key = current_app.config.get('RECAPTCHA_SITE_KEY')
-    
-    # If reCAPTCHA is not configured, allow all requests (development/test mode)
-    if not secret_key or not site_key:
-        current_app.logger.info("reCAPTCHA not configured - allowing request in development mode")
+    # Off (the default) or without keys: nothing to verify.
+    if not is_recaptcha_configured():
         return True, 1.0, None
-    
+    secret_key = current_app.config.get('RECAPTCHA_SECRET_KEY')
+
     # If no token provided but reCAPTCHA is configured, that's suspicious
     if not recaptcha_token:
         current_app.logger.warning("No reCAPTCHA token provided but reCAPTCHA is configured")
-        # Return score 0.0 to indicate high risk, but still return score for risk assessment
         return False, 0.0, "No reCAPTCHA token provided"
-    
+
     verify_url = current_app.config.get('RECAPTCHA_VERIFY_URL')
     
     # Get minimum score from database first, then config
@@ -996,8 +950,9 @@ def verify_recaptcha(recaptcha_token, action='forgot_password', require_action=F
         if not result.get('success', False):
             error_codes = result.get('error-codes', [])
             if any(code in ('missing-input-secret', 'invalid-input-secret') for code in error_codes):
-                current_app.logger.error(f"reCAPTCHA secret refused by Google: {error_codes}; allowing request")
-                return True, 1.0, None
+                # Our configuration, not an outage: refusing keeps protection on, and the error shows it must be fixed.
+                current_app.logger.error(f"reCAPTCHA secret refused by Google: {error_codes}; refusing the request")
+                return False, 0.0, 'reCAPTCHA secret refused by Google'
             current_app.logger.warning(f"reCAPTCHA verification failed: {error_codes}, score: {score}")
             # Return the score even on failure for risk assessment purposes
             return False, score, f"reCAPTCHA verification failed: {', '.join(error_codes)}"

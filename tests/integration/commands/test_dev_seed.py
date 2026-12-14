@@ -92,7 +92,8 @@ def test_captcha_bypass_requires_development_and_explicit_flag(
         RECAPTCHA_SECRET_KEY="synthetic-secret",
     ).items():
         monkeypatch.setitem(app_context.config, key, value)
-    with patch("app.models.SecuritySettings.get_setting", return_value=None), patch(
+    # Turned on in the Security panel, as reCAPTCHA is off by default.
+    with patch("app.models.SecuritySettings.get_setting", return_value=True), patch(
         "requests.post"
     ) as request:
         assert is_recaptcha_configured() is not (
