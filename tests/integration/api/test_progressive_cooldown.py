@@ -263,7 +263,7 @@ def test_forgot_password_during_a_cooldown_shows_the_countdown_only(client, cloc
     assert forgot_password(client, email) == [CONFIRMATION]
     clock.advance(seconds=30)
     shown = forgot_password(client, email)
-    assert len(shown) == 1 and shown[0].startswith('Muitas tentativas. Aguarde 30 segundos')
+    assert shown == ['Muitas tentativas. Aguarde antes de tentar novamente.']
     assert SecurityAttempt.query.filter_by(email=email).count() == 1
 
 

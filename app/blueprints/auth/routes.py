@@ -27,8 +27,7 @@ from app.blueprints.auth.utils import (
     is_recaptcha_configured,
     get_reset_attempts_db,
     record_reset_attempt_db,
-    check_rate_limit_cooldown,
-    format_cooldown_time_message
+    check_rate_limit_cooldown
 )
 from app.extensions import db
 from app.models import User, CVSMember, EmailVerificationToken, PasswordResetToken
