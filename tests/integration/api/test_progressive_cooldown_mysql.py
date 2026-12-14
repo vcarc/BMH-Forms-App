@@ -92,3 +92,16 @@ def test_a_new_history_replaces_the_rows_of_an_ended_one(mysql):
     record_login_attempt_db('returning@example.test')
     assert [row.attempt_count for row in SecurityAttempt.query.filter_by(email='returning@example.test', attempt_type='login')] == [1]
     assert SecurityAttempt.query.filter_by(email='returning@example.test', attempt_type='forgot_password').count() == 1
+
+
+def test_a_new_history_never_deletes_a_parallel_requests_fresh_failure(mysql, monkeypatch):
+    import app.blueprints.auth.utils as utils
+    add('parallel@example.test', 'login', 120)   # an ended history
+    add('parallel@example.test', 'login', 0)     # a parallel request's failure, recorded a moment ago
+    db.session.commit()
+    # This request read the history before that failure existed: it found none and starts a new one.
+    monkeypatch.setattr(utils, 'attempt_history', lambda *args: [])
+    record_login_attempt_db('parallel@example.test')
+    minutes_ago = sorted(round((NOW.replace(tzinfo=None) - row.attempted_at).total_seconds() / 60)
+                         for row in SecurityAttempt.query.filter_by(email='parallel@example.test'))
+    assert minutes_ago == [0, 0]
