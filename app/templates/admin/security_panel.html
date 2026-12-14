@@ -259,9 +259,9 @@
                                     </span>
                                     <input type="hidden" name="setting_key" value="recaptcha_enabled">
                                     <input type="hidden" name="setting_type" value="bool">
-                                    <input type="hidden" name="setting_value" value="{{ 'false' if security_settings.recaptcha.enabled else 'true' }}">
+                                    <input type="hidden" name="setting_value" value="{{ 'false' if security_settings.recaptcha.saved_enabled else 'true' }}">
                                     <button type="submit" class="px-4 py-1.5 text-xs font-medium text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] rounded-md transition-colors whitespace-nowrap">
-                                        {{ 'Desativar' if security_settings.recaptcha.enabled else 'Ativar' }}
+                                        {{ 'Desativar' if security_settings.recaptcha.saved_enabled else 'Ativar' }}
                                     </button>
                                 </div>
                             </form>

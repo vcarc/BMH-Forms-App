@@ -247,16 +247,11 @@ class SecurityManagementService:
         recaptcha_min_score_override = SecuritySettings.get_setting('recaptcha_minimum_score', None)
         recaptcha_min_score = recaptcha_min_score_override if recaptcha_min_score_override is not None else app.config.get('RECAPTCHA_MINIMUM_SCORE', 0.5)
         
-        # If override exists, use it; otherwise check if configured
-        if recaptcha_enabled_override is not None:
-            recaptcha_enabled = bool(recaptcha_enabled_override)
-        else:
-            try:
-                recaptcha_enabled = is_recaptcha_configured()
-            except Exception:
-                # Fallback if function fails
-                recaptcha_enabled = bool(recaptcha_site_key and recaptcha_secret_key)
-        
+        # The saved choice drives the Ativar/Desativar button; the badge shows what applies: on only when saved as on
+        # and both keys are set (off by default).
+        recaptcha_saved = recaptcha_enabled_override is True
+        recaptcha_enabled = is_recaptcha_configured()
+
         # Mask keys for display
         masked_site_key = self._mask_key(recaptcha_site_key) if recaptcha_site_key else 'Not configured'
         masked_secret_key = self._mask_key(recaptcha_secret_key) if recaptcha_secret_key else 'Not configured'
@@ -280,6 +275,7 @@ class SecurityManagementService:
         return {
             'recaptcha': {
                 'enabled': recaptcha_enabled,
+                'saved_enabled': recaptcha_saved,
                 'site_key': masked_site_key,
                 'secret_key': masked_secret_key,
                 'minimum_score': recaptcha_min_score,
