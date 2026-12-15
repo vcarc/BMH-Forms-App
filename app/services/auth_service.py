@@ -79,6 +79,8 @@ class AuthService:
                 'is_rate_limited': True,
                 'remaining_minutes': remaining_min,
                 'remaining_seconds': remaining_sec,
+                'requires_captcha': rate_limit['requires_captcha'],
+                'captcha_site_key': current_app.config.get('RECAPTCHA_SITE_KEY'),
                 'prefill_email': email
             }
         }
@@ -239,6 +241,8 @@ class AuthService:
                         'is_rate_limited': True,
                         'remaining_minutes': remaining_min,
                         'remaining_seconds': remaining_sec,
+                        'requires_captcha': updated_rate_limit['requires_captcha'],
+                        'captcha_site_key': current_app.config.get('RECAPTCHA_SITE_KEY'),
                         'prefill_email': email
                     }
                 }
@@ -297,7 +301,9 @@ class AuthService:
                 context.update({
                     'is_rate_limited': True,
                     'remaining_minutes': login_rate_limit['remaining_minutes'],
-                    'remaining_seconds': login_rate_limit['remaining_seconds']
+                    'remaining_seconds': login_rate_limit['remaining_seconds'],
+                    'requires_captcha': login_rate_limit['requires_captcha'],
+                    'captcha_site_key': current_app.config.get('RECAPTCHA_SITE_KEY')
                 })
                 return context
             
@@ -524,7 +530,9 @@ class AuthService:
                 'template_context': {
                     'is_rate_limited': True,
                     'remaining_minutes': remaining_min,
-                    'remaining_seconds': remaining_sec
+                    'remaining_seconds': remaining_sec,
+                    'requires_captcha': rate_limit['requires_captcha'],
+                    'captcha_site_key': current_app.config.get('RECAPTCHA_SITE_KEY')
                 }
             }
 

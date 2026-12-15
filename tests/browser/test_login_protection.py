@@ -1,4 +1,4 @@
-"""Login past the CAPTCHA threshold in a real browser: the invisible reCAPTCHA v3 is loaded and asked for a token, a refused
+"""Login and forgot password past the CAPTCHA threshold in a real browser: the invisible reCAPTCHA v3 is loaded and asked for a token, a refused
 token leaves the form usable, and a fresh token signs in. Google's script is answered by the test; the server verifies
 against the stack's stand-in (tests/stack/application.py), so no request leaves the stack."""
 
@@ -120,3 +120,83 @@ def test_with_captcha_off_google_is_never_asked_and_the_cooldown_still_applies(c
     expect(page.get_by_text("Muitas tentativas")).to_be_visible()
     database_write("DELETE FROM security_attempts WHERE email = :email", email=EMAIL)
     assert asked == []
+
+
+# ---- Submitting as soon as the countdown ends ----
+
+CONFIRMATION = "Se um usuário com este email existir, um link de redefinição será enviado."
+FLOWS = {"login": ("/login", 5), "forgot_password": ("/esqueci-senha", 1)}
+
+
+def page_near_the_end_of_a_delay(context_factory, database_write, flow):
+    """The countdown page of an account whose one-minute delay ends in a few seconds."""
+    path, count = FLOWS[flow]
+    for number in range(1, count + 1):
+        database_write("INSERT INTO security_attempts (email, attempt_type, attempted_at, was_successful, attempt_count) "
+                       "VALUES (:email, :flow, UTC_TIMESTAMP() - INTERVAL 55 SECOND, 0, :number)",
+                       email=EMAIL, flow=flow, number=number)
+    page = context_factory(allowed_hosts=(GOOGLE,)).new_page()
+    page.route(f"https://{GOOGLE}/recaptcha/api.js*", lambda route: route.fulfill(content_type="text/javascript", body=SCRIPT))
+    page.asked = []
+    page.on("request", lambda request: page.asked.append(request.url) if GOOGLE in request.url else None)
+    page.goto(f"{path}?email={EMAIL}")
+    expect(page.locator("#submitBtn")).to_be_disabled()
+    expect(page.locator("#submitBtn")).to_contain_text("Aguarde")
+    return page
+
+
+def submit_when_the_countdown_ends(page, flow):
+    """As fast as the page allows: the click comes in the same instant the button is enabled."""
+    page.evaluate("""([email, password]) => new Promise(done => {
+        const button = document.getElementById('submitBtn');
+        new MutationObserver((_, observer) => {
+            if (button.disabled) return;
+            observer.disconnect();
+            setTimeout(() => {
+                document.getElementById('email').value = email;
+                const field = document.getElementById('password');
+                if (field) field.value = password;
+                button.click();
+                done();
+            });
+        }).observe(button, { attributes: true });
+    })""", [EMAIL, PASSWORD])
+    if flow == "login":
+        page.wait_for_url("**/home/")
+    else:
+        expect(page.get_by_text(CONFIRMATION)).to_be_visible()
+
+
+@pytest.mark.parametrize("flow", FLOWS)
+def test_with_captcha_on_the_first_submission_after_the_countdown_is_accepted(context_factory, protection, database_write, flow):
+    page = page_near_the_end_of_a_delay(context_factory, database_write, flow)
+    assert page.asked
+    submit_when_the_countdown_ends(page, flow)
+
+
+@pytest.mark.parametrize("flow", FLOWS)
+def test_with_captcha_off_the_first_submission_after_the_countdown_is_accepted(context_factory, database_write, flow):
+    try:
+        page = page_near_the_end_of_a_delay(context_factory, database_write, flow)
+        submit_when_the_countdown_ends(page, flow)
+        assert page.asked == []
+    finally:
+        database_write("DELETE FROM security_attempts WHERE email = :email", email=EMAIL)
+
+
+@pytest.mark.parametrize("flow", FLOWS)
+@pytest.mark.parametrize("stalled", ["ready", "execute"])
+def test_a_google_script_that_loads_in_part_never_keeps_the_form_waiting(context_factory, protection, database, database_write, flow, stalled):
+    """api.js defines grecaptcha but the file it loads next is blocked, so ready() or execute() never answers."""
+    page = page_near_the_end_of_a_delay(context_factory, database_write, flow)
+    expect(page.locator("#submitBtn")).to_be_enabled(timeout=15000)
+    before = failures(database)
+    page.evaluate("name => { window.grecaptcha[name] = name === 'ready' ? () => {} : () => new Promise(() => {}) }", stalled)
+    page.locator("#email").fill(EMAIL)
+    if flow == "login":
+        page.locator("#password").fill(PASSWORD)
+    with page.expect_request(lambda request: request.method == "POST", timeout=15000):
+        page.locator("#submitBtn").click()
+    expect(page.get_by_text(REFUSED)).to_be_visible()
+    expect(page.locator("#submitBtn")).to_be_enabled()
+    assert failures(database) == before

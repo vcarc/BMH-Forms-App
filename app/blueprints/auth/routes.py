@@ -333,7 +333,9 @@ def forgot_password():
             return render_template('auth/forgot_password.html', 
                                  is_rate_limited=True,
                                  remaining_minutes=remaining_min,
-                                 remaining_seconds=remaining_sec)
+                                 remaining_seconds=remaining_sec,
+                                 requires_captcha=session_rate_limit['requires_captcha'],
+                                 captcha_site_key=current_app.config.get('RECAPTCHA_SITE_KEY'))
     
     return render_template('auth/forgot_password.html',
                          requires_captcha=session_rate_limit['requires_captcha'],
