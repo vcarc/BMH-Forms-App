@@ -378,6 +378,52 @@ def test_on_persistent_captcha_failure_allows_one_recovery_request_per_hour(clie
     assert flashes(send(client, 'forgot_password', account.email, 'token')) == CONFIRMATION
 
 
+# ---- A recovery page opened without the CAPTCHA, for an address past the threshold, is submitted again once with it ----
+
+@pytest.mark.parametrize('registered', [True, False])
+def test_on_a_recovery_page_opened_without_the_captcha_is_sent_again_once(client, clock, captcha_on, account, registered):
+    captcha_on.action = 'forgot_password'
+    email = account.email if registered else f'nobody-{uuid4().hex}@example.test'
+    page = client.get('/esqueci-senha').get_data(as_text=True)
+    assert 'name="recaptcha_token"' not in page and 'data-submit-on-load' not in page
+    client.post('/esqueci-senha', data={'email': email})
+    # During the delay the countdown answers, as always: nothing is submitted again.
+    html = client.post('/esqueci-senha', data={'email': email}).get_data(as_text=True)
+    assert 'data-rate-limited="true"' in html and 'data-submit-on-load' not in html
+    clock.advance(minutes=2)
+    response = client.post('/esqueci-senha', data={'email': email})
+    html = response.get_data(as_text=True)
+    assert flashes(response) == '' and 'data-submit-on-load="true"' in html and f'value="{email}"' in html
+    assert 'recaptcha/api.js' in html and 'name="recaptcha_token"' in html
+    assert rows(email, 'forgot_password') == 1 and captcha_on.calls == 0
+    response = client.post('/esqueci-senha', data={'email': email, 'recaptcha_token': 'token'})
+    html = response.get_data(as_text=True)
+    assert flashes(response) == CONFIRMATION and 'data-submit-on-load' not in html and email not in html
+    assert rows(email, 'forgot_password') == 2 and captcha_on.calls == 1
+
+
+@pytest.mark.parametrize('answer, token', [('low', 'token'), ('invalid', 'token'), ('secret', 'token'), ('pass', '')])
+def test_on_a_refused_captcha_is_never_sent_again_automatically(client, clock, captcha_on, account, answer, token):
+    captcha_on.action = 'forgot_password'
+    client.post('/esqueci-senha', data={'email': account.email})
+    clock.advance(minutes=2)
+    captcha_on.answer = answer
+    response = client.post('/esqueci-senha', data={'email': account.email, 'recaptcha_token': token})
+    html = response.get_data(as_text=True)
+    assert flashes(response) == REFUSED and 'data-submit-on-load' not in html and account.email not in html
+    assert rows(account.email, 'forgot_password') == 1
+
+
+def test_on_login_is_never_submitted_again_and_never_returns_the_password(client, captcha_on, account):
+    for _ in range(4):
+        login(client, account.email)
+    for data in ({}, {'recaptcha_token': ''}):
+        response = client.post('/login', data={'email': account.email, 'password': PASSWORD, **data})
+        html = response.get_data(as_text=True)
+        assert flashes(response) == REFUSED
+        assert PASSWORD not in html and 'data-submit-on-load' not in html
+
+
 # ---- The countdown page is the form sent after the delay: it has what that submission needs ----
 
 @pytest.mark.parametrize('flow, page', [('login', '/login'), ('forgot_password', '/esqueci-senha')])
