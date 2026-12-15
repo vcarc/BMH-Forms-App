@@ -31,7 +31,6 @@ from app.blueprints.auth.utils import (
     get_login_attempts_db,
     record_login_attempt_db,
     clear_login_attempts_db,
-    is_recaptcha_configured,
     get_reset_attempts_db,
     record_reset_attempt_db,
     check_rate_limit_cooldown,
@@ -548,8 +547,7 @@ class AuthService:
         if answer:
             return answer
         
-        # reCAPTCHA verification for attempts 2+ (progressive protection)
-        requires_captcha = (current_attempts >= 1) and is_recaptcha_configured()
+        requires_captcha = session_rate_limit['requires_captcha']
         
         if requires_captcha:
             is_valid, score, error_msg = verify_recaptcha(recaptcha_token, 'forgot_password')
@@ -573,7 +571,7 @@ class AuthService:
             if answer:
                 db.session.commit()
                 return answer
-            if current_attempts >= 1 and is_recaptcha_configured() and not requires_captcha:
+            if session_rate_limit['requires_captcha'] and not requires_captcha:
                 db.session.commit()
                 return captcha_failed_answer()
 

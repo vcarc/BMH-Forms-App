@@ -1032,6 +1032,8 @@ def get_db_attempts(email, attempt_type='login'):
 
     history = attempt_history(email, attempt_type, current_time)
     attempts_count = len(history)
+    # Whether the next attempt needs the CAPTCHA. During a delay it is the first one after it: the delay itself answers first.
+    requires_captcha = attempts_count + 1 >= config['captcha_threshold'] and is_recaptcha_configured()
 
     if history:
         delay_minutes = delay_for_failure(attempts_count, free_attempts, delay_schedule)
@@ -1047,8 +1049,7 @@ def get_db_attempts(email, attempt_type='login'):
                 'delay_minutes': delay_minutes,
                 'remaining_minutes': max(0, int(remaining_time.total_seconds() / 60)),
                 'remaining_seconds': max(0, int(remaining_time.total_seconds() % 60)),
-                # During a delay every attempt needs the CAPTCHA, so a right password can still sign in, but not by guessing.
-                'requires_captcha': is_recaptcha_configured()
+                'requires_captcha': requires_captcha
             }
 
     return {
@@ -1057,7 +1058,7 @@ def get_db_attempts(email, attempt_type='login'):
         'attempts_count': attempts_count,
         'free_attempts': free_attempts,
         'next_delay_minutes': delay_for_failure(attempts_count + 1, free_attempts, delay_schedule),
-        'requires_captcha': (attempts_count + 1 >= config['captcha_threshold']) and is_recaptcha_configured()
+        'requires_captcha': requires_captcha
     }
 
 
