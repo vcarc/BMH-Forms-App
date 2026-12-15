@@ -286,12 +286,13 @@
                 <input type="hidden" hidden name="csrf_token" value="{{ csrf_token() }}">
                                 <div class="flex-1">
                                     <span class="text-sm text-gray-600">Score Mínimo</span>
-                                    <p id="recaptcha-score-help" class="text-xs text-gray-500 mt-1">Valor entre 0.0 e 1.0 (padrão: 0.5)</p>
+                                    <p id="recaptcha-score-help" class="text-xs text-gray-500 mt-1">Valor entre 0.0 e 1.0 (padrão: {{ security_settings.recaptcha.default_minimum_score }})</p>
                                 </div>
                                 <div class="flex items-center gap-3">
                                     <input type="number" aria-describedby="recaptcha-score-help"
                                            name="setting_value" 
                                            value="{{ security_settings.recaptcha.minimum_score }}" 
+                                           placeholder="{{ security_settings.recaptcha.default_minimum_score }}"
                                            min="0" 
                                            max="1" 
                                            step="0.1"
@@ -326,13 +327,14 @@
                                     <form method="POST" action="{{ url_for('admin.update_security_setting') }}" data-validate data-validation-anchor class="flex items-center justify-between py-2">
                 <input type="hidden" hidden name="csrf_token" value="{{ csrf_token() }}">
                                         <div class="flex-1">
-                                            <span class="text-sm text-gray-600">Tentativas Livres</span>
-                                            <p class="text-xs text-gray-500 mt-1">Número de tentativas sem atraso</p>
+                                            <span class="text-sm text-gray-600">Tentativas sem espera</span>
+                                            <p class="text-xs text-gray-500 mt-1">Número de tentativas incorretas permitidas antes de iniciar o tempo de espera.</p>
                                         </div>
                                         <div class="flex items-center gap-3">
                                             <input type="number" 
                                                    name="setting_value" 
                                                    value="{{ security_settings.rate_limiting.login.free_attempts }}" 
+                                                   placeholder="{{ security_settings.rate_limiting.defaults.login.free_attempts }}"
                                                    min="4"
                                                    max="20"
                                                    required
@@ -350,13 +352,14 @@
                                     <form method="POST" action="{{ url_for('admin.update_security_setting') }}" data-validate data-validation-anchor class="flex items-center justify-between py-2">
                 <input type="hidden" hidden name="csrf_token" value="{{ csrf_token() }}">
                                         <div class="flex-1">
-                                            <span class="text-sm text-gray-600">Threshold CAPTCHA</span>
-                                            <p class="text-xs text-gray-500 mt-1">Após quantas tentativas o CAPTCHA é exigido</p>
+                                            <span class="text-sm text-gray-600">CAPTCHA</span>
+                                            <p class="text-xs text-gray-500 mt-1">A partir de qual tentativa será necessário validar o CAPTCHA.</p>
                                         </div>
                                         <div class="flex items-center gap-3">
                                             <input type="number" 
                                                    name="setting_value" 
                                                    value="{{ security_settings.rate_limiting.login.captcha_threshold }}" 
+                                                   placeholder="{{ security_settings.rate_limiting.defaults.login.captcha_threshold }}"
                                                    min="1" 
                                                    max="20"
                                                    required
@@ -372,7 +375,8 @@
                                     
                                     <!-- Progressive Delays -->
                                     <div class="py-2">
-                                        <span class="text-sm text-gray-600 block mb-2">Atrasos Progressivos:</span>
+                                        <span class="text-sm text-gray-600 block">Tempos de espera progressivos</span>
+                                        <p class="text-xs text-gray-500 mt-1">Tempo de espera entre tentativas após atingir o limite permitido.</p>
                                         <div class="mt-2 sibling-space-y-2">
                                             {% set free = security_settings.rate_limiting.login.free_attempts %}{% for attempt, minutes in security_settings.rate_limiting.login.delay_schedule|dictsort %}
                                             <form method="POST" action="{{ url_for('admin.update_security_setting') }}" data-validate data-validation-anchor class="flex items-center justify-between py-1">
@@ -382,6 +386,7 @@
                                                     <input type="number" 
                                                            name="delay_minutes" 
                                                            value="{{ minutes }}" 
+                                                           placeholder="{{ (security_settings.rate_limiting.defaults.login.delay_schedule|dictsort)[[loop.index0, 2]|min][1] }}"
                                                            min="1" 
                                                            max="60"
                                                            required
@@ -410,13 +415,14 @@
                                     <form method="POST" action="{{ url_for('admin.update_security_setting') }}" data-validate data-validation-anchor class="flex items-center justify-between py-2">
                 <input type="hidden" hidden name="csrf_token" value="{{ csrf_token() }}">
                                         <div class="flex-1">
-                                            <span class="text-sm text-gray-600">Tentativas Livres</span>
-                                            <p class="text-xs text-gray-500 mt-1">Número de tentativas sem atraso</p>
+                                            <span class="text-sm text-gray-600">Tentativas sem espera</span>
+                                            <p class="text-xs text-gray-500 mt-1">Número de solicitações adicionais permitidas sem espera após a primeira solicitação.</p>
                                         </div>
                                         <div class="flex items-center gap-3">
                                             <input type="number" 
                                                    name="setting_value" 
                                                    value="{{ security_settings.rate_limiting.forgot_password.free_attempts }}" 
+                                                   placeholder="{{ security_settings.rate_limiting.defaults.forgot_password.free_attempts }}"
                                                    min="0" 
                                                    max="20"
                                                    required
@@ -434,13 +440,14 @@
                                     <form method="POST" action="{{ url_for('admin.update_security_setting') }}" data-validate data-validation-anchor class="flex items-center justify-between py-2">
                 <input type="hidden" hidden name="csrf_token" value="{{ csrf_token() }}">
                                         <div class="flex-1">
-                                            <span class="text-sm text-gray-600">Threshold CAPTCHA</span>
-                                            <p class="text-xs text-gray-500 mt-1">Após quantas tentativas o CAPTCHA é exigido</p>
+                                            <span class="text-sm text-gray-600">CAPTCHA</span>
+                                            <p class="text-xs text-gray-500 mt-1">A partir de qual solicitação será necessário validar o CAPTCHA.</p>
                                         </div>
                                         <div class="flex items-center gap-3">
                                             <input type="number" 
                                                    name="setting_value" 
                                                    value="{{ security_settings.rate_limiting.forgot_password.captcha_threshold }}" 
+                                                   placeholder="{{ security_settings.rate_limiting.defaults.forgot_password.captcha_threshold }}"
                                                    min="1" 
                                                    max="20"
                                                    required
@@ -456,7 +463,8 @@
                                     
                                     <!-- Progressive Delays -->
                                     <div class="py-2">
-                                        <span class="text-sm text-gray-600 block mb-2">Atrasos Progressivos:</span>
+                                        <span class="text-sm text-gray-600 block">Tempos de espera progressivos</span>
+                                        <p class="text-xs text-gray-500 mt-1">Tempo de espera entre solicitações após atingir o limite permitido.</p>
                                         <div class="mt-2 sibling-space-y-2">
                                             {% set free = security_settings.rate_limiting.forgot_password.free_attempts %}{% for attempt, minutes in security_settings.rate_limiting.forgot_password.delay_schedule|dictsort %}
                                             <form method="POST" action="{{ url_for('admin.update_security_setting') }}" data-validate data-validation-anchor class="flex items-center justify-between py-1">
@@ -466,6 +474,7 @@
                                                     <input type="number" 
                                                            name="delay_minutes" 
                                                            value="{{ minutes }}" 
+                                                           placeholder="{{ (security_settings.rate_limiting.defaults.forgot_password.delay_schedule|dictsort)[[loop.index0, 2]|min][1] }}"
                                                            min="1" 
                                                            max="60"
                                                            required
@@ -486,6 +495,12 @@
                                 </div>
                             </div>
                         </div>
+                    </div>
+
+                    <div class="mt-4 p-3 bg-blue-50 border border-blue-200 rounded-lg">
+                        <p class="text-xs text-blue-800">
+                            <strong>Nota:</strong> Para consultar o valor padrão de uma configuração, basta apagar o valor do campo. O valor padrão será exibido em cinza.
+                        </p>
                     </div>
                 </div>
             </div>
