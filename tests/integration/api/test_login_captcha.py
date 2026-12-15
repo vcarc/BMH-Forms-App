@@ -325,6 +325,51 @@ def test_off_a_saved_threshold_never_asks_for_the_captcha(client, clock, google,
     assert google.calls == 0
 
 
+# ---- The countdown page is the form sent after the delay: it has what that submission needs ----
+
+@pytest.mark.parametrize('flow, page', [('login', '/login'), ('forgot_password', '/esqueci-senha')])
+@pytest.mark.parametrize('enabled', [True, False])
+def test_every_countdown_page_loads_the_captcha_only_when_it_is_on(client, clock, google, account, flow, page, enabled):
+    SecuritySettings.set_setting('recaptcha_enabled', enabled, 'bool')
+    google.action = flow
+    answers = [send(client, flow, account.email, 'token') for _ in range(5 if flow == 'login' else 1)][4:]
+    answers += [send(client, flow, account.email, 'token'), client.get(f'{page}?email={account.email}')]
+    for answer in answers:
+        html = answer.get_data(as_text=True)
+        assert 'data-rate-limited="true"' in html
+        assert ('data-requires-captcha="true"' in html) is enabled and ('recaptcha/api.js' in html) is enabled
+    wait_out_flow(clock, flow, account.email)
+    # Recorded: neither the delay nor the CAPTCHA refused it.
+    send(client, flow, account.email, 'token' if enabled else '')
+    assert rows(account.email, flow) == (6 if flow == 'login' else 2)
+
+
+def test_on_a_countdown_before_the_threshold_does_not_load_the_captcha(client, captcha_on, account, save_threshold):
+    save_threshold('login', 7)
+    for _ in range(5):
+        response = login(client, account.email, token='')
+    html = response.get_data(as_text=True)
+    assert 'data-rate-limited="true"' in html and 'recaptcha/api.js' not in html
+    assert captcha_on.calls == 0
+
+
+@pytest.mark.parametrize('flow', ['login', 'forgot_password'])
+def test_the_countdown_shown_never_ends_before_the_delay(client, clock, google, account, flow):
+    for _ in range(5 if flow == 'login' else 1):
+        send(client, flow, account.email, '')
+    recorded = rows(account.email, flow)
+    check = get_login_attempts_db if flow == 'login' else get_reset_attempts_db
+    assert (check(account.email)['remaining_minutes'], check(account.email)['remaining_seconds']) == (1, 0)
+    for elapsed, shown in ((0.4, (1, 0)), (0.6, (0, 59)), (58.5, (0, 1))):
+        clock.advance(seconds=elapsed)
+        state = check(account.email)
+        assert (state['remaining_minutes'], state['remaining_seconds']) == shown
+    # The page's timer reaches 0:00 one second later, when the delay is over: that submission is taken.
+    clock.advance(seconds=1)
+    send(client, flow, account.email, '')
+    assert rows(account.email, flow) == recorded + 1
+
+
 # ---- Security panel: the badge shows what applies, the button the saved choice ----
 
 def panel_status(admin_client):

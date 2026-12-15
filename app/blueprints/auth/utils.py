@@ -1,4 +1,5 @@
 import copy
+import math
 import re
 import secrets
 import unicodedata
@@ -1039,6 +1040,8 @@ def get_db_attempts(email, attempt_type='login'):
         delay_minutes = delay_for_failure(attempts_count, free_attempts, delay_schedule)
         remaining_time = history[0] + timedelta(minutes=delay_minutes) - current_time
         if delay_minutes and remaining_time.total_seconds() > 0:
+            # Rounded up, so the countdown never ends before the delay does.
+            remaining_minutes, remaining_seconds = divmod(math.ceil(remaining_time.total_seconds()), 60)
             logging.debug(f"get_db_attempts: {mask_email(email)} in cooldown after failure {attempts_count}")
             return {
                 'has_recent_request': True,
@@ -1047,8 +1050,8 @@ def get_db_attempts(email, attempt_type='login'):
                 'free_attempts': free_attempts,
                 'latest_attempt_count': attempts_count,
                 'delay_minutes': delay_minutes,
-                'remaining_minutes': max(0, int(remaining_time.total_seconds() / 60)),
-                'remaining_seconds': max(0, int(remaining_time.total_seconds() % 60)),
+                'remaining_minutes': remaining_minutes,
+                'remaining_seconds': remaining_seconds,
                 'requires_captcha': requires_captcha
             }
 

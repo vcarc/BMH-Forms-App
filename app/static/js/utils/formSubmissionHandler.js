@@ -166,6 +166,8 @@ class RecaptchaHandler {
             }
 
             const token = await new Promise((resolve, reject) => {
+                // Google's script can load in part and then never answer: the form must still be sent.
+                setTimeout(() => reject(new Error('reCAPTCHA did not answer in time')), this.scriptLoadTimeout);
                 grecaptchaInstance.ready(() => {
                     grecaptchaInstance.execute(this.siteKey, { action: this.action })
                         .then(resolve)
@@ -235,12 +237,7 @@ export class FormSubmissionHandler {
             return;
         }
 
-        // Don't attach handler if form is rate limited. Login still needs it: it is submitted after the countdown,
-        // when its token may be old (the button stays disabled until then).
-        if (this.rateLimiter.isRateLimited && !this.form.hasAttribute('data-csrf-url')) {
-            return;
-        }
-
+        // Also during a countdown: the button stays disabled until it ends, and the form is then submitted like any other.
         this.attachEventListener();
     }
 
