@@ -199,3 +199,94 @@ def test_login_rejects_missing_and_forged_tokens_and_accepts_the_refreshed_one(p
     assert response.status_code == 302
     with client.session_transaction() as session:
         assert session["user_id"] == confirmed_user.id
+
+
+SIGN_IN_MESSAGE = 'Por favor, faça login para acessar esta página.'
+NAVIGATION = {'Sec-Fetch-Mode': 'navigate', 'Accept': 'text/html,application/xhtml+xml'}
+
+
+def post_rules(app, blueprints):
+    return [rule for rule in app.url_map.iter_rules()
+            if 'POST' in rule.methods and rule.endpoint.split('.')[0] in blueprints]
+
+
+def rule_url(app, rule):
+    values = {name: 1 if type(converter).__name__ == 'IntegerConverter' else 'x'
+              for name, converter in rule._converters.items()}
+    with app.test_request_context():
+        return rule.build(values)[1]
+
+
+def test_every_post_route_of_the_sign_in_blueprints_refuses_a_signed_out_user(app):
+    """With CSRF off, so each route's own guard answers: the redirect to login is only right where sign-in is required."""
+    from app.error_handlers import SIGN_IN_BLUEPRINTS
+
+    rules = post_rules(app, SIGN_IN_BLUEPRINTS)
+    assert {rule.endpoint.split('.')[0] for rule in rules} == SIGN_IN_BLUEPRINTS
+    unguarded = []
+    for rule in rules:
+        client = app.test_client()
+        response = client.post(rule_url(app, rule))
+        with client.session_transaction() as session:
+            messages = [message for _, message in session.get('_flashes', [])]
+        if not (response.status_code == 401
+                or (response.status_code == 302 and response.location == '/login')
+                or (rule.endpoint == 'results.delete_result' and messages == ['Usuário não autenticado'])):
+            unguarded.append((rule.endpoint, response.status_code, response.location))
+    assert unguarded == []
+
+
+def test_a_page_form_sent_without_a_session_goes_to_login_once(protected_app):
+    """Every route, with a destination in the query string that must be ignored."""
+    from app.error_handlers import SIGN_IN_BLUEPRINTS
+
+    for rule in post_rules(protected_app, SIGN_IN_BLUEPRINTS):
+        client = protected_app.test_client()
+        response = client.post(rule_url(protected_app, rule) + '?next=https://example.org/', data={'csrf_token': 'old'},
+                               headers={**NAVIGATION, 'Referer': 'https://example.org/'})
+        assert (response.status_code, response.location) == (303, '/login'), rule.endpoint
+    page = client.get(response.location)
+    assert page.status_code == 200 and page.get_data(as_text=True).count(SIGN_IN_MESSAGE) == 1
+
+
+@pytest.mark.parametrize('headers', [
+    {'Sec-Fetch-Mode': 'cors', 'Accept': '*/*'},
+    {'Sec-Fetch-Mode': 'same-origin', 'Accept': 'text/html'},
+    {'Sec-Fetch-Mode': 'cors', 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest'},
+    {'Accept': 'text/html,application/xhtml+xml'},
+])
+@pytest.mark.parametrize('path', ['/admin/delete-patient/1', '/resultados/x/enviar-email'])
+def test_a_script_request_without_a_session_keeps_the_error_answer(protected_app, path, headers):
+    response = protected_app.test_client().post(path, headers={**headers, 'X-CSRFToken': 'old'})
+
+    assert response.status_code == 400 and 'Location' not in response.headers
+
+
+def test_public_and_api_requests_without_a_session_are_never_sent_to_login(protected_app):
+    from app.error_handlers import SIGN_IN_BLUEPRINTS
+
+    blueprints = set(protected_app.blueprints) - SIGN_IN_BLUEPRINTS
+    rules = post_rules(protected_app, blueprints)
+    assert {'form1', 'shared_results', 'auth'} <= {rule.endpoint.split('.')[0] for rule in rules}
+    for rule in rules:
+        response = protected_app.test_client().post(
+            rule_url(protected_app, rule) + '?token=abc&prof=1', data={'csrf_token': 'old'}, headers=NAVIGATION)
+        assert response.status_code == 400 and 'Location' not in response.headers, rule.endpoint
+    response = protected_app.test_client().post('/api/timezone', json={'timezone': 'UTC'},
+                                                headers={**NAVIGATION, 'X-CSRFToken': 'old'})
+    assert response.status_code == 400 and response.json['error'] == 'Bad request'
+
+
+@pytest.mark.parametrize('case', ['no token', 'forged with a live session', 'signed in without a secret'])
+def test_other_csrf_failures_on_a_signed_in_page_keep_the_error_page(protected_app, case):
+    client = protected_app.test_client()
+    if case == 'forged with a live session':
+        token(client)
+    elif case == 'signed in without a secret':
+        with client.session_transaction() as session:
+            session['user_id'] = 1
+    data = {} if case == 'no token' else {'csrf_token': 'forged'}
+
+    response = client.post('/admin/security/update-setting', data=data, headers=NAVIGATION)
+
+    assert response.status_code == 400 and 'Location' not in response.headers

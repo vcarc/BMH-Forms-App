@@ -1,6 +1,21 @@
-from flask import render_template, jsonify, request, current_app, flash
+from flask import render_template, jsonify, request, current_app, flash, redirect, session, url_for
 from flask_wtf.csrf import CSRFError
 import logging
+
+# Blueprints whose POST routes all require a signed-in user (tests/integration/api/test_csrf.py checks every one).
+SIGN_IN_BLUEPRINTS = frozenset({'admin', 'compare', 'forms_management', 'results', 'self_evaluation'})
+
+
+def signed_out_page_submission(error):
+    """True when a browser submitted a signed-in page's form without a session. Browsers set Sec-Fetch-Mode themselves and
+    scripts cannot send 'navigate', so a fetch call, or a browser without the header, keeps the normal error answer."""
+    return (
+        error.description == 'The CSRF session token is missing.'
+        and 'user_id' not in session
+        and request.blueprint in SIGN_IN_BLUEPRINTS
+        and request.headers.get('Sec-Fetch-Mode') == 'navigate'
+    )
+
 
 def get_error_config(error_code):
     """Get error configuration for different error codes"""
@@ -119,6 +134,9 @@ def register_error_handlers(app):
     @app.errorhandler(CSRFError)
     def csrf_failed(error):
         """The submission stays rejected. The login page refreshes its token first, so this is a failure, not an old page."""
+        if signed_out_page_submission(error):
+            flash('Por favor, faça login para acessar esta página.', 'error')
+            return redirect(url_for('auth.login'), code=303)
         if request.endpoint != 'auth.login':
             return bad_request(error)
 
