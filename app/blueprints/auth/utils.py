@@ -171,6 +171,9 @@ RATE_LIMIT_CONFIGS = {
     }
 }
 
+# With 1, every attempt would need the CAPTCHA, and someone it keeps refusing could never sign in or recover the account.
+CAPTCHA_THRESHOLD_MINIMUM = 2
+
 def is_count(value):
     """A stored count: a whole number, not negative (JSON true/false are not counts)."""
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
@@ -232,6 +235,8 @@ def get_rate_limit_config(attempt_type='login'):
     if unreadable:
         logging.warning('Stored %s rate limit fields cannot be read and use their defaults: %s',
                         attempt_type, ', '.join(unreadable))
+    # A lower stored value applies as the minimum; the row itself stays as it is.
+    config['captcha_threshold'] = max(config['captcha_threshold'], CAPTCHA_THRESHOLD_MINIMUM)
     return config
 
 def development_recaptcha_bypass():

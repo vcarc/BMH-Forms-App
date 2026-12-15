@@ -325,6 +325,59 @@ def test_off_a_saved_threshold_never_asks_for_the_captcha(client, clock, google,
     assert google.calls == 0
 
 
+# ---- The first attempt never needs the CAPTCHA, also with a threshold of 0 or 1 saved by an earlier version ----
+
+@pytest.fixture
+def store_threshold(app_context):
+    def store(attempt_type, threshold):
+        SecuritySettings.set_setting(f'rate_limit_{attempt_type}', {'captcha_threshold': threshold}, 'json')
+    yield store
+    SecuritySettings.query.filter(SecuritySettings.setting_key.like('rate_limit_%')).delete(synchronize_session=False)
+    db.session.commit()
+
+
+@pytest.mark.parametrize('flow, page', [('login', '/login'), ('forgot_password', '/esqueci-senha')])
+@pytest.mark.parametrize('stored', [0, 1])
+def test_on_a_stored_threshold_below_2_applies_as_2(client, clock, captcha_on, account, store_threshold, flow, page, stored):
+    store_threshold(flow, stored)
+    captcha_on.action = flow
+    captcha_on.answer = 'low'
+    assert 'recaptcha/api.js' not in client.get(page).get_data(as_text=True)
+    assert flashes(send(client, flow, account.email, 'token')) != REFUSED
+    assert rows(account.email, flow) == 1 and captcha_on.calls == 0
+    wait_out_flow(clock, flow, account.email)
+    assert flashes(send(client, flow, account.email, 'token')) == REFUSED
+    assert rows(account.email, flow) == 1
+
+
+@pytest.mark.parametrize('answer', ['low', 'invalid'])
+def test_on_a_stored_threshold_of_1_never_locks_out_someone_the_captcha_keeps_refusing(client, clock, captcha_on, account,
+                                                                                      store_threshold, answer):
+    store_threshold('login', 1)
+    store_threshold('forgot_password', 1)
+    captcha_on.answer = answer
+    login(client, account.email)
+    assert flashes(login(client, account.email, PASSWORD)) == REFUSED
+    assert flashes(send(client, 'forgot_password', account.email, 'token')) == CONFIRMATION
+    assert reset(client, account).status_code == 302
+    assert login(client, account.email, NEW_PASSWORD).status_code == 302
+    assert signed_in(client)
+
+
+def test_on_persistent_captcha_failure_allows_one_recovery_request_per_hour(client, clock, captcha_on, account):
+    captcha_on.action = 'forgot_password'
+    captcha_on.answer = 'low'
+    assert flashes(send(client, 'forgot_password', account.email, 'token')) == CONFIRMATION
+    assert 'Muitas tentativas' in flashes(send(client, 'forgot_password', account.email, 'token'))
+    for minutes in (2, 28, 30):
+        clock.advance(minutes=minutes)
+        assert flashes(send(client, 'forgot_password', account.email, 'token')) == REFUSED
+        assert rows(account.email, 'forgot_password') == 1
+    # The refusals did not extend the hour.
+    clock.advance(minutes=1)
+    assert flashes(send(client, 'forgot_password', account.email, 'token')) == CONFIRMATION
+
+
 # ---- The countdown page is the form sent after the delay: it has what that submission needs ----
 
 @pytest.mark.parametrize('flow, page', [('login', '/login'), ('forgot_password', '/esqueci-senha')])
