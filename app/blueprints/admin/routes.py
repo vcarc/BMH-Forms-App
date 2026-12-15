@@ -8,6 +8,7 @@ from app.blueprints.admin import bp
 from flask_login import current_user
 from app.blueprints.admin.decorators import admin_required
 from app.blueprints.admin.utils import send_test_email
+from app.blueprints.auth.utils import CAPTCHA_THRESHOLD_MINIMUM
 from app.services.professionals_import_service import (
     run_import as run_professionals_import,
     to_validation_session as professionals_to_validation_session,
@@ -1056,7 +1057,7 @@ SECURITY_SETTING_TYPES = {
 }
 RATE_LIMIT_FIELDS = {
     'free_attempts_field': ('free_attempts', 0, 20),
-    'captcha_threshold_field': ('captcha_threshold', 1, 20),
+    'captcha_threshold_field': ('captcha_threshold', CAPTCHA_THRESHOLD_MINIMUM, 20),
 }
 # Fewer free login attempts would delay people after ordinary typing mistakes. Stored lower values still apply.
 LOGIN_FREE_ATTEMPTS_MINIMUM = 4

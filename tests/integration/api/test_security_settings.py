@@ -588,3 +588,29 @@ def test_login_messages_follow_the_configured_attempts_and_delay(site, clock, fr
     clock['value'] += timedelta(minutes=7, seconds=1)
     assert not attempts(site, PROFESSIONAL)['is_in_cooldown']
     assert_signed_in(site, PROFESSIONAL)
+
+
+@pytest.mark.parametrize('key', ['rate_limit_login', 'rate_limit_forgot_password'])
+def test_a_stored_captcha_threshold_of_1_is_shown_as_2_and_the_row_is_preserved(site, key):
+    row = '{"free_attempts": 5, "delay_schedule": {"6": 1}, "captcha_threshold": 1}'
+    store(site, row, key=key)
+    admin = assert_signed_in(site, ADMIN)
+    assert stored(site, key) == row
+
+    def threshold_field():
+        page = admin.get('/admin/seguranca').get_data(as_text=True)
+        # The login form comes first; each number input is the last one before its captcha_threshold_field marker.
+        part = page.split('name="captcha_threshold_field"')[0 if key == 'rate_limit_login' else 1]
+        return part.rsplit('<input type="number"', 1)[1]
+    assert 'value="2"' in threshold_field() and 'min="2"' in threshold_field() and 'max="20"' in threshold_field()
+    # A direct request, without the panel's form validation.
+    for value in ('1', '0', '21'):
+        response = save(admin, setting_key=key, setting_value=value, captcha_threshold_field='true')
+        assert 'Nada foi alterado.' in admin.get(response.location).get_data(as_text=True)
+        assert stored(site, key) == row
+    # Saving another field keeps the stored threshold; saving the threshold itself replaces it.
+    save(admin, setting_key=key, setting_value='6', free_attempts_field='true')
+    saved = json.loads(stored(site, key))
+    assert (saved['free_attempts'], saved['captcha_threshold']) == (6, 1)
+    save(admin, setting_key=key, setting_value='2', captcha_threshold_field='true')
+    assert json.loads(stored(site, key))['captcha_threshold'] == 2
