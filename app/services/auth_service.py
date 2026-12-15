@@ -558,6 +558,20 @@ class AuthService:
         requires_captcha = session_rate_limit['requires_captcha']
         
         if requires_captcha:
+            if recaptcha_token is None:
+                # No token field: the page was opened without the CAPTCHA, before the address was known. Nothing is
+                # recorded or sent; the page comes back with the CAPTCHA and submits itself once. That submission
+                # has the field, even when empty, so it never reaches this answer again.
+                return {
+                    'success': False,
+                    'error_message': None,
+                    'template_context': {
+                        'requires_captcha': True,
+                        'captcha_site_key': current_app.config.get('RECAPTCHA_SITE_KEY'),
+                        'prefill_email': email,
+                        'submit_with_captcha': True
+                    }
+                }
             is_valid, score, error_msg = verify_recaptcha(recaptcha_token, 'forgot_password')
             
             if not is_valid:

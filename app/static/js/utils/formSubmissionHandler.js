@@ -239,6 +239,13 @@ export class FormSubmissionHandler {
 
         // Also during a countdown: the button stays disabled until it ends, and the form is then submitted like any other.
         this.attachEventListener();
+
+        // The server asked for the same submission again, now with the CAPTCHA. Not when the browser's Back or Reload
+        // brings this page up again: that would be another request.
+        if (this.form.getAttribute('data-submit-on-load') === 'true'
+            && performance.getEntriesByType('navigation')[0]?.type === 'navigate') {
+            this.handleSubmit(new Event('submit'));
+        }
     }
 
     attachEventListener() {

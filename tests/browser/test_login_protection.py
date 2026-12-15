@@ -200,3 +200,82 @@ def test_a_google_script_that_loads_in_part_never_keeps_the_form_waiting(context
     expect(page.get_by_text(REFUSED)).to_be_visible()
     expect(page.locator("#submitBtn")).to_be_enabled()
     assert failures(database) == before
+
+
+# ---- A recovery page opened before the address was known ----
+
+@pytest.fixture
+def past_the_threshold(protection, database_write):
+    """One recovery request ten minutes ago, for a registered and an unknown address: the next needs the CAPTCHA."""
+    addresses = (EMAIL, "nobody@example.test")
+    for address in addresses:
+        database_write("INSERT INTO security_attempts (email, attempt_type, attempted_at, was_successful, attempt_count) "
+                       "VALUES (:email, 'forgot_password', UTC_TIMESTAMP() - INTERVAL 10 MINUTE, 0, 1)", email=address)
+    yield
+    for address in addresses:
+        database_write("DELETE FROM security_attempts WHERE email = :email", email=address)
+
+
+def recovery_page(context_factory, google):
+    page = context_factory(allowed_hosts=(GOOGLE,)).new_page()
+    page.asked, page.sent = [], []
+    script = SCRIPT.replace("pass:0.9", "pass:0.1") if google == "low score" else SCRIPT
+
+    def answer(route):
+        page.asked.append(route.request.url)
+        if google == "blocked":
+            route.abort()
+        else:
+            route.fulfill(content_type="text/javascript", body=script)
+    page.route(f"https://{GOOGLE}/recaptcha/api.js*", answer)
+    page.on("request", lambda request: page.sent.append(request.post_data or "")
+            if request.method == "POST" and request.url.endswith("/esqueci-senha") else None)
+    page.goto("/esqueci-senha")
+    assert page.asked == []
+    return page
+
+
+def recorded(database, address):
+    return database("SELECT COUNT(*) AS count FROM security_attempts WHERE email = :email", email=address)[0]["count"]
+
+
+def emails_to(page, address):
+    messages = page.context.request.get("http://mail:8025/api/v1/messages?limit=500").json()["messages"]
+    return sum(recipient["Address"] == address for item in messages for recipient in item["To"])
+
+
+@pytest.mark.parametrize("address", [EMAIL, "nobody@example.test"])
+def test_one_click_on_a_page_opened_without_the_captcha_is_enough(context_factory, past_the_threshold, database, database_write, address):
+    page = recovery_page(context_factory, "passes")
+    emails = emails_to(page, address)
+    page.locator("#email").fill(address)
+    page.locator("#submitBtn").dblclick()
+    expect(page.get_by_text(CONFIRMATION)).to_be_visible()
+    expect(page.locator("#email")).to_have_value("")
+    page.wait_for_timeout(1500)
+    # The submission without the CAPTCHA and the one with a token: one record and, for an account, one email.
+    assert len(page.sent) == 2
+    assert "recaptcha_token" not in page.sent[0] and "recaptcha_token=pass" in page.sent[1]
+    assert recorded(database, address) == 2
+    assert emails_to(page, address) == emails + (address == EMAIL)
+    # Going back, also after the delay, shows the form ready to use and never submits it by itself.
+    database_write("UPDATE security_attempts SET attempted_at = attempted_at - INTERVAL 10 MINUTE WHERE email = :email", email=address)
+    page.go_back()
+    expect(page.locator("#submitBtn")).to_be_enabled()
+    page.wait_for_timeout(1500)
+    assert sum("recaptcha_token" in body for body in page.sent) == 1
+    assert recorded(database, address) == 2 and emails_to(page, address) == emails + (address == EMAIL)
+
+
+@pytest.mark.parametrize("address", [EMAIL, "nobody@example.test"])
+@pytest.mark.parametrize("google", ["low score", "blocked"])
+def test_a_failing_captcha_is_submitted_again_only_once(context_factory, past_the_threshold, database, address, google):
+    page = recovery_page(context_factory, google)
+    emails = emails_to(page, address)
+    page.locator("#email").fill(address)
+    page.locator("#submitBtn").click()
+    expect(page.get_by_text(REFUSED)).to_be_visible(timeout=20000)
+    expect(page.locator("#submitBtn")).to_be_enabled()
+    page.wait_for_timeout(1500)
+    assert len(page.sent) == 2
+    assert recorded(database, address) == 1 and emails_to(page, address) == emails
