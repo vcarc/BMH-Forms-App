@@ -9,6 +9,7 @@ from uuid import uuid4
 import pytest
 
 from app.blueprints.auth.utils import (
+    RATE_LIMIT_CONFIGS,
     delay_for_failure,
     get_login_attempts_db,
     get_reset_attempts_db,
@@ -277,6 +278,43 @@ def test_panel_labels_show_the_tier_ranges_from_the_free_attempts(admin_client, 
                                           'Tentativas 1–5', 'Tentativas 6–15', 'Tentativas 16+']
     settings('login', free_attempts=6, delay_schedule={'5': 1, '6': 3}, captcha_threshold=5)
     assert panel_labels(admin_client)[:2] == ['Tentativas 7–11', 'Tentativas 12+']
+
+
+def test_panel_explains_the_free_attempts_the_captcha_and_the_delays_of_each_flow(admin_client):
+    html = admin_client.get('/admin/seguranca?tab=settings').get_data(as_text=True)
+    sections = html[html.index('>Login</h4>'):].split('>Esqueci Minha Senha</h4>')
+    pairs = [re.findall(r'<span class="text-sm text-gray-600[^"]*">([^<]+)</span>\s*<p class="text-xs text-gray-500 mt-1">([^<]+)</p>',
+                        section)[:3] for section in sections]
+    assert pairs == [
+        [('Tentativas sem espera', 'Número de tentativas incorretas permitidas antes de iniciar o tempo de espera.'),
+         ('CAPTCHA', 'A partir de qual tentativa será necessário validar o CAPTCHA.'),
+         ('Tempos de espera progressivos', 'Tempo de espera entre tentativas após atingir o limite permitido.')],
+        [('Tentativas sem espera', 'Número de solicitações adicionais permitidas sem espera após a primeira solicitação.'),
+         ('CAPTCHA', 'A partir de qual solicitação será necessário validar o CAPTCHA.'),
+         ('Tempos de espera progressivos', 'Tempo de espera entre solicitações após atingir o limite permitido.')],
+    ]
+
+
+def test_panel_shows_each_default_as_a_placeholder_beside_the_value_in_effect(admin_client, settings, app_context, monkeypatch):
+    score = '0.7'
+    monkeypatch.setitem(app_context.config, 'RECAPTCHA_MINIMUM_SCORE', float(score))
+    settings('login', free_attempts=9, delay_schedule={'3': 21, '4': 22, '5': 23}, captcha_threshold=11)
+    settings('forgot_password', free_attempts=3, delay_schedule={'1': 31, '2': 32}, captcha_threshold=12)
+    html = admin_client.get('/admin/seguranca?tab=settings').get_data(as_text=True)
+    inputs = re.findall(r'<input type="number"[^>]*>', html)
+    assert all(' required' in ' '.join(field.split()) for field in inputs)
+    fields = [(re.search(r' value="([^"]*)"', field).group(1), re.search(r'placeholder="([^"]*)"', field).group(1))
+              for field in inputs]
+    login_defaults, reset_defaults = RATE_LIMIT_CONFIGS['login'], RATE_LIMIT_CONFIGS['forgot_password']
+    assert fields == [
+        (score, score),
+        ('9', str(login_defaults['free_attempts'])), ('11', str(login_defaults['captcha_threshold'])),
+        *zip(('21', '22', '23'), map(str, login_defaults['delay_schedule'].values())),
+        ('3', str(reset_defaults['free_attempts'])), ('12', str(reset_defaults['captcha_threshold'])),
+        *zip(('31', '32'), map(str, reset_defaults['delay_schedule'].values())),
+    ]
+    assert f'Valor entre 0.0 e 1.0 (padrão: {score})' in html
+    assert 'Para consultar o valor padrão de uma configuração, basta apagar o valor do campo. O valor padrão será exibido em cinza.' in html
 
 
 def test_a_schedule_with_fewer_delays_repeats_its_last_one(client, clock, settings, account):

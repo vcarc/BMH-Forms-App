@@ -75,16 +75,19 @@ def test_security_settings_reuse_their_helper_text_and_a_valid_value_is_saved(co
     url = page.url
     form.locator('button[type="submit"]').click()
     # The existing helper turns red instead of a second message appearing.
-    expect(helper).to_have_text("Valor entre 0.0 e 1.0 (padrão: 0.5)")
+    expect(helper).to_have_text("Valor entre 0.0 e 1.0 (padrão: 0.6)")
     assert helper.evaluate("element => getComputedStyle(element).color") in RED
     assert page.url == url
     score.fill(before or "0.5")
     assert helper.evaluate("element => getComputedStyle(element).color") not in RED
 
-    attempts_form = page.locator("form", has_text="Número de tentativas sem atraso").first
+    attempts_form = page.locator("form", has_text="Número de tentativas incorretas permitidas").first
     attempts = attempts_form.locator('input[type="number"]')
     original = attempts.input_value()
     attempts.fill("")
+    # The default appears in grey, and an empty field still cannot be saved.
+    expect(attempts).to_have_attribute("placeholder", "4")
+    assert attempts.evaluate("field => getComputedStyle(field, '::placeholder').color") == "rgb(156, 163, 175)"
     assert_refused(page, attempts_form, attempts_form.locator('button[type="submit"]'), ["Campo obrigatório"])
     attempts.fill("3")
     assert_refused(page, attempts_form, attempts_form.locator('button[type="submit"]'), ["Informe um valor entre 4 e 20"])
@@ -94,7 +97,7 @@ def test_security_settings_reuse_their_helper_text_and_a_valid_value_is_saved(co
     attempts_form.locator('button[type="submit"]').click()
     expect(page.get_by_text("Configuração atualizada com sucesso.")).to_be_visible()
     page.locator('[data-tab-target="content-settings"]').click()
-    expect(page.locator("form", has_text="Número de tentativas sem atraso").first.locator('input[type="number"]')).to_have_value(original)
+    expect(page.locator("form", has_text="Número de tentativas incorretas permitidas").first.locator('input[type="number"]')).to_have_value(original)
     # The whole setting is stored, not only the field saved, so login keeps working.
     row = json.loads(database("SELECT setting_value FROM security_settings WHERE setting_key = 'rate_limit_login'")[0]["setting_value"])
     assert row["free_attempts"] == int(original) and row["delay_schedule"] and "captcha_threshold" in row

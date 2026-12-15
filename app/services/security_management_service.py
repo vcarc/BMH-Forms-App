@@ -279,10 +279,12 @@ class SecurityManagementService:
                 'site_key': masked_site_key,
                 'secret_key': masked_secret_key,
                 'minimum_score': recaptcha_min_score,
+                'default_minimum_score': app.config.get('RECAPTCHA_MINIMUM_SCORE', 0.5),
                 'type': 'v3',
                 'verify_url': app.config.get('RECAPTCHA_VERIFY_URL', 'https://www.google.com/recaptcha/api/siteverify')
             },
             'rate_limiting': {
+                'defaults': RATE_LIMIT_CONFIGS,
                 'login': {
                     'free_attempts': login_config.get('free_attempts', 4),
                     'delay_schedule': login_config.get('delay_schedule', {}),
