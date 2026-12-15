@@ -265,6 +265,66 @@ def test_on_forgot_password_refuses_without_recording_and_answers_alike(client, 
     assert rows(email, 'forgot_password') == 2
 
 
+# ---- The threshold saved in the Security panel decides, for both flows and on the page as well ----
+
+@pytest.fixture
+def save_threshold(app_context, admin_user):
+    """Saves a threshold as an administrator does, in a separate session."""
+    administrator = app_context.test_client()
+    with administrator.session_transaction() as session:
+        session.update(user_id=admin_user.id, user_email=admin_user.email, is_admin=True, full_name=admin_user.full_name)
+
+    def save(attempt_type, threshold):
+        administrator.post('/admin/security/update-setting', data={
+            'setting_key': f'rate_limit_{attempt_type}', 'setting_type': 'json', 'captcha_threshold_field': 'true',
+            'setting_value': str(threshold)})
+        assert SecuritySettings.get_setting(f'rate_limit_{attempt_type}')['captcha_threshold'] == threshold
+    yield save
+    SecuritySettings.query.filter(SecuritySettings.setting_key.like('rate_limit_%')).delete(synchronize_session=False)
+    db.session.commit()
+
+
+def send(client, flow, email, token):
+    if flow == 'login':
+        return login(client, email, token=token)
+    return client.post('/esqueci-senha', data={'email': email, 'recaptcha_token': token})
+
+
+def wait_out_flow(clock, flow, email):
+    state = get_login_attempts_db(email) if flow == 'login' else get_reset_attempts_db(email)
+    if state['is_in_cooldown']:
+        clock.advance(minutes=state['remaining_minutes'], seconds=state['remaining_seconds'] + 1)
+
+
+@pytest.mark.parametrize('flow, page', [('login', '/login'), ('forgot_password', '/esqueci-senha')])
+@pytest.mark.parametrize('threshold', [2, 3, 5, 7])
+def test_on_the_captcha_is_required_from_the_saved_threshold(client, clock, captcha_on, account, save_threshold, flow, page, threshold):
+    save_threshold(flow, threshold)
+    captcha_on.action = flow
+    for number in range(1, threshold):
+        assert 'data-requires-captcha' not in client.get(f'{page}?email={account.email}').get_data(as_text=True)
+        assert flashes(send(client, flow, account.email, '')) != REFUSED
+        assert rows(account.email, flow) == number
+        wait_out_flow(clock, flow, account.email)
+    assert captcha_on.calls == 0
+    assert 'data-requires-captcha="true"' in client.get(f'{page}?email={account.email}').get_data(as_text=True)
+    assert flashes(send(client, flow, account.email, '')) == REFUSED
+    assert rows(account.email, flow) == threshold - 1
+    assert flashes(send(client, flow, account.email, 'token')) != REFUSED
+    assert rows(account.email, flow) == threshold and captcha_on.calls == 1
+
+
+@pytest.mark.parametrize('flow', ['login', 'forgot_password'])
+def test_off_a_saved_threshold_never_asks_for_the_captcha(client, clock, google, account, save_threshold, flow):
+    save_threshold(flow, 2)
+    for number in range(1, 8):
+        response = send(client, flow, account.email, '')
+        assert flashes(response) != REFUSED and 'recaptcha/api.js' not in response.get_data(as_text=True)
+        assert rows(account.email, flow) == number
+        wait_out_flow(clock, flow, account.email)
+    assert google.calls == 0
+
+
 # ---- Security panel: the badge shows what applies, the button the saved choice ----
 
 def panel_status(admin_client):

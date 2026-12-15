@@ -24,7 +24,6 @@ from app.blueprints.auth.utils import (
     get_login_attempts_db,
     record_login_attempt_db,
     clear_login_attempts_db,
-    is_recaptcha_configured,
     get_reset_attempts_db,
     record_reset_attempt_db,
     check_rate_limit_cooldown
@@ -327,8 +326,8 @@ def forgot_password():
     email_raw = request.args.get('email', '')
     email = sanitize_input(email_raw, max_length=254) if email_raw else ''
     
+    session_rate_limit = get_reset_attempts_db(email)
     if email:
-        session_rate_limit = get_reset_attempts_db(email)
         is_cooldown, _, remaining_min, remaining_sec = check_rate_limit_cooldown(session_rate_limit)
         if is_cooldown:
             return render_template('auth/forgot_password.html', 
@@ -336,13 +335,8 @@ def forgot_password():
                                  remaining_minutes=remaining_min,
                                  remaining_seconds=remaining_sec)
     
-    # Check if CAPTCHA should be shown based on current attempts
-    session_rate_limit = get_reset_attempts_db(email) if email else {}
-    current_attempts = session_rate_limit.get('attempts_count', 0)
-    show_captcha = (current_attempts >= 1) and is_recaptcha_configured()
-    
     return render_template('auth/forgot_password.html',
-                         requires_captcha=show_captcha,
+                         requires_captcha=session_rate_limit['requires_captcha'],
                          captcha_site_key=current_app.config.get('RECAPTCHA_SITE_KEY'))
 
 @bp.route('/reset-password/<token>', methods=['GET', 'POST'])
