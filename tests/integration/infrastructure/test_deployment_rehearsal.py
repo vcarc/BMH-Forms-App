@@ -25,14 +25,12 @@ What the fixture still replaces, and what that leaves for staging (each is neede
 - `.env` and `.deploy/environment` are written by the test with synthetic values; the rest of what Configure writes is not run here.
 Everything else is the production configuration: capabilities, users, read-only filesystems, mounts, health checks and file ownership are not overridden.
 """
-import contextlib
 import getpass
 import hashlib
 import http.cookiejar
 import json
 import os
 from pathlib import Path
-import random
 import re
 import shutil
 import socket
@@ -126,7 +124,7 @@ class TestDeploymentRehearsal(unittest.TestCase):
             FAKE_S3=str(self.work / 's3'),
             BMH_APP_IMAGE=self.images[0], BMH_NGINX_IMAGE=os.getenv('BMH_REHEARSAL_NGINX_IMAGE', 'bmh-verify-nginx:test'),
             PYTHONDONTWRITEBYTECODE='1', BMH_RELEASE_DIR=str(self.releases[0]), BMH_LOCK_FILE=str(self.work / 'host.lock'),
-            GUNICORN_WORKERS='1', GUNICORN_THREADS='2', PHPMYADMIN_PORT=str(self.free_port()))
+            GUNICORN_WORKERS='1', GUNICORN_THREADS='2', PHPMYADMIN_PORT='0')  # 0: Docker assigns a free port when the container starts
         self.environment.update(line.split('=', 1) for line in (ROOT / 'versions.env').read_text().splitlines()
                                 if line and not line.startswith('#'))
         # The settings Ansible Configure writes on a real server; no live host credentials.
@@ -522,19 +520,14 @@ with app.app_context():
         self.assertRegex(self.synthetic_rows(), r'^[1-9]\d* 1$')
 
     # ---- phpMyAdmin: private to the host ----
-    @staticmethod
-    def free_port():
-        # Below the range Linux and Docker assign ports from, so nothing takes it before phpMyAdmin starts or while it restarts.
-        while True:
-            port = random.randrange(20000, 30000)
-            with socket.socket() as probe, contextlib.suppress(OSError):
-                probe.bind(('127.0.0.1', port))
-                return port
+    def phpmyadmin_port(self):
+        """The loopback port Docker assigned; read at each use, because a restarted container can get another one."""
+        return int(self.compose('port', 'phpmyadmin', '80').rsplit(':', 1)[1])
 
     def phpmyadmin_session(self, user, password, **extra):
         """Log in through the published loopback port, as an SSH tunnel would reach it. Returns a function that requests a path with the session cookies, or
         None when the login form comes back (the login was refused)."""
-        base = f"http://127.0.0.1:{self.environment['PHPMYADMIN_PORT']}/index.php"
+        base = f"http://127.0.0.1:{self.phpmyadmin_port()}/index.php"
         opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
         token = lambda page: re.search(r'name="token" value="([^"]+)"', page).group(1)
 
@@ -568,8 +561,9 @@ with app.app_context():
             probe.connect(('192.0.2.1', 9))
             other = probe.getsockname()[0]
         if not other.startswith('127.'):
+            port = self.phpmyadmin_port()
             with self.assertRaises(OSError):
-                socket.create_connection((other, int(self.environment['PHPMYADMIN_PORT'])), timeout=3).close()
+                socket.create_connection((other, port), timeout=3).close()
         # The application account logs in (and a server name posted in the form is ignored: the server is always db); root and an empty password do not.
         session = self.phpmyadmin_session(self.environment['DB_USER'], self.environment['DB_PASSWORD'], pma_servername='example.invalid')
         self.assertIsNotNone(session)
