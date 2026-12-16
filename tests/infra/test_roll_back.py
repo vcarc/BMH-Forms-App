@@ -20,14 +20,17 @@ STUBS = {
     "ssh": 'echo "ssh $*" >> "$STUB_LOG"; exit "$STUB_MARKER_EXIT"',
     "ansible-playbook": 'echo "ansible-playbook cwd=$PWD config=$ANSIBLE_CONFIG $*" >> "$STUB_LOG"; exit "$STUB_ANSIBLE_EXIT"',
 }
-# A stand-in for the Docker commands of the "Read the images running before this deploy" task: containers come from $FAKE_CONTAINERS (service -> id, image, env).
+# A stand-in for the Docker commands of the "Read the images running before this deploy" task: containers come from $FAKE_CONTAINERS (service -> id, image, env);
+# one with a "project" belongs to that Compose project and names its service itself.
 FAKE_DOCKER = r"""#!/usr/bin/env python3
 import json, os, sys
 containers = json.loads(os.environ.get('FAKE_CONTAINERS', '{}'))
 args = sys.argv[1:]
 if args[0] == 'ps':
-    wanted = next(a.split('service=')[1] for a in args if 'service=' in a)
-    print(containers.get(wanted, {}).get('id', ''))
+    label = lambda name: next((a.split(name + '=')[1] for a in args if a.startswith('label=com.docker.compose.' + name + '=')), None)
+    for key, container in containers.items():
+        if container.get('service', key) == label('service') and label('project') in (None, container.get('project', 'bmh-forms-app')):
+            print(container['id'])
 elif args[0] == 'inspect':
     container = next(c for c in containers.values() if c['id'] == args[-1])
     if 'Config.Image' in args[2]:
@@ -208,6 +211,13 @@ class TestTheRecordTheDeployWritesIsTheOneRollBackReads(RollBackCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(f"bmh_commit={self.previous} ", self.playbooks()[0] + " ")
         self.assertIn(f"bmh_image={IMAGE} bmh_nginx_image={NGINX}", self.playbooks()[0])
+
+    def test_containers_of_another_compose_project_are_ignored(self):
+        other = {f"other-{service}": dict(container, id="other-" + container["id"], project="other", service=service)
+                 for service, container in self.running("e" * 40, image="other-app", nginx="other-nginx").items()}
+        record = self.produce({**other, **self.running(self.previous)})
+        self.assertEqual(record, {"image": IMAGE, "nginx_image": NGINX, "revision": self.previous, "image_revision": self.previous, "nginx_revision": self.previous})
+        self.assertEqual(set(self.produce(other).values()), {""})
 
     def test_the_revision_is_the_one_the_running_images_carry_not_the_one_the_current_link_names(self):
         # A deploy that was cut short after traffic moved can leave `current` on the earlier release while the containers run the new one.
