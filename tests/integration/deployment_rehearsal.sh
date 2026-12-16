@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run every deployment rehearsal at the same time, each in its own process with its own Compose project, images, ports and folder.
 # One output per rehearsal is printed when all have ended, and one failure fails the run. Run from the repository root with the
-# variables test_deployment_rehearsal.py reads. Memory and CPU use is saved next to the test reports.
+# variables test_deployment_rehearsal.py reads.
 set -euo pipefail
 
 suite=tests.integration.infrastructure.test_deployment_rehearsal.TestDeploymentRehearsal
@@ -12,10 +12,6 @@ mkdir -p "$reports"
 names=$(python -c 'import sys, unittest
 for test in unittest.defaultTestLoader.loadTestsFromName(sys.argv[1]): print(test.id().rsplit(".", 1)[1])' "$suite")
 [ -n "$names" ] || { echo 'No rehearsal was found.' >&2; exit 1; }
-
-vmstat -t 5 > "$reports/rehearsal-resources.log" &
-monitor=$!
-trap 'kill "$monitor" 2> /dev/null || true' EXIT
 
 declare -A running
 for name in $names; do
