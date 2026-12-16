@@ -111,7 +111,8 @@ class TestDeploymentRehearsal(unittest.TestCase):
         self.base = base
         for release, image in zip((REVISIONS[0],), self.images):
             recipe = self.work / 'Dockerfile.rehearsal'
-            # The label gives each rehearsal its own image IDs, so the clean-up of one never meets an image of another.
+            # The label gives this rehearsal's release-a its own image ID. Docker refuses to remove an ID that another repository also tags, and
+            # deploy.sh ignores that error: with an ID shared by two rehearsals, a clean-up that wrongly removed the previous image would go unnoticed.
             recipe.write_text(f'FROM {base}\nENV STATIC_FILE_VERSION={release}\n'
                 f'LABEL io.bmh.app="true" rehearsal="{self.project}"\nUSER root\n'
                 f'RUN echo "{release}" > /app/app/static/rehearsal-cold.js\nUSER appuser\n')
@@ -852,7 +853,7 @@ with app.app_context():
         # a registry candidate is pulled immediately before its own deployment.
         recipe = self.work / 'Dockerfile.rehearsal'
         recipe.write_text(f'FROM {self.base}\nENV STATIC_FILE_VERSION={REVISIONS[1]}\n'
-            f'LABEL io.bmh.app="true" rehearsal="{self.project}"\nUSER root\n'
+            'LABEL io.bmh.app="true"\nUSER root\n'
             f'RUN echo "{REVISIONS[1]}" > /app/app/static/rehearsal-cold.js\nUSER appuser\n')
         self.docker('build', '-f', str(recipe), '-t', self.images[1], str(self.work))
         self.compose('run', '--rm', '--no-deps', '-T', 'web', 'python', '/test-support/seed.py')
