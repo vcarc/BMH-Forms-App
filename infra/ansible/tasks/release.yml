@@ -4,6 +4,7 @@
 # The record is the two images that are running and the commit each was built from, read from the running containers themselves: the release ID the web
 # image carries (the commit of its release folder) and the OCI revision label of both images. The rollback uses them only when all three name the same
 # commit, so it never combines images and files of different releases. The `current` link is not used: a deploy that was cut short can leave it behind.
+# Only the containers of this Compose project count (the name in docker-compose.prod.yml; bmh_compose_project only overrides it for tests).
 - name: Read the images running before this deploy
   ansible.builtin.shell: |
     set -o pipefail
@@ -11,7 +12,8 @@
     web_id=
     nginx_id=
     for service in web nginx; do
-      running=$(docker ps -q --filter "label=com.docker.compose.service=$service" --filter status=running)
+      running=$(docker ps -q --filter "label=com.docker.compose.project={{ bmh_compose_project | default('bmh-forms-app') }}" \
+        --filter "label=com.docker.compose.service=$service" --filter status=running)
       id=${running%%$'\n'*}
       if [ -n "$id" ]; then docker inspect -f '{% raw %}{{.Config.Image}}{% endraw %}' "$id"; else echo; fi
       if [ "$service" = web ]; then web_id=$id; else nginx_id=$id; fi

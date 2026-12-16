@@ -201,9 +201,6 @@ if fail and 'exec' in args:
                 seen, running = 'unavailable: ' + str(error), []
             json.dump({{'response': seen, 'web_running': len(running)}}, open({str(self.work / 'at-failure.json')!r}, 'w'))
             args = args + ['-c', '/nonexistent/nginx.conf'] if kind == 'test' else args[:-1] + ['bogus']
-if args[:1] == ['ps']:
-    # A server runs one stack, so some scripts list every container; here another rehearsal may run next to this one.
-    args[1:1] = ['--filter', {'label=com.docker.compose.project=' + self.project!r}]
 if args[:2] == ['image', 'ls']:
     sys.exit(subprocess.call([{self.engine!r}, *args, {self.project + ':*'!r}]))
 os.execv({self.engine!r}, [{self.engine!r}, *args])
@@ -348,10 +345,8 @@ os.execv({real_openssl!r}, [{real_openssl!r}, *args])
         """What the deploy playbook writes for CD's rollback before it deploys (tasks/release.yml), read from the containers that run now."""
         runner = self.work / 'runner-temp'
         runner.mkdir(exist_ok=True)
-        read, record = self.tasks('tasks/release.yml', 'Read the images running before this deploy', 'Record the images running before this deploy')
-        # With the fixture's docker, as the scripts: it lists the containers of this rehearsal only.
-        self.ansible([dict(read, environment={'PATH': self.environment['PATH']}), record],
-                     become_user=getpass.getuser(), environment={'RUNNER_TEMP': str(runner)})
+        self.ansible(self.tasks('tasks/release.yml', 'Read the images running before this deploy', 'Record the images running before this deploy'),
+                     become_user=getpass.getuser(), environment={'RUNNER_TEMP': str(runner)}, bmh_compose_project=self.project)
         return json.loads((runner / 'previous-images.json').read_text())
 
     def assert_the_record_names_the_release_that_runs(self, revision):

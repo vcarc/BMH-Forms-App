@@ -33,8 +33,10 @@ class MaintenanceCase(unittest.TestCase):
         self.calls = self.root / 'calls'
         self.calls.touch()
         stubs = {
-            # A container query lists one id, except the unhealthy filter, which lists one only when UNHEALTHY is set.
-            'docker': 'case "$*" in *health=unhealthy*) [ -z "${UNHEALTHY:-}" ] || echo abc ;; *) echo abc ;; esac',
+            # A container query lists one id of the stack (none when STOPPED is set), except the unhealthy filter, which lists one only when UNHEALTHY is
+            # set. With OTHER_PROJECT set, a query that does not name the stack's Compose project also lists another project's container.
+            'docker': 'case "$*" in *health=unhealthy*) [ -z "${UNHEALTHY:-}" ] || echo abc ;; *) [ -n "${STOPPED:-}" ] || echo abc ;; esac\n'
+                      'case "$*" in *label=com.docker.compose.project=bmh-forms-app*) ;; *) [ -z "${OTHER_PROJECT:-}" ] || echo other ;; esac',
             'curl': 'exit "${CURL_RC:-0}"',
             'openssl': 'case "$1" in s_client) ;; x509) exit "${CERT_RC:-0}" ;; esac',
             'sleep': 'echo "sleep $*" >> "$CALLS"',
@@ -78,6 +80,16 @@ class TestHealthCheck(MaintenanceCase):
                 self.assertEqual(len(alerts), 1)
                 self.assertIn('--topic-arn arn:aws:sns:us-east-1:000000000000:bmh-staging-backup-alerts', alerts[0])
                 self.assertIn('--region us-east-1', alerts[0])
+
+    def test_containers_of_another_compose_project_are_ignored(self):
+        # Its unhealthy container is not this stack's problem, and its running service does not stand in for one that stopped here.
+        result = self.run_script('check', OTHER_PROJECT='1')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.alerts(), [])
+        result = self.run_script('check', OTHER_PROJECT='1', STOPPED='1')
+        self.assertEqual(result.returncode, 1)
+        [alert] = self.alerts()
+        self.assertIn('web is not running', alert)
 
     def test_the_alert_mode_sends_the_subject_and_message_it_is_given(self):
         result = self.run_script('alert', 'certificate renewal failed', 'It did not work.')
