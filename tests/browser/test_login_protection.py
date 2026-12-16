@@ -128,21 +128,33 @@ CONFIRMATION = "Se um usuário com este email existir, um link de redefinição 
 FLOWS = {"login": ("/login", 5), "forgot_password": ("/esqueci-senha", 1)}
 
 
-def page_near_the_end_of_a_delay(context_factory, database_write, flow):
-    """The countdown page of an account whose one-minute delay ends in a few seconds."""
+def page_near_the_end_of_a_delay(context_factory, database_write, flow, seconds_ago=55, simulated=False):
+    """The countdown page of an account whose one-minute delay ends in a few seconds; with a longer seconds_ago, the page after it."""
     path, count = FLOWS[flow]
     for number in range(1, count + 1):
         database_write("INSERT INTO security_attempts (email, attempt_type, attempted_at, was_successful, attempt_count) "
-                       "VALUES (:email, :flow, UTC_TIMESTAMP() - INTERVAL 55 SECOND, 0, :number)",
-                       email=EMAIL, flow=flow, number=number)
+                       "VALUES (:email, :flow, UTC_TIMESTAMP() - INTERVAL :seconds SECOND, 0, :number)",
+                       email=EMAIL, flow=flow, number=number, seconds=seconds_ago)
     page = context_factory(allowed_hosts=(GOOGLE,)).new_page()
+    if simulated:
+        page.clock.install()
     page.route(f"https://{GOOGLE}/recaptcha/api.js*", lambda route: route.fulfill(content_type="text/javascript", body=SCRIPT))
     page.asked = []
     page.on("request", lambda request: page.asked.append(request.url) if GOOGLE in request.url else None)
     page.goto(f"{path}?email={EMAIL}")
-    expect(page.locator("#submitBtn")).to_be_disabled()
-    expect(page.locator("#submitBtn")).to_contain_text("Aguarde")
+    if seconds_ago < 60:
+        expect(page.locator("#submitBtn")).to_be_disabled()
+        expect(page.locator("#submitBtn")).to_contain_text("Aguarde")
     return page
+
+
+def skip_to_the_time_limit(page, sent):
+    """The page's clock runs at its normal speed except for these two jumps: first to before the eight seconds the form
+    waits for Google, when nothing may have been sent, then past them."""
+    page.clock.fast_forward(6000)
+    page.wait_for_timeout(300)
+    assert sent == []
+    page.clock.fast_forward(2000)
 
 
 def submit_when_the_countdown_ends(page, flow):
@@ -184,20 +196,37 @@ def test_with_captcha_off_the_first_submission_after_the_countdown_is_accepted(c
         database_write("DELETE FROM security_attempts WHERE email = :email", email=EMAIL)
 
 
-@pytest.mark.parametrize("flow", FLOWS)
-@pytest.mark.parametrize("stalled", ["ready", "execute"])
-def test_a_google_script_that_loads_in_part_never_keeps_the_form_waiting(context_factory, protection, database, database_write, flow, stalled):
-    """api.js defines grecaptcha but the file it loads next is blocked, so ready() or execute() never answers."""
-    page = page_near_the_end_of_a_delay(context_factory, database_write, flow)
+@pytest.mark.parametrize("flow, stalled, clock", [
+    ("forgot_password", "execute", "real"),
+    ("forgot_password", "ready", "simulated"),
+    ("login", "execute", "simulated"),
+    ("login", "ready", "simulated"),
+])
+def test_a_google_script_that_loads_in_part_never_keeps_the_form_waiting(context_factory, protection, database, database_write,
+                                                                         flow, stalled, clock):
+    """api.js defines grecaptcha but the file it loads next is blocked, so ready() or execute() never answers.
+
+    One case waits in real time, after a real countdown. The others skip only the eight seconds: the page loads, starts and
+    submits at its normal speed, and the form must still be waiting just before the limit."""
+    simulated = clock == "simulated"
+    page = page_near_the_end_of_a_delay(context_factory, database_write, flow, seconds_ago=600 if simulated else 55, simulated=simulated)
     expect(page.locator("#submitBtn")).to_be_enabled(timeout=15000)
     before = failures(database)
-    page.evaluate("name => { window.grecaptcha[name] = name === 'ready' ? () => {} : () => new Promise(() => {}) }", stalled)
+    page.evaluate("""name => {
+        const never = () => { window.askedGoogle = true; return new Promise(() => {}); };
+        window.grecaptcha[name] = never;
+    }""", stalled)
     page.locator("#email").fill(EMAIL)
     if flow == "login":
         page.locator("#password").fill(PASSWORD)
-    with page.expect_request(lambda request: request.method == "POST", timeout=15000):
-        page.locator("#submitBtn").click()
-    expect(page.get_by_text(REFUSED)).to_be_visible()
+    sent = []
+    page.on("request", lambda request: sent.append(request.url)
+            if request.method == "POST" and request.url.endswith(FLOWS[flow][0]) else None)
+    page.locator("#submitBtn").click()
+    if simulated:
+        page.wait_for_function("window.askedGoogle")
+        skip_to_the_time_limit(page, sent)
+    expect(page.get_by_text(REFUSED)).to_be_visible(timeout=15000)
     expect(page.locator("#submitBtn")).to_be_enabled()
     assert failures(database) == before
 
@@ -267,6 +296,7 @@ def test_one_click_on_a_page_opened_without_the_captcha_is_enough(context_factor
     assert recorded(database, address) == 2 and emails_to(page, address) == emails + (address == EMAIL)
 
 
+# In real time: Playwright's clock also replaces performance, which the page asks whether it was opened by Back or Reload.
 @pytest.mark.parametrize("address", [EMAIL, "nobody@example.test"])
 @pytest.mark.parametrize("google", ["low score", "blocked"])
 def test_a_failing_captcha_is_submitted_again_only_once(context_factory, past_the_threshold, database, address, google):
