@@ -311,10 +311,11 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/ansible"
           "$RUNNER_TEMP/ansible/bin/pip" install --quiet --require-hashes -r infra/ansible/requirements.txt
 
+      # The rehearsals run at the same time, each with its own stack.
       - name: Test Deployment & Rollback
         run: |
           PATH="$RUNNER_TEMP/ansible/bin:$PATH" BMH_TEST_DEPLOYMENT_REHEARSAL=1 BMH_REHEARSAL_WEB_IMAGE="$BMH_TEST_APP_IMAGE" \
-            BMH_REHEARSAL_NGINX_IMAGE="$BMH_TEST_NGINX_IMAGE" python -m unittest tests.integration.infrastructure.test_deployment_rehearsal -v
+            BMH_REHEARSAL_NGINX_IMAGE="$BMH_TEST_NGINX_IMAGE" bash tests/integration/deployment_rehearsal.sh
 
       - name: Upload Test Reports
         if: ${{ always() }}

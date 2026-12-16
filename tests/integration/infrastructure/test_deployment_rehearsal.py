@@ -25,12 +25,14 @@ What the fixture still replaces, and what that leaves for staging (each is neede
 - `.env` and `.deploy/environment` are written by the test with synthetic values; the rest of what Configure writes is not run here.
 Everything else is the production configuration: capabilities, users, read-only filesystems, mounts, health checks and file ownership are not overridden.
 """
+import contextlib
 import getpass
 import hashlib
 import http.cookiejar
 import json
 import os
 from pathlib import Path
+import random
 import re
 import shutil
 import socket
@@ -109,8 +111,9 @@ class TestDeploymentRehearsal(unittest.TestCase):
         self.base = base
         for release, image in zip((REVISIONS[0],), self.images):
             recipe = self.work / 'Dockerfile.rehearsal'
+            # The label gives each rehearsal its own image IDs, so the clean-up of one never meets an image of another.
             recipe.write_text(f'FROM {base}\nENV STATIC_FILE_VERSION={release}\n'
-                'LABEL io.bmh.app="true"\nUSER root\n'
+                f'LABEL io.bmh.app="true" rehearsal="{self.project}"\nUSER root\n'
                 f'RUN echo "{release}" > /app/app/static/rehearsal-cold.js\nUSER appuser\n')
             self.docker('build', '-f', str(recipe), '-t', image, str(self.work))
         self.environment = dict(os.environ, PATH=str(self.work / 'bin') + os.pathsep + os.environ['PATH'],
@@ -199,6 +202,9 @@ if fail and 'exec' in args:
                 seen, running = 'unavailable: ' + str(error), []
             json.dump({{'response': seen, 'web_running': len(running)}}, open({str(self.work / 'at-failure.json')!r}, 'w'))
             args = args + ['-c', '/nonexistent/nginx.conf'] if kind == 'test' else args[:-1] + ['bogus']
+if args[:1] == ['ps']:
+    # A server runs one stack, so some scripts list every container; here another rehearsal may run next to this one.
+    args[1:1] = ['--filter', {'label=com.docker.compose.project=' + self.project!r}]
 if args[:2] == ['image', 'ls']:
     sys.exit(subprocess.call([{self.engine!r}, *args, {self.project + ':*'!r}]))
 os.execv({self.engine!r}, [{self.engine!r}, *args])
@@ -343,7 +349,9 @@ os.execv({real_openssl!r}, [{real_openssl!r}, *args])
         """What the deploy playbook writes for CD's rollback before it deploys (tasks/release.yml), read from the containers that run now."""
         runner = self.work / 'runner-temp'
         runner.mkdir(exist_ok=True)
-        self.ansible(self.tasks('tasks/release.yml', 'Read the images running before this deploy', 'Record the images running before this deploy'),
+        read, record = self.tasks('tasks/release.yml', 'Read the images running before this deploy', 'Record the images running before this deploy')
+        # With the fixture's docker, as the scripts: it lists the containers of this rehearsal only.
+        self.ansible([dict(read, environment={'PATH': self.environment['PATH']}), record],
                      become_user=getpass.getuser(), environment={'RUNNER_TEMP': str(runner)})
         return json.loads((runner / 'previous-images.json').read_text())
 
@@ -515,9 +523,12 @@ with app.app_context():
     # ---- phpMyAdmin: private to the host ----
     @staticmethod
     def free_port():
-        with socket.socket() as probe:
-            probe.bind(('127.0.0.1', 0))
-            return probe.getsockname()[1]
+        # Below the range Linux and Docker assign ports from, so nothing takes it before phpMyAdmin starts or while it restarts.
+        while True:
+            port = random.randrange(20000, 30000)
+            with socket.socket() as probe, contextlib.suppress(OSError):
+                probe.bind(('127.0.0.1', port))
+                return port
 
     def phpmyadmin_session(self, user, password, **extra):
         """Log in through the published loopback port, as an SSH tunnel would reach it. Returns a function that requests a path with the session cookies, or
@@ -841,7 +852,7 @@ with app.app_context():
         # a registry candidate is pulled immediately before its own deployment.
         recipe = self.work / 'Dockerfile.rehearsal'
         recipe.write_text(f'FROM {self.base}\nENV STATIC_FILE_VERSION={REVISIONS[1]}\n'
-            'LABEL io.bmh.app="true"\nUSER root\n'
+            f'LABEL io.bmh.app="true" rehearsal="{self.project}"\nUSER root\n'
             f'RUN echo "{REVISIONS[1]}" > /app/app/static/rehearsal-cold.js\nUSER appuser\n')
         self.docker('build', '-f', str(recipe), '-t', self.images[1], str(self.work))
         self.compose('run', '--rm', '--no-deps', '-T', 'web', 'python', '/test-support/seed.py')
