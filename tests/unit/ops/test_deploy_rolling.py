@@ -214,6 +214,43 @@ class TestRollingDeploy(DeployHarness):
         self.assertEqual(self.running('nginx')[0]['image'], candidate)
         self.assertEqual(self.running('web')[0]['id'], 'web-old')
 
+    def test_a_rollback_starts_its_own_nginx_first_when_the_failed_release_left_none_serving(self):
+        self.live(R1)
+        broken = 'bmh-production-nginx:broken'
+        self.state['registry'][R2] = image('r2')
+        self.state['images'][broken] = image('broken-proxy', labels=[])
+        self.state['exits'] = [broken]
+        self.env['BMH_NGINX_IMAGE'] = broken
+        failed = self.deploy(R2)
+        self.assertNotEqual(failed.returncode, 0)
+        # A serving Nginx is left alone until the new release has the traffic.
+        self.assertNotIn('Starting Nginx, which is not serving', failed.stdout)
+        self.assertEqual((self.running('nginx'), self.web_images()), ([], [R2]))
+        self.assertTrue((self.root / '.deploy/new-release-live').exists())
+
+        self.log.unlink()
+        self.env['BMH_NGINX_IMAGE'] = NGINX
+        result = self.deploy(R1)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertLess(self.compose_index('up', '-d', '--no-deps', 'nginx', without=('phpmyadmin',)), self.index(lambda a: '--scale' in a))
+        self.assertEqual([c['image'] for c in self.running('nginx')], [NGINX])
+        self.assertEqual((self.web_images(), self.running('scheduler')[0]['image']), ([R1], R1))
+        self.assertIn(f"server {self.running('web')[0]['id']}:5000 resolve;", self.state['nginx_route'])
+        self.assertEqual(self.running('db')[0]['id'], 'db-old')
+        self.assertFalse((self.root / '.deploy/new-release-live').exists())
+
+        # When this Nginx cannot start either, the deploy stops before the application is touched.
+        self.log.unlink()
+        self.env['BMH_NGINX_IMAGE'] = broken
+        self.state['images'][broken] = image('broken-proxy', labels=[])
+        self.running('nginx')[0]['running'] = False
+        web = self.running('web')
+        result = self.deploy(R2)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Starting Nginx, which is not serving', result.stdout)
+        self.assertFalse(self.ran(lambda a: '--scale' in a))
+        self.assertEqual(self.running('web'), web)
+
     def test_old_nginx_images_are_removed_and_the_current_previous_used_and_unrelated_ones_stay(self):
         # Both forms of reference: the digest CD deploys and a tag, in a registry with a port.
         for repository, separator in (('ghcr.io/bmh/app-nginx', '@sha256:'), ('registry.test:5000/app-nginx', ':')):
