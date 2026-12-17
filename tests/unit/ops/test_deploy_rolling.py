@@ -214,6 +214,24 @@ class TestRollingDeploy(DeployHarness):
         self.assertEqual(self.running('nginx')[0]['image'], candidate)
         self.assertEqual(self.running('web')[0]['id'], 'web-old')
 
+    def test_old_nginx_images_are_removed_and_the_current_previous_used_and_unrelated_ones_stay(self):
+        # Both forms of reference: the digest CD deploys and a tag, in a registry with a port.
+        for repository, separator in (('ghcr.io/bmh/app-nginx', '@sha256:'), ('registry.test:5000/app-nginx', ':')):
+            with self.subTest(repository=repository):
+                self.live(R1)
+                older, older2, in_use, previous, current = (repository + separator + c * 64 for c in 'abcde')
+                unrelated = ['nginx:1.30-alpine', 'mysql:8.0', repository + '-other' + separator + 'f' * 64, 'ghcr.io/other/app-nginx' + separator + 'f' * 64]
+                # As on a server: the images are not labelled, and several releases have accumulated.
+                self.state['images'] = {R1: image('r1'), R2: image('r2'), 'ghcr.io/bmh/app:r0': image('r0'),
+                                        **{ref: image(ref, labels=[]) for ref in [older, older2, in_use, previous, current, *unrelated]}}
+                self.running('nginx')[0]['image'] = previous
+                self.state['containers'].append({'id': 'other', 'service': 'other', 'image': in_use, 'running': True})
+                self.env['BMH_NGINX_IMAGE'] = current
+                result = self.deploy(R2)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(self.running('nginx')[0]['image'], current)
+                self.assertEqual(set(self.state['images']), {R1, R2, in_use, previous, current, *unrelated})
+
     def test_third_party_version_bumps_reach_the_running_server(self):
         self.live(R2)
         self.write_versions(PHPMYADMIN_VERSION='5.3')
