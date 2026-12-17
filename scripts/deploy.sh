@@ -505,21 +505,39 @@ check_public_https() {
 
 remove_old_images_and_assets() {
     heading 'Removing old images and assets'
-    local keep id nginx_repository=${BMH_NGINX_IMAGE%@*}
+    remove_old_images
+    { ls -1dt "$STATE"/assets/*/ 2>/dev/null || true; } | tail -n +3 | while IFS= read -r directory; do rm -rf -- "$directory"; done
+    # Extractions an interrupted deploy left behind (the glob above skips dot folders).
+    rm -rf -- "$STATE"/assets/.extract.*
+}
+
+remove_old_images() {
+    local keep id previous nginx_repository=${BMH_NGINX_IMAGE%@*}
     # The repository alone: without the digest (above) or the tag (after the last slash, as a registry can have a port).
     [[ "${nginx_repository##*/}" != *:* ]] || nginx_repository=${nginx_repository%:*}
-    # Keep the images just replaced (for a quick rollback) and delete older application and Nginx images and assets.
+    # Keep the images just replaced and those of the previous release (for a quick rollback), and delete older application and Nginx images. The images just
+    # replaced are this release's own when only the settings changed; activate_release's record then still names the release before. Without a valid record
+    # an installed release removes no image.
+    previous=$(cat "$STATE/previous-release" 2>/dev/null || true)
+    if [[ ! "$previous" =~ ^[0-9a-f]{40}$ ]]; then
+        previous=
+        if [ "$RELEASE" != "$ROOT" ]; then
+            echo 'No previous release is recorded: the images are kept.'
+            return 0
+        fi
+    fi
     # Nginx images carry no label of ours, so they are found by their repository; Docker refuses to remove an image a container uses.
     keep=$(for ref in "$image" "$old_image" "$BMH_NGINX_IMAGE" "$old_nginx_image"; do
         [ -z "$ref" ] || docker image inspect -f '{{.Id}}' "$ref" 2>/dev/null || true
-    done)
+    done
+    [ -z "$previous" ] || docker image ls -q --no-trunc --filter "label=org.opencontainers.image.revision=$previous") || {
+        echo 'The images of the previous release could not be listed: the images are kept.'
+        return 0
+    }
     for id in $({ docker image ls -q --no-trunc --filter label=io.bmh.app=true
                   docker image ls -q --no-trunc --filter "reference=$nginx_repository"; } | sort -u); do
         printf '%s\n' "$keep" | grep -qxF "$id" || docker image rm "$id" >/dev/null 2>&1 || true
     done
-    { ls -1dt "$STATE"/assets/*/ 2>/dev/null || true; } | tail -n +3 | while IFS= read -r directory; do rm -rf -- "$directory"; done
-    # Extractions an interrupted deploy left behind (the glob above skips dot folders).
-    rm -rf -- "$STATE"/assets/.extract.*
 }
 
 # The release becomes the active one only now, after it answered over HTTPS: `current` (what the systemd units and an operator use) is switched

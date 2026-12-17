@@ -291,7 +291,9 @@ def image_command(state, command, args):
         for ref, image in state['images'].items():
             # A reference filter without a tag matches every tag and digest of exactly that repository.
             repository = re.sub(r':[^:/]+$', '', ref.split('@')[0])
-            if repository == wanted if kind == 'reference' else wanted.split('=')[0] in image.get('labels', ()):
+            label, _, value = wanted.partition('=')
+            if (repository == wanted if kind == 'reference' else
+                    image.get('revision') == value if label == 'org.opencontainers.image.revision' else label in image.get('labels', ())):
                 print(image['id'])
     elif command == 'rm':
         image = find_image(state, args[-1])

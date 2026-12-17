@@ -415,6 +415,32 @@ class TestReleaseFolders(DeployHarness):
         self.assertLessEqual(len(kept), 5)
         self.assertNotIn(f'{0:040d}', kept)
 
+    def test_a_settings_only_redeploy_keeps_the_images_of_the_previous_release_and_a_bad_record_removes_none(self):
+        older, old, new = '0' * 40, '1' * 40, '2' * 40
+        self.install(old, 1000)
+        folder = self.install(new, 5000)
+        (self.root / 'current').symlink_to('releases/' + new)
+        nginx = lambda revision: 'ghcr.io/bmh/app-nginx@sha256:' + revision + '0' * 24
+        app = {older: 'ghcr.io/bmh/app:r0', old: R1, new: R2}
+        self.env['BMH_NGINX_IMAGE'] = nginx(new)
+        everything = {NGINX, *app.values(), *map(nginx, app)}
+        for index, (record, kept) in enumerate(((None, everything), ('not a commit\n', everything), (old + '\n', everything - {app[older], nginx(older)}))):
+            with self.subTest(record=record):
+                self.live(R2)
+                self.running('nginx')[0]['image'] = nginx(new)
+                self.state['images'] = {NGINX: image('proxy', labels=[])}
+                for revision, ref in app.items():
+                    self.state['images'][ref] = image(ref.rsplit(':', 1)[1], revision=revision)
+                    self.state['images'][nginx(revision)] = image('nginx-' + revision, labels=[], revision=revision)
+                (self.root / '.deploy/previous-release').unlink(missing_ok=True)
+                if record:
+                    (self.root / '.deploy/previous-release').write_text(record)
+                self.env['BMH_FAKE_CONFIG_WEB'] = f'new-settings-{index}'
+                result = self.deploy(R2, script=folder / 'scripts/deploy.sh')
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn('web: the configuration changed (same image).', result.stdout)
+                self.assertEqual(set(self.state['images']), kept)
+
     def test_a_deploy_that_fails_before_traffic_moves_leaves_current_on_the_old_release(self):
         old, new = '1' * 40, '2' * 40
         self.install(old, 1000)
