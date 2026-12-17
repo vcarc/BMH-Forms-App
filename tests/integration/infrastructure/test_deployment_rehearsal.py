@@ -1030,9 +1030,9 @@ os.execv({shutil.which('sudo')!r}, ['sudo', *args])
                 context['steps'][step['id']] = {'outcome': outcome, 'conclusion': outcome}
         return status, outcomes, output
 
-    def test_cd_puts_the_previous_release_back_when_a_deploy_fails_after_it_took_traffic(self):
-        """The second release takes traffic and then fails the public check for a real reason: its Nginx image drops the header that names the release. The rollback is
-        never called by the test: it runs only if the workflow's condition says so."""
+    def cd_puts_the_previous_release_back(self, nginx_change, reason):
+        """The second release takes traffic and then fails because of `nginx_change`, a line in the Dockerfile of its Nginx image. The rollback is never called
+        by the test: it runs only if the workflow's condition says so. Returns the output of the failed job."""
         repository, commits = self.cd_repository()
         # The playbook makes the release folders read-only.
         self.addCleanup(lambda: subprocess.run(['chmod', '-R', 'u+w', str(self.work / 'releases')], check=False))
@@ -1044,8 +1044,7 @@ os.execv({shutil.which('sudo')!r}, ['sudo', *args])
         for index, commit in enumerate(commits):
             images = []
             for part, base, change in (('app', self.base, f'ENV STATIC_FILE_VERSION={commit}\nLABEL io.bmh.app="true"'),
-                                       ('nginx', nginx_base, '' if index == 0 else
-                                        "RUN sed -i 's/proxy_connect_timeout 2s;/& proxy_hide_header X-BMH-Release;/' /etc/nginx/templates/default.conf.template")):
+                                       ('nginx', nginx_base, '' if index == 0 else nginx_change)):
                 local = f'{self.project}:{part}-{index}'
                 self.images.append(local)
                 self.run_command([self.engine, 'build', '-t', local, '-'], input=f'FROM {base}\nLABEL org.opencontainers.image.revision={commit}\n{change}\n')
@@ -1071,7 +1070,7 @@ os.execv({shutil.which('sudo')!r}, ['sudo', *args])
         # A release that fails after it took traffic: the job stays red and the previous release is back, with its own images and files.
         status, outcomes, output = self.run_cd_job(repository, commits[1], *releases[1])
         self.assertEqual((status, step_outcomes(outcomes)), ('failure', ['failure', 'skipped', 'success', 'skipped']), output[-6000:])
-        self.assertIn(f'did not serve release {commits[1]}', output)
+        self.assertIn(reason.format(release=commits[1]), output)
         self.assertEqual(running(), first)
         self.assertEqual(self.answers(), (200, commits[0]))
         self.assertEqual(os.readlink(self.work / 'current'), 'releases/' + commits[0])
@@ -1082,6 +1081,20 @@ os.execv({shutil.which('sudo')!r}, ['sudo', *args])
         self.assertIn(f'releases/{commits[0]}/docker-compose.prod.yml', files)
         self.assertEqual(self.compose('ps', '-q', 'db'), database)
         self.assertEqual(self.sql('SELECT full_name FROM cvs_member'), 'Synthetic Rollback')
+        return output
+
+    def test_cd_puts_the_previous_release_back_when_a_deploy_fails_after_it_took_traffic(self):
+        """The new Nginx serves, but drops the header that names the release: the public check fails."""
+        output = self.cd_puts_the_previous_release_back(
+            "RUN sed -i 's/proxy_connect_timeout 2s;/& proxy_hide_header X-BMH-Release;/' /etc/nginx/templates/default.conf.template",
+            'did not serve release {release}')
+        self.assertNotIn('Starting Nginx, which is not serving', output)
+
+    def test_cd_puts_the_previous_release_back_when_the_new_nginx_cannot_start(self):
+        """Docker restarts the new Nginx again and again, so nothing can run inside it: the rollback must start the previous Nginx before it moves traffic."""
+        output = self.cd_puts_the_previous_release_back(
+            "RUN sed -i 's/proxy_connect_timeout 2s;/& not_a_directive;/' /etc/nginx/templates/default.conf.template", 'did not become healthy')
+        self.assertIn('Starting Nginx, which is not serving', output)
 
     def leave_a_placeholder_to_the_deploy_user(self):
         """What the task did before it ran as root: a one-day self-signed bundle written by the deploy user with umask 077, plus the marker."""

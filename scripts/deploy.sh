@@ -736,6 +736,12 @@ deploy_with_maintenance_page() {
 # The old web container keeps serving until Nginx has drained it.
 deploy_rolling() {
     path=rolling
+    # The switch below runs inside Nginx. When it is not serving (the release before broke it), this release's Nginx starts first, on the route it already has.
+    if ! alive "$(dc ps -q nginx)"; then
+        heading 'Starting Nginx, which is not serving'
+        dc up -d --no-deps nginx
+        wait_healthy "$(dc ps -q nginx)"
+    fi
     if [ "$pending" = true ]; then
         if [ -n "$old_scheduler" ]; then
             heading 'Stopping the scheduler for the migration'
