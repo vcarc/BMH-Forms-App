@@ -2,6 +2,6 @@
 -r base.in
 
 # Testing
-pytest>=8.4,<9
+pytest>=9.0.3,<10
 pytest-timeout==2.1.0
 pytest-xdist==3.3.1
