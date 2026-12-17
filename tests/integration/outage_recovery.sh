@@ -6,6 +6,11 @@ set -euo pipefail
 # A failed check must not leave a service paused, or the stack logs cannot be collected afterwards.
 trap 'docker compose unpause db redis 2>/dev/null || true' EXIT
 
+# The browser tests bring Gunicorn's workers close to max_requests. A worker replaced while MySQL is paused cannot start, and this stack has no restart policy:
+# new workers keep these checks about /health alone. That replacement, and the recovery from it, is tested on the production stack by
+# test_deployment_rehearsal.py (the_application_recovers_by_itself_from_a_database_outage).
+docker compose up -d --no-deps --force-recreate --wait web
+
 for service in redis db; do
   docker compose pause "$service"
   docker compose exec -T web python /test-support/assert_health.py 503
