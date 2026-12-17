@@ -23,7 +23,7 @@ old_web=''                                    # check_server_is_ready: the runni
 db_hash_before='' redis_hash_before=''        # detect_data_service_changes
 db_changed=false redis_changed=false          # detect_data_service_changes
 pending=false                                 # check_schema: a migration must run
-old_scheduler='' old_pma='' old_image='' web_before=''   # main, before the application is touched
+old_scheduler='' old_pma='' old_image='' old_nginx_image='' web_before=''   # main, before the application is touched
 candidate=''                                  # the recipes: the new web container
 path=''                                       # rolling or maintenance; empty means nothing was replaced
 previous_route=''                             # deploy_with_maintenance_page: the routing file as it was before the site was closed
@@ -479,12 +479,16 @@ check_public_https() {
 
 remove_old_images_and_assets() {
     heading 'Removing old images and assets'
-    local keep id
-    # Keep the image just replaced (for a quick rollback) and delete older application images and assets.
-    keep=$(for ref in "$image" "$old_image"; do
+    local keep id nginx_repository=${BMH_NGINX_IMAGE%@*}
+    # The repository alone: without the digest (above) or the tag (after the last slash, as a registry can have a port).
+    [[ "${nginx_repository##*/}" != *:* ]] || nginx_repository=${nginx_repository%:*}
+    # Keep the images just replaced (for a quick rollback) and delete older application and Nginx images and assets.
+    # Nginx images carry no label of ours, so they are found by their repository; Docker refuses to remove an image a container uses.
+    keep=$(for ref in "$image" "$old_image" "$BMH_NGINX_IMAGE" "$old_nginx_image"; do
         [ -z "$ref" ] || docker image inspect -f '{{.Id}}' "$ref" 2>/dev/null || true
     done)
-    for id in $(docker image ls -q --no-trunc --filter label=io.bmh.app=true | sort -u); do
+    for id in $({ docker image ls -q --no-trunc --filter label=io.bmh.app=true
+                  docker image ls -q --no-trunc --filter "reference=$nginx_repository"; } | sort -u); do
         printf '%s\n' "$keep" | grep -qxF "$id" || docker image rm "$id" >/dev/null 2>&1 || true
     done
     { ls -1dt "$STATE"/assets/*/ 2>/dev/null || true; } | tail -n +3 | while IFS= read -r directory; do rm -rf -- "$directory"; done
@@ -740,6 +744,7 @@ main() {
         # Kept for recovery, the rollback hint and the image clean-up.
         old_scheduler=$(dc ps -q scheduler)
         old_image=$(running_image web)
+        old_nginx_image=$(running_image nginx)
         web_before=$(dc ps -a -q web)
         if needs_maintenance_page; then
             deploy_with_maintenance_page

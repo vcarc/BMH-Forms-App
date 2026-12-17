@@ -14,6 +14,7 @@ config --hash=a,b` prints the hash of the definition on disk, and `up` recreates
 """
 import json
 import os
+import re
 import signal
 import sys
 from pathlib import Path
@@ -285,9 +286,11 @@ def image_command(state, command, args):
         elif '-f' in args:
             print(image['id'])
     elif command == 'ls':
-        wanted = args[args.index('--filter') + 1].removeprefix('label=').split('=')[0]
-        for image in state['images'].values():
-            if wanted in image.get('labels', ()):
+        kind, wanted = args[args.index('--filter') + 1].split('=', 1)
+        for ref, image in state['images'].items():
+            # A reference filter without a tag matches every tag and digest of exactly that repository.
+            repository = re.sub(r':[^:/]+$', '', ref.split('@')[0])
+            if repository == wanted if kind == 'reference' else wanted.split('=')[0] in image.get('labels', ()):
                 print(image['id'])
     elif command == 'rm':
         image = find_image(state, args[-1])
