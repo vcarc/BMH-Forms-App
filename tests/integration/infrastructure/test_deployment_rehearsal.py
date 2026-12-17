@@ -764,6 +764,25 @@ with app.app_context():
         self.assertEqual(self.public('/admin/phpmyadmin/')[0], 404)
         self.assert_phpmyadmin_is_private_and_takes_only_the_application_account()
 
+    def recovery_diagnostics(self, web, nginx, old, new):
+        """Whether the application answers Nginx's own container at its present address, and which address Nginx still calls. Only reads; never raises."""
+        def output(*command):
+            try:
+                result = subprocess.run([self.engine, *command], capture_output=True, text=True, timeout=60, check=False)
+                return (result.stdout + result.stderr).strip()
+            except subprocess.SubprocessError as error:
+                return type(error).__name__
+        ask = lambda address, path: output('exec', nginx, 'wget', '-S', '-T', '5', '-O', '/dev/null', f'http://{address}:5000{path}')
+        calls = [line for line in output('logs', '--tail', '2000', nginx).splitlines() if 'upstream: "' in line]
+        return '\n'.join((
+            f'Application address before the outage: {old}; now: {new}',
+            'Application container: ' + output('inspect', '-f', '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}} restarts={{.RestartCount}}', web),
+            f'GET /health at {new} from the Nginx container:\n{ask(new, "/health")}',
+            f'GET /login at {new} from the Nginx container:\n{ask(new, "/login")}',
+            f'GET /login at {old} from the Nginx container:\n{ask(old, "/login")}',
+            'Route:\n' + (self.work / '.deploy/routing/web.conf').read_text(),
+            f'Last of {len(calls)} upstream errors in the Nginx log:', *calls[-5:]))
+
     def the_application_recovers_by_itself_from_a_database_outage(self, release):
         """A Gunicorn worker is replaced while MySQL does not answer: the new one cannot start, so Gunicorn stops and Docker's restart policy starts the
         container again until MySQL is back. The container can then have another address, which Nginx must follow. Nothing is restarted, reloaded or deployed."""
@@ -813,7 +832,10 @@ os.kill(workers[0], signal.SIGTERM)
             self.assert_the_maintenance_page_is_served()
         finally:
             self.docker('unpause', database)
-        eventually(served, 'visitors did not get the application back over HTTPS after MySQL returned')
+        try:
+            eventually(served, 'visitors did not get the application back over HTTPS after MySQL returned')
+        except AssertionError as error:
+            raise AssertionError(f'{error}\n{self.recovery_diagnostics(web, nginx, before, address(web))}') from None
         self.assertNotEqual(address(web), before, 'the address did not change, so this run proved nothing about Nginx following it')
         self.assertEqual(self.compose('ps', '-q', 'web'), web)
         self.assertEqual((self.docker('inspect', '-f', '{{.State.StartedAt}}', nginx), workers()), nginx_before, 'Nginx was restarted or reloaded')
