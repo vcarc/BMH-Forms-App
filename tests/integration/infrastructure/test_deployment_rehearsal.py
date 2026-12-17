@@ -1037,10 +1037,14 @@ os.execv({shutil.which('sudo')!r}, ['sudo', *args])
         # The playbook makes the release folders read-only.
         self.addCleanup(lambda: subprocess.run(['chmod', '-R', 'u+w', str(self.work / 'releases')], check=False))
         digests, releases = {}, []
+        # CI names the image by its ID, which a build cannot start from: it needs a local name, as the application image has.
+        nginx_base = 'bmh-rehearsal-nginx:' + self.project.rsplit('-', 1)[1]
+        self.docker('image', 'tag', self.environment['BMH_NGINX_IMAGE'], nginx_base)
+        self.images.append(nginx_base)
         for index, commit in enumerate(commits):
             images = []
             for part, base, change in (('app', self.base, f'ENV STATIC_FILE_VERSION={commit}\nLABEL io.bmh.app="true"'),
-                                       ('nginx', self.environment['BMH_NGINX_IMAGE'], '' if index == 0 else
+                                       ('nginx', nginx_base, '' if index == 0 else
                                         "RUN sed -i 's/proxy_connect_timeout 2s;/& proxy_hide_header X-BMH-Release;/' /etc/nginx/templates/default.conf.template")):
                 local = f'{self.project}:{part}-{index}'
                 self.images.append(local)
