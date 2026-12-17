@@ -33,7 +33,12 @@ class TestRollingDeploy(DeployHarness):
         self.assertTrue(scale < health < first_reload < stop_old)
         generations = [i for i, a in enumerate(self.calls()) if a[-3:] == ['ps', '-o', 'pid,args']]
         self.assertTrue(generations[0] < first_reload < generations[-1] < stop_old)
-        self.assertIn('web01:5000', (self.root / '.deploy/routing/web.conf').read_text())
+        # Nginx first looks up the new container while the old one serves, then switches; it follows the address of the one it serves from.
+        servers = [[line for line in route.splitlines() if line.startswith('server ')] for route in self.state['nginx_routes']]
+        self.assertEqual(servers, [['server web:5000;', 'server web01:5000 resolve down;'], ['server web01:5000 resolve;']])
+        self.assertIn('resolver 127.0.0.11 ', self.state['nginx_route'])
+        self.assertIn('zone ', self.state['nginx_route'])
+        self.assertEqual((self.root / '.deploy/routing/web.conf').read_text(), self.state['nginx_route'])
         smoke = [a for a in self.calls() if a[:1] == ['host-curl']]
         self.assertFalse(any('--insecure' in a for a in smoke))
         self.assertIn('https://synthetic.example.test/login', smoke[-1])
@@ -481,7 +486,7 @@ class TestFirstDeployAndGuards(DeployHarness):
         self.state['registry'][R1] = image('r1')
         (self.root / '.deploy/routing').mkdir()
         self.assertEqual(self.deploy(R1).returncode, 0)
-        self.assertTrue((self.root / '.deploy/routing/web.conf').read_text().startswith('server '))
+        self.assertRegex((self.root / '.deploy/routing/web.conf').read_text(), r'(?m)^server \S+:5000 resolve;$')
 
     def test_the_release_check_verifies_the_certificate_and_skips_it_only_for_the_placeholder_key(self):
         # Verification comes first. Only a certificate that fails it AND has exactly the key the marker names is let through unverified, pinned to that key; a
@@ -552,6 +557,18 @@ class TestReviewedBehaviour(DeployHarness):
         self.assertEqual(self.deploy(R2).returncode, 0)
         self.assertEqual(self.running('scheduler')[0]['image'], R2)
 
+    def test_a_failed_lookup_or_switch_leaves_the_old_container_serving(self):
+        for reload in ('1', '2'):
+            with self.subTest(reload=reload):
+                self.live(R1)
+                self.state.pop('fail_counts', None)
+                self.state['registry'][R2] = image('r2')
+                self.env['BMH_FAIL_NTH'] = '-s reload:' + reload
+                self.assertNotEqual(self.deploy(R2).returncode, 0)
+                self.assertEqual(self.web_images(), [R1])
+                servers = [line for line in self.state['nginx_route'].splitlines() if line.startswith('server ')]
+                self.assertEqual(servers, ['server web-old:5000 resolve;'])
+
     def test_cancel_while_the_old_container_stops_keeps_the_new_one_live(self):
         self.live(R1)
         self.state['registry'][R2] = image('r2')
@@ -560,7 +577,7 @@ class TestReviewedBehaviour(DeployHarness):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.web_images(), [R2])
         self.assertIn('web01:5000', (self.root / '.deploy/routing/web.conf').read_text())
-        self.assertEqual(sum(1 for a in self.calls() if a[-2:] == ['-s', 'reload']), 1)
+        self.assertEqual(sum(1 for a in self.calls() if a[-2:] == ['-s', 'reload']), 2)   # the lookup and the switch; none routes back
 
     def test_a_failed_restart_names_the_real_previous_image(self):
         self.live(R1)

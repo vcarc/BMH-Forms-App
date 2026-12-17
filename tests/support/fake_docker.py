@@ -182,6 +182,7 @@ def compose(state, args):
             return 1
         if rest[-3:] == ['nginx', '-s', 'reload']:
             state['nginx_route'] = route_now()
+            state.setdefault('nginx_routes', []).append(state['nginx_route'])
         if rest[-3:] == ['ps', '-o', 'pid,args'] and os.getenv('BMH_WORKER_RACE'):
             state['worker_queries'] = state.get('worker_queries', 0) + 1
             pid = 101 if state['worker_queries'] <= 2 else 102

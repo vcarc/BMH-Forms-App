@@ -755,7 +755,7 @@ with app.app_context():
         self.deploy(self.images[0], '--maintenance')
         self.assertFalse(marker.exists())
         self.assertFalse((self.work / '.deploy/new-release-live').exists())
-        self.assertNotIn('127.0.0.1', (self.work / '.deploy/routing/web.conf').read_text())
+        self.assertNotIn('127.0.0.1:5000', (self.work / '.deploy/routing/web.conf').read_text())
         self.assertTrue({'web', 'scheduler', 'phpmyadmin', 'nginx'} <= services())
         self.assertEqual(self.synthetic_rows(), rows)
         status, headers = self.public('/login')
