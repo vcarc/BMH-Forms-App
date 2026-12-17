@@ -163,14 +163,40 @@ mysql_series() {
 # ---- Nginx routing ----
 # worker_pids, reload_nginx and drain_nginx (and the proof that the maintenance page is served) are in lib.sh: restore.sh closes the site the same way.
 
-select_upstream() {
+# Nginx's upstream names one web container. A container that Docker restarts can get another address, so Nginx looks the name up again (`resolve`, in Docker's
+# DNS) instead of keeping the address it found when it loaded its configuration. The shared zone is what `resolve` needs.
+write_upstream() {
+    {
+        printf 'resolver 127.0.0.11 valid=5s ipv6=off;\nresolver_timeout 5s;\nzone flask_app 64k;\n'
+        printf '%s\n' "$@"
+    } > "$STATE/routing/web.conf.new"
+    chmod 644 "$STATE/routing/web.conf.new"
+    mv "$STATE/routing/web.conf.new" "$STATE/routing/web.conf"
+}
+
+upstream_server() {
     local name
     name=$(docker inspect -f '{{.Name}}' "$1") || return 1
     name=${name#/}
     [[ "$name" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || return 1
-    printf 'server %s:5000;\n' "$name" > "$STATE/routing/web.conf.new"
-    chmod 644 "$STATE/routing/web.conf.new"
-    mv "$STATE/routing/web.conf.new" "$STATE/routing/web.conf"
+    printf 'server %s:5000 resolve' "$name"
+}
+
+select_upstream() {
+    local server
+    server=$(upstream_server "$1") || return 1
+    write_upstream "$server;"
+}
+
+# A reload keeps the addresses of the names Nginx already knows; a new name has none until its first lookup, and requests in that moment would get an error page.
+# So the new container is first listed as `down`: Nginx looks it up and sends it nothing, and the old one keeps serving.
+introduce_upstream() {
+    local server current
+    server=$(upstream_server "$1") || return 1
+    current=$(grep '^server ' "$STATE/routing/web.conf" | grep -v ' down;$') || return 1
+    write_upstream "$current" "$server down;"
+    reload_nginx || return 1
+    sleep 2
 }
 
 # ---- Pre-flight: nothing running is changed ----
@@ -705,8 +731,9 @@ deploy_rolling() {
     fi
     prepare_candidate
     heading 'Switching traffic to the new web container'
-    select_upstream "$candidate"
     phase=routed
+    introduce_upstream "$candidate"
+    select_upstream "$candidate"
     reload_nginx
     drain_nginx
     # From here the new container is the live one: a cancel must not route back to the old one.

@@ -322,7 +322,7 @@ class TestMaintenanceAndDataServices(DeployHarness):
         self.assertLess(self.index(lambda a: a[:1] == ['start']), reloads[-1])
         self.assertGreater(len(reloads), 1)
         # The routing file names the restarted old web again (it said maintenance since the site was closed), so what is written is what runs.
-        self.assertNotIn('127.0.0.1', (self.root / '.deploy/routing/web.conf').read_text())
+        self.assertNotIn('127.0.0.1:5000', (self.root / '.deploy/routing/web.conf').read_text())
 
     def test_database_that_is_still_running_unhealthy_is_never_replaced(self):
         self.live(R2)
@@ -497,7 +497,7 @@ class TestClosingTheSite(DeployHarness):
         # CD decides what to do with it: the marker says the release took traffic, and it keeps running behind the routing that names it.
         self.assertTrue((self.root / '.deploy/new-release-live').exists())
         self.assertEqual(self.web_images(), [R2])
-        self.assertNotIn('127.0.0.1', (self.root / '.deploy/routing/web.conf').read_text())
+        self.assertNotIn('127.0.0.1:5000', (self.root / '.deploy/routing/web.conf').read_text())
         self.assertNotIn('maintenance page again', result.stderr)
 
 
