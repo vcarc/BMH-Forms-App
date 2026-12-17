@@ -22,6 +22,9 @@ What the fixture still replaces, and what that leaves for staging (each is neede
 - The `docker`, `curl` and `openssl` commands the scripts run are wrappers that hand every call to the real program, only with the Compose override added, the
   loopback port of the published 443 translated, and, when a test sets BMH_REHEARSAL_FAIL or BMH_REHEARSAL_RELEASE_NOT_SERVED, one chosen call made to fail the way
   a real failure of that command would (nginx -t, a reload, a public release check). Nothing else is simulated: Nginx, Docker's DNS and the HTTP answers are real.
+- The rollback test runs the steps of .github/workflows/deploy-environment.yml. GitHub is replaced by a small loop that reads each step's `if`, `env` and script from
+  that file; ssh runs its command on this machine, and the docker wrapper stands for the registry: it maps the ghcr.io digests to images built here. Not
+  validated: GitHub's own runner, the SSH connection, the registry, the Configure step, the browser acceptance check and the systemd units.
 - `.env` and `.deploy/environment` are written by the test with synthetic values; the rest of what Configure writes is not run here.
 Everything else is the production configuration: capabilities, users, read-only filesystems, mounts, health checks and file ownership are not overridden.
 """
@@ -171,6 +174,24 @@ class TestDeploymentRehearsal(unittest.TestCase):
 args = sys.argv[1:]
 with open({str(self.work / 'docker-events.jsonl')!r}, 'a') as stream:
     stream.write(json.dumps([time.time(), args]) + '\\n')
+# The registry, for the rollback test only: ghcr.io digests are images built here, and a container started from one reports the digest, as on a server.
+digests_file = {str(self.work / 'digests.json')!r}
+if os.path.exists(digests_file):
+    digests = json.load(open(digests_file))
+    if args[:1] == ['login']:
+        sys.stdin.read()
+        sys.exit(0)
+    args = [digests.get(argument, argument) for argument in args]
+    for name in ('BMH_APP_IMAGE', 'BMH_NGINX_IMAGE'):
+        if name in os.environ:
+            os.environ[name] = digests.get(os.environ[name], os.environ[name])
+    if args[:1] == ['inspect'] and any('.Config.Image' in argument for argument in args):
+        result = subprocess.run([{self.engine!r}, *args], stdout=subprocess.PIPE, text=True)
+        output = result.stdout
+        for digest, local in digests.items():
+            output = output.replace(local, digest)
+        sys.stdout.write(output)
+        sys.exit(result.returncode)
 if args[:1] == ['compose'] and '-f' not in args:
     # deploy.sh names the Compose files in COMPOSE_FILE (the release's, then the logging override); the fixture's override goes last.
     if os.environ.get('COMPOSE_FILE'):
@@ -607,6 +628,23 @@ with app.app_context():
         except urllib.error.HTTPError as error:
             return error.code, {name.lower(): value for name, value in error.headers.items()}
 
+    def eventually(self, condition, message, seconds=120):
+        deadline = time.monotonic() + seconds
+        while not condition():
+            self.assertLess(time.monotonic(), deadline, message)
+            time.sleep(1)
+
+    def answers(self, path='/login'):
+        """(status, release header) of a public request, or None while nothing answers."""
+        try:
+            status, headers = self.public(path)
+        except OSError:
+            return None
+        return status, headers.get('x-bmh-release')
+
+    def state(self, container, field):
+        return self.docker('inspect', '-f', '{{' + field + '}}', container)
+
     def running_services(self):
         return set(self.docker('ps', '--filter', 'label=com.docker.compose.project=' + self.project, '--format',
                                '{{.Label "com.docker.compose.service"}}').split())
@@ -788,20 +826,8 @@ with app.app_context():
         container again until MySQL is back. The container can then have another address, which Nginx must follow. Nothing is restarted, reloaded or deployed."""
         web, nginx, database = (self.compose('ps', '-q', service) for service in ('web', 'nginx', 'db'))
         address = lambda container: self.docker('inspect', '-f', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', container)
-        restarts = lambda: int(self.docker('inspect', '-f', '{{.RestartCount}}', web))
-
-        def eventually(condition, message, seconds=120):
-            deadline = time.monotonic() + seconds
-            while not condition():
-                self.assertLess(time.monotonic(), deadline, message)
-                time.sleep(1)
-
-        def served():
-            try:
-                status, headers = self.public('/login')
-            except OSError:
-                return False
-            return (status, headers.get('x-bmh-release')) == (200, release)
+        restarts = lambda: int(self.state(web, '.RestartCount'))
+        eventually, served = self.eventually, lambda: self.answers() == (200, release)
         # Docker gives a starting container the lowest free address. Another container takes it while web is stopped, so web gets a higher one, and then leaves:
         # the next start of web moves. A rolling deploy leaves the same gap when it removes the previous web container.
         self.compose('stop', 'web')
@@ -839,6 +865,219 @@ os.kill(workers[0], signal.SIGTERM)
         self.assertNotEqual(address(web), before, 'the address did not change, so this run proved nothing about Nginx following it')
         self.assertEqual(self.compose('ps', '-q', 'web'), web)
         self.assertEqual((self.docker('inspect', '-f', '{{.State.StartedAt}}', nginx), workers()), nginx_before, 'Nginx was restarted or reloaded')
+
+    def visitors_are_served_during_a_redis_outage(self, release):
+        """Redis stops answering: the pages stay up over HTTPS and the limit on shared-result checks holds in the worker's memory. When Redis is back the limiter
+        counts there again. Nothing is restarted. (The health route's answer during the outage is tested by tests/integration/outage_recovery.sh.)"""
+        web, redis = self.compose('ps', '-q', 'web'), self.compose('ps', '-q', 'redis')
+        started = lambda: (self.state(web, '.State.StartedAt'), self.state(web, '.RestartCount'))
+        before = started()
+        limiter = lambda *args: self.docker('exec', redis, 'redis-cli', '--user', 'bmh', '--pass', 'synthetic-test-redis', '--no-auth-warning', '-n', '1', *args)
+        counters = lambda: limiter('keys', 'LIMIT*').split()
+        limited = '/verify-share/synthetic-share-0'   # 10 requests a minute from one address
+        self.assertEqual(self.answers(limited), (200, release))
+        self.assertTrue(counters(), 'the limiter does not count in Redis, so this run proves nothing')
+        self.docker('pause', redis)
+        try:
+            self.assertEqual(self.answers(), (200, release))
+            statuses = [(self.answers(limited) or (None,))[0] for _ in range(12)]
+            self.assertEqual(statuses, [200] * 10 + [429] * 2)
+        finally:
+            self.docker('unpause', redis)
+        for key in counters():
+            limiter('del', key)
+        # The limiter looks for Redis again after a pause that grows with each failure.
+        self.eventually(lambda: self.answers(limited) and counters(), 'the limiter did not count in Redis again')
+        self.assertEqual(self.answers(), (200, release))
+        self.assertEqual(started(), before)
+
+    def a_cancelled_switch_keeps_the_running_release(self, image):
+        """The deploy is stopped (SIGTERM) in both steps of the switch: when Nginx knows the new container but sends it nothing, and when the new container is selected
+        but the old Nginx workers may still be busy. Each time the release that ran before is routed again and everything the deploy added is gone."""
+        routing, marker = self.work / '.deploy/routing/web.conf', self.work / '.deploy/new-release-live'
+        route = routing.read_text()
+        containers = lambda: {service: self.compose('ps', '-a', '-q', service) for service in ('web', 'scheduler', 'nginx')}
+        release = lambda: (os.readlink(self.work / 'current'), (self.work / '.deploy/previous-release').read_text())
+        before = containers(), release(), self.answers()
+        for step, reached in (('the new container is introduced', lambda text: ' down;' in text),
+                              ('the new container is selected', lambda text: text != route and ' down;' not in text)):
+            with self.subTest(step), open(self.work / 'cancelled.log', 'w+') as log:
+                process = subprocess.Popen(['bash', str(self.releases[0] / 'scripts/deploy.sh'), image], cwd=self.work, env=self.environment,
+                                           stdout=log, stderr=subprocess.STDOUT)
+                try:
+                    deadline = time.monotonic() + 180
+                    while not reached(routing.read_text()):
+                        if process.poll() is not None or time.monotonic() > deadline:
+                            self.fail('the deploy never came to this step:\n' + (self.work / 'cancelled.log').read_text()[-3000:])
+                        time.sleep(.01)
+                    process.terminate()
+                    status = process.wait(timeout=120)
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+                        process.wait()
+                output = (self.work / 'cancelled.log').read_text()[-3000:]
+                self.assertEqual(status, 143, output)
+                self.assertNotIn('could not route back', output)
+                self.assertEqual(routing.read_text(), route, output)
+                self.assertFalse(marker.exists(), output)
+                self.assertEqual((containers(), release(), self.answers()), before, output)
+
+    def the_stack_recovers_when_containers_start_in_the_wrong_order(self, release):
+        """After a reboot Docker starts the containers without Compose's order. The worst one: Nginx before the application, and the application and the scheduler while
+        MySQL and Redis are down. This is only the order; a real reboot (Docker, systemd, the timers) is checked on staging (docs/OPERATIONS.md)."""
+        service_ids = lambda: {service: self.compose('ps', '-q', service) for service in ('nginx', 'phpmyadmin', 'web', 'scheduler', 'redis', 'db')}
+        ids, data = service_ids(), self.restored_data()
+        healthy = lambda service: self.state(ids[service], '.State.Health.Status') == 'healthy'
+        self.docker('stop', *ids.values())
+        for service in ('nginx', 'phpmyadmin', 'web', 'scheduler'):
+            self.docker('start', ids[service])
+        for service in ('web', 'scheduler'):
+            self.eventually(lambda: int(self.state(ids[service], '.RestartCount')) > 0, f'{service} was not restarted while MySQL was down')
+            self.assertFalse(healthy(service), service)
+        self.eventually(lambda: self.answers() == (503, None), 'Nginx did not serve the maintenance page while the application could not start', 60)
+        self.docker('start', ids['redis'], ids['db'])
+        self.eventually(lambda: self.answers() == (200, release), 'visitors did not get the application back', 180)
+        for service in ('nginx', 'web', 'scheduler', 'redis', 'db'):
+            self.eventually(lambda: healthy(service), f'{service} did not become healthy')
+        self.assertEqual(service_ids(), ids)
+        self.assertEqual(self.restored_data(), data)
+        # What systemd runs after every boot.
+        checked = self.run_through_current('server-maintenance.sh', 'check')
+        self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+        self.assertNotIn('ALERT', checked.stderr)
+
+    # ---- CD: the deploy job of .github/workflows/deploy-environment.yml ----
+    # Steps this machine cannot run; they count as successful when their condition lets them run. Every `uses` step is in the same position.
+    NOT_RUN = ('Configure the server with Ansible', 'Check HTTPS, assets and deployed version', 'Collect server diagnostics')
+
+    def cd_repository(self):
+        """A repository with two commits, as CD checks it out, and the two changes a test machine needs: the inventory names this machine, and the tasks that
+        need the real server's address, path and systemd do nothing. Returns (folder, commits)."""
+        import yaml
+        repository = self.work / 'repository'
+        for folder in ('scripts', 'deploy', 'infra/ansible'):
+            shutil.copytree(ROOT / folder, repository / folder, ignore=shutil.ignore_patterns('__pycache__'))
+        for name in ('docker-compose.prod.yml', 'versions.env'):
+            shutil.copy(ROOT / name, repository)
+        nothing = yaml.safe_dump([{'name': 'Left out of the rehearsal', 'ansible.builtin.debug': {'msg': 'not on this machine'}}])
+        for name in ('validate.yml', 'timers.yml'):
+            (repository / 'infra/ansible/tasks' / name).write_text(nothing)
+        (self.work / 'login').mkdir()
+        (repository / 'infra/ansible/inventory.yml').write_text(yaml.safe_dump({'all': {'hosts': {'bmh': dict(
+            ansible_connection='local', ansible_python_interpreter='/usr/bin/python3', bmh_root=str(self.work), bmh_user=getpass.getuser(),
+            bmh_docker_login_dir=str(self.work / 'login'), bmh_compose_project=self.project)}}}))
+        git = lambda *args: self.run_command(['git', '-C', str(repository), '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', *args])
+        git('init', '-q')
+        commits = []
+        for release in ('first', 'second'):
+            (repository / 'deploy/rehearsal').write_text(release + '\n')
+            git('add', '-A')
+            git('commit', '-q', '-m', release)
+            commits.append(git('rev-parse', 'HEAD'))
+        git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+        return repository, commits
+
+    def cd_commands(self):
+        """`ssh` and `sudo` for the job: ssh runs its command here, on this installation; sudo keeps the fixture's PATH and settings, which the real one drops."""
+        self.stub('ssh', f"""import os, sys
+command = [argument.replace('/opt/bmh-forms-app', {str(self.work)!r}) for argument in sys.argv[sys.argv.index('bmh-target') + 1:]]
+os.execvp(command[0], command)
+""")
+        # The images are not passed: the playbook must name them, as on a server.
+        settings = [f'{name}={value}' for name, value in self.environment.items()
+                    if os.environ.get(name) != value and name not in ('BMH_APP_IMAGE', 'BMH_NGINX_IMAGE')]
+        self.stub('sudo', f"""import os, sys
+args = sys.argv[1:]
+if '/bin/sh' in args:
+    shell = args.index('/bin/sh')
+    args[shell:shell] = ['/usr/bin/env', *{settings!r}]
+os.execv({shutil.which('sudo')!r}, ['sudo', *args])
+""")
+
+    def run_cd_job(self, repository, revision, image, nginx_image):
+        """Every step of the deploy job in its order, with the workflow's own conditions, settings and scripts. Returns (job status, outcome per step, output)."""
+        import yaml
+        from tests.infra.gh_expressions import interpolate, runs, to_text
+        workflow = yaml.safe_load((ROOT / '.github/workflows/deploy-environment.yml').read_text())
+        job = workflow['jobs']['deploy']
+        temp = self.work / ('runner-' + revision[:12])
+        temp.mkdir()
+        host = dict(bmh_environment='staging', bmh_domain=self.DOMAIN, bmh_region='us-east-1', bmh_dns_managed=False)
+        context = {'github': {'actor': 'synthetic', 'token': 'synthetic-token', 'run_id': 1, 'run_attempt': 1}, 'runner': {'temp': str(temp)},
+                   'inputs': {'environment': 'staging', 'revision': revision, 'image': image, 'nginx_image': nginx_image},
+                   'needs': {'host': {'outputs': {'configuration': json.dumps(host), 'address': '127.0.0.1', 'dns_managed': 'false'}}}, 'env': {}, 'steps': {}}
+        values = lambda settings: {name: to_text(interpolate(to_text(value), context)) for name, value in (settings or {}).items()}
+        context['env'] = {**values(workflow['env']), **values(job['env'])}
+        base = {name: value for name, value in self.environment.items() if name not in ('BMH_APP_IMAGE', 'BMH_NGINX_IMAGE')}
+        base.update(context['env'], GITHUB_WORKSPACE=str(repository), RUNNER_TEMP=str(temp), GITHUB_STEP_SUMMARY=str(temp / 'summary'), BMH_SSH_CONFIG='/dev/null',
+                    ANSIBLE_CONFIG=str(repository / 'infra/ansible/ansible.cfg'), ANSIBLE_INVENTORY=str(repository / 'infra/ansible/inventory.yml'),
+                    ANSIBLE_LOCAL_TEMP=str(temp / 'ansible'), ANSIBLE_NOCOLOR='1')
+        status, outcomes, output = 'success', {}, ''
+        for step in job['steps']:
+            outcome = 'skipped'
+            if runs(step.get('if'), context, status):
+                outcome = 'success'
+                if 'run' in step and step['name'] not in self.NOT_RUN:
+                    result = subprocess.run(['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', interpolate(step['run'], context)],
+                                            cwd=interpolate(step.get('working-directory', str(repository)), context), env={**base, **values(step.get('env'))},
+                                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=600)
+                    output += f"\n==== {step['name']} ({result.returncode}) ====\n{result.stdout}"
+                    if result.returncode:
+                        status = outcome = 'failure'
+            outcomes[step['name']] = outcome
+            if 'id' in step:
+                context['steps'][step['id']] = {'outcome': outcome, 'conclusion': outcome}
+        return status, outcomes, output
+
+    def test_cd_puts_the_previous_release_back_when_a_deploy_fails_after_it_took_traffic(self):
+        """The second release takes traffic and then fails the public check for a real reason: its Nginx image drops the header that names the release. The rollback is
+        never called by the test: it runs only if the workflow's condition says so."""
+        repository, commits = self.cd_repository()
+        # The playbook makes the release folders read-only.
+        self.addCleanup(lambda: subprocess.run(['chmod', '-R', 'u+w', str(self.work / 'releases')], check=False))
+        digests, releases = {}, []
+        for index, commit in enumerate(commits):
+            images = []
+            for part, base, change in (('app', self.base, f'ENV STATIC_FILE_VERSION={commit}\nLABEL io.bmh.app="true"'),
+                                       ('nginx', self.environment['BMH_NGINX_IMAGE'], '' if index == 0 else
+                                        "RUN sed -i 's/proxy_connect_timeout 2s;/& proxy_hide_header X-BMH-Release;/' /etc/nginx/templates/default.conf.template")):
+                local = f'{self.project}:{part}-{index}'
+                self.images.append(local)
+                self.run_command([self.engine, 'build', '-t', local, '-'], input=f'FROM {base}\nLABEL org.opencontainers.image.revision={commit}\n{change}\n')
+                digest = f'ghcr.io/example/{part}@sha256:' + hashlib.sha256(local.encode()).hexdigest()
+                digests[digest] = local
+                images.append(digest)
+            releases.append(images)
+        (self.work / 'digests.json').write_text(json.dumps(digests))
+        self.environment.update(BMH_APP_IMAGE=digests[releases[0][0]], BMH_NGINX_IMAGE=digests[releases[0][1]], BMH_SMOKE_ATTEMPTS='5')
+        self.cd_commands()
+        deploy, acceptance, rollback, released = ('Deploy the release with Ansible', 'Check HTTPS, assets and deployed version',
+                                                  'Roll back to the previous release', 'Say what was released')
+        step_outcomes = lambda outcomes: [outcomes[name] for name in (deploy, acceptance, rollback, released)]
+        running = lambda: {service: self.state(self.compose('ps', '-q', service), '.Config.Image') for service in ('web', 'scheduler', 'nginx')}
+
+        # A release that works: no rollback.
+        status, outcomes, output = self.run_cd_job(repository, commits[0], *releases[0])
+        self.assertEqual((status, step_outcomes(outcomes)), ('success', ['success', 'success', 'skipped', 'success']), output[-6000:])
+        self.assertEqual(self.answers(), (200, commits[0]))
+        first, database = running(), self.compose('ps', '-q', 'db')
+        self.sql("INSERT INTO cvs_member (id, id_dav, cpf, full_name) VALUES (1, 'SYN1', '000.000.000-91', 'Synthetic Rollback')")
+
+        # A release that fails after it took traffic: the job stays red and the previous release is back, with its own images and files.
+        status, outcomes, output = self.run_cd_job(repository, commits[1], *releases[1])
+        self.assertEqual((status, step_outcomes(outcomes)), ('failure', ['failure', 'skipped', 'success', 'skipped']), output[-6000:])
+        self.assertIn(f'did not serve release {commits[1]}', output)
+        self.assertEqual(running(), first)
+        self.assertEqual(self.answers(), (200, commits[0]))
+        self.assertEqual(os.readlink(self.work / 'current'), 'releases/' + commits[0])
+        # The failed release had become the active one, so it did take traffic.
+        self.assertEqual((self.work / '.deploy/previous-release').read_text(), commits[1] + '\n')
+        self.assertFalse((self.work / '.deploy/new-release-live').exists())
+        files = self.state(self.compose('ps', '-q', 'web'), 'index .Config.Labels "com.docker.compose.project.config_files"')
+        self.assertIn(f'releases/{commits[0]}/docker-compose.prod.yml', files)
+        self.assertEqual(self.compose('ps', '-q', 'db'), database)
+        self.assertEqual(self.sql('SELECT full_name FROM cvs_member'), 'Synthetic Rollback')
 
     def leave_a_placeholder_to_the_deploy_user(self):
         """What the task did before it ran as root: a one-day self-signed bundle written by the deploy user with umask 077, plus the marker."""
@@ -975,6 +1214,7 @@ with app.app_context():
                 self.assertEqual(response.read().strip(), REVISIONS[0].encode())
             self.deploy(self.images[1])
             self.docker('image', 'inspect', self.images[0])
+            self.a_cancelled_switch_keeps_the_running_release(self.images[0])
             # A rollback is the same command with the older image, still on the server.
             self.deploy(self.images[0])
             self.assertEqual(os.readlink(self.work / 'current'), 'releases/' + REVISIONS[0])
@@ -1014,6 +1254,7 @@ with app.app_context():
         self.assertTrue(all(re.fullmatch(r'mysql/pre-migration/bmh-staging-\d{4}(-\d{2}){4}-[a-f0-9]{8}\.sql\.gz',
                                          str(p.relative_to(self.work / 's3'))) for p in uploaded()))
         self.the_application_recovers_by_itself_from_a_database_outage(REVISIONS[1])
+        self.visitors_are_served_during_a_redis_outage(REVISIONS[1])
 
         # With the app stopped, Nginx itself answers every URL with the static maintenance page.
         # This is the last step and the app stays stopped: a web container that is still starting ignores the
@@ -1083,6 +1324,7 @@ with app.app_context():
         self.assertEqual(redis('get', 'bmh:rehearsal:persisted'), 'synthetic-value')
         # Restoring that backup on the deployed stack, through `current`, with the real maintenance window and the real deploy that ends it.
         self.restore_through_current(key, ssl._create_unverified_context())
+        self.the_stack_recovers_when_containers_start_in_the_wrong_order(REVISIONS[0])
         first = containers()
         self.assertTrue(all(first.values()), first)
         # The production Compose file's own flag reached the real MySQL (16 MiB; MySQL 9.7's default is 64 MiB).

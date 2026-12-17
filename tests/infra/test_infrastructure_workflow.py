@@ -878,6 +878,15 @@ class TestReleaseEnvironmentDeployJob(unittest.TestCase):
         self.assertLess(self.names.index("Collect server diagnostics"), self.names.index("Roll back to the previous release"))
         self.assertLess(self.names.index("Roll back to the previous release"), self.names.index("Close temporary SSH and HTTPS access"))
 
+    def test_the_rollback_runs_only_when_the_deploy_or_the_acceptance_check_failed(self):
+        step = next(step for step in self.job["steps"] if step["name"] == "Roll back to the previous release")
+        for status, deploy, acceptance, expected in [("failure", "failure", "skipped", True), ("failure", "success", "failure", True),
+                                                     ("success", "success", "success", False), ("failure", "skipped", "skipped", False),  # Configure failed
+                                                     ("cancelled", "cancelled", "skipped", False), ("cancelled", "success", "cancelled", False)]:
+            with self.subTest(status=status, deploy=deploy, acceptance=acceptance):
+                context = {"steps": {"deploy": {"outcome": deploy}, "acceptance": {"outcome": acceptance}}}
+                self.assertEqual(runs(step["if"], context, status), expected)
+
 
 class TestHostStep(unittest.TestCase):
     """The host job's step that reads the server from the Terraform state, without AWS; Terraform is a stub that prints the outputs."""
