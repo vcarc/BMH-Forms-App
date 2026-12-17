@@ -755,7 +755,7 @@ with app.app_context():
         self.deploy(self.images[0], '--maintenance')
         self.assertFalse(marker.exists())
         self.assertFalse((self.work / '.deploy/new-release-live').exists())
-        self.assertNotIn('127.0.0.1', (self.work / '.deploy/routing/web.conf').read_text())
+        self.assertNotIn('127.0.0.1:5000', (self.work / '.deploy/routing/web.conf').read_text())
         self.assertTrue({'web', 'scheduler', 'phpmyadmin', 'nginx'} <= services())
         self.assertEqual(self.synthetic_rows(), rows)
         status, headers = self.public('/login')
@@ -763,6 +763,60 @@ with app.app_context():
         # phpMyAdmin is back, private again, and nothing public answers for it.
         self.assertEqual(self.public('/admin/phpmyadmin/')[0], 404)
         self.assert_phpmyadmin_is_private_and_takes_only_the_application_account()
+
+    def the_application_recovers_by_itself_from_a_database_outage(self, release):
+        """A Gunicorn worker is replaced while MySQL does not answer: the new one cannot start, so Gunicorn stops and Docker's restart policy starts the
+        container again until MySQL is back. The container can then have another address, which Nginx must follow. Nothing is restarted, reloaded or deployed."""
+        web, nginx, database = (self.compose('ps', '-q', service) for service in ('web', 'nginx', 'db'))
+        address = lambda container: self.docker('inspect', '-f', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', container)
+        restarts = lambda: int(self.docker('inspect', '-f', '{{.RestartCount}}', web))
+
+        def eventually(condition, message, seconds=120):
+            deadline = time.monotonic() + seconds
+            while not condition():
+                self.assertLess(time.monotonic(), deadline, message)
+                time.sleep(1)
+
+        def served():
+            try:
+                status, headers = self.public('/login')
+            except OSError:
+                return False
+            return (status, headers.get('x-bmh-release')) == (200, release)
+        # Docker gives a starting container the lowest free address. Another container takes it while web is stopped, so web gets a higher one, and then leaves:
+        # the next start of web moves. A rolling deploy leaves the same gap when it removes the previous web container.
+        self.compose('stop', 'web')
+        network = self.docker('inspect', '-f', '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}}{{end}}', nginx)
+        holder = self.docker('run', '-d', '--network', network, '--entrypoint', 'sleep', self.base, '600')
+        self.addCleanup(lambda: subprocess.run([self.engine, 'rm', '-f', holder], capture_output=True, check=False))
+        self.docker('start', web)
+        self.docker('rm', '-f', holder)
+        self.compose('exec', '-T', 'nginx', 'nginx', '-s', 'reload')
+        eventually(served, 'the application did not serve before the outage')
+        before, restarts_before = address(web), restarts()
+        # A reload replaces Nginx's workers and a restart replaces everything: the same workers mean that neither happened.
+        workers = lambda: [line.split()[0] for line in self.compose('exec', '-T', 'nginx', 'ps', '-o', 'pid,args').splitlines() if 'nginx: worker process' in line]
+        eventually(lambda: len(workers()) and 'shutting down' not in self.compose('exec', '-T', 'nginx', 'ps', '-o', 'pid,args'), 'the old Nginx workers did not end')
+        nginx_before = self.docker('inspect', '-f', '{{.State.StartedAt}}', nginx), workers()
+        self.docker('pause', database)
+        try:
+            # What max_requests does, at a moment the test chooses: one worker ends and Gunicorn starts another.
+            self.docker('exec', web, 'python', '-c', '''
+import os, pathlib, signal
+processes = {int(p.name): (p / "stat").read_text().rsplit(")", 1)[1].split() for p in pathlib.Path("/proc").iterdir() if p.name.isdigit() and int(p.name) != os.getpid()}
+gunicorn = [pid for pid in processes if b"gunicorn" in pathlib.Path(f"/proc/{pid}/cmdline").read_bytes()]
+workers = [pid for pid in gunicorn if int(processes[pid][1]) in gunicorn and int(processes[pid][1]) != 1]
+os.kill(workers[0], signal.SIGTERM)
+''')
+            eventually(lambda: restarts() > restarts_before, 'the restart policy did not restart the application')
+            self.assertIn('Worker failed to boot', self.compose('logs', '--no-color', 'web'))
+            self.assert_the_maintenance_page_is_served()
+        finally:
+            self.docker('unpause', database)
+        eventually(served, 'visitors did not get the application back over HTTPS after MySQL returned')
+        self.assertNotEqual(address(web), before, 'the address did not change, so this run proved nothing about Nginx following it')
+        self.assertEqual(self.compose('ps', '-q', 'web'), web)
+        self.assertEqual((self.docker('inspect', '-f', '{{.State.StartedAt}}', nginx), workers()), nginx_before, 'Nginx was restarted or reloaded')
 
     def leave_a_placeholder_to_the_deploy_user(self):
         """What the task did before it ran as root: a one-day self-signed bundle written by the deploy user with umask 077, plus the marker."""
@@ -937,6 +991,7 @@ with app.app_context():
         self.assertEqual(len(uploaded()), before + 1)
         self.assertTrue(all(re.fullmatch(r'mysql/pre-migration/bmh-staging-\d{4}(-\d{2}){4}-[a-f0-9]{8}\.sql\.gz',
                                          str(p.relative_to(self.work / 's3'))) for p in uploaded()))
+        self.the_application_recovers_by_itself_from_a_database_outage(REVISIONS[1])
 
         # With the app stopped, Nginx itself answers every URL with the static maintenance page.
         # This is the last step and the app stays stopped: a web container that is still starting ignores the
