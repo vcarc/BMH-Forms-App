@@ -435,7 +435,7 @@ prepare_candidate() {
 check_release() {
     local container=$1 headers
     headers=$(docker exec "$container" curl -fsS -D - -o /dev/null http://127.0.0.1:5000/health) || return 1
-    if ! printf '%s\n' "$headers" | tr -d '\r' | grep -iqxF "x-bmh-release: $release"; then
+    if ! grep -iqxF "x-bmh-release: $release" < <(tr -d '\r' <<< "$headers"); then
         echo "Container $container does not report release $release." >&2
         return 1
     fi
@@ -475,7 +475,7 @@ update_other_services() {
 # Whether visitors get the release just started: HTTPS through Nginx on this host answers /login with this release's ID.
 public_release_served() {
     bmh_public_curl --fail -D "$STATE/smoke.headers" -o /dev/null "https://$DOMAIN/login" 2>/dev/null &&
-        tr -d '\r' < "$STATE/smoke.headers" | grep -iqxF "x-bmh-release: $release"
+        grep -iqxF "x-bmh-release: $release" < <(tr -d '\r' < "$STATE/smoke.headers")
 }
 
 wait_public_release() {
@@ -536,7 +536,7 @@ remove_old_images() {
     }
     for id in $({ docker image ls -q --no-trunc --filter label=io.bmh.app=true
                   docker image ls -q --no-trunc --filter "reference=$nginx_repository"; } | sort -u); do
-        printf '%s\n' "$keep" | grep -qxF "$id" || docker image rm "$id" >/dev/null 2>&1 || true
+        grep -qxF "$id" <<< "$keep" || docker image rm "$id" >/dev/null 2>&1 || true
     done
 }
 
@@ -677,7 +677,7 @@ recover_from_failure() {
 remove_new_web_containers() {
     local extra
     for extra in $(dc ps -a -q web); do
-        printf '%s\n' "$web_before" | grep -qxF "$extra" && continue
+        grep -qxF "$extra" <<< "$web_before" && continue
         touch "$STATE/last-failed-deploy.log"; chmod 600 "$STATE/last-failed-deploy.log"
         docker logs --tail 200 "$extra" >> "$STATE/last-failed-deploy.log" 2>&1 || true
         docker stop --time 30 "$extra" >/dev/null 2>&1 || true
