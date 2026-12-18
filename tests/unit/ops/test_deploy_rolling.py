@@ -274,7 +274,7 @@ class TestRollingDeploy(DeployHarness):
         self.write_versions(PHPMYADMIN_VERSION='5.3')
         result = self.deploy(R2)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(self.running('phpmyadmin')[0]['image'], 'phpmyadmin/phpmyadmin:5.3')
+        self.assertEqual(self.running('phpmyadmin')[0]['image'], 'phpmyadmin:5.3')
         # Certbot is a one-shot service (scripts/renew-certificate.sh), never started or replaced by a deploy.
         self.assertEqual(self.running('certbot'), [])
         self.assertEqual(self.running('web')[0]['id'], 'web-old')

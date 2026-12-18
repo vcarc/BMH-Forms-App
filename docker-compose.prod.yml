@@ -250,7 +250,7 @@ services:
 
   # Provide database administration, private to this host (SSH tunnel); the login is a database account.
   phpmyadmin:
-    image: phpmyadmin/phpmyadmin:${PHPMYADMIN_VERSION:?Load versions.env}
+    image: phpmyadmin:${PHPMYADMIN_VERSION:?Load versions.env}
     # Apache starts as root and drops to www-data; the entrypoint writes /etc/phpmyadmin. These five capabilities gave a clean start with the
     # login page answering (measured, 5.2.3). read_only is not set: the entrypoint writes there. Login and queries still need the staging check.
     cap_drop: [ALL]

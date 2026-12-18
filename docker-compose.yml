@@ -134,7 +134,7 @@ services:
 
   # Provide local database administration on port 8080.
   phpmyadmin:
-    image: phpmyadmin/phpmyadmin:${PHPMYADMIN_VERSION:?Load versions.env}
+    image: phpmyadmin:${PHPMYADMIN_VERSION:?Load versions.env}
     environment:
       PMA_HOST: db
       PMA_PORT: 3306

@@ -121,7 +121,7 @@ jobs:
         if: ${{ !cancelled() && steps.images.outputs.PHPMYADMIN_VERSION == 'true' }}
         uses: ./.github/actions/scan-image
         with:
-          image: phpmyadmin/phpmyadmin:${{ env.PHPMYADMIN_VERSION }}
+          image: phpmyadmin:${{ env.PHPMYADMIN_VERSION }}
           name: phpmyadmin
           reports: reports
 
