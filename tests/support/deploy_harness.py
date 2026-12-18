@@ -16,7 +16,7 @@ OTHER_PIN = 'sha256//' + 'B' * 43 + '='
 VERSIONS = {'DB_VERSION': '8.0', 'REDIS_VERSION': '7-alpine', 'PHPMYADMIN_VERSION': '5.2',
             'CERTBOT_VERSION': 'v5.8.0'}
 THIRD_PARTY = {'db': 'mysql:8.0', 'redis': 'redis:7-alpine', 'nginx': 'bmh-production-nginx:local',
-               'phpmyadmin': 'phpmyadmin/phpmyadmin:5.2'}
+               'phpmyadmin': 'phpmyadmin:5.2'}
 
 
 NGINX = THIRD_PARTY['nginx']

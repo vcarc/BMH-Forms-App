@@ -23,7 +23,7 @@ APP_SERVICES = ('web', 'scheduler')
 ALL_SERVICES = ('db', 'redis', 'web', 'scheduler', 'nginx', 'phpmyadmin')
 # Third-party service: image name and the versions.env key that selects its tag.
 VERSIONED = {'db': ('mysql', 'DB_VERSION'), 'redis': ('redis', 'REDIS_VERSION'),
-             'phpmyadmin': ('phpmyadmin/phpmyadmin', 'PHPMYADMIN_VERSION'),
+             'phpmyadmin': ('phpmyadmin', 'PHPMYADMIN_VERSION'),
              'certbot': ('certbot/certbot', 'CERTBOT_VERSION')}
 
 
