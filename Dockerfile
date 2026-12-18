@@ -42,6 +42,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libasound2 \
     libatspi2.0-0 \
     libxshmfence1 \
+    # Playwright's Node driver (since 1.66)
+    libatomic1 \
     fonts-noto-color-emoji \
     # Cleanup
     && apt-get clean \
