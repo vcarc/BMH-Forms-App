@@ -71,14 +71,14 @@
   vars:
     bmh_ssm: "{{ hostvars['localhost'].bmh_ssm }}"
     # Every download is pinned by version and checked against a SHA-256 taken from the vendor file. Change both together.
-    bmh_awscli_version: 2.31.0
+    bmh_awscli_version: 2.44.2
     bmh_awscli_sha256:
-      x86_64: f5fbb3304307ce008756356fadf7855d377b4342da9911728669265ec1ec36dc
-      aarch64: daec73b304ffafa595172a6a598a85bd92bde145c25acf97270d44430e42bcd6
-    bmh_cloudwatch_version: "1.300074.0b1920"
+      x86_64: 42d4fca8d3bbab5de734bab00318ddda03d61a7f7dac6dfda7b683b704c1001d
+      aarch64: cdd0573ef9b806a0509739f8bf4a500c6b754bfcebe72e3fe96c504e4634d56e
+    bmh_cloudwatch_version: "1.300075.0b2061"
     bmh_cloudwatch_sha256:
-      x86_64: 58a89402e572c8ae3b0d1456b520d7f5a565dfeacab51e6ad35548298b984177
-      aarch64: 2043c89aaf4693c90f9db2a32f45ac250f943a292a1ec0038fc07a07d1095dcd
+      x86_64: 7b22430a255ebdeae68398f83b1e36d10194c5dc8824526c0d4f26ce3b6ea696
+      aarch64: 05ab93819738c616baf7680693e56de0107225edb5371586b1b4d4d7042054db
     # Docker's key has no version: if Docker republishes it, hash the new file from https://download.docker.com/linux/ubuntu/gpg.
     # Docker is pinned like the downloads above: set the versions to those of `apt-cache madison docker-ce`, without the Ubuntu suffix.
     # Ubuntu does not security-update Docker's packages, so a bump (proved on staging first) is also how its fixes arrive.
