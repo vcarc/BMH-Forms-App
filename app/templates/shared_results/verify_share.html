@@ -166,7 +166,8 @@ document.addEventListener('DOMContentLoaded', function() {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/x-www-form-urlencoded',
-                    'X-Requested-With': 'XMLHttpRequest'
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'X-CSRFToken': {{ csrf_token()|tojson }}
                 },
                 body: `email=${encodeURIComponent(email)}`
             });
@@ -221,7 +222,8 @@ document.addEventListener('DOMContentLoaded', function() {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/x-www-form-urlencoded',
-                    'X-Requested-With': 'XMLHttpRequest'
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'X-CSRFToken': {{ csrf_token()|tojson }}
                 },
                 body: `email=${encodeURIComponent(verifiedEmail)}&otp=${encodeURIComponent(otp)}`
             });
@@ -266,7 +268,8 @@ document.addEventListener('DOMContentLoaded', function() {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/x-www-form-urlencoded',
-                    'X-Requested-With': 'XMLHttpRequest'
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'X-CSRFToken': {{ csrf_token()|tojson }}
                 },
                 body: `email=${encodeURIComponent(verifiedEmail)}`
             });

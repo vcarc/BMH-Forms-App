@@ -24,7 +24,7 @@ class TimeService {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
-                'X-CSRFToken': this.getCSRFToken(),
+                'X-CSRFToken': document.querySelector('meta[name="csrf-token"]').content,
                 'X-Timezone': this.userTimezone,
                 'X-Timezone-Offset': (-offsetMinutes).toString() // Convert to UTC offset
             },
@@ -118,10 +118,6 @@ class TimeService {
         
         if (now >= expiry) return 0;
         return expiry - now;
-    }
-
-    getCSRFToken() {
-        return document.querySelector('meta[name=csrf-token]')?.getAttribute('content') || '';
     }
 }
 

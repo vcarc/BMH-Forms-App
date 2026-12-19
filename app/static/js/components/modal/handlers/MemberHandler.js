@@ -178,6 +178,11 @@ export function handleMember(action, data, modal) {
             }
             
             // Submit the form
+            const csrfInput = document.createElement('input');
+            csrfInput.type = 'hidden';
+            csrfInput.name = 'csrf_token';
+            csrfInput.value = document.querySelector('meta[name="csrf-token"]').content;
+            form.appendChild(csrfInput);
             form.submit();
             return true;
         },

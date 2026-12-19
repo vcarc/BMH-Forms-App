@@ -330,7 +330,7 @@ export class FormSPA {
                 
             const response = await fetch(url, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', 'X-CSRFToken': document.querySelector('meta[name="csrf-token"]').content },
                 body: JSON.stringify({
                     question_id: questionId,
                     answer: parseInt(answer)
@@ -696,7 +696,7 @@ export class FormSPA {
                 
             const response = await fetch(url, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' }
+                headers: { 'Content-Type': 'application/json', 'X-CSRFToken': document.querySelector('meta[name="csrf-token"]').content }
             });
             
             
