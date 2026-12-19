@@ -9,7 +9,6 @@ import { NavigationComponent } from './NavigationComponent.js';
 import { FlashMessages } from './FlashMessages.js';
 import { FlashDisplay } from '../utils/flashDisplay.js';
 import { ProgressTracker } from '../progressTracker.js';
-import { FormHelpers } from '../utils/formHelpers.js';
 
 const debugLog = window.debugLogger && window.debugLogger.log ? (...a) => window.debugLogger.log(...a) : () => {};
 
