@@ -389,15 +389,18 @@ def test_login_offline_is_a_plain_browser_form_submission_and_works_again_online
 def test_missing_csrf_is_rejected_but_browser_ajax_works(context_factory):
     context = context_factory()
     page = context.new_page()
-    page.goto("/login")
+    # The page's own timezone request names its token explicitly; nothing adds it for the page.
+    with page.expect_response(lambda r: r.url.endswith("/api/timezone") and r.request.method == "POST") as sent:
+        page.goto("/login")
+    assert sent.value.status == 200 and sent.value.json() == {"success": True}
     missing = context.request.post("/api/timezone", data={"timezone": "UTC"})
     assert missing.status == 400
     response = page.evaluate("""async () => {
         const response = await fetch('/api/timezone', {method: 'POST',
             headers: {'Content-Type': 'application/json'}, body: JSON.stringify({timezone: 'UTC'})});
-        return {status: response.status, body: await response.json()};
+        return response.status;
     }""")
-    assert response == {"status": 200, "body": {"success": True}}
+    assert response == 400, "A request from the page without the token must be refused: no script may add it globally"
 
 
 def test_csv_upload_preview_then_confirm(context_factory, database):
