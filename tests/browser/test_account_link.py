@@ -97,7 +97,7 @@ def test_whatsapp_opens_with_the_message_ready_and_changes_nothing(context_facto
                        "Atenciosamente,\nEquipe 360BMH / Casa dos Insights")
     # Nothing sent to the server, no notification, nothing saved; the close button closes it.
     assert posts == []
-    expect(page.locator("[role=alert]", has_text="enviado")).to_have_count(0)
+    expect(page.locator(".flash-message", has_text="enviado")).to_have_count(0)
     popup.locator("[data-modal-close]").click()
     expect(popup).to_be_hidden()
     assert database("SELECT email FROM user WHERE cpf = :cpf", cpf=people["without_email"]["cpf"])[0]["email"] is None
@@ -206,9 +206,10 @@ def test_a_member_is_deleted_through_the_popup_with_its_own_csrf_token(context_f
     with page.expect_response(lambda r: "/admin/excluir-membro/" in r.url and r.request.method == "POST") as sent:
         page.locator("[data-modal-confirm]").click()
     assert sent.value.status in (302, 303) and "csrf_token=" in (sent.value.request.post_data or "")
-    expect(page.locator("[role=alert]", has_text=message.format(name=name))).to_be_visible()
+    expect(page.locator(".flash-message", has_text=message.format(name=name))).to_be_visible()
     expect(row_of(page, name)).to_have_count(0)
     assert database(f"SELECT id FROM {table} WHERE cpf = :cpf", cpf=people[key]["cpf"]) == []
+
 
 def test_the_cache_manager_clears_a_component_with_its_own_csrf_token(context_factory):
     page = context_factory().new_page()
