@@ -49,9 +49,6 @@ class DatabaseManager {
             debug.log('DatabaseManager: Event listeners initialized');
             this.exposeGlobalMethods();
             debug.log('DatabaseManager: All initialization complete');
-            
-            // Debug: Check if delete-all button exists
-            this.debugDeleteAllButton();
         } catch (error) {
             debug.error('DatabaseManager: Initialization error:', error);
         }
@@ -135,14 +132,6 @@ class DatabaseManager {
      */
     initializeEventListeners() {
         debug.log('DatabaseManager: Initializing event listeners');
-        document.addEventListener('click', (e) => {
-            if (e.target.textContent && e.target.textContent.includes('Excluir Usuários')) {
-                debug.log('DatabaseManager: EARLY CAPTURE - Delete-all button clicked!', e.target);
-                debug.log('DatabaseManager: Event defaultPrevented:', e.defaultPrevented);
-                debug.log('DatabaseManager: Event cancelBubble:', e.cancelBubble);
-            }
-        }, true); // Capture phase - runs before anyone else
-        
         // Use event delegation with capture phase for higher priority over TabToggle
         document.addEventListener('click', (e) => this.handleGlobalClick(e), true);
         document.addEventListener('tabChanged', () => this.handleTabChange());
@@ -158,19 +147,8 @@ class DatabaseManager {
      * Handle global click events using data attributes
      */
     handleGlobalClick(e) {
-        // Debug all clicks to see what's happening
-        if (e.target.textContent && e.target.textContent.includes('Excluir')) {
-            debug.log('DatabaseManager: Click detected on element containing "Excluir":', e.target);
-            debug.log('DatabaseManager: Element data-action:', e.target.getAttribute('data-action'));
-            debug.log('DatabaseManager: Element classes:', e.target.className);
-        }
-        
         const target = e.target.closest('[data-action]');
         if (!target) {
-            // Only log if it's potentially the delete button
-            if (e.target.textContent && e.target.textContent.includes('Excluir Usuários')) {
-                debug.log('DatabaseManager: "Excluir Usuários" clicked but no data-action found:', e.target);
-            }
             return;
         }
 
@@ -379,7 +357,6 @@ class DatabaseManager {
                 onConfirm: () => {
                     debug.log('DatabaseManager: Modal confirmed, submitting form');
                     const form = document.getElementById('delete-all-form');
-                    debug.log('DatabaseManager: Form found:', form);
                     if (form) {
                         form.submit();
                     } else {
@@ -1255,125 +1232,6 @@ class DatabaseManager {
         // Make accordion callback available for TabToggle (called from data-on-open attribute)
         window.databaseManagerHandleAccordionOpen = (params) => 
             this.handleAccordionOpen(params);
-    }
-
-    /**
-     * Debug method to check delete-all button
-     */
-    debugDeleteAllButton() {
-        debug.log('DatabaseManager: Debugging delete-all button...');
-        
-        // Check if button exists
-        const deleteAllButton = document.querySelector('[data-action="delete-all"]');
-        debug.log('DatabaseManager: Delete-all button found:', deleteAllButton);
-        
-        if (deleteAllButton) {
-            debug.log('DatabaseManager: Button text:', deleteAllButton.textContent);
-            debug.log('DatabaseManager: Button disabled:', deleteAllButton.disabled);
-            debug.log('DatabaseManager: Button style.display:', deleteAllButton.style.display);
-            debug.log('DatabaseManager: Button offsetParent:', deleteAllButton.offsetParent);
-            debug.log('DatabaseManager: Button data-action:', deleteAllButton.getAttribute('data-action'));
-            
-            // Test manual click
-            debug.log('DatabaseManager: Testing manual click...');
-            deleteAllButton.addEventListener('click', (e) => {
-                debug.log('DatabaseManager: Manual click listener triggered!', e);
-            });
-            
-            // Check if anything is covering the button
-            const rect = deleteAllButton.getBoundingClientRect();
-            const elementAtPoint = document.elementFromPoint(
-                rect.left + rect.width / 2, 
-                rect.top + rect.height / 2
-            );
-            debug.log('DatabaseManager: Element at button center:', elementAtPoint);
-            debug.log('DatabaseManager: Is element the button?', elementAtPoint === deleteAllButton);
-            debug.log('DatabaseManager: Is element inside button?', deleteAllButton.contains(elementAtPoint));
-            
-            // Check CSS properties that might block clicks
-            const computedStyle = window.getComputedStyle(deleteAllButton);
-            debug.log('DatabaseManager: Button pointer-events:', computedStyle.pointerEvents);
-            debug.log('DatabaseManager: Button z-index:', computedStyle.zIndex);
-            debug.log('DatabaseManager: Button position:', computedStyle.position);
-            debug.log('DatabaseManager: Button display:', computedStyle.display);
-            debug.log('DatabaseManager: Button visibility:', computedStyle.visibility);
-            
-            // Try to force fix the pointer events
-            if (computedStyle.pointerEvents === 'none') {
-                debug.log('DatabaseManager: FIXING pointer-events: none issue!');
-                deleteAllButton.style.pointerEvents = 'auto';
-            }
-            
-            // Check button position details
-            debug.log('DatabaseManager: Button getBoundingClientRect():', rect);
-            debug.log('DatabaseManager: Window size:', { width: window.innerWidth, height: window.innerHeight });
-            debug.log('DatabaseManager: Button in viewport?', 
-                rect.left >= 0 && rect.top >= 0 && 
-                rect.right <= window.innerWidth && rect.bottom <= window.innerHeight);
-            
-            // Check parent elements
-            let parent = deleteAllButton.parentElement;
-            let level = 0;
-            while (parent && level < 5) {
-                const parentStyle = window.getComputedStyle(parent);
-                debug.log(`DatabaseManager: Parent ${level} (${parent.tagName}):`, {
-                    overflow: parentStyle.overflow,
-                    pointerEvents: parentStyle.pointerEvents,
-                    position: parentStyle.position,
-                    zIndex: parentStyle.zIndex
-                });
-                parent = parent.parentElement;
-                level++;
-            }
-            
-            // Add multiple event listeners as backup
-            deleteAllButton.onclick = (e) => {
-                debug.log('DatabaseManager: Direct onclick triggered!');
-                e.preventDefault();
-                e.stopPropagation();
-                this.showDeleteAllModal();
-            };
-            
-            deleteAllButton.addEventListener('mousedown', (e) => {
-                debug.log('DatabaseManager: Mousedown triggered!');
-                e.preventDefault();
-                e.stopPropagation();
-                this.showDeleteAllModal();
-            });
-            
-            deleteAllButton.addEventListener('touchstart', (e) => {
-                debug.log('DatabaseManager: Touchstart triggered!');
-                e.preventDefault();
-                e.stopPropagation();
-                this.showDeleteAllModal();
-            });
-            
-            // Try making button more "clickable" by adjusting CSS
-            deleteAllButton.style.position = 'relative';
-            deleteAllButton.style.pointerEvents = 'auto';
-            // Removed z-index override - let it use natural stacking like add user button
-            
-            debug.log('DatabaseManager: Added multiple event listeners and force CSS');
-            
-            // Add keyboard shortcut as workaround - press 'D' to delete all
-            document.addEventListener('keydown', (e) => {
-                if (e.key.toLowerCase() === 'd' && e.ctrlKey) {
-                    e.preventDefault();
-                    debug.log('DatabaseManager: Keyboard shortcut triggered delete-all');
-                    this.showDeleteAllModal();
-                }
-            });
-            
-            debug.log('DatabaseManager: WORKAROUND - Press Ctrl+D to delete all users');
-        } else {
-            debug.log('DatabaseManager: Button not found! Checking form...');
-            const form = document.getElementById('delete-all-form');
-            debug.log('DatabaseManager: Delete-all form found:', form);
-            
-            if (form) {
-                debug.log('DatabaseManager: Form innerHTML:', form.innerHTML);
-            }
-        }
     }
 }
 
