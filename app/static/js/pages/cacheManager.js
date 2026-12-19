@@ -641,37 +641,6 @@ class CacheManager {
     }
 }
 
-// Global cache-busting utility
-window.CacheBuster = {
-    // Add timestamp to any URL to prevent caching
-    addTimestamp: function(url) {
-        const separator = url.includes('?') ? '&' : '?';
-        return `${url}${separator}_t=${Date.now()}`;
-    },
-    
-    // Get cache-busting headers for fetch requests
-    getHeaders: function() {
-        return {
-            'Cache-Control': 'no-cache, no-store, must-revalidate',
-            'Pragma': 'no-cache',
-            'X-Requested-With': 'XMLHttpRequest'
-        };
-    },
-    
-    // Force refresh any cached data
-    forceRefresh: function() {
-        // Dispatch global cache cleared event
-        const event = new CustomEvent('globalCacheCleared', {
-            detail: { timestamp: Date.now() }
-        });
-        document.dispatchEvent(event);
-        
-        // Clear any localStorage/sessionStorage if needed
-        // localStorage.removeItem('cached_data');
-        // sessionStorage.removeItem('cached_data');
-    }
-};
-
 // Initialize when DOM is ready
 if (document.readyState === 'loading') {
     // DOM is still loading, wait for DOMContentLoaded
