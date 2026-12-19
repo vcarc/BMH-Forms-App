@@ -196,6 +196,7 @@ class CriarContaWizard {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/x-www-form-urlencoded',
+                    'X-CSRFToken': document.querySelector('meta[name="csrf-token"]').content,
                 },
                 body: `cpf=${checked}`
             });
@@ -372,6 +373,7 @@ class CriarContaWizard {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/x-www-form-urlencoded',
+                    'X-CSRFToken': document.querySelector('meta[name="csrf-token"]').content,
                 },
                 body: `email=${encodeURIComponent(email)}`
             });
@@ -643,7 +645,7 @@ class CriarContaWizard {
     async postField(url, name, value) {
         const response = await fetch(url, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-CSRFToken': document.querySelector('meta[name="csrf-token"]').content },
             body: `${name}=${encodeURIComponent(value)}`
         });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);

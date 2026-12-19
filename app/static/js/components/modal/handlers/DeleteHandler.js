@@ -41,6 +41,12 @@ export function handleDelete(action, data, modal) {
         const form = document.createElement('form');
         form.method = 'POST';
         form.action = deleteUrl;
+
+        const csrfInput = document.createElement('input');
+        csrfInput.type = 'hidden';
+        csrfInput.name = 'csrf_token';
+        csrfInput.value = document.querySelector('meta[name="csrf-token"]').content;
+        form.appendChild(csrfInput);
         
         if (isSelfEvaluation === 'true' && deleteId) {
             const shortIdInput = document.createElement('input');

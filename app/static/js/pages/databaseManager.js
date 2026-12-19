@@ -516,7 +516,11 @@ class DatabaseManager {
                     form.method = 'POST';
                     form.action = `/admin/excluir-membro/${memberId}`;
                     
-                    form.appendChild(document.createElement('input'));
+                    const token = document.createElement('input');
+                    token.type = 'hidden';
+                    token.name = 'csrf_token';
+                    token.value = document.querySelector('meta[name="csrf-token"]').content;
+                    form.appendChild(token);
                     document.body.appendChild(form);
                     form.submit();
                 }
@@ -946,7 +950,7 @@ class DatabaseManager {
         try {
             const response = await fetch(`${this.config.urls.deletePatient}/${patientId}`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' }
+                headers: { 'Content-Type': 'application/json', 'X-CSRFToken': document.querySelector('meta[name="csrf-token"]').content }
             });
             const data = await response.json();
             
@@ -976,7 +980,7 @@ class DatabaseManager {
         try {
             const response = await fetch(`${this.config.urls.deleteAllPatients}/${professionalId}`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' }
+                headers: { 'Content-Type': 'application/json', 'X-CSRFToken': document.querySelector('meta[name="csrf-token"]').content }
             });
             const data = await response.json();
             

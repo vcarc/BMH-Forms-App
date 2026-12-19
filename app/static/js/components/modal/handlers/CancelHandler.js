@@ -56,6 +56,7 @@ export function handleCancel(action, data, modal) {
                     </div>
                 </div>
                 <form id="cancel-form-modal-form" method="POST" action="${cancelUrl}" class="flex justify-center sibling-space-x-3 mt-4">
+                    <input type="hidden" name="csrf_token" value="${document.querySelector('meta[name="csrf-token"]').content}">
                     <button type="button" data-action="cancel" class="px-4 py-2 bg-gray-200 hover:bg-gray-300 text-gray-800 rounded-lg text-sm">
                         Voltar
                     </button>
