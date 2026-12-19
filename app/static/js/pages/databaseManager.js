@@ -27,8 +27,7 @@ class DatabaseManager {
                 patientsData: '/admin/patients-data',
                 patientsDataTable: '/admin/patients-data-table',
                 deletePatient: '/admin/delete-patient',
-                deleteAllPatients: '/admin/delete-all-patients',
-                deleteMember: '/admin/excluir-membro'
+                deleteAllPatients: '/admin/delete-all-patients'
             }
         };
         
@@ -534,18 +533,6 @@ class DatabaseManager {
     // Removed handleEditMemberConfirmation - now handled by enhanced Modal.js with custom validation
 
     // Removed handleDeleteAllConfirmation - now handled by enhanced Modal.js
-
-    /**
-     * Delete member via form submission
-     */
-    deleteMember(memberId) {
-        debug.log('DatabaseManager: Deleting member:', memberId);
-        const form = document.createElement('form');
-        form.method = 'POST';
-        form.action = `${this.config.urls.deleteMember}/${memberId}`;
-        document.body.appendChild(form);
-        form.submit();
-    }
 
     // LabelManager initialization is now handled directly in MemberHandler.js
     // when the member modal is created dynamically
