@@ -52,6 +52,8 @@ def test_delete_all_opens_its_popup_once_and_deletes_nothing_without_the_confirm
 def test_the_cpf_typed_in_add_member_is_formatted(context_factory, people):
     page = database_page(context_factory)
     page.get_by_role("button", name="Adicionar Usuário").click()
+    # The popup attaches the CPF mask and then focuses the name field in the same deferred callback.
+    expect(page.locator("#add_full_name")).to_be_focused()
     cpf = page.locator("#add_cpf")
     cpf.press_sequentially("52998224725")
     expect(cpf).to_have_value("529.982.247-25")
