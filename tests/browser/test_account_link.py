@@ -201,6 +201,8 @@ def test_a_member_is_deleted_through_the_popup_with_its_own_csrf_token(context_f
     page = database_page(context_factory)
     name = people[key]["name"]
     row_of(page, name).get_by_role("button", name="Excluir").click()
+    # The popup deletes only after the user types the confirmation word, as on the real page.
+    page.locator("#delete-confirmation-input").fill("CONFIRMAR")
     with page.expect_response(lambda r: "/admin/excluir-membro/" in r.url and r.request.method == "POST") as sent:
         page.locator("[data-modal-confirm]").click()
     assert sent.value.status in (302, 303) and "csrf_token=" in (sent.value.request.post_data or "")
