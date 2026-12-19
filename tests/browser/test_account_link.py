@@ -189,3 +189,34 @@ def test_from_the_link_to_a_confirmed_account_created_with_another_email(context
 
     admin.goto(PAGE)
     expect(row_of(admin, "Ana Davila").get_by_role("button", name="Enviar link")).to_have_count(0)
+
+
+@pytest.mark.parametrize("key, table, message", [
+    ("without_email", "user", "Usuário {name} excluído com sucesso."),
+    ("imported", "cvs_member", "Membro CVS {name} excluído com sucesso."),
+])
+def test_a_member_is_deleted_through_the_popup_with_its_own_csrf_token(context_factory, people, database, key, table, message):
+    """The delete form is built by script and carries the page's token itself: the deletion completes, for an account
+    and for an imported CVS member alike."""
+    page = database_page(context_factory)
+    name = people[key]["name"]
+    row_of(page, name).get_by_role("button", name="Excluir").click()
+    with page.expect_response(lambda r: "/admin/excluir-membro/" in r.url and r.request.method == "POST") as sent:
+        page.locator("[data-modal-confirm]").click()
+    assert sent.value.status in (302, 303) and "csrf_token=" in (sent.value.request.post_data or "")
+    expect(page.locator("[role=alert]", has_text=message.format(name=name))).to_be_visible()
+    expect(row_of(page, name)).to_have_count(0)
+    assert database(f"SELECT id FROM {table} WHERE cpf = :cpf", cpf=people[key]["cpf"]) == []
+
+def test_the_cache_manager_clears_a_component_with_its_own_csrf_token(context_factory):
+    page = context_factory().new_page()
+    login(page, "admin")
+    page.goto("/admin/cache-manager")
+    page.evaluate("""() => {
+        const select = document.getElementById('component-cache-select');
+        select.value = 'members';
+        select.dispatchEvent(new Event('change'));
+    }""")
+    with page.expect_response(lambda r: "/admin/cache/clear/component/members" in r.url) as sent:
+        page.locator("#clear-component-cache").click()
+    assert sent.value.status == 200 and sent.value.request.headers.get("x-csrftoken")
