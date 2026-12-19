@@ -1,5 +1,6 @@
 from flask import render_template, jsonify, request, current_app, flash, redirect, session, url_for
 from flask_wtf.csrf import CSRFError
+from werkzeug.exceptions import HTTPException
 import logging
 
 # Blueprints whose POST routes all require a signed-in user (tests/integration/api/test_csrf.py checks every one).
@@ -151,6 +152,10 @@ def register_error_handlers(app):
     @app.errorhandler(Exception)
     def handle_exception(error):
         """Handle unexpected exceptions"""
+        # HTTP errors without a handler of their own (405, 413...) keep their status and headers: not a server failure.
+        if isinstance(error, HTTPException):
+            return error
+
         current_app.logger.error(f'Unhandled exception: {error}', exc_info=True)
         
         # Check if it's a database connection error
