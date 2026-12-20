@@ -946,6 +946,18 @@ os.kill(workers[0], signal.SIGTERM)
         checked = self.run_through_current('server-maintenance.sh', 'check')
         self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
         self.assertNotIn('ALERT', checked.stderr)
+        # A Docker runtime change (tasks/packages.yml) stops the whole stack with Compose before the packages change; the deploy of the same CD run brings all of it
+        # back: MySQL and Redis are the same containers with the same data, and every service runs again.
+        self.compose('stop')
+        self.assertEqual(self.compose('ps', '-q'), '')
+        self.deploy(self.images[0])
+        after = service_ids()
+        self.assertEqual((after['db'], after['redis']), (ids['db'], ids['redis']))
+        for service in ('nginx', 'web', 'scheduler', 'redis', 'db'):
+            self.eventually(lambda: self.state(after[service], '.State.Health.Status') == 'healthy', f'{service} did not become healthy after the full stop')
+        self.assertEqual(self.state(after['phpmyadmin'], '.State.Running'), 'true')
+        self.assertEqual(self.restored_data(), data)
+        self.assertEqual(self.answers(), (200, release))
 
     # ---- CD: the deploy job of .github/workflows/deploy-environment.yml ----
     # Steps this machine cannot run; they count as successful when their condition lets them run. Every `uses` step is in the same position.
