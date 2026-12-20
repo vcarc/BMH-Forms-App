@@ -130,8 +130,22 @@
     chdir: "{{ bmh_root }}"
   environment:
     BMH_NGINX_IMAGE: "{{ bmh_nginx_image }}"
+    # CD passes bmh_allow_planned_downtime (false unless a person ticked it); a run without it, such as an operator's, allows downtime.
+    BMH_ALLOW_DOWNTIME: "{{ '1' if (bmh_allow_planned_downtime | default(true) | bool) else '0' }}"
   register: bmh_deployment
-  changed_when: "'already running' not in bmh_deployment.stdout"
+  # 75: deferred, nothing was stopped (deploy.sh, defer_planned_downtime_unless_allowed).
+  failed_when: bmh_deployment.rc not in [0, 75]
+  changed_when: bmh_deployment.rc == 0 and 'already running' not in bmh_deployment.stdout
+
+# Written on the runner, in this job's own temporary folder, so only this run can read it: CD reports it and skips the acceptance check.
+- name: Record the planned maintenance this release needs
+  ansible.builtin.copy:
+    content: "{{ bmh_deployment.stdout_lines | select('match', '^BMH-MAINTENANCE: ') | first | regex_replace('^BMH-MAINTENANCE: ', '') | from_json | to_json }}"
+    dest: "{{ lookup('ansible.builtin.env', 'RUNNER_TEMP') }}/maintenance.json"
+    mode: "0600"
+  delegate_to: localhost
+  become: false
+  when: bmh_deployment.rc == 75
 
 # Ansible hides the output of a task that succeeds; show it, so the deploy steps are in the job log.
 - name: Show the deployment output

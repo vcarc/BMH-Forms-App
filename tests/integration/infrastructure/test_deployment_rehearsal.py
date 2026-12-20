@@ -1359,6 +1359,14 @@ with app.app_context():
             '  web: &test-app\n', 1)
         self.assertEqual(changed.count('max-connections=77') + changed.count('64mb'), 2)
         override.write_text(changed)
+        # As CD runs it without "Allow planned downtime": deferred before anything is stopped, with the requirement on one line.
+        web = self.compose('ps', '-q', 'web')
+        deferred = subprocess.run(['bash', str(self.releases[0] / 'scripts/deploy.sh'), self.images[0]], cwd=self.work,
+                                  env=dict(self.environment, BMH_ALLOW_DOWNTIME='0'), capture_output=True, text=True, timeout=600, check=False)
+        self.assertEqual(deferred.returncode, 75, deferred.stdout + deferred.stderr)
+        self.assertIn('BMH-MAINTENANCE: {"release": ', deferred.stdout)
+        self.assertEqual(containers(), first)
+        self.assertEqual(self.compose('ps', '-q', 'web'), web)
         self.deploy(self.images[0])
         second = containers()
         for service in ('db', 'redis'):
