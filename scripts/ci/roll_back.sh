@@ -60,4 +60,5 @@ if ! git cat-file -e "$revision^{commit}" 2> /dev/null; then
   exit 1
 fi
 ansible-playbook infra/ansible/deploy.yml --extra-vars "@$RUNNER_TEMP/release.json" --extra-vars "bmh_image=$image bmh_nginx_image=$nginx" --extra-vars "bmh_commit=$revision" \
+  --extra-vars bmh_allow_planned_downtime=true \
   || { echo "::error::Putting the previous release back failed; the site may still run the new release. Check the server."; exit 1; }

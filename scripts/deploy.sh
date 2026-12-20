@@ -695,6 +695,36 @@ needs_maintenance_page() {
     [ -z "$old_web" ] || [ "$maintenance" = true ] || [ "$db_changed" = true ] || [ "$redis_changed" = true ]
 }
 
+# CD sets BMH_ALLOW_DOWNTIME=0 unless a person ticked "Allow planned downtime"; unset means a person runs this script by hand, which allows it.
+# A deploy that would stop the application for a MySQL or Redis change is then deferred before anything is stopped: the requirement is printed on one
+# line for CD to report (tasks/release.yml) and the script exits with DEFERRED. Never deferred: bringing back an application that is not running (an
+# outage or a first deploy: nothing serves that could be kept), --maintenance (a person), and the automatic rollback (roll_back.sh allows it).
+DEFERRED=75
+defer_planned_downtime_unless_allowed() {
+    [ "${BMH_ALLOW_DOWNTIME:-1}" = 0 ] || return 0
+    [ "$maintenance" = false ] || return 0
+    [ "$db_changed" = true ] || [ "$redis_changed" = true ] || return 0
+    local reason='' services='web, scheduler, phpMyAdmin' downtime='' backup='' page
+    if [ "$db_changed" = true ]; then
+        reason='the MySQL container changes (image or settings)'
+        services="$services, MySQL"
+        downtime='about 2-5 minutes'
+        backup='taken automatically before MySQL changes'
+    fi
+    if [ "$redis_changed" = true ]; then
+        reason="${reason:+$reason; }the Redis container changes (image or settings)"
+        services="$services, Redis"
+        downtime=${downtime:-about 1-2 minutes}
+        backup=${backup:-not needed: MySQL does not change}
+    fi
+    if alive "$(dc ps -q nginx)"; then page='yes: visitors see the maintenance page'; else page='no: Nginx is not serving'; fi
+    printf 'BMH-MAINTENANCE: {"release": "%s", "reason": "%s", "services": "%s", "downtime": "%s", "maintenance_page": "%s", "backup": "%s"}\n' \
+        "$release" "$reason" "$services" "$downtime" "$page" "$backup"
+    echo "Deferred: this release needs planned downtime ($reason). Nothing was stopped. Run CD by hand with \"Allow planned downtime\" ticked."
+    trap - EXIT INT TERM
+    exit "$DEFERRED"
+}
+
 # Visitors see Nginx's maintenance page while the application is stopped, and never reach the new web container before a request has shown that Nginx serves it.
 deploy_with_maintenance_page() {
     path=maintenance
@@ -784,6 +814,7 @@ main() {
     prepare_images
     check_server_is_ready
     detect_data_service_changes
+    defer_planned_downtime_unless_allowed
     check_database_root_password
     ensure_backup_account
 

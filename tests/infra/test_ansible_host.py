@@ -231,7 +231,10 @@ class TestHostConfiguration(unittest.TestCase):
                 path.mkdir(parents=True)
             # deploy.sh must get the image and nothing else (no migration flag); the certificate script runs from the same release folder.
             (release / 'scripts/deploy.sh').write_text('#!/bin/bash\nset -eu\nprintf "deploy.sh %s %s\\n" "$(basename "$(dirname "$(dirname "$0")")")" "$*" >> "$CALL_LOG"\n'
-                                                       'printf "docker-config %s\\n" "${DOCKER_CONFIG:-none}" >> "$CALL_LOG"\ntest -z "${2:-}"\n')
+                                                       'printf "docker-config %s\\n" "${DOCKER_CONFIG:-none}" >> "$CALL_LOG"\n'
+                                                       'printf "allow-downtime %s\\n" "$BMH_ALLOW_DOWNTIME" >> "$CALL_LOG"\ntest -z "${2:-}"\n'
+                                                       # A deferral, as deploy.sh reports it: the requirement on one line and exit 75.
+                                                       'if [ "$BMH_ALLOW_DOWNTIME" = 0 ]; then echo \'BMH-MAINTENANCE: {"release": "r", "reason": "x"}\'; exit 75; fi\n')
             (release / 'scripts/renew-certificate.sh').write_text('#!/bin/bash\nset -eu\nprintf "certonly renew-certificate.sh\\n" >> "$CALL_LOG"\n'
                                                                   'rm -f "$(dirname "$0")/../../../nginx/tls/.placeholder"\n')
             (tools / 'docker').write_text('#!/bin/sh\nset -eu\nprintf "docker %s\\n" "$*" >> "$CALL_LOG"\n'
@@ -293,6 +296,14 @@ class TestHostConfiguration(unittest.TestCase):
             self.assertLess(first('certonly'), first('systemctl'))
             self.assertIn('systemctl enable --now bmh-certificate@' + user + '.timer', lines)
             self.assertFalse(placeholder.exists())
+            self.assertIn('allow-downtime 1', lines)  # a run without the CD setting, as an operator's, allows downtime
+            self.assertFalse((folder / 'maintenance.json').exists())
+
+            # Deferred (CD did not allow downtime): the run succeeds, the requirement is written on the runner, and the certificate step does not run.
+            lines, _ = run(bmh_dns_managed=True, bmh_allow_planned_downtime=False)
+            self.assertIn('allow-downtime 0', lines)
+            self.assertFalse(any('certonly' in line for line in lines))
+            self.assertEqual(json.loads((folder / 'maintenance.json').read_text()), {'release': 'r', 'reason': 'x'})
 
     def test_a_failed_registry_login_stops_the_deploy_and_says_only_its_return_code_and_class(self):
         user = getpass.getuser()
