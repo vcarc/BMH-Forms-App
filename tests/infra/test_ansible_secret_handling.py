@@ -205,7 +205,8 @@ class TestPlaybooksKeepCredentialsOutOfWhatTheyShow(unittest.TestCase):
         steps = [step for job in workflow['jobs'].values() for step in job.get('steps', [])]
         writer = next(step for step in steps if step.get('name') == 'Write the release settings')
         self.assertNotIn('secrets.', str(writer))
-        self.assertEqual(sorted(writer['env']), ['HOST_CONFIGURATION', 'IMAGE', 'NGINX_IMAGE'])
+        # ALLOW_PLANNED_DOWNTIME is the CD checkbox, true or false.
+        self.assertEqual(sorted(writer['env']), ['ALLOW_PLANNED_DOWNTIME', 'HOST_CONFIGURATION', 'IMAGE', 'NGINX_IMAGE'])
         for step in steps:
             for variables in re.findall(r'--extra-vars\s+"?@(\S+?)"?(?:\s|$)', step.get('run', '')):
                 self.assertEqual(variables, '$RUNNER_TEMP/release.json', 'a new variables file: check it holds nothing secret and add it here')

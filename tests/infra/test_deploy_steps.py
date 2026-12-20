@@ -66,7 +66,13 @@ class TestDeploySteps(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads((self.temp / "release.json").read_text()), {
             **host, "bmh_account_id": "123456789012", "bmh_commit": self.main,
-            "bmh_image": f"ghcr.io/owner/repo@{APP_DIGEST}", "bmh_nginx_image": f"ghcr.io/owner/repo-nginx@{NGINX_DIGEST}"})
+            "bmh_image": f"ghcr.io/owner/repo@{APP_DIGEST}", "bmh_nginx_image": f"ghcr.io/owner/repo-nginx@{NGINX_DIGEST}",
+            "bmh_allow_planned_downtime": False})
+        # Planned downtime is allowed only when the checkbox value is exactly true.
+        for value, expected in [("true", True), ("false", False), ("", False)]:
+            self.run_step("Write the release settings", HOST_CONFIGURATION=json.dumps(host), AWS_ACCOUNT_ID="123456789012", REVISION=self.main,
+                          IMAGE="i", NGINX_IMAGE="n", ALLOW_PLANNED_DOWNTIME=value)
+            self.assertIs(json.loads((self.temp / "release.json").read_text())["bmh_allow_planned_downtime"], expected, value)
 
     def test_diagnostics_are_read_only_and_copy_application_logs_for_staging_only(self):
         # Comments explain what the script avoids, so only its commands are checked.
