@@ -5,6 +5,8 @@
 # No server: the environment is off. It is read from Terraform's state on every run and confirmed with AWS (Lightsail); a disagreement or an AWS error stops the run, it never skips a deploy. Without fail_when_off the run deploys nothing and stays green (a push, or staging as the first step of a prod
 # release); with it, it fails, because the person asked for that environment. Create an environment with Infra - Terraform (Apply).
 # Lock: the deploy job and Infra - Terraform both take the <environment>-host group, so a deploy never overlaps a plan, an apply or a destroy.
+# Planned downtime: unless allow_planned_downtime is true, a release that would stop the application (deploy.sh decides on the server) is deferred with nothing
+#   stopped; the run stays green with the output deferred=true, and Report Planned Maintenance keeps one GitHub issue per environment open until a verified deploy.
 name: Reusable - Deploy Environment
 
 'on':
@@ -34,6 +36,15 @@ name: Reusable - Deploy Environment
         required: false
         default: false
         description: Fail when the environment has no server (a person asked for this environment); otherwise say so and finish green.
+      allow_planned_downtime:
+        type: boolean
+        required: false
+        default: false
+        description: A person approved planned downtime for this deploy; otherwise a release that needs it is deferred.
+    outputs:
+      deferred:
+        description: true when the release needs planned downtime that was not allowed; nothing was deployed.
+        value: ${{ jobs.deploy.outputs.deferred }}
 
 permissions:
   contents: read
@@ -153,6 +164,9 @@ jobs:
     concurrency:
       group: ${{ inputs.environment }}-host
       cancel-in-progress: false
+    outputs:
+      deferred: ${{ steps.deferral.outputs.deferred }}
+      maintenance: ${{ steps.deferral.outputs.maintenance }}
     env:
       ENVIRONMENT: ${{ inputs.environment }}
       REVISION: ${{ inputs.revision }}
@@ -191,11 +205,12 @@ jobs:
         HOST_CONFIGURATION: ${{ needs.host.outputs.configuration }}
         IMAGE: ${{ inputs.image }}
         NGINX_IMAGE: ${{ inputs.nginx_image }}
+        ALLOW_PLANNED_DOWNTIME: ${{ inputs.allow_planned_downtime }}
       run: |
         # The host job output has no account ID (GitHub drops outputs that contain it), so it is added here.
         jq -n --argjson host "$HOST_CONFIGURATION" --arg account "$AWS_ACCOUNT_ID" --arg revision "$REVISION" \
-          --arg image "$IMAGE" --arg nginx "$NGINX_IMAGE" \
-          '$host + {bmh_account_id: $account, bmh_commit: $revision, bmh_image: $image, bmh_nginx_image: $nginx}' \
+          --arg image "$IMAGE" --arg nginx "$NGINX_IMAGE" --argjson downtime "$([ "$ALLOW_PLANNED_DOWNTIME" = true ] && echo true || echo false)" \
+          '$host + {bmh_account_id: $account, bmh_commit: $revision, bmh_image: $image, bmh_nginx_image: $nginx, bmh_allow_planned_downtime: $downtime}' \
           > "$RUNNER_TEMP/release.json"
 
     # HTTPS is opened as well: the deploy and the acceptance test both check the site from this runner.
@@ -222,9 +237,22 @@ jobs:
         GHCR_TOKEN: ${{ github.token }}
       run: ansible-playbook infra/ansible/deploy.yml --extra-vars "@$RUNNER_TEMP/release.json"
 
+    # tasks/release.yml writes maintenance.json in this job's own temporary folder only when deploy.sh deferred this release, so it cannot come from another run.
+    - name: Read whether the release was deferred for planned downtime
+      id: deferral
+      run: |
+        if [ -f "$RUNNER_TEMP/maintenance.json" ]; then
+          echo "deferred=true" >> "$GITHUB_OUTPUT"
+          echo "maintenance=$(jq -c . "$RUNNER_TEMP/maintenance.json")" >> "$GITHUB_OUTPUT"
+          echo "::notice::Deferred: this release needs planned downtime ($(jq -r .reason "$RUNNER_TEMP/maintenance.json")). Nothing was stopped or deployed."
+        else
+          echo "deferred=false" >> "$GITHUB_OUTPUT"
+        fi
+
     # Run from main's checkout; the browser connects to the server's address, so the check never depends on public DNS.
     - name: Check HTTPS, assets and deployed version
       id: acceptance
+      if: ${{ steps.deferral.outputs.deferred != 'true' }}
       timeout-minutes: 5
       env:
         ADDRESS: ${{ needs.host.outputs.address }}
@@ -267,4 +295,44 @@ jobs:
 
     # Last step, so it runs only when every step before it succeeded.
     - name: Say what was released
-      run: echo "Released $REVISION to $ENVIRONMENT" >> "$GITHUB_STEP_SUMMARY"
+      env:
+        DEFERRED: ${{ steps.deferral.outputs.deferred }}
+      run: |
+        if [ "$DEFERRED" = true ]; then
+          echo "Deferred $REVISION on $ENVIRONMENT: it needs planned downtime, which was not allowed. Nothing was deployed." >> "$GITHUB_STEP_SUMMARY"
+        else
+          echo "Released $REVISION to $ENVIRONMENT" >> "$GITHUB_STEP_SUMMARY"
+        fi
+
+  # One issue per environment for planned maintenance that is still to be done; see scripts/ci/maintenance_issue.sh. It never fails the run:
+  # the deploy and its rollback are decided in the job above, and a GitHub API problem here is shown as a warning.
+  report-maintenance:
+    name: Report Planned Maintenance
+    needs: [host, deploy]
+    if: ${{ always() && needs.host.outputs.active == 'true' && (needs.deploy.result == 'success' || needs.deploy.result == 'failure') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    concurrency:
+      group: ${{ inputs.environment }}-maintenance-issue
+      cancel-in-progress: false
+    steps:
+    - name: Check out source
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Open, update or close the maintenance issue
+      continue-on-error: true
+      env:
+        GH_TOKEN: ${{ github.token }}
+        ENVIRONMENT: ${{ inputs.environment }}
+        REVISION: ${{ inputs.revision }}
+        RESULT: ${{ needs.deploy.result }}
+        DEFERRED: ${{ needs.deploy.outputs.deferred }}
+        MAINTENANCE: ${{ needs.deploy.outputs.maintenance }}
+        ASSIGNEE: ${{ github.repository_owner }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: bash scripts/ci/maintenance_issue.sh

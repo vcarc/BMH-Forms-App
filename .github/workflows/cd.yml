@@ -28,6 +28,10 @@ run-name: "${{ github.event_name == 'workflow_run' && format('staging: Deploy re
         type: string
         required: true
         description: The tag of a release created by CI, such as release-123456789-1 (see the Releases page). Choose an earlier release to roll back.
+      allow_planned_downtime:
+        type: boolean
+        default: false
+        description: Allow planned downtime (a release that would stop the application is otherwise deferred and reported in an issue)
 permissions: {}
 defaults:
   run:
@@ -127,16 +131,19 @@ jobs:
       nginx_image: ${{ needs.resolve.outputs.nginx_image }}
       revision: ${{ needs.resolve.outputs.revision }}
       fail_when_off: ${{ github.event_name == 'workflow_dispatch' && inputs.environment == 'staging' }}
+      # Automatic runs never allow planned downtime: a release that needs it is deferred and reported.
+      allow_planned_downtime: ${{ github.event_name == 'workflow_dispatch' && inputs.allow_planned_downtime }}
     permissions:
       contents: read
       id-token: write
       packages: read
+      issues: write
 
-  # Prod: only a manual run, and only after staging succeeded (or has no server). Its infrastructure is changed by hand with Infra - Terraform, never here.
+  # Prod: only a manual run, and only after staging succeeded and was not deferred for planned downtime (or has no server). Its infrastructure is changed by hand with Infra - Terraform, never here.
   release-prod:
     name: Release Prod
     needs: [resolve, release-staging]
-    if: ${{ !cancelled() && needs.resolve.result == 'success' && needs.release-staging.result == 'success' && github.event_name == 'workflow_dispatch' && inputs.environment == 'prod' }}
+    if: ${{ !cancelled() && needs.resolve.result == 'success' && needs.release-staging.result == 'success' && needs.release-staging.outputs.deferred != 'true' && github.event_name == 'workflow_dispatch' && inputs.environment == 'prod' }}
     uses: ./.github/workflows/deploy-environment.yml
     with:
       environment: prod
@@ -144,7 +151,9 @@ jobs:
       nginx_image: ${{ needs.resolve.outputs.nginx_image }}
       revision: ${{ needs.resolve.outputs.revision }}
       fail_when_off: true
+      allow_planned_downtime: ${{ inputs.allow_planned_downtime }}
     permissions:
       contents: read
       id-token: write
       packages: read
+      issues: write
