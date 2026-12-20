@@ -592,6 +592,19 @@ class TestCdWorkflow(unittest.TestCase):
         for staging_result, expected in [("success", True), ("failure", False), ("cancelled", False), ("skipped", False)]:
             context = {**self.manual("prod"), "needs": {"resolve": {"result": "success"}, "release-staging": {"result": staging_result}}}
             self.assertEqual(job_runs(self.prod["if"], context), expected, staging_result)
+        # A staging deploy deferred for planned downtime ends green but deployed nothing, so prod waits; a staging with no server has no deferral.
+        for deferred, expected in [("true", False), ("false", True), (None, True)]:
+            context = {**self.manual("prod"), "needs": {"resolve": {"result": "success"}, "release-staging": {"result": "success", "outputs": {"deferred": deferred}}}}
+            self.assertEqual(job_runs(self.prod["if"], context), expected, deferred)
+
+    def test_only_a_person_can_allow_planned_downtime_and_it_is_off_by_default(self):
+        box = self.trigger["workflow_dispatch"]["inputs"]["allow_planned_downtime"]
+        self.assertEqual((box["type"], box["default"]), ("boolean", False))
+        self.assertEqual(self.reusable_trigger["workflow_call"]["inputs"]["allow_planned_downtime"]["default"], False)
+        for context, expected in [(self.automatic(), False), ({**self.manual(), "inputs": {"environment": "staging", "allow_planned_downtime": False}}, False),
+                                  ({**self.manual(), "inputs": {"environment": "staging", "allow_planned_downtime": True}}, True)]:
+            self.assertIs(interpolate(self.staging["with"]["allow_planned_downtime"], context) in (True, "true"), expected, context)
+        self.assertEqual(self.prod["with"]["allow_planned_downtime"], "${{ inputs.allow_planned_downtime }}")
 
     def test_the_state_is_confirmed_with_aws_before_a_server_is_skipped_or_deployed(self):
         names = [step["name"] for step in self.host["steps"]]
@@ -774,8 +787,9 @@ class TestCdWorkflow(unittest.TestCase):
         self.assertEqual(needs_of(self.staging), ["resolve"])
         self.assertEqual(needs_of(self.prod), ["resolve", "release-staging"])
         for job in (self.staging, self.prod):
-            self.assertEqual(job["permissions"], {"contents": "read", "id-token": "write", "packages": "read"})
-        self.assertNotIn("outputs", self.reusable_trigger["workflow_call"])
+            self.assertEqual(job["permissions"], {"contents": "read", "id-token": "write", "packages": "read", "issues": "write"})
+        self.assertEqual(self.reusable_trigger["workflow_call"]["outputs"], {"deferred": {
+            "description": "true when the release needs planned downtime that was not allowed; nothing was deployed.", "value": "${{ jobs.deploy.outputs.deferred }}"}})
         self.assertEqual({name for name, job in self.jobs.items() if "uses" in job}, {"release-staging", "release-prod"})
 
     def test_no_job_hard_codes_its_environment(self):
@@ -811,6 +825,8 @@ class TestCdWorkflow(unittest.TestCase):
         self.assertEqual(self.resolve["permissions"], {"contents": "read", "actions": "read"})
         self.assertEqual(self.host["permissions"], {"contents": "read", "id-token": "write"})
         self.assertEqual(self.deploy["permissions"], {"contents": "read", "id-token": "write", "packages": "read"})
+        # Only the job that reports planned maintenance writes issues; it has no cloud token and no registry access.
+        self.assertEqual(self.rjobs["report-maintenance"]["permissions"], {"contents": "read", "issues": "write"})
         for jobs in (self.jobs, self.rjobs):
             for name, job in jobs.items():
                 for scope in ("contents", "packages", "actions"):
@@ -818,7 +834,7 @@ class TestCdWorkflow(unittest.TestCase):
         # A caller must grant at least what its nested jobs ask for.
         rank = {"read": 1, "write": 2}
         for job in (self.staging, self.prod):
-            for nested in (self.host, self.deploy):
+            for nested in (self.host, self.deploy, self.rjobs["report-maintenance"]):
                 for scope, level in nested["permissions"].items():
                     self.assertGreaterEqual(rank.get(job["permissions"].get(scope), 0), rank[level], scope)
         # The read-only host job has no GitHub Environment, so it keeps the plan role's OIDC subject.
@@ -832,7 +848,7 @@ class TestCdWorkflow(unittest.TestCase):
         self.assertNotIn("terraform -chdir", yaml.safe_dump(self.deploy))
 
     def test_a_missing_server_is_skipped_green_unless_the_environment_was_asked_for(self):
-        self.assertNotIn("outputs", self.deploy)
+        self.assertEqual(self.deploy["outputs"], {"deferred": "${{ steps.deferral.outputs.deferred }}", "maintenance": "${{ steps.deferral.outputs.maintenance }}"})
         self.assertNotIn("if", self.deploy["steps"][-1])  # runs only when every step before it succeeded
         self.assertIn("needs.host.outputs.active", self.deploy["if"])
         for output in ("active", "instance", "region", "address", "dns_managed", "configuration"):
@@ -869,6 +885,42 @@ class TestReleaseEnvironmentDeployJob(unittest.TestCase):
             result = subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual((temp / "summary").read_text(), f"Released {'a' * 40} to staging\n")
+            result = subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], env={**env, "DEFERRED": "true"}, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(f"Deferred {'a' * 40} on staging", (temp / "summary").read_text().splitlines()[-1])
+
+    def test_a_deferral_is_read_only_from_this_job_and_skips_the_acceptance_check_and_the_rollback(self):
+        step = next(step for step in self.job["steps"] if step["name"] == "Read whether the release was deferred for planned downtime")
+        self.assertLess(self.names.index("Deploy the release with Ansible"), self.names.index(step["name"]))
+        self.assertLess(self.names.index(step["name"]), self.names.index("Check HTTPS, assets and deployed version"))
+        with tempfile.TemporaryDirectory(prefix="deferral-step-") as directory:
+            temp = Path(directory)
+            env = dict(os.environ, RUNNER_TEMP=str(temp), GITHUB_OUTPUT=str(temp / "out"))
+            subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], env=env, check=True, capture_output=True)
+            self.assertEqual((temp / "out").read_text(), "deferred=false\n")
+            (temp / "maintenance.json").write_text('{"release": "r", "reason": "the MySQL container changes"}')
+            result = subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], env=env, check=True, capture_output=True, text=True)
+            self.assertIn("deferred=true\nmaintenance={\"release\":\"r\",\"reason\":\"the MySQL container changes\"}\n", (temp / "out").read_text())
+            self.assertIn("::notice::Deferred", result.stdout)
+        acceptance = next(step for step in self.job["steps"] if step["name"] == "Check HTTPS, assets and deployed version")
+        self.assertFalse(runs(acceptance["if"], {"steps": {"deferral": {"outputs": {"deferred": "true"}}}}))
+        self.assertTrue(runs(acceptance["if"], {"steps": {"deferral": {"outputs": {"deferred": "false"}}}}))
+        rollback = next(step for step in self.job["steps"] if step["name"] == "Roll back to the previous release")
+        self.assertFalse(runs(rollback["if"], {"steps": {"deploy": {"outcome": "success"}, "acceptance": {"outcome": "skipped"}}}, "success"))
+
+    def test_the_maintenance_report_runs_after_every_finished_deploy_and_can_never_fail_the_run(self):
+        workflow, _ = load_workflow("deploy-environment.yml")
+        job = workflow["jobs"]["report-maintenance"]
+        self.assertEqual(job["needs"], ["host", "deploy"])
+        self.assertEqual(job["concurrency"], {"group": "${{ inputs.environment }}-maintenance-issue", "cancel-in-progress": False})
+        for active, deploy, expected in [("true", "success", True), ("true", "failure", True), ("true", "cancelled", False), ("true", "skipped", False),
+                                         ("false", "skipped", False)]:
+            context = {"needs": {"host": {"result": "success", "outputs": {"active": active}}, "deploy": {"result": deploy}}}
+            self.assertEqual(job_runs(job["if"], context), expected, (active, deploy))
+        [report] = [step for step in job["steps"] if "run" in step]
+        self.assertIs(report["continue-on-error"], True)
+        self.assertEqual(report["run"], "bash scripts/ci/maintenance_issue.sh")
+        self.assertEqual(report["env"]["GH_TOKEN"], "${{ github.token }}")
 
     def test_the_job_timeout_covers_every_step_timeout(self):
         total = sum(step.get("timeout-minutes", 0) for step in self.job["steps"])
