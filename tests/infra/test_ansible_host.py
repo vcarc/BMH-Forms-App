@@ -379,6 +379,111 @@ class TestHostConfiguration(unittest.TestCase):
         for forbidden in ('+@all', '+@admin', '+@dangerous', '+config', '+flushall', '+flushdb', '+eval', '+debug', '+shutdown', '+acl', '+subscribe'):
             self.assertNotIn(forbidden, application.split())
 
+    def test_a_docker_runtime_change_is_deferred_or_stops_the_stack_cleanly_before_the_pinned_install(self):
+        """The Docker tasks of packages.yml with stand-ins for apt, dpkg, flock, Compose and Docker; each call is logged in order."""
+        names = ['Read the installed Docker engine and containerd', 'Look for a release this server runs',
+                 'Decide whether the Docker runtime changes under a running application', 'Defer the Docker runtime change until planned downtime is allowed',
+                 'Stop the stack cleanly before the Docker runtime changes', 'Install the pinned Docker packages']
+        tasks = [task for task in yaml.safe_load((ANSIBLE / 'tasks/packages.yml').read_text()) if task['name'] in names]
+        self.assertEqual([task['name'] for task in tasks], names)  # in this order, with nothing that changes the host between them
+
+        def fake_apt(task):
+            if 'ansible.builtin.apt' in task:
+                task = {**{k: v for k, v in task.items() if k != 'ansible.builtin.apt'}, 'fake_apt': task['ansible.builtin.apt']}
+            return {**task, 'block': [fake_apt(t) for t in task['block']]} if 'block' in task else task
+
+        with tempfile.TemporaryDirectory(prefix='bmh-runtime-') as temporary:
+            folder = Path(temporary)
+            tools, library, calls, root = folder / 'bin', folder / 'library', folder / 'calls', folder / 'app'
+            for path in (tools, library, root / 'releases/r/scripts'):
+                path.mkdir(parents=True)
+            (library / 'fake_apt.py').write_text(
+                'import os\nfrom ansible.module_utils.basic import AnsibleModule\n'
+                'module = AnsibleModule(argument_spec=dict(name=dict(type="list"), state=dict(), install_recommends=dict(type="bool"), allow_downgrade=dict(type="bool"),'
+                ' download_only=dict(type="bool", default=False), lock_timeout=dict(type="int")))\n'
+                'step = "download" if module.params["download_only"] else "install"\n'
+                'open(os.environ["CALL_LOG"], "a").write("apt " + step + " " + " ".join(module.params["name"]) + "\\n")\n'
+                'module.fail_json(msg="apt failed") if os.environ.get("FAIL_APT") == step else module.exit_json(changed=True)\n')
+            (library / 'fake_mounts.py').write_text(
+                'import os\nfrom ansible.module_utils.basic import AnsibleModule\nmodule = AnsibleModule(argument_spec={})\n'
+                'module.exit_json(ansible_facts=dict(mounts=[dict(mount="/boot", size_available=10**12), dict(mount="/", size_available=int(os.environ["FREE"]))]))\n')
+            stubs = {
+                'dpkg-query': 'printf "%b" "$INSTALLED"',
+                'dpkg': 'echo "dpkg $*" >> "$CALL_LOG"; printf "%s" "$AUDIT"',
+                'flock': 'echo "flock $1 $2 $3" >> "$CALL_LOG"; shift 3; exec "$@"',
+                # The database container: its state, and its log since a time (only the log of its last start has the shutdown that counts).
+                'docker': 'echo "docker $1" >> "$CALL_LOG"; case "$1" in inspect) echo "$DB_STATE" ;; '
+                          'logs) [ "$3" = 2026-12-20T10:00:00Z ] && printf "%s\\n" "$DB_LOG" || echo "[System] mysqld: Shutdown complete (old)" ;; esac',
+            }
+            for name, body in stubs.items():
+                (tools / name).write_text('#!/bin/bash\n' + body + '\n')
+                (tools / name).chmod(0o755)
+            compose = root / 'releases/r/scripts/compose.sh'
+            compose.write_text('#!/bin/bash\necho "compose $*" >> "$CALL_LOG"\n[ "$1" = ps ] && echo db-container\nexit 0\n')
+            compose.chmod(0o755)
+            play = folder / 'play.yml'
+            play.write_text(yaml.safe_dump([dict(
+                name='Docker runtime', hosts='localhost', gather_facts=False, become=False,
+                vars=dict(bmh_root=str(root), bmh_user=getpass.getuser(), bmh_docker_version='5:29.10.2-1', bmh_containerd_version='2.4.3-1',
+                          bmh_buildx_version='0.39.1-1', bmh_compose_version='5.8.1-1', bmh_docker_suffix='~ubuntu.24.04~noble', bmh_commit='c' * 40),
+                environment=dict(PATH=str(tools) + ':' + os.environ['PATH']),
+                tasks=[{'name': 'Read the mounts', 'fake_mounts': {}}] + [fake_apt(task) for task in tasks])]))
+            pinned = 'docker-ce 5:29.10.2-1~ubuntu.24.04~noble\\ncontainerd.io 2.4.3-1~ubuntu.24.04~noble\\n'
+            old_docker = 'docker-ce 5:29.9.3-1~ubuntu.24.04~noble\\ncontainerd.io 2.4.3-1~ubuntu.24.04~noble\\n'
+            newer_containerd = 'docker-ce 5:29.10.2-1~ubuntu.24.04~noble\\ncontainerd.io 2.4.4-1~ubuntu.24.04~noble\\n'
+            clean = dict(DB_STATE='false 0 false 2026-12-20T10:00:00Z', DB_LOG='[System] [MY-010910] [Server] /usr/sbin/mysqld: Shutdown complete (mysqld 9.7.4).')
+
+            def run(installed, allow=None, current=True, **environment):
+                calls.write_text('')
+                (folder / 'maintenance.json').unlink(missing_ok=True)
+                link = root / 'current'
+                link.unlink(missing_ok=True)
+                if current:
+                    link.symlink_to('releases/r')
+                variables = {} if allow is None else {'bmh_allow_planned_downtime': allow}
+                env = dict(os.environ, ANSIBLE_LIBRARY=str(library), ANSIBLE_LOCAL_TEMP=str(folder / 'local'), ANSIBLE_REMOTE_TEMP=str(folder / 'remote'),
+                           RUNNER_TEMP=str(folder), CALL_LOG=str(calls), INSTALLED=installed, **{'AUDIT': '', 'FREE': str(10 ** 11), **clean, **environment})
+                result = subprocess.run(['ansible-playbook', '-i', 'localhost,', '-c', 'local', str(play), '-e', json.dumps(variables)],
+                                        env=env, capture_output=True, text=True, timeout=120)
+                return result, [line.split(' ')[0] + ' ' + line.split(' ')[1] for line in calls.read_text().splitlines()]
+
+            stop = ['dpkg --audit', 'apt download', 'flock --wait', 'compose stop', 'compose ps', 'docker inspect', 'docker logs']
+            # The pinned versions are installed, Buildx or Compose differ only, or no release runs here (a new server): no stop, the install as before.
+            for installed, current in [(pinned, True), (pinned, False), (old_docker, False)]:
+                result, log = run(installed, allow=False, current=current)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(log, ['apt install'], (installed, current))
+                self.assertFalse((folder / 'maintenance.json').exists())
+            # Not allowed (CD without the checkbox), the engine older or containerd newer than the pin: the requirement is written and nothing else runs.
+            for installed in (old_docker, newer_containerd):
+                result, log = run(installed, allow=False)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(log, [])
+                requirement = json.loads((folder / 'maintenance.json').read_text())
+                self.assertEqual(requirement['release'], 'c' * 40)
+                self.assertIn('pinned: docker-ce 5:29.10.2-1, containerd.io 2.4.3-1', requirement['reason'])
+                self.assertEqual(requirement['maintenance_page'], 'no: Nginx stops with the rest of the stack')
+                self.assertIn('required, by hand, before', requirement['backup'])
+            # Allowed (the checkbox, or an operator's run without CD's setting): every check while the site serves, the clean stop under the lock, then the install.
+            for allow in (True, None):
+                result, log = run(old_docker, allow=allow)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(log, stop + ['apt install'])
+            self.assertIn('flock --wait 900', calls.read_text())
+            # A check that fails before the stop stops nothing; one that fails after it leaves the packages as they are. A wrong state needs no log.
+            for environment, expected in [(dict(AUDIT='The following packages are only half configured'), ['dpkg --audit']),
+                                          (dict(FREE=str(2 ** 31 - 1)), ['dpkg --audit']),
+                                          (dict(FAIL_APT='download'), ['dpkg --audit', 'apt download']),
+                                          (dict(DB_STATE='false 137 false 2026-12-20T10:00:00Z'),stop[:-1]),
+                                          (dict(DB_STATE='false 0 true 2026-12-20T10:00:00Z'),stop[:-1]),
+                                          (dict(DB_STATE='true 0 false 2026-12-20T10:00:00Z'),stop[:-1]),
+                                          # Only an older shutdown, before the last start, says "Shutdown complete": it does not count.
+                                          (dict(DB_LOG='[ERROR] [MY-000000] mysqld: killed'), stop)]:
+                with self.subTest(environment):
+                    result, log = run(old_docker, allow=True, **environment)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(log, expected)
+
     def test_docker_live_restore_is_enabled_in_the_daemon_file_without_dropping_other_settings(self):
         import base64
         tasks = {task['name']: task for task in yaml.safe_load((ANSIBLE / 'tasks/packages.yml').read_text())}

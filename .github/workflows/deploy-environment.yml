@@ -235,7 +235,8 @@ jobs:
       env:
         GHCR_USERNAME: ${{ github.actor }}
         GHCR_TOKEN: ${{ github.token }}
-      run: ansible-playbook infra/ansible/deploy.yml --extra-vars "@$RUNNER_TEMP/release.json"
+      # Configure deferred a Docker runtime change (maintenance.json): nothing is deployed; the steps below report the deferral.
+      run: '[ -f "$RUNNER_TEMP/maintenance.json" ] || ansible-playbook infra/ansible/deploy.yml --extra-vars "@$RUNNER_TEMP/release.json"'
 
     # tasks/release.yml writes maintenance.json in this job's own temporary folder only when deploy.sh deferred this release, so it cannot come from another run.
     - name: Read whether the release was deferred for planned downtime

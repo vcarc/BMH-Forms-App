@@ -1,5 +1,48 @@
 ---
 # Imported by configure.yml: installs Docker, the AWS CLI and the other host prerequisites.
+
+# A change of the Docker engine or containerd restarts the daemons, which live-restore does not cover across releases: on a server that runs a release, it needs
+# planned downtime. CD passes bmh_allow_planned_downtime (false unless a person ticked "Allow planned downtime"); without it, as when an operator runs this
+# playbook, it is allowed. Not allowed: the requirement is written for CD to report (the deploy job reads maintenance.json) and the play ends here, before
+# anything is changed. Allowed: the stack is stopped cleanly right before the pinned install below. Buildx and Compose restart nothing and never count.
+- name: Read the installed Docker engine and containerd
+  ansible.builtin.command:
+    argv: [dpkg-query, --show, "--showformat=${Package} ${Version}\n", docker-ce, containerd.io]
+  register: bmh_installed_runtime
+  changed_when: false
+  failed_when: false
+
+- name: Look for a release this server runs
+  ansible.builtin.stat:
+    path: "{{ bmh_root }}/current"
+  register: bmh_current_release
+
+- name: Decide whether the Docker runtime changes under a running application
+  ansible.builtin.set_fact:
+    bmh_runtime_change: >-
+      {{ bmh_current_release.stat.exists and not
+         (('docker-ce ' ~ bmh_docker_version ~ bmh_docker_suffix) in bmh_installed_runtime.stdout_lines and
+          ('containerd.io ' ~ bmh_containerd_version ~ bmh_docker_suffix) in bmh_installed_runtime.stdout_lines) }}
+
+- name: Defer the Docker runtime change until planned downtime is allowed
+  when: bmh_runtime_change and not (bmh_allow_planned_downtime | default(true) | bool)
+  block:
+    - name: Record the planned maintenance the Docker runtime change needs
+      ansible.builtin.copy:
+        content: "{{ {'release': bmh_commit | default(''),
+                      'reason': 'the Docker runtime changes (installed: ' ~ (bmh_installed_runtime.stdout_lines | join(', ')) ~ '; pinned: docker-ce ' ~
+                                bmh_docker_version ~ ', containerd.io ' ~ bmh_containerd_version ~ ')',
+                      'services': 'all: Nginx, web, scheduler, phpMyAdmin, MySQL, Redis',
+                      'downtime': 'about 3-6 minutes; run it outside 06:00 UTC (backup), 03:17 and 15:17 UTC (certificate) and Wednesday 03:30 São Paulo (weekly update)',
+                      'maintenance_page': 'no: Nginx stops with the rest of the stack',
+                      'backup': 'required, by hand, before: start the bmh-backup@ service and confirm the backup in S3'} | to_json }}"
+        dest: "{{ lookup('ansible.builtin.env', 'RUNNER_TEMP') }}/maintenance.json"
+        mode: "0600"
+      delegate_to: localhost
+      become: false
+
+    - name: End the configuration before anything is changed
+      ansible.builtin.meta: end_play
 # Ubuntu's base image already has python3, sudo and util-linux (Ansible and become need them to get this far).
 # install_recommends is off, so every package the stack needs is named: apparmor is the one Docker recommends (its default container profile).
 - name: Install system prerequisites
@@ -40,19 +83,72 @@
     filename: docker
     state: present
 
+# A Docker runtime change that is allowed: everything that could stop the install is checked while the site still serves, then the stack stops cleanly.
+# The host lock is held while it stops (a backup or the weekly update that runs finishes first), not during the install: run the maintenance outside the
+# scheduled jobs (see the deferral above). deploy.sh starts the stopped stack again in the same CD run.
+- name: Stop the stack cleanly before the Docker runtime changes
+  when: bmh_runtime_change
+  block:
+    - name: Check that no earlier package installation was left unfinished
+      ansible.builtin.command:
+        argv: [dpkg, --audit]
+      register: bmh_dpkg_audit
+      changed_when: false
+      failed_when: bmh_dpkg_audit.rc != 0 or bmh_dpkg_audit.stdout | length > 0
+
+    - name: Check the free space for the new Docker packages
+      ansible.builtin.assert:
+        that: (ansible_facts.mounts | selectattr('mount', 'equalto', '/') | map(attribute='size_available') | first) >= 2147483648
+        fail_msg: Less than 2 GiB is free on /; nothing was stopped.
+
+    - name: Download the pinned Docker packages while the site still serves
+      ansible.builtin.apt:
+        name: &bmh_docker_packages
+          - "docker-ce={{ bmh_docker_version }}{{ bmh_docker_suffix }}"
+          - "docker-ce-cli={{ bmh_docker_version }}{{ bmh_docker_suffix }}"
+          - "containerd.io={{ bmh_containerd_version }}{{ bmh_docker_suffix }}"
+          - "docker-buildx-plugin={{ bmh_buildx_version }}{{ bmh_docker_suffix }}"
+          - "docker-compose-plugin={{ bmh_compose_version }}{{ bmh_docker_suffix }}"
+        state: present
+        install_recommends: false
+        allow_downgrade: true
+        download_only: true
+
+    # MySQL gets its grace period (stop_grace_period). A clean shutdown is one of this run of the container: it has stopped with exit code 0, was not killed for
+    # memory, and its log since it last started says "Shutdown complete". An older shutdown is before that start, so it never counts.
+    - name: Stop the stack under the host lock and check that MySQL shut down cleanly
+      ansible.builtin.command:
+        argv:
+          - flock
+          - --wait
+          - "900"
+          - /run/lock/bmh-forms-app.lock
+          - bash
+          - -c
+          - |
+            set -euo pipefail
+            current/scripts/compose.sh stop
+            db=$(current/scripts/compose.sh ps --all --quiet db)
+            [ -n "$db" ] || { echo 'There is no database container.' >&2; exit 1; }
+            read -r running code oom started < <(docker inspect --format '{% raw %}{{.State.Running}} {{.State.ExitCode}} {{.State.OOMKilled}} {{.State.StartedAt}}{% endraw %}' "$db")
+            if [ "$running $code $oom" != 'false 0 false' ] || ! docker logs --since "$started" "$db" 2>&1 | grep -q 'Shutdown complete'; then
+              echo "MySQL did not shut down cleanly (running=$running exit=$code oom=$oom): the Docker packages were not changed. The stack is stopped." >&2
+              exit 1
+            fi
+        chdir: "{{ bmh_root }}"
+      become_user: "{{ bmh_user }}"
+      changed_when: true
+
 # The versions are pinned in configure.yml; Docker's own package versions end in the Ubuntu release (for example ~ubuntu.24.04~noble).
 # allow_downgrade makes reverting a version bump a real rollback. Nothing else upgrades these packages: Ubuntu's unattended updates only use Ubuntu's own sources.
+# lock_timeout: an Ubuntu update that holds dpkg is waited for, rather than failing with the stack stopped.
 - name: Install the pinned Docker packages
   ansible.builtin.apt:
-    name:
-      - "docker-ce={{ bmh_docker_version }}{{ bmh_docker_suffix }}"
-      - "docker-ce-cli={{ bmh_docker_version }}{{ bmh_docker_suffix }}"
-      - "containerd.io={{ bmh_containerd_version }}{{ bmh_docker_suffix }}"
-      - "docker-buildx-plugin={{ bmh_buildx_version }}{{ bmh_docker_suffix }}"
-      - "docker-compose-plugin={{ bmh_compose_version }}{{ bmh_docker_suffix }}"
+    name: *bmh_docker_packages
     state: present
     install_recommends: false
     allow_downgrade: true
+    lock_timeout: 600
 
 # live-restore keeps running containers alive while the Docker daemon restarts (a daemon restart no longer stops the site). Other daemon settings are kept.
 # Docker validates the file before it replaces the old one, and a reload (not a restart) applies it, as Docker documents.
