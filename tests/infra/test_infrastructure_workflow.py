@@ -908,6 +908,21 @@ class TestReleaseEnvironmentDeployJob(unittest.TestCase):
         rollback = next(step for step in self.job["steps"] if step["name"] == "Roll back to the previous release")
         self.assertFalse(runs(rollback["if"], {"steps": {"deploy": {"outcome": "success"}, "acceptance": {"outcome": "skipped"}}}, "success"))
 
+    def test_a_deferral_from_configure_skips_the_deploy_playbook(self):
+        step = next(step for step in self.job["steps"] if step["name"] == "Deploy the release with Ansible")
+        with tempfile.TemporaryDirectory(prefix="deploy-guard-") as directory:
+            temp = Path(directory)
+            (temp / "bin").mkdir()
+            (temp / "bin/ansible-playbook").write_text('#!/bin/bash\necho "$*" >> "$RUNNER_TEMP/calls"\n')
+            (temp / "bin/ansible-playbook").chmod(0o755)
+            env = dict(os.environ, RUNNER_TEMP=str(temp), PATH=f"{temp / 'bin'}:{os.environ['PATH']}")
+            subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], env=env, check=True)
+            self.assertEqual((temp / "calls").read_text(), f"infra/ansible/deploy.yml --extra-vars @{temp}/release.json\n")
+            (temp / "calls").unlink()
+            (temp / "maintenance.json").write_text("{}")
+            subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], env=env, check=True)
+            self.assertFalse((temp / "calls").exists())
+
     def test_the_maintenance_report_runs_after_every_finished_deploy_and_can_never_fail_the_run(self):
         workflow, _ = load_workflow("deploy-environment.yml")
         job = workflow["jobs"]["report-maintenance"]
