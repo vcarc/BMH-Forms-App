@@ -82,10 +82,10 @@
     # Docker's key has no version: if Docker republishes it, hash the new file from https://download.docker.com/linux/ubuntu/gpg.
     # Docker is pinned like the downloads above: set the versions to those of `apt-cache madison docker-ce`, without the Ubuntu suffix.
     # Ubuntu does not security-update Docker's packages, so a bump (proved on staging first) is also how its fixes arrive.
-    bmh_docker_version: "5:29.9.3-1"
-    bmh_containerd_version: "2.4.2-3"
-    bmh_buildx_version: "0.38.1-1"
-    bmh_compose_version: "5.7.0-1"
+    bmh_docker_version: "5:29.10.2-1"
+    bmh_containerd_version: "2.4.3-1"
+    bmh_buildx_version: "0.39.1-1"
+    bmh_compose_version: "5.8.1-1"
     bmh_docker_suffix: "~ubuntu.{{ ansible_facts.distribution_version }}~{{ ansible_facts.distribution_release }}"
     # Debian's name for the CPU, used by the apt repository and the CloudWatch agent download (the AWS CLI uses the architecture fact as it is).
     bmh_apt_arch: "{{ 'amd64' if ansible_facts.architecture == 'x86_64' else 'arm64' }}"
