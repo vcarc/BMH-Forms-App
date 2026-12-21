@@ -48,6 +48,9 @@ if '{{.Config.Image}}' in sys.argv:
     print('bmh-app:release1')
 if 'ps' in sys.argv and not os.getenv('BMH_NO_WEB'):
     print('synthetic-web')
+    # During a rolling deploy there are two web containers: 1 MiB after the first, so a reader that stops at the first line gets SIGPIPE every time.
+    if os.getenv('BMH_MANY_WEB'):
+        print('\\n'.join(f'synthetic-web-{n}' for n in range(60000)))
 """,
         )
 
@@ -114,6 +117,20 @@ class TestCreateAdminScript(ScriptTest):
         result = self.run_script(EMAIL, NAME, CPF)
         self.assertEqual(result.returncode, 1)
         self.assertIn("No web container is running; deploy first.", result.stderr)
+        self.assertFalse(any("run" in call["args"] for call in self.commands()))
+
+    def test_admin_with_several_web_containers_uses_the_first(self):
+        self.environment["BMH_MANY_WEB"] = "1"
+        result = self.run_script(EMAIL, NAME, CPF, "--password-stdin", input="password\n")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        [inspect] = [call for call in self.commands() if "{{.Config.Image}}" in call["args"]]
+        self.assertEqual(inspect["args"][-1], "synthetic-web")
+        self.assertEqual(self.commands()[-1]["image"], "bmh-app:release1")
+
+    def test_admin_stops_when_docker_cannot_list_the_containers(self):
+        self.environment["BMH_FAIL_COMMAND"] = "ps -q web"
+        result = self.run_script(EMAIL, NAME, CPF)
+        self.assertNotEqual(result.returncode, 0)
         self.assertFalse(any("run" in call["args"] for call in self.commands()))
 
     def test_admin_without_env_file_fails_before_docker(self):
