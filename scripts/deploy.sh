@@ -407,11 +407,13 @@ update_data_services() {
 }
 
 migrate_database() {
-    local risky=() project phase_before=$phase
+    local risky=() project oneoff phase_before=$phase
     heading 'Migrating the database'
     # A killed deploy can leave its migration container running: never start a second one.
     project=${COMPOSE_PROJECT_NAME:-$(basename "$ROOT")}
-    if [ -n "$(docker ps -q --filter label=com.docker.compose.oneoff=True --filter "label=com.docker.compose.project=${project,,}")" ]; then
+    oneoff=$(docker ps -q --filter label=com.docker.compose.oneoff=True --filter "label=com.docker.compose.project=${project,,}") ||
+        die 'Could not list the one-off containers of this project, so a running migration cannot be ruled out. Nothing was migrated.'
+    if [ -n "$oneoff" ]; then
         die 'A one-off container of this project is still running (an earlier migration?). Inspect it with docker ps, then retry.'
     fi
     if [ "$maintenance" = true ]; then
@@ -727,6 +729,7 @@ defer_planned_downtime_unless_allowed() {
 
 # Visitors see Nginx's maintenance page while the application is stopped, and never reach the new web container before a request has shown that Nginx serves it.
 deploy_with_maintenance_page() {
+    local nginx_running
     path=maintenance
     heading 'Closing the site (visitors see the maintenance page)'
     # What a failure here must put back: nothing has been stopped yet, so the routing as it was keeps the old release serving.
@@ -754,7 +757,10 @@ deploy_with_maintenance_page() {
     # From the moment the routing file names the candidate until a request shows the release being served, the state is unproven: recovery closes the site again.
     phase=routed
     select_upstream "$candidate"
-    if [ -n "$(dc ps -q --status running nginx)" ]; then
+    # Not knowing whether Nginx runs must not skip the proof: the deploy fails here and recovery closes the site again.
+    # A stopped Nginx is started by update_other_services and the release is proven by check_public_https before the deploy succeeds.
+    nginx_running=$(dc ps -q --status running nginx) || die 'Could not tell whether Nginx is running, so the new release was not proven to be served.'
+    if [ -n "$nginx_running" ]; then
         if ! { reload_nginx && drain_nginx && wait_public_release; }; then
             die 'Nginx did not serve the new release over HTTPS after the switch (a reload that succeeds only says the configuration was accepted).'
         fi

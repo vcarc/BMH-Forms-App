@@ -302,6 +302,18 @@ class TestSchema(DeployHarness):
         self.assertEqual(backup, ['backup', 'pre-migration', 'db-old', 'staging', 'synthetic-bucket'])
         self.assertFalse(self.ran(lambda a: '--allow-risky' in a))
 
+    def test_a_migration_is_refused_when_the_one_off_containers_cannot_be_listed(self):
+        (self.root / '.deploy/environment').write_text('BMH_ENVIRONMENT=staging\nBMH_BACKUP_BUCKET=synthetic-bucket\n')
+        self.live(R1)
+        self.state['registry'][R2] = image('r2', schema=2)
+        self.env['BMH_FAIL'] = 'label=com.docker.compose.oneoff=True'
+        result = self.deploy(R2)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('a running migration cannot be ruled out. Nothing was migrated.', result.stderr)
+        self.assertFalse(self.ran(lambda a: 'app.database' in a and '--check' not in a))
+        self.assertEqual(self.state['schema'], 1)
+        self.assertEqual(self.web_images(), [R1])
+
     def test_a_pending_migration_without_the_host_settings_is_refused_before_anything_is_touched(self):
         (self.root / '.deploy/environment').unlink()
         self.live(R1)

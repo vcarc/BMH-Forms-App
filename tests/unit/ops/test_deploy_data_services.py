@@ -383,6 +383,16 @@ class TestClosingTheSite(DeployHarness):
         self.assertEqual([c['id'] for c in self.state['containers'] if c['service'] == 'web' and c['id'] != 'web-old'], [])
         self.assertEqual(self.running('scheduler'), [])
 
+    def test_when_compose_cannot_say_whether_nginx_runs_at_the_switch_the_release_is_not_marked_live_and_the_site_closes_again(self):
+        self.live(R1)
+        self.state['registry'][R2] = image('r2')
+        # The first such query closes the site (it succeeds); the second is at the switch.
+        self.env['BMH_FAIL_NTH'] = '--status running nginx:2'
+        result = self.deploy(R2, '--maintenance')
+        self.assert_closed_and_consistent(result)
+        self.assertIn('Could not tell whether Nginx is running', result.stderr)
+        self.assertIn('on the maintenance page again (a request confirmed it)', result.stderr)
+
     def test_the_proof_verifies_the_certificate_and_skips_it_only_for_the_placeholder_key(self):
         # Verification is the default and an environment variable cannot turn it off. Only a certificate that fails it and has exactly the key the marker names is let
         # through unverified, pinned to that key (the marker is removed by renew-certificate.sh once a trusted certificate was served, but may outlive it).

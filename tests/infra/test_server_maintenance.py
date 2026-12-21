@@ -35,7 +35,9 @@ class MaintenanceCase(unittest.TestCase):
         stubs = {
             # A container query lists one id of the stack (none when STOPPED is set), except the unhealthy filter, which lists one only when UNHEALTHY is
             # set. With OTHER_PROJECT set, a query that does not name the stack's Compose project also lists another project's container.
-            'docker': 'case "$*" in *health=unhealthy*) [ -z "${UNHEALTHY:-}" ] || echo abc ;; *) [ -n "${STOPPED:-}" ] || echo abc ;; esac\n'
+            # DOCKER_FAILS_ON: a query whose arguments contain this text fails (Docker could not answer).
+            'docker': 'case "$*" in *"${DOCKER_FAILS_ON:-no such text}"*) exit 1 ;; esac\n'
+                      'case "$*" in *health=unhealthy*) [ -z "${UNHEALTHY:-}" ] || echo abc ;; *) [ -n "${STOPPED:-}" ] || echo abc ;; esac\n'
                       'case "$*" in *label=com.docker.compose.project=bmh-forms-app*) ;; *) [ -z "${OTHER_PROJECT:-}" ] || echo other ;; esac',
             'curl': 'exit "${CURL_RC:-0}"',
             'openssl': 'case "$1" in s_client) ;; x509) exit "${CERT_RC:-0}" ;; esac',
@@ -71,7 +73,8 @@ class TestHealthCheck(MaintenanceCase):
         self.assertEqual(self.alerts(), [])
 
     def test_each_problem_sends_exactly_one_alert_and_fails_the_unit(self):
-        for problem in ({'UNHEALTHY': '1'}, {'CURL_RC': '22'}, {'CERT_RC': '1'}):
+        # A Docker that cannot list the unhealthy containers is a problem, never "none unhealthy".
+        for problem in ({'UNHEALTHY': '1'}, {'DOCKER_FAILS_ON': 'health=unhealthy'}, {'CURL_RC': '22'}, {'CERT_RC': '1'}):
             with self.subTest(problem=problem):
                 self.calls.write_text('')
                 result = self.run_script('check', **problem)

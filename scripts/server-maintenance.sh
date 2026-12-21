@@ -46,13 +46,14 @@ trap finish EXIT
 
 # Every container of the stack is running and none is unhealthy.
 containers_are_healthy() {
-  local service project
+  local service project unhealthy
   project=$(bmh_project)
   for service in web scheduler nginx db redis; do
     [ -n "$(docker ps -q --filter "label=com.docker.compose.project=$project" \
       --filter "label=com.docker.compose.service=$service" --filter status=running)" ] || { echo "$service is not running"; return 1; }
   done
-  [ -z "$(docker ps -q --filter "label=com.docker.compose.project=$project" --filter health=unhealthy)" ] || { echo "a container is unhealthy"; return 1; }
+  unhealthy=$(docker ps -q --filter "label=com.docker.compose.project=$project" --filter health=unhealthy) || { echo "the containers could not be listed"; return 1; }
+  [ -z "$unhealthy" ] || { echo "a container is unhealthy"; return 1; }
 }
 
 site_answers() {
