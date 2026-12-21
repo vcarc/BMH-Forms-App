@@ -50,7 +50,8 @@ dc() { docker compose --project-directory "$ROOT" --env-file "$RELEASE/versions.
 # For one-off commands: run the image the web container runs now.
 bmh_use_running_web_image() {
     local web
-    web=$(dc ps -q web | head -n 1)
+    web=$(dc ps -q web)
+    web=${web%%$'\n'*}
     [ -n "$web" ] || die 'No web container is running; deploy first.'
     BMH_APP_IMAGE=$(docker inspect -f '{{.Config.Image}}' "$web")
     export BMH_APP_IMAGE
@@ -74,7 +75,7 @@ drain_nginx() {
     for ((count = 0; count < 330; count++)); do
         workers=$(worker_pids) || return 1
         for pid in $draining_workers; do
-            if printf '%s\n' "$workers" | grep -qxF "$pid"; then sleep 1; continue 2; fi
+            if grep -qxF "$pid" <<< "$workers"; then sleep 1; continue 2; fi
         done
         return 0
     done
@@ -116,7 +117,8 @@ maintenance_page_served() {
     for _ in $(seq 1 "${BMH_SMOKE_ATTEMPTS:-15}"); do
         if bmh_probe_public "$headers"; then
             status=$(sed -n '1s/^HTTP\/[0-9.]* \([0-9]*\).*/\1/p' "$headers" | tr -d '\r')
-            if [ "$status" = 503 ] && tr -d '\r' < "$headers" | grep -iq '^retry-after:' && ! tr -d '\r' < "$headers" | grep -iq '^x-bmh-release:'; then
+            # grep reads the file itself: a pipe into grep -q can die of SIGPIPE, and pipefail would turn that into a wrong answer (negated, a false "served").
+            if [ "$status" = 503 ] && grep -iq '^retry-after:' "$headers" && ! grep -iq '^x-bmh-release:' "$headers"; then
                 rm -f "$headers" "$STATE/probe.error"
                 return 0
             fi
