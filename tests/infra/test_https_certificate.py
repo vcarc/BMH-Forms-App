@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 OLD = ':'.join(['AA'] * 32)
 NEW = ':'.join(['BB'] * 32)
 
-DOCKER = """import json, os, sys
+DOCKER = """import json, os, subprocess, sys
 from pathlib import Path
 state = Path(os.environ['BMH_STATE'])
 args = sys.argv[1:]
@@ -33,6 +33,11 @@ if command == 'run':
         sys.exit(int(os.environ.get('RESTORE_RC', '0')))
     if '.good.new' in text:
         sys.exit(0)
+    if '--entrypoint sh' in text and os.environ.get('CERTBOT_LIVE'):
+        # The publication script itself, run by sh with Certbot's folders moved into the test and the container's openssl played by CERTBOT_BIN.
+        script = args[args.index('-ec') + 1].replace('/etc/letsencrypt', os.environ['CERTBOT_LIVE']).replace('/published', os.environ['CERTBOT_PUBLISHED'])
+        environment = dict(os.environ, PATH=os.environ['CERTBOT_BIN'] + os.pathsep + os.environ['PATH'])
+        sys.exit(subprocess.run(['sh', '-ec', script] + args[args.index('-ec') + 2:], env=environment).returncode)
     if '--entrypoint sh' in text:
         if os.environ.get('PUBLISH_RC', '0') != '0':
             print('The certificate expires within a day.', file=sys.stderr)
@@ -61,6 +66,23 @@ if not served.exists():
     sys.exit(1)
 print('sha256 Fingerprint=' + served.read_text())
 """
+
+# The container's openssl: the certificate and the key files each name their public key ("key=<name>"); OPENSSL_FAIL lists the commands that fail.
+CONTAINER_OPENSSL = """import os, sys
+args = sys.argv[1:]
+def failing(name):
+    return name in os.environ.get('OPENSSL_FAIL', '').split()
+def public_key(path):
+    return open(path).read().split('key=')[1].split()[0]
+if args[0] == 'x509' and '-pubkey' in args:
+    sys.exit(1) if failing('x509-pubkey') else print('PUBLIC ' + public_key(args[args.index('-in') + 1]))
+elif args[0] == 'pkey':
+    sys.exit(1) if failing('pkey') else print('PUBLIC ' + public_key(args[args.index('-in') + 1]))
+elif '-checkhost' in args:
+    sys.exit(1) if failing('checkhost') else print('Hostname ' + args[-1] + ' does match certificate')
+elif '-fingerprint' in args:
+    print('sha256 Fingerprint=%(new)s')
+""" % {'new': NEW}
 
 
 class TestRenewCertificate(unittest.TestCase):
@@ -153,6 +175,42 @@ class TestRenewCertificate(unittest.TestCase):
         self.assertIn('expires within a day', result.stderr)
         self.assertEqual(self.ran('nginx -t'), [])
         self.assertTrue((self.root / 'nginx/tls/.placeholder').exists())
+
+    def publish_with(self, certificate_key, private_key, failing=''):
+        """Runs the real publication script against a certificate and a key with these public keys."""
+        live = self.root / 'letsencrypt/live/staging.example.test'
+        live.mkdir(parents=True)
+        (self.root / 'published').mkdir()
+        (live / 'fullchain.pem').write_text(f'certificate key={certificate_key}\n')
+        (live / 'privkey.pem').write_text(f'private key={private_key}\n')
+        (self.root / 'cbin').mkdir()
+        path = self.root / 'cbin/openssl'
+        path.write_text(f'#!{sys.executable}\n' + CONTAINER_OPENSSL)
+        path.chmod(0o755)
+        return self.run_script(CERTBOT_LIVE=str(self.root / 'letsencrypt'), CERTBOT_PUBLISHED=str(self.root / 'published'),
+                               CERTBOT_BIN=str(self.root / 'cbin'), OPENSSL_FAIL=failing)
+
+    def test_a_certificate_with_its_own_key_is_published_and_served(self):
+        result = self.publish_with('one', 'one')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('The certificate bundle is published.', result.stdout)
+        self.assertTrue((self.root / 'published/bundle.pem').exists())
+
+    def test_a_key_that_does_not_belong_or_cannot_be_read_is_never_published(self):
+        # Before, both openssl commands failing compared two empty results as equal.
+        for certificate_key, private_key, failing, message in [
+                ('one', 'two', '', 'The private key does not belong to the certificate.'),
+                ('one', 'one', 'x509-pubkey', 'The certificate could not be read.'),
+                ('one', 'one', 'pkey', 'The private key could not be read.'),
+                ('one', 'one', 'x509-pubkey pkey', 'The certificate could not be read.'),
+                ('one', 'one', 'checkhost', 'The certificate could not be read.')]:
+            with self.subTest(failing=failing or 'mismatch'):
+                self.setUp()
+                result = self.publish_with(certificate_key, private_key, failing)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertFalse((self.root / 'published/bundle.pem').exists())
+                self.assertEqual(self.ran('nginx'), [])
 
     def test_a_failed_issue_stops_before_anything_is_published(self):
         result = self.run_script(CERTBOT_RC='1')
