@@ -69,5 +69,35 @@ class TestDrainNginx(NginxProbeCase):
         self.assertEqual(self.sleeps(), 0)
 
 
+class TestRouteWithNginxState(NginxProbeCase):
+    """Nginx running, stopped, or its state unknown (Compose fails): only a running Nginx is reloaded, and an unknown state is a failure."""
+    STUBS = ('mkdir -p "$STATE/routing"\n'
+             'dc() { [ "$*" = "ps -q --status running nginx" ] || return 9; case $NGINX in up) echo nginx-id ;; down) ;; *) return 1 ;; esac; }\n'
+             'for step in bmh_route_to_maintenance reload_nginx drain_nginx maintenance_page_served; do\n'
+             '  eval "$step() { echo $step >> \\"\\$TEMP/steps\\"; }"\n'
+             'done\n')
+
+    def run_with(self, nginx, call):
+        result = subprocess.run(
+            ["bash", "-c", f'set -euo pipefail\n. "{ROOT}/scripts/lib.sh"\nSTATE="$TEMP"\n{self.STUBS}{call}'],
+            env=dict(os.environ, TEMP=str(self.temp), NGINX=nginx), capture_output=True, text=True, timeout=60)
+        steps = self.temp / "steps"
+        done = steps.read_text().split() if steps.exists() else []
+        steps.unlink(missing_ok=True)
+        return result.returncode, done
+
+    def test_closing_the_site_reloads_and_proves_only_a_running_nginx_and_fails_when_its_state_is_unknown(self):
+        self.assertEqual(self.run_with("up", "bmh_apply_maintenance_route"),
+                         (0, ["bmh_route_to_maintenance", "reload_nginx", "drain_nginx", "maintenance_page_served"]))
+        self.assertEqual(self.run_with("down", "bmh_apply_maintenance_route"), (0, ["bmh_route_to_maintenance"]))
+        self.assertEqual(self.run_with("unknown", "bmh_apply_maintenance_route"), (1, ["bmh_route_to_maintenance"]))
+
+    def test_putting_the_route_back_reloads_only_a_running_nginx_and_fails_when_its_state_is_unknown(self):
+        for nginx, expected in [("up", (0, ["reload_nginx", "drain_nginx"])), ("down", (0, [])), ("unknown", (1, []))]:
+            with self.subTest(nginx=nginx):
+                self.assertEqual(self.run_with(nginx, "bmh_restore_route 'server web-old:5000;'"), expected)
+                self.assertEqual((self.temp / "routing/web.conf").read_text(), "server web-old:5000;\n")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -447,6 +447,21 @@ class TestClosingTheSite(DeployHarness):
         self.assertEqual(self.web_images(), [R1])
         self.assertFalse((self.root / '.deploy/new-release-live').exists())
 
+    def test_when_compose_cannot_say_whether_nginx_runs_the_site_is_not_taken_for_closed_and_nothing_stops(self):
+        self.live(R1)
+        self.state['registry'][R2] = image('r2')
+        (self.root / '.deploy/routing').mkdir()
+        (self.root / '.deploy/routing/web.conf').write_text('server web-old:5000;\n')
+        self.env['BMH_FAIL'] = '--status running nginx'
+        result = self.deploy(R2, '--maintenance')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Nginx could not be switched to the maintenance page', result.stderr)
+        # Putting the route back cannot confirm Nginx loaded it either: the warning says what is then unknown.
+        self.assertIn('the previous routing could not be put back and loaded', result.stderr)
+        self.assertFalse(self.ran(lambda a: compose_command(a)[:1] == ['stop']))
+        self.assertEqual(self.web_images(), [R1])
+        self.assertFalse((self.root / '.deploy/new-release-live').exists())
+
     def test_a_reload_that_fails_when_the_new_release_is_switched_in_closes_the_site_again(self):
         self.live(R1)
         self.state['registry'][R2] = image('r2')
