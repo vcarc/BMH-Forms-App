@@ -11,7 +11,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 NEW, OLD = "b" * 40, "a" * 40
-MAINTENANCE = json.dumps({"release": NEW, "reason": "the MySQL container changes (image or settings)", "services": "web, scheduler, phpMyAdmin, MySQL",
+MAINTENANCE = json.dumps({"release": NEW, "reason": "the Docker runtime changes (installed: docker-ce 5:29.9.3-1~ubuntu.24.04~noble)", "services": "web, scheduler, phpMyAdmin, MySQL",
                           "downtime": "about 2-5 minutes", "maintenance_page": "yes: visitors see the maintenance page",
                           "backup": "taken automatically before MySQL changes"})
 # The stand-in answers what the script asks with the fixture: the open issue, its body and GitHub's compare status; every call is logged with its stdin.
@@ -68,7 +68,9 @@ class MaintenanceIssueCase(unittest.TestCase):
         [create] = self.writes()
         self.assertEqual(create["args"][:6], ["issue", "create", "--title", "Planned maintenance: staging", "--body-file", "-"])
         self.assertEqual(create["args"][6:], ["--assignee", "owner"])
-        for fact in ("the MySQL container changes", "web, scheduler, phpMyAdmin, MySQL", "about 2-5 minutes", "yes: visitors see the maintenance page",
+        # A ~ is escaped: two of them would render the text between them as strikethrough.
+        self.assertIn("docker-ce 5:29.9.3-1\\~ubuntu.24.04\\~noble)", create["stdin"])
+        for fact in ("the Docker runtime changes", "web, scheduler, phpMyAdmin, MySQL", "about 2-5 minutes", "yes: visitors see the maintenance page",
                      "taken automatically before MySQL changes", "actions/runs/9", "Allow planned downtime", f"<!-- bmh-pending-revision: {NEW} -->"):
             self.assertIn(fact, create["stdin"])
 
