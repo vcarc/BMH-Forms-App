@@ -47,8 +47,9 @@ publish() {
         domain=$1 trust=$2
         live=/etc/letsencrypt/live/$domain
         [ -s "$live/fullchain.pem" ] && [ -s "$live/privkey.pem" ] || { echo "Certbot has no certificate for $domain." >&2; exit 1; }
-        [ "$(openssl x509 -in "$live/fullchain.pem" -noout -pubkey | sha256sum)" = "$(openssl pkey -in "$live/privkey.pem" -pubout | sha256sum)" ] ||
-            { echo "The private key does not belong to the certificate." >&2; exit 1; }
+        cert_key=$(openssl x509 -in "$live/fullchain.pem" -noout -pubkey) || { echo "The certificate could not be read." >&2; exit 1; }
+        key=$(openssl pkey -in "$live/privkey.pem" -pubout) || { echo "The private key could not be read." >&2; exit 1; }
+        [ "$cert_key" = "$key" ] || { echo "The private key does not belong to the certificate." >&2; exit 1; }
         openssl x509 -in "$live/fullchain.pem" -noout -checkend 86400 > /dev/null || { echo "The certificate expires within a day." >&2; exit 1; }
         host=$(openssl x509 -in "$live/fullchain.pem" -noout -checkhost "$domain") || { echo "The certificate could not be read." >&2; exit 1; }
         case $host in *"does match"*) ;; *) echo "The certificate is not for $domain." >&2; exit 1 ;; esac
