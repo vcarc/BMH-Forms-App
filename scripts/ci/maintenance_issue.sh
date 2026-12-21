@@ -27,8 +27,8 @@ includes_pending() {
   [ "$status" = ahead ] || [ "$status" = identical ]
 }
 
-# One fact of what deploy.sh reported.
-field() { jq -r --arg key "$1" '.[$key] // "unknown"' <<< "$MAINTENANCE"; }
+# One fact of what deploy.sh reported, with ~ escaped: package versions (5:29.9.3-1~ubuntu.24.04~noble) would otherwise render as strikethrough.
+field() { jq -r --arg key "$1" '.[$key] // "unknown" | gsub("~"; "\\~")' <<< "$MAINTENANCE"; }
 
 body() {
   cat <<EOF
