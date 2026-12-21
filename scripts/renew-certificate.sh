@@ -50,7 +50,8 @@ publish() {
         [ "$(openssl x509 -in "$live/fullchain.pem" -noout -pubkey | sha256sum)" = "$(openssl pkey -in "$live/privkey.pem" -pubout | sha256sum)" ] ||
             { echo "The private key does not belong to the certificate." >&2; exit 1; }
         openssl x509 -in "$live/fullchain.pem" -noout -checkend 86400 > /dev/null || { echo "The certificate expires within a day." >&2; exit 1; }
-        openssl x509 -in "$live/fullchain.pem" -noout -checkhost "$domain" | grep -q "does match" || { echo "The certificate is not for $domain." >&2; exit 1; }
+        host=$(openssl x509 -in "$live/fullchain.pem" -noout -checkhost "$domain") || { echo "The certificate could not be read." >&2; exit 1; }
+        case $host in *"does match"*) ;; *) echo "The certificate is not for $domain." >&2; exit 1 ;; esac
         [ "$trust" = no ] || openssl verify -untrusted "$live/fullchain.pem" -verify_hostname "$domain" "$live/fullchain.pem" > /dev/null ||
             { echo "The certificate does not chain to a trusted root." >&2; exit 1; }
         fingerprint() { openssl x509 -in "$1" -noout -fingerprint -sha256 | sed "s/.*=//"; }
