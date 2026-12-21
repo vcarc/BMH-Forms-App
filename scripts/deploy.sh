@@ -140,7 +140,8 @@ planned_hash() {
     printf '%s\n' "$hash"
 }
 
-running_hash() { local c; c=$(dc ps -q "$1"); [ -z "$c" ] || docker inspect -f '{{index .Config.Labels "com.docker.compose.config-hash"}}' "$c"; }
+# Empty when the service has no container; fails when Compose or Docker cannot answer (never read as "no container").
+running_hash() { local c; c=$(dc ps -q "$1") || return 1; [ -z "$c" ] || docker inspect -f '{{index .Config.Labels "com.docker.compose.config-hash"}}' "$c"; }
 
 # $1 service, $2 hash of the running container, $3 hash of the definition on disk (both known).
 # True when the running container no longer matches its definition; says why.
@@ -165,13 +166,14 @@ mysql_series() {
 
 # Nginx's upstream names one web container. A container that Docker restarts can get another address, so Nginx looks the name up again (`resolve`, in Docker's
 # DNS) instead of keeping the address it found when it loaded its configuration. The shared zone is what `resolve` needs.
+# Each step is checked: called from a condition (a rollback), set -e does not apply, and a failed write must not let a reload load the old file as if it were new.
 write_upstream() {
     {
         printf 'resolver 127.0.0.11 valid=5s ipv6=off;\nresolver_timeout 5s;\nzone flask_app 64k;\n'
         printf '%s\n' "$@"
-    } > "$STATE/routing/web.conf.new"
-    chmod 644 "$STATE/routing/web.conf.new"
-    mv "$STATE/routing/web.conf.new" "$STATE/routing/web.conf"
+    } > "$STATE/routing/web.conf.new" &&
+        chmod 644 "$STATE/routing/web.conf.new" &&
+        mv "$STATE/routing/web.conf.new" "$STATE/routing/web.conf" || return 1
 }
 
 upstream_server() {
@@ -242,8 +244,9 @@ detect_data_service_changes() {
     if [ -z "$(dc ps -q --status running db)" ] || [ -z "$(dc ps -q --status running redis)" ]; then
         dc up -d --wait --no-recreate db redis
     fi
-    db_hash_before=$(running_hash db) || die 'Could not read the configuration label of the db container.'
-    redis_hash_before=$(running_hash redis) || die 'Could not read the configuration label of the redis container.'
+    # Both were just started: an empty hash is a failure to read it, never "unchanged".
+    db_hash_before=$(running_hash db) && [ -n "$db_hash_before" ] || die 'Could not read the configuration label of the db container.'
+    redis_hash_before=$(running_hash redis) && [ -n "$redis_hash_before" ] || die 'Could not read the configuration label of the redis container.'
     if data_service_changed db "$db_hash_before" "$db_hash_planned"; then db_changed=true; fi
     if data_service_changed redis "$redis_hash_before" "$redis_hash_planned"; then redis_changed=true; fi
 }

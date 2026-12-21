@@ -84,6 +84,12 @@ class TestHealthCheck(MaintenanceCase):
                 self.assertIn('--topic-arn arn:aws:sns:us-east-1:000000000000:bmh-staging-backup-alerts', alerts[0])
                 self.assertIn('--region us-east-1', alerts[0])
 
+    def test_a_docker_that_cannot_list_unhealthy_containers_fails_the_check_for_that_reason(self):
+        result = self.run_script('check', DOCKER_FAILS_ON='health=unhealthy')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('Problem: the containers could not be listed', result.stdout + result.stderr)
+        self.assertEqual(len(self.alerts()), 1)
+
     def test_containers_of_another_compose_project_are_ignored(self):
         # Its unhealthy container is not this stack's problem, and its running service does not stand in for one that stopped here.
         result = self.run_script('check', OTHER_PROJECT='1')

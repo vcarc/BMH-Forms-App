@@ -310,6 +310,9 @@ class TestSchema(DeployHarness):
         result = self.deploy(R2)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('a running migration cannot be ruled out. Nothing was migrated.', result.stderr)
+        # The refusal comes from the failed listing itself (asked, and failed), not from an earlier error.
+        self.assertTrue(self.ran(lambda a: 'label=com.docker.compose.oneoff=True' in a))
+        self.assertNotIn('bad substitution', result.stderr)
         self.assertFalse(self.ran(lambda a: 'app.database' in a and '--check' not in a))
         self.assertEqual(self.state['schema'], 1)
         self.assertEqual(self.web_images(), [R1])

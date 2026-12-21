@@ -99,5 +99,63 @@ class TestRouteWithNginxState(NginxProbeCase):
                 self.assertEqual((self.temp / "routing/web.conf").read_text(), "server web-old:5000;\n")
 
 
+class TestRoutingFileWrites(NginxProbeCase):
+    """A routing file that cannot be written, made readable or moved into place: nothing is reloaded, no success is reported, the old file stays whole.
+
+    The failures do not depend on file permissions (tests may run as root): the new file's name is taken by a folder, or chmod and mv fail as shell functions.
+    """
+    FAILURES = {
+        "write": 'mkdir -p "$STATE/routing/web.conf.new"\n',
+        "chmod": 'chmod() { return 1; }\n',
+        "mv": 'mv() { return 1; }\n',
+    }
+
+    def run_with(self, failure, call):
+        routing = self.temp / "routing"
+        routing.mkdir(exist_ok=True)
+        (routing / "web.conf").write_text("server before:5000;\n")
+        stubs = ('dc() { echo nginx-id; }\n'
+                 'for step in reload_nginx drain_nginx maintenance_page_served; do eval "$step() { echo $step >> \\"\\$TEMP/steps\\"; }"; done\n')
+        result = subprocess.run(
+            ["bash", "-c", f'set -euo pipefail\n. "{ROOT}/scripts/lib.sh"\nSTATE="$TEMP"\n{stubs}{self.FAILURES[failure]}'
+                           f'if {call}; then echo REPORTED-SUCCESS; else echo REPORTED-FAILURE; fi'],
+            env=dict(os.environ, TEMP=str(self.temp)), capture_output=True, text=True, timeout=60)
+        steps = self.temp / "steps"
+        return result.stdout.strip(), steps.exists(), (routing / "web.conf").read_text()
+
+    def test_a_failed_write_never_reloads_or_reports_the_route_as_applied_or_put_back(self):
+        for failure in self.FAILURES:
+            for call in ("bmh_apply_maintenance_route", "bmh_restore_route 'server web-old:5000;'"):
+                with self.subTest(failure=failure, call=call):
+                    self.setUp()
+                    self.assertEqual(self.run_with(failure, call), ("REPORTED-FAILURE", False, "server before:5000;\n"))
+
+    def test_deploy_sh_write_upstream_fails_on_each_failed_step_and_leaves_the_old_file(self):
+        # write_upstream is what select_upstream returns: a route back in a rollback (`select_upstream && reload_nginx`) never reloads after a failed write.
+        upstream = subprocess.run(["sed", "-n", "/^write_upstream() {/,/^}/p", str(ROOT / "scripts/deploy.sh")], capture_output=True, text=True, check=True).stdout
+        self.assertIn("write_upstream()", upstream)
+        for failure in self.FAILURES:
+            with self.subTest(failure=failure):
+                self.setUp()
+                (self.temp / "upstream.sh").write_text(upstream)
+                self.assertEqual(self.run_with(failure, '{ . "$TEMP/upstream.sh" && write_upstream "server web-old:5000;" && reload_nginx; }'),
+                                 ("REPORTED-FAILURE", False, "server before:5000;\n"))
+        # The same function writes the route whole when nothing fails.
+        self.setUp()
+        (self.temp / "upstream.sh").write_text(upstream)
+        self.FAILURES = {"none": ""}
+        reported, reloaded, route = self.run_with("none", '{ . "$TEMP/upstream.sh" && write_upstream "server web-old:5000;" && reload_nginx; }')
+        self.assertEqual((reported, reloaded), ("REPORTED-SUCCESS", True))
+        self.assertTrue(route.endswith("server web-old:5000;\n"))
+
+    def test_the_routes_are_written_whole_when_nothing_fails(self):
+        for call, route in (("bmh_apply_maintenance_route", "server 127.0.0.1:5000;\n"), ("bmh_restore_route 'server web-old:5000;'", "server web-old:5000;\n")):
+            with self.subTest(call=call):
+                self.setUp()
+                self.FAILURES = {"none": ""}
+                self.assertEqual(self.run_with("none", call), ("REPORTED-SUCCESS", True, route))
+                self.assertFalse((self.temp / "routing/web.conf.new").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

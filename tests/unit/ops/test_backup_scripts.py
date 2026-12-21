@@ -19,6 +19,46 @@ OLD_KEY = "mysql/daily/20300101T000000Z-" + "a" * 32 + ".sql.gz"
 DUMP = fake_backup_cli.GOOD_DUMP.encode()
 
 
+class DatabaseAccountsTests(unittest.TestCase):
+    """scripts/database-accounts.sh: what the check for the container's password files decides, by docker exec's own exit status."""
+
+    def run_accounts(self, test_status):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        work = Path(folder.name)
+        (work / "bin").mkdir()
+        (work / "secrets").mkdir()
+        (work / "secrets/db-backup-password").write_text("A" * 24)
+        # `exec C test -r FILE` exits TEST_STATUS (1: the file is not readable; 125-127: Docker could not run it); the account SQL is only recorded.
+        docker = work / "bin/docker"
+        docker.write_text('#!/bin/sh\ncase "$*" in *"test -r"*) exit "$TEST_STATUS" ;; *mysql*) cat > /dev/null; echo account-sql >> "$LOG" ;; esac\n')
+        docker.chmod(0o755)
+        result = subprocess.run(["bash", str(ROOT / "scripts/database-accounts.sh")], capture_output=True, text=True, timeout=30, env=dict(
+            os.environ, PATH=f"{work / 'bin'}{os.pathsep}{os.environ['PATH']}", BMH_DB_CONTAINER="db-1", BMH_SECRETS_DIR=str(work / "secrets"),
+            TEST_STATUS=str(test_status), LOG=str(work / "log")))
+        return result, (work / "log").exists()
+
+    def test_the_accounts_are_updated_when_the_password_files_are_there(self):
+        result, sql = self.run_accounts(0)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(sql)
+
+    def test_a_container_without_the_password_files_is_left_for_after_its_recreation(self):
+        result, sql = self.run_accounts(1)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("predates the password files", result.stdout)
+        self.assertFalse(sql)
+
+    def test_docker_failing_to_run_the_check_is_a_failure_not_a_legacy_container(self):
+        for status in (125, 126, 127):
+            with self.subTest(status=status):
+                result, sql = self.run_accounts(status)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(f"docker exec exited {status}", result.stderr)
+                self.assertNotIn("predates", result.stdout)
+                self.assertFalse(sql)
+
+
 class BackupScriptTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
