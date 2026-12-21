@@ -418,8 +418,12 @@ class TestHostConfiguration(unittest.TestCase):
                 'apt-get': 'echo "apt download $*" >> "$CALL_LOG"; [ "$FAIL_APT" != download ]',
                 'flock': 'echo "flock $1 $2 $3" >> "$CALL_LOG"; shift 3; exec "$@"',
                 # The database container: its state, and its log since a time (only the log of its last start has the shutdown that counts).
+                # Like a real log, more follows the shutdown line: 1 MiB, more than a pipe holds, so a reader that stops at the first match
+                # (grep -q) always kills `docker logs` with SIGPIPE, which pipefail reports as a failed check after a clean shutdown.
+                # FAIL_LOGS: the log cannot be read (docker logs fails after its output).
                 'docker': 'echo "docker $1" >> "$CALL_LOG"; case "$1" in inspect) echo "$DB_STATE" ;; '
-                          'logs) [ "$3" = 2026-12-20T10:00:00Z ] && printf "%s\\n" "$DB_LOG" || echo "[System] mysqld: Shutdown complete (old)" ;; esac',
+                          'logs) { [ "$3" = 2026-12-20T10:00:00Z ] && printf "%s\\n" "$DB_LOG" || echo "[System] mysqld: Shutdown complete (old)"; } || exit; '
+                          'yes "[Note] [MY-000000] after the shutdown" | head -c 1048576 || exit; [ -z "$FAIL_LOGS" ] ;; esac',
             }
             for name, body in stubs.items():
                 (tools / name).write_text('#!/bin/bash\n' + body + '\n')
@@ -494,7 +498,9 @@ class TestHostConfiguration(unittest.TestCase):
                                           (dict(DB_STATE='false 0 true 2026-12-20T10:00:00Z'),stop[:-1]),
                                           (dict(DB_STATE='true 0 false 2026-12-20T10:00:00Z'),stop[:-1]),
                                           # Only an older shutdown, before the last start, says "Shutdown complete": it does not count.
-                                          (dict(DB_LOG='[ERROR] [MY-000000] mysqld: killed'), stop)]:
+                                          (dict(DB_LOG='[ERROR] [MY-000000] mysqld: killed'), stop),
+                                          # The log cannot be read: no evidence of a clean shutdown, even with the line in what came out.
+                                          (dict(FAIL_LOGS='1'), stop)]:
                 with self.subTest(environment):
                     result, log = run(old_docker, allow=True, **environment)
                     self.assertNotEqual(result.returncode, 0)
