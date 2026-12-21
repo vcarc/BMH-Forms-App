@@ -39,10 +39,11 @@ bmh_project() { printf '%s' "${COMPOSE_PROJECT_NAME:-bmh-forms-app}" | tr '[:upp
 # which its configuration turns into the maintenance page, even after a reboot (a stopped container's name no longer resolves). deploy.sh writes the
 # real container back (select_upstream) when it starts the application again. The same file the rolling deploy rewrites; nothing else is involved.
 bmh_route_to_maintenance() {
-    mkdir -p "$STATE/routing"
-    printf 'server 127.0.0.1:5000;\n' > "$STATE/routing/web.conf.new"
-    chmod 644 "$STATE/routing/web.conf.new"
-    mv "$STATE/routing/web.conf.new" "$STATE/routing/web.conf"
+    # Each step is checked: callers run this from a condition, where set -e does not apply.
+    mkdir -p "$STATE/routing" &&
+        printf 'server 127.0.0.1:5000;\n' > "$STATE/routing/web.conf.new" &&
+        chmod 644 "$STATE/routing/web.conf.new" &&
+        mv "$STATE/routing/web.conf.new" "$STATE/routing/web.conf" || return 1
 }
 
 dc() { docker compose --project-directory "$ROOT" --env-file "$RELEASE/versions.env" --env-file "$ROOT/.env" "$@"; }
@@ -137,7 +138,7 @@ maintenance_page_served() {
 # While Nginx is not running (a first deploy) it will start on the file, so there is nothing to apply or prove yet.
 bmh_apply_maintenance_route() {
     local running
-    bmh_route_to_maintenance
+    bmh_route_to_maintenance || return 1
     # Not knowing whether Nginx runs is a failure, never "not running".
     running=$(dc ps -q --status running nginx) || return 1
     [ -n "$running" ] || return 0
@@ -149,9 +150,9 @@ bmh_apply_maintenance_route() {
 bmh_restore_route() {
     local running
     [ -n "$1" ] || return 1
-    printf '%s\n' "$1" > "$STATE/routing/web.conf.new"
-    chmod 644 "$STATE/routing/web.conf.new"
-    mv "$STATE/routing/web.conf.new" "$STATE/routing/web.conf"
+    printf '%s\n' "$1" > "$STATE/routing/web.conf.new" &&
+        chmod 644 "$STATE/routing/web.conf.new" &&
+        mv "$STATE/routing/web.conf.new" "$STATE/routing/web.conf" || return 1
     running=$(dc ps -q --status running nginx) || return 1
     [ -z "$running" ] || { reload_nginx && drain_nginx; }
 }

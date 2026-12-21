@@ -46,6 +46,19 @@ class TestMaintenanceAndDataServices(DeployHarness):
         self.assertLess(self.backup_index(), self.compose_index('stop', 'web', 'scheduler'))
         self.assertFalse(self.ran(lambda a: 'app.database' in a and '--check' not in a))
 
+    def test_a_database_change_is_never_read_as_unchanged_when_compose_cannot_list_the_container(self):
+        self.live(R2)
+        self.write_versions(DB_VERSION='8.0.99')
+        # The first `ps -q db` reads the running container's configuration hash.
+        self.env['BMH_FAIL_NTH'] = 'ps -q db:1'
+        result = self.deploy(R2)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Could not read the configuration label of the db container.', result.stderr)
+        self.assertFalse(self.ran(lambda a: a[:1] == ['backup']))
+        self.assertFalse(self.ran(lambda a: compose_command(a)[:1] == ['stop']))
+        self.assertEqual(self.running('db')[0]['image'], 'mysql:8.0')
+        self.assertEqual(self.web_images(), [R2])
+
     def test_database_image_change_backs_up_then_restarts_behind_the_maintenance_page(self):
         self.live(R2)
         self.write_versions(DB_VERSION='8.0.99')

@@ -24,10 +24,15 @@ password=$(<"$secret")
 
 # A database container created before the password files were mounted has none. deploy.sh recreates it from the current definition (after its
 # pre-migration backup) and runs this again, so there is nothing to do yet.
-if ! docker exec "$container" test -r /run/secrets/mysql_root_cnf; then
-    echo 'The running database container predates the password files: the backup account is created after it is recreated.'
-    exit 0
-fi
+# Only test's own "not readable" (1) means that; any other status is Docker failing to run the check.
+status=0
+docker exec "$container" test -r /run/secrets/mysql_root_cnf || status=$?
+case $status in
+    0) ;;
+    1) echo 'The running database container predates the password files: the backup account is created after it is recreated.'
+       exit 0 ;;
+    *) die "Could not check the database container for its password files (docker exec exited $status)." ;;
+esac
 
 docker exec -i "$container" mysql --defaults-extra-file=/run/secrets/mysql_root_cnf <<SQL
 DROP USER IF EXISTS 'root'@'%';
