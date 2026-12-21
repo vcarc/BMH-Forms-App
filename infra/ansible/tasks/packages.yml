@@ -133,7 +133,8 @@
             db=$(current/scripts/compose.sh ps --all --quiet db)
             [ -n "$db" ] || { echo 'There is no database container.' >&2; exit 1; }
             read -r running code oom started < <(docker inspect --format '{% raw %}{{.State.Running}} {{.State.ExitCode}} {{.State.OOMKilled}} {{.State.StartedAt}}{% endraw %}' "$db")
-            if [ "$running $code $oom" != 'false 0 false' ] || ! docker logs --since "$started" "$db" 2>&1 | grep -q 'Shutdown complete'; then
+            # Plain grep reads the whole log: grep -q stops at the match, docker logs then dies of SIGPIPE and pipefail fails the check.
+            if [ "$running $code $oom" != 'false 0 false' ] || ! docker logs --since "$started" "$db" 2>&1 | grep 'Shutdown complete' >/dev/null; then
               echo "MySQL did not shut down cleanly (running=$running exit=$code oom=$oom): the Docker packages were not changed. The stack is stopped." >&2
               exit 1
             fi
