@@ -101,18 +101,20 @@
         that: (ansible_facts.mounts | selectattr('mount', 'equalto', '/') | map(attribute='size_available') | first) >= 2147483648
         fail_msg: Less than 2 GiB is free on /; nothing was stopped.
 
+    # ansible.builtin.apt has no download-only mode. apt-get resolves the same exact pins with the same options as the install below (no recommends, downgrades
+    # allowed) and only fills apt's cache: a missing version or too little room for the downloads fails here, before anything is stopped.
     - name: Download the pinned Docker packages while the site still serves
-      ansible.builtin.apt:
-        name: &bmh_docker_packages
+      ansible.builtin.command:
+        argv: "{{ ['apt-get', 'install', '--download-only', '--yes', '--no-install-recommends', '--allow-downgrades'] + bmh_docker_packages }}"
+      vars:
+        # The one list of the pinned packages; the install task below uses the same list.
+        bmh_docker_packages: &bmh_docker_packages
           - "docker-ce={{ bmh_docker_version }}{{ bmh_docker_suffix }}"
           - "docker-ce-cli={{ bmh_docker_version }}{{ bmh_docker_suffix }}"
           - "containerd.io={{ bmh_containerd_version }}{{ bmh_docker_suffix }}"
           - "docker-buildx-plugin={{ bmh_buildx_version }}{{ bmh_docker_suffix }}"
           - "docker-compose-plugin={{ bmh_compose_version }}{{ bmh_docker_suffix }}"
-        state: present
-        install_recommends: false
-        allow_downgrade: true
-        download_only: true
+      changed_when: false
 
     # MySQL gets its grace period (stop_grace_period). A clean shutdown is one of this run of the container: it has stopped with exit code 0, was not killed for
     # memory, and its log since it last started says "Shutdown complete". An older shutdown is before that start, so it never counts.

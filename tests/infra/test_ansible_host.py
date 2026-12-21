@@ -386,6 +386,12 @@ class TestHostConfiguration(unittest.TestCase):
                  'Stop the stack cleanly before the Docker runtime changes', 'Install the pinned Docker packages']
         tasks = [task for task in yaml.safe_load((ANSIBLE / 'tasks/packages.yml').read_text()) if task['name'] in names]
         self.assertEqual([task['name'] for task in tasks], names)  # in this order, with nothing that changes the host between them
+        # The stand-in for apt accepts only what the real module documents, so a parameter it does not have fails here too.
+        from ansible.modules import apt
+        supported = set(yaml.safe_load(apt.DOCUMENTATION)['options'])
+        used = {key for task in yaml.safe_load((ANSIBLE / 'tasks/packages.yml').read_text()) for part in [task, *task.get('block', [])]
+                for key in part.get('ansible.builtin.apt', {})}
+        self.assertLessEqual(used, supported)
 
         def fake_apt(task):
             if 'ansible.builtin.apt' in task:
@@ -400,16 +406,16 @@ class TestHostConfiguration(unittest.TestCase):
             (library / 'fake_apt.py').write_text(
                 'import os\nfrom ansible.module_utils.basic import AnsibleModule\n'
                 'module = AnsibleModule(argument_spec=dict(name=dict(type="list"), state=dict(), install_recommends=dict(type="bool"), allow_downgrade=dict(type="bool"),'
-                ' download_only=dict(type="bool", default=False), lock_timeout=dict(type="int")))\n'
-                'step = "download" if module.params["download_only"] else "install"\n'
-                'open(os.environ["CALL_LOG"], "a").write("apt " + step + " " + " ".join(module.params["name"]) + "\\n")\n'
-                'module.fail_json(msg="apt failed") if os.environ.get("FAIL_APT") == step else module.exit_json(changed=True)\n')
+                ' lock_timeout=dict(type="int")))\n'
+                'open(os.environ["CALL_LOG"], "a").write("apt install " + " ".join(module.params["name"]) + "\\n")\n'
+                'module.fail_json(msg="apt failed") if os.environ.get("FAIL_APT") == "install" else module.exit_json(changed=True)\n')
             (library / 'fake_mounts.py').write_text(
                 'import os\nfrom ansible.module_utils.basic import AnsibleModule\nmodule = AnsibleModule(argument_spec={})\n'
                 'module.exit_json(ansible_facts=dict(mounts=[dict(mount="/boot", size_available=10**12), dict(mount="/", size_available=int(os.environ["FREE"]))]))\n')
             stubs = {
                 'dpkg-query': 'printf "%b" "$INSTALLED"',
                 'dpkg': 'echo "dpkg $*" >> "$CALL_LOG"; printf "%s" "$AUDIT"',
+                'apt-get': 'echo "apt download $*" >> "$CALL_LOG"; [ "$FAIL_APT" != download ]',
                 'flock': 'echo "flock $1 $2 $3" >> "$CALL_LOG"; shift 3; exec "$@"',
                 # The database container: its state, and its log since a time (only the log of its last start has the shutdown that counts).
                 'docker': 'echo "docker $1" >> "$CALL_LOG"; case "$1" in inspect) echo "$DB_STATE" ;; '
@@ -419,7 +425,8 @@ class TestHostConfiguration(unittest.TestCase):
                 (tools / name).write_text('#!/bin/bash\n' + body + '\n')
                 (tools / name).chmod(0o755)
             compose = root / 'releases/r/scripts/compose.sh'
-            compose.write_text('#!/bin/bash\necho "compose $*" >> "$CALL_LOG"\n[ "$1" = ps ] && echo db-container\nexit 0\n')
+            # ALREADY_STOPPED: an earlier attempt stopped the stack, so `stop` finds nothing to stop and no new shutdown happens.
+            compose.write_text('#!/bin/bash\necho "compose $*${ALREADY_STOPPED:+ (nothing running)}" >> "$CALL_LOG"\n[ "$1" = ps ] && echo db-container\nexit 0\n')
             compose.chmod(0o755)
             play = folder / 'play.yml'
             play.write_text(yaml.safe_dump([dict(
@@ -470,6 +477,15 @@ class TestHostConfiguration(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual(log, stop + ['apt install'])
             self.assertIn('flock --wait 900', calls.read_text())
+            # The download resolves the exact pins with the install's options.
+            self.assertIn('apt download install --download-only --yes --no-install-recommends --allow-downgrades docker-ce=5:29.10.2-1~ubuntu.24.04~noble '
+                          'docker-ce-cli=5:29.10.2-1~ubuntu.24.04~noble containerd.io=2.4.3-1~ubuntu.24.04~noble docker-buildx-plugin=0.39.1-1~ubuntu.24.04~noble '
+                          'docker-compose-plugin=5.8.1-1~ubuntu.24.04~noble', calls.read_text())
+            # A retry after an earlier attempt stopped MySQL cleanly: the evidence of that shutdown (exit 0, "Shutdown complete" since its last start) is accepted.
+            result, log = run(old_docker, allow=True, ALREADY_STOPPED='1')
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(log, stop + ['apt install'])
+            self.assertIn('compose stop (nothing running)', calls.read_text())
             # A check that fails before the stop stops nothing; one that fails after it leaves the packages as they are. A wrong state needs no log.
             for environment, expected in [(dict(AUDIT='The following packages are only half configured'), ['dpkg --audit']),
                                           (dict(FREE=str(2 ** 31 - 1)), ['dpkg --audit']),
