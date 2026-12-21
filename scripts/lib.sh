@@ -136,19 +136,24 @@ maintenance_page_served() {
 # The file alone changes nothing until Nginx reloads, and a stopped container's address can be given to its replacement while Nginx still sends requests to it.
 # While Nginx is not running (a first deploy) it will start on the file, so there is nothing to apply or prove yet.
 bmh_apply_maintenance_route() {
+    local running
     bmh_route_to_maintenance
-    [ -n "$(dc ps -q --status running nginx)" ] || return 0
+    # Not knowing whether Nginx runs is a failure, never "not running".
+    running=$(dc ps -q --status running nginx) || return 1
+    [ -n "$running" ] || return 0
     reload_nginx && drain_nginx && maintenance_page_served
 }
 
 # Puts the routing file back as it was ($1, read before the site was closed) and loads it, so the persisted configuration and what Nginx runs agree again.
 # Fails when there is no previous route to put back or Nginx could not load it: the caller must say what is then unknown.
 bmh_restore_route() {
+    local running
     [ -n "$1" ] || return 1
     printf '%s\n' "$1" > "$STATE/routing/web.conf.new"
     chmod 644 "$STATE/routing/web.conf.new"
     mv "$STATE/routing/web.conf.new" "$STATE/routing/web.conf"
-    [ -z "$(dc ps -q --status running nginx)" ] || { reload_nginx && drain_nginx; }
+    running=$(dc ps -q --status running nginx) || return 1
+    [ -z "$running" ] || { reload_nginx && drain_nginx; }
 }
 
 # The one lock of the host: a deploy (and its rollback), the backup, a restore, certificate publication, retention and the weekly update all take it,
