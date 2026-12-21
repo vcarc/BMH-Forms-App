@@ -16,7 +16,7 @@ export GH_REPO=$GITHUB_REPOSITORY TITLE="Planned maintenance: $ENVIRONMENT"
 number=$(gh issue list --state open --limit 200 --json number,title --jq 'map(select(.title == env.TITLE)) | .[0].number // empty')
 
 pending_revision() {
-  gh issue view "$number" --json body --jq .body | sed -n 's/^<!-- bmh-pending-revision: \([0-9a-f]\{40\}\) -->$/\1/p' | head -n 1
+  gh issue view "$number" --json body --jq .body | sed -n 's/^<!-- bmh-pending-revision: \([0-9a-f]\{40\}\) -->$/\1/p' | sed -n 1p
 }
 
 # Whether REVISION is the pending release or a later one.
