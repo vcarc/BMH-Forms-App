@@ -379,6 +379,27 @@ class TestHostConfiguration(unittest.TestCase):
         for forbidden in ('+@all', '+@admin', '+@dangerous', '+config', '+flushall', '+flushdb', '+eval', '+debug', '+shutdown', '+acl', '+subscribe'):
             self.assertNotIn(forbidden, application.split())
 
+    def test_redis_memory_overcommit_is_persisted_and_applied_only_when_the_running_value_differs(self):
+        """The tasks of configure.yml with a stand-in sysctl; the file is written for real (its owner is root: the infra tests run as root)."""
+        names = ['Keep the memory overcommit setting Redis needs', 'Read the running memory overcommit setting', 'Apply it without a reboot']
+        plays = yaml.safe_load((ANSIBLE / 'configure.yml').read_text())
+        tasks = {task['name']: task for task in plays[1]['tasks'][0]['block']}
+        for running, applied in (('0', True), ('1', False)):
+            with self.subTest(running=running), tempfile.TemporaryDirectory() as temporary:
+                folder = Path(temporary)
+                target, calls = folder / '60-bmh-redis.conf', folder / 'calls'
+                (folder / 'sysctl').write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> {calls}\n[ "$1" != -n ] || echo {running}\n')
+                (folder / 'sysctl').chmod(0o755)
+                (folder / 'play.yml').write_text(yaml.safe_dump([dict(name='overcommit', hosts='localhost', gather_facts=False,
+                    vars={'bmh_sysctl_file': str(target)}, environment={'PATH': f'{folder}:{os.environ["PATH"]}'},
+                    tasks=[tasks[name] for name in names])]))
+                result = subprocess.run(['ansible-playbook', '-i', 'localhost,', '-c', 'local', str(folder / 'play.yml')],
+                                        env=dict(os.environ, ANSIBLE_LOCAL_TEMP=str(folder / 'local'), ANSIBLE_REMOTE_TEMP=str(folder / 'remote')),
+                                        capture_output=True, text=True, timeout=90)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual((target.read_text(), target.stat().st_mode & 0o777), ('vm.overcommit_memory = 1\n', 0o644))
+                self.assertEqual(calls.read_text().splitlines(), ['-n vm.overcommit_memory'] + ([f'-p {target}'] if applied else []))
+
     def test_a_docker_runtime_change_is_deferred_or_stops_the_stack_cleanly_before_the_pinned_install(self):
         """The Docker tasks of packages.yml with stand-ins for apt, dpkg, flock, Compose and Docker; each call is logged in order."""
         names = ['Read the installed Docker engine and containerd', 'Look for a release this server runs',

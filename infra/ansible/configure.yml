@@ -117,6 +117,29 @@
         - name: Add swap
           ansible.builtin.import_tasks: tasks/swap.yml
 
+        # Redis forks to save its data, and with the default heuristic the kernel can refuse that fork when memory is committed. 1 grants every allocation,
+        # for every process on the host: when memory really runs out, the kernel ends a process instead of refusing the request.
+        - name: Keep the memory overcommit setting Redis needs
+          ansible.builtin.copy:
+            dest: "{{ bmh_sysctl_file | default('/etc/sysctl.d/60-bmh-redis.conf') }}"
+            content: |
+              vm.overcommit_memory = 1
+            owner: root
+            group: root
+            mode: '0644'
+
+        - name: Read the running memory overcommit setting
+          ansible.builtin.command:
+            argv: [sysctl, -n, vm.overcommit_memory]
+          register: bmh_overcommit
+          changed_when: false
+
+        - name: Apply it without a reboot
+          ansible.builtin.command:
+            argv: [sysctl, -p, "{{ bmh_sysctl_file | default('/etc/sysctl.d/60-bmh-redis.conf') }}"]
+          when: bmh_overcommit.stdout != '1'
+          changed_when: true
+
         - name: Configure directories and environment settings
           ansible.builtin.import_tasks: tasks/configuration.yml
 
