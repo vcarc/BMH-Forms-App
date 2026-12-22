@@ -244,7 +244,7 @@ class TestRenewCertificate(unittest.TestCase):
     def test_the_container_is_hardened_the_way_the_compose_service_is(self):
         compose = (ROOT / 'docker-compose.prod.yml').read_text()
         service = compose[compose.index('  certbot:'):compose.index('secrets:\n  app_db_password')]
-        for setting in ('profiles: [certificates]', 'read_only: true', 'cap_drop: [ALL]', 'no-new-privileges:true', './.deploy/letsencrypt:/etc/letsencrypt'):
+        for setting in ('profiles: [certificates]', 'read_only: true', 'cap_drop: [ALL]', 'no-new-privileges=true', './.deploy/letsencrypt:/etc/letsencrypt'):
             self.assertIn(setting, service)
         self.assertNotIn('restart:', service, 'no loop: systemd starts it')
         # Nginx gets only the published folder, never Certbot's account key and archive.

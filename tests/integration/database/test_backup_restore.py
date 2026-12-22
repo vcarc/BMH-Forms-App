@@ -58,7 +58,7 @@ class TestBackupRestore(unittest.TestCase):
             " && chown 999:999 * && chmod 400 *"
         self.docker("run", "--rm", "--user", "root", "--entrypoint", "sh", "-v", volume + ":/s", image, "-c", script)
         self.docker("run", "-d", "--name", self.container, "--network", "none", "--user", "mysql", "--cap-drop", "ALL",
-                    "--security-opt", "no-new-privileges:true",
+                    "--security-opt", "no-new-privileges=true",
                     "--label", "com.docker.compose.project=" + self.container,
                     "--label", "com.docker.compose.service=db",
                     "--tmpfs", "/var/lib/mysql:uid=999,gid=999", "-v", volume + ":/run/secrets:ro",

@@ -50,7 +50,7 @@ services:
     read_only: true
     cap_drop: [ALL]
     cap_add: [CHOWN, SETUID, SETGID, NET_BIND_SERVICE]
-    security_opt: [no-new-privileges:true]
+    security_opt: [no-new-privileges=true]
     tmpfs:
       - /etc/nginx/conf.d
       - /var/cache/nginx
@@ -98,7 +98,7 @@ services:
     cap_drop: [ALL]
     cap_add: [SYS_CHROOT]
     security_opt:
-      - no-new-privileges:true
+      - no-new-privileges=true
       - seccomp=${BMH_RELEASE_DIR:?Run docker compose through the scripts of a release (scripts/lib.sh sets BMH_RELEASE_DIR)}/deploy/seccomp/chromium.json
     secrets: *app-secrets
     depends_on:
@@ -128,7 +128,7 @@ services:
       SCHEDULER_ENABLED: "true"
     # The scheduler never renders PDFs (pdf_utils is imported only by the results routes): no capabilities, Docker's default seccomp profile.
     cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
+    security_opt: [no-new-privileges=true]
     secrets: *app-secrets
     depends_on:
       db:
@@ -157,7 +157,7 @@ services:
     # migration, backup and restore tests on a real volume.
     user: mysql
     cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
+    security_opt: [no-new-privileges=true]
     # Give MySQL time to flush and shut down cleanly before Docker kills it.
     stop_grace_period: 120s
     environment:
@@ -206,7 +206,7 @@ services:
     # needs DAC_READ_SEARCH to walk appendonlydir; as redis it needs no capability. Measured with new and existing volumes and a restart.
     user: redis
     cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
+    security_opt: [no-new-privileges=true]
     read_only: true
     # The users file holds only the password's hash: default is off, health may only PING, bmh is the application (templates/redis.acl.j2).
     secrets:
@@ -255,7 +255,7 @@ services:
     # login page answering (measured, 5.2.3). read_only is not set: the entrypoint writes there. Login and queries still need the staging check.
     cap_drop: [ALL]
     cap_add: [SETUID, SETGID, NET_BIND_SERVICE, CHOWN, DAC_OVERRIDE]
-    security_opt: [no-new-privileges:true]
+    security_opt: [no-new-privileges=true]
     environment:
       PMA_HOST: db
       PMA_PORT: 3306
@@ -287,7 +287,7 @@ services:
     read_only: true
     cap_drop: [ALL]
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
-    security_opt: [no-new-privileges:true]
+    security_opt: [no-new-privileges=true]
     tmpfs:
       - /var/log/letsencrypt
       - /var/lib/letsencrypt
