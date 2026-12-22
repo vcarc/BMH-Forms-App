@@ -1,10 +1,11 @@
 {# Written by tasks/configuration.yml to .deploy/secrets/redis.acl, which Redis loads (--aclfile). Only the SHA-256 of the password is stored.
-   default is off: nothing logs in without a name. health may only PING (the container health check). bmh is the application: keys and the
+   default is off: nothing logs in without a name. Redis still checks its permissions when it loads the AOF at start, so it keeps the commands that
+   reach the AOF (select, incrby, pexpireat, del) and nothing else. health may only PING (the container health check). bmh is the application: keys and the
    commands the cache, the rate limiter (its Lua scripts) and the cache statistics use, measured with redis-py 5, Flask-Caching 2.1 and
    limits 5.8 on Redis 7.4; no CONFIG, FLUSH*, DEBUG, SHUTDOWN, ACL, EVAL, MODULE, replication or Pub/Sub.
    The key pattern stays ~* on purpose. Redis holds only the cache (db 0, bmh_prod_cache:) and the limiter counters (db 1, LIMITS:), written by this one user, so a
    narrower pattern would protect nothing the application cannot already reach. It would also cost something: a pattern that misses a namespace is a permission error
    the limiter swallows, and rate limiting then silently becomes per-worker memory (shown on Redis 7.4 with the cache prefix alone). The test stack must keep the same rules. #}
-user default off
+user default off ~* -@all +select +incrby +pexpireat +del
 user health on nopass resetkeys resetchannels -@all +ping
 user bmh on #{{ bmh_ssm['/bmh/' ~ bmh_environment ~ '/redis-password'].Value | hash('sha256') }} ~* resetchannels -@all +auth +client|setinfo +client|setname +select +ping +get +mget +set +setnx +setex +del +exists +expire +pexpire +ttl +pttl +incrby +scan +keys +info +script|load +evalsha
