@@ -21,6 +21,7 @@ image='' maintenance=false                    # parse_arguments
 release='' compose_config=''                  # prepare_images
 old_web=''                                    # check_server_is_ready: the running web container, if any
 db_hash_before='' redis_hash_before=''        # detect_data_service_changes
+db_revision_before='' redis_revision_before='' # detect_data_service_changes
 db_changed=false redis_changed=false          # detect_data_service_changes
 pending=false                                 # check_schema: a migration must run
 old_scheduler='' old_pma='' old_image='' old_nginx_image='' web_before=''   # main, before the application is touched
@@ -130,8 +131,8 @@ running_image() { local c; c=$(dc ps -q "$1"); [ -z "$c" ] || docker inspect -f 
 
 # Compose labels each container with the hash of its whole service definition; `config --hash` computes the
 # same for the definition on disk, so they are equal exactly when `up` would keep the container. The environment
-# is part of it: a rotated Redis secret is a real change (a command flag), but MySQL's password only changes
-# with ALTER USER, so a recreate then fails its health check and the app stays stopped.
+# is part of it, and so is the revision of the mounted password and ACL files (the io.bmh.* labels): a rotated
+# secret is a change. MySQL's own accounts are changed by database-accounts.sh before anything is recreated.
 # Fails (status 1) when Compose cannot say: callers must stop the deploy, never read that as "changed".
 planned_hash() {
     local hash
@@ -153,6 +154,25 @@ data_service_changed() {
         echo "$1: the configuration changed (same image)."
     fi
 }
+
+# The revision of the password files a container was created with; empty before configuration revisions.
+revision_of() {
+    local c
+    c=$(dc ps -a -q "$1") || return 1
+    [ -z "$c" ] || docker inspect -f '{{index .Config.Labels "io.bmh.config-revision"}}' "$c"
+}
+
+# Compose with the definition that was running before this deploy: the active release's Compose file and versions.env (a release folder never
+# changes), with the revisions the data containers were created with. Before configuration revisions that file reads the unnamed password files.
+previous_dc() {
+    local release_before=$ROOT/current
+    [ -f "$release_before/docker-compose.prod.yml" ] || release_before=$RELEASE
+    COMPOSE_FILE=$release_before/docker-compose.prod.yml${COMPOSE_FILE#"$RELEASE/docker-compose.prod.yml"} \
+        BMH_RELEASE_DIR=$release_before DB_CONFIG_REVISION=$db_revision_before REDIS_CONFIG_REVISION=$redis_revision_before \
+        docker compose --project-directory "$ROOT" --env-file "$release_before/versions.env" --env-file "$ROOT/.env" "$@"
+}
+
+previous_hash() { previous_dc config --hash="$1" | awk -v s="$1" '$1 == s {print $2}'; }
 
 # MySQL series of an image reference: mysql:9.7.4@sha256:... gives 9.7. Prints nothing for any other form
 # (mysql:latest, mysql:8, a digest alone): an unknown series is never "the same".
@@ -247,6 +267,8 @@ detect_data_service_changes() {
     # Both were just started: an empty hash is a failure to read it, never "unchanged".
     db_hash_before=$(running_hash db) && [ -n "$db_hash_before" ] || die 'Could not read the configuration label of the db container.'
     redis_hash_before=$(running_hash redis) && [ -n "$redis_hash_before" ] || die 'Could not read the configuration label of the redis container.'
+    db_revision_before=$(revision_of db) || die 'Could not read the configuration revision of the db container.'
+    redis_revision_before=$(revision_of redis) || die 'Could not read the configuration revision of the redis container.'
     if data_service_changed db "$db_hash_before" "$db_hash_planned"; then db_changed=true; fi
     if data_service_changed redis "$redis_hash_before" "$redis_hash_planned"; then redis_changed=true; fi
 }
@@ -270,7 +292,28 @@ check_database_root_password() {
 ensure_backup_account() {
     heading 'Checking the database backup account'
     # The script finds secrets next to itself by default, which is the release folder; they are in the state every release shares.
-    BMH_SECRETS_DIR=$STATE/secrets BMH_DB_CONTAINER=$(dc ps -q db) bash "$RELEASE/scripts/database-accounts.sh"
+    BMH_DB_CONTAINER=$(dc ps -q db) bash "$RELEASE/scripts/database-accounts.sh" prepare
+}
+
+# Only after the release serves: everything that runs was recreated from the current configuration, and so is everything a rollback would start.
+# A failure fails the run without undoing the release; running the deploy again finishes it.
+retire_old_passwords() {
+    heading 'Discarding old database passwords'
+    BMH_DB_CONTAINER=$(dc ps -q db) bash "$RELEASE/scripts/database-accounts.sh" finish
+}
+
+# Password and ACL files of revisions that neither the current configuration nor any container of the project uses. The unnamed files of earlier
+# releases are never touched: they are what a rollback to such a release reads.
+remove_unused_secret_files() {
+    local used containers file
+    containers=$(docker ps -a -q --filter "label=com.docker.compose.project=$(bmh_project)") || return 0
+    used=$(sed -n -E 's/^(DB|REDIS)_CONFIG_REVISION=//p' "$ROOT/.env" | tr -d "'\"")
+    # shellcheck disable=SC2086
+    [ -z "$containers" ] || used+=$'\n'$(docker inspect -f '{{range .Mounts}}{{println .Source}}{{end}}' $containers) || return 0
+    for file in "$STATE"/secrets/*.r????????????????; do
+        [ -f "$file" ] || continue
+        grep -qF -- "${file##*.}" <<< "$used" || rm -f -- "$file"
+    done
 }
 
 release_is_running_and_healthy() {
@@ -346,10 +389,10 @@ update_data_services() {
     heading 'Updating MySQL and Redis'
     previous_db=$(running_image db)
     previous_redis=$(running_image redis)
-    # The old definition is not kept on disk. Starting a previous image brings it back only when that
-    # reproduces the running container's hash, which proves that nothing but the image changed.
-    [ "$(DB_VERSION=${previous_db#mysql:} planned_hash db)" = "$db_hash_before" ] || restore_db=false
-    [ "$(REDIS_VERSION=${previous_redis#redis:} planned_hash redis)" = "$redis_hash_before" ] || restore_redis=false
+    # The previous definition is the active release's, with the previous image and configuration revision. It is used only when it reproduces the
+    # running container's hash, which proves it starts exactly what ran.
+    [ "$(DB_VERSION=${previous_db#mysql:} previous_hash db)" = "$db_hash_before" ] || restore_db=false
+    [ "$(REDIS_VERSION=${previous_redis#redis:} previous_hash redis)" = "$redis_hash_before" ] || restore_redis=false
     # A newer mysqld may already have upgraded the data dictionary: only a patch release is restored by itself.
     series=$(mysql_series "$previous_db")
     [ -n "$series" ] && [ "$series" = "$(mysql_series "$(planned_image db)")" ] || restore_db=false
@@ -378,15 +421,15 @@ update_data_services() {
                 die "The new MySQL did not become healthy but is not stopped (state: $state; it may be recovering). Inspect the MySQL logs: scripts/compose.sh logs db. The application stays stopped." ;;
     esac
     case "$failed" in *' db'*) [ "$restore_db" = true ] ||
-        die 'MySQL did not become healthy with the new image or configuration, and the previous one cannot be started by itself: a different MySQL series may have upgraded the data, and a settings change has no previous definition on disk. Do not start the old MySQL by hand; the pre-update backup is in S3 (mysql/pre-migration/). The settings come from docker-compose.prod.yml, versions.env and Parameter Store (rendered into .env by Configure): never edit .env by hand. The application stays stopped.' ;; esac
+        die 'MySQL did not become healthy with the new image or configuration, and the previous one cannot be started by itself: a different MySQL series may have upgraded the data, or the active release does not reproduce the container that ran. Do not start the old MySQL by hand; the pre-update backup is in S3 (mysql/pre-migration/). The settings come from docker-compose.prod.yml, versions.env and Parameter Store (rendered into .env by Configure): never edit .env by hand. The application stays stopped.' ;; esac
     case "$failed" in *' redis'*) [ "$restore_redis" = true ] ||
-        die 'Redis did not become healthy with the new configuration, and its previous definition is not on disk. The settings come from docker-compose.prod.yml, versions.env and Parameter Store (rendered into .env by Configure): never edit .env by hand. The application stays stopped.' ;; esac
+        die 'Redis did not become healthy with the new configuration, and the active release does not reproduce the container that ran. The settings come from docker-compose.prod.yml, versions.env and Parameter Store (rendered into .env by Configure): never edit .env by hand. The application stays stopped.' ;; esac
     for service in $failed; do
         case "$service" in db) restored+="${restored:+, }$previous_db" ;; *) restored+="${restored:+, }$previous_redis" ;; esac
     done
-    echo "MySQL or Redis did not become healthy: restarting the previous image ($restored)." >&2
+    echo "MySQL or Redis did not become healthy: restarting the previous image and configuration ($restored)." >&2
     # shellcheck disable=SC2086
-    DB_VERSION=${previous_db#mysql:} REDIS_VERSION=${previous_redis#redis:} dc up -d --wait --wait-timeout 600 --no-deps ${failed# } ||
+    DB_VERSION=${previous_db#mysql:} REDIS_VERSION=${previous_redis#redis:} previous_dc up -d --wait --wait-timeout 600 --no-deps ${failed# } ||
         die 'The previous images did not start either: inspect the data volumes before anything else.'
     # The previous MySQL/Redis run again; the application is still stopped.
     phase=app_stopped
@@ -861,6 +904,10 @@ main() {
     rm -f "$STATE/$MARKER"
     # A deploy that follows a restore ends the restore: the application runs again.
     rm -f "$STATE/restore-in-progress"
+    # The release is live and recorded: a failure from here on must not close the site or make CD roll it back.
+    phase=finished
+    retire_old_passwords
+    remove_unused_secret_files
     echo "Deployed release $release ($image)."
 }
 

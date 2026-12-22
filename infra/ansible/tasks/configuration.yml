@@ -74,18 +74,20 @@
   changed_when: false
   failed_when: bmh_identity.stdout | trim != 'arn:aws:iam::' ~ bmh_account_id ~ ':user/bmh-server-' ~ bmh_environment
 
-- name: Write the Compose settings
-  ansible.builtin.template:
-    src: env.j2
-    dest: "{{ bmh_root }}/.env"
-    owner: "{{ bmh_user }}"
-    group: "{{ bmh_user }}"
-    mode: '0600'
-  no_log: true
+# A revision names one set of password and ACL files. It changes when a parameter is written again (version and time) or the ACL template changes, and
+# holds nothing derived from a password. Files of an existing revision are never rewritten, so running containers keep what they were created with.
+# A change to what a password or option file below contains, other than a parameter value, must therefore also change the revision.
+- name: Name the configuration revisions
+  ansible.builtin.set_fact:
+    bmh_db_revision: "r{{ (bmh_db_parameters | map(attribute='Version') | list ~ bmh_db_parameters | map(attribute='LastModifiedDate') | list) | hash('sha256') | truncate(16, true, '') }}"
+    bmh_redis_revision: "r{{ (lookup('ansible.builtin.file', playbook_dir ~ '/templates/redis.acl.j2') ~ bmh_redis_parameter.Version ~ bmh_redis_parameter.LastModifiedDate) | hash('sha256') | truncate(16, true, '') }}"
+  vars:
+    bmh_db_parameters: "{{ ['db-user', 'db-password', 'db-root-password', 'db-backup-password'] | map('regex_replace', '^', '/bmh/' ~ bmh_environment ~ '/') | map('extract', bmh_ssm) | list }}"
+    bmh_redis_parameter: "{{ bmh_ssm['/bmh/' ~ bmh_environment ~ '/redis-password'] }}"
 
 # The database and Redis passwords are files, not environment: Docker Compose mounts each one into the containers that need it
 # (docker-compose.prod.yml). They are written by this play from Parameter Store and owned by the deployment user.
-# The backup account's password goes into SQL text, so it is limited to letters and digits (create-secrets.yml makes it so).
+# The backup account's password is limited to letters and digits (create-secrets.yml makes it so).
 - name: Check the passwords fit the files they go into
   ansible.builtin.assert:
     that:
@@ -105,20 +107,19 @@
 
 # Compose bind-mounts these files into the containers (docker-compose.prod.yml), so each is owned by the one user that reads it, readable by it alone:
 # the application user (10001, Dockerfile), mysql (999:999) and redis (999:1000), the ids of their official images.
-# Only db-backup-password stays with the deployment user: scripts/database-accounts.sh on the host reads it.
 - name: Write the password files
   ansible.builtin.copy:
-    dest: "{{ bmh_root }}/.deploy/secrets/{{ item.file }}"
+    dest: "{{ bmh_root }}/.deploy/secrets/{{ item.file }}.{{ item.revision }}"
     content: "{{ item.value }}"
-    owner: "{{ item.owner | default(bmh_user) }}"
-    group: "{{ item.group | default(item.owner | default(bmh_user)) }}"
-    mode: "{{ '0400' if item.owner is defined else '0600' }}"
+    force: false
+    owner: "{{ item.owner }}"
+    group: "{{ item.owner }}"
+    mode: '0400'
   loop:
-    - {file: app-db-password, owner: "10001", value: "{{ bmh_ssm['/bmh/' ~ bmh_environment ~ '/db-password'].Value }}"}
-    - {file: app-redis-password, owner: "10001", value: "{{ bmh_ssm['/bmh/' ~ bmh_environment ~ '/redis-password'].Value }}"}
-    - {file: mysql-db-password, owner: "999", value: "{{ bmh_ssm['/bmh/' ~ bmh_environment ~ '/db-password'].Value }}"}
-    - {file: db-root-password, owner: "999", value: "{{ bmh_ssm['/bmh/' ~ bmh_environment ~ '/db-root-password'].Value }}"}
-    - {file: db-backup-password, value: "{{ bmh_ssm['/bmh/' ~ bmh_environment ~ '/db-backup-password'].Value }}"}
+    - {file: app-db-password, revision: "{{ bmh_db_revision }}", owner: "10001", value: "{{ bmh_ssm['/bmh/' ~ bmh_environment ~ '/db-password'].Value }}"}
+    - {file: app-redis-password, revision: "{{ bmh_redis_revision }}", owner: "10001", value: "{{ bmh_ssm['/bmh/' ~ bmh_environment ~ '/redis-password'].Value }}"}
+    - {file: mysql-db-password, revision: "{{ bmh_db_revision }}", owner: "999", value: "{{ bmh_ssm['/bmh/' ~ bmh_environment ~ '/db-password'].Value }}"}
+    - {file: db-root-password, revision: "{{ bmh_db_revision }}", owner: "999", value: "{{ bmh_ssm['/bmh/' ~ bmh_environment ~ '/db-root-password'].Value }}"}
   loop_control: {label: "{{ item.file }}"}
   no_log: true
 
@@ -126,7 +127,8 @@
 # Inside the quotes of an option file, backslash and double quote need a backslash.
 - name: Write the MySQL client option files
   ansible.builtin.copy:
-    dest: "{{ bmh_root }}/.deploy/secrets/{{ item.file }}"
+    dest: "{{ bmh_root }}/.deploy/secrets/{{ item.file }}.{{ bmh_db_revision }}"
+    force: false
     content: |
       [client]
       user={{ item.user }}
@@ -144,10 +146,21 @@
 - name: Write the Redis users file
   ansible.builtin.template:
     src: redis.acl.j2
-    dest: "{{ bmh_root }}/.deploy/secrets/redis.acl"
+    dest: "{{ bmh_root }}/.deploy/secrets/redis.acl.{{ bmh_redis_revision }}"
+    force: false
     owner: "999"
     group: "1000"
     mode: '0400'
+  no_log: true
+
+# Last of the server files the containers read: .env names the revisions, so they must exist first.
+- name: Write the Compose settings
+  ansible.builtin.template:
+    src: env.j2
+    dest: "{{ bmh_root }}/.env"
+    owner: "{{ bmh_user }}"
+    group: "{{ bmh_user }}"
+    mode: '0600'
   no_log: true
 
 - name: Validate the backup settings that deploy.sh sources

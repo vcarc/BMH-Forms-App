@@ -106,6 +106,9 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+    labels:
+      io.bmh.db-revision: ${DB_CONFIG_REVISION:-}
+      io.bmh.redis-revision: ${REDIS_CONFIG_REVISION:-}
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:5000/health"]
@@ -135,6 +138,9 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+    labels:
+      io.bmh.db-revision: ${DB_CONFIG_REVISION:-}
+      io.bmh.redis-revision: ${REDIS_CONFIG_REVISION:-}
     restart: unless-stopped
     command: ["python", "run_scheduler.py"]
     healthcheck:
@@ -178,6 +184,8 @@ services:
       - mysql_backup_cnf
     volumes:
       - db_data:/var/lib/mysql
+    labels:
+      io.bmh.config-revision: ${DB_CONFIG_REVISION:-}
     restart: unless-stopped
     healthcheck:
       # Query over TCP with the application account: mysqladmin ping can succeed
@@ -213,6 +221,8 @@ services:
       - redis_acl
     volumes:
       - redis_data:/data
+    labels:
+      io.bmh.config-revision: ${REDIS_CONFIG_REVISION:-}
     restart: unless-stopped
     command:
       - redis-server
@@ -300,15 +310,17 @@ services:
       - bmh-network
     logging: *default-logging
 
+# Configure writes each file under the name of its configuration revision and never changes it, so a container keeps the files it was created with until
+# it is recreated. Without a revision (development, tests, releases before revisions) the names are the plain ones.
 secrets:
-  app_db_password: {file: ./.deploy/secrets/app-db-password}
-  app_redis_password: {file: ./.deploy/secrets/app-redis-password}
-  mysql_db_password: {file: ./.deploy/secrets/mysql-db-password}
-  db_root_password: {file: ./.deploy/secrets/db-root-password}
-  redis_acl: {file: ./.deploy/secrets/redis.acl}
-  mysql_root_cnf: {file: ./.deploy/secrets/mysql-root.cnf}
-  mysql_app_cnf: {file: ./.deploy/secrets/mysql-app.cnf}
-  mysql_backup_cnf: {file: ./.deploy/secrets/mysql-backup.cnf}
+  app_db_password: {file: "./.deploy/secrets/app-db-password${DB_CONFIG_REVISION:+.${DB_CONFIG_REVISION}}"}
+  app_redis_password: {file: "./.deploy/secrets/app-redis-password${REDIS_CONFIG_REVISION:+.${REDIS_CONFIG_REVISION}}"}
+  mysql_db_password: {file: "./.deploy/secrets/mysql-db-password${DB_CONFIG_REVISION:+.${DB_CONFIG_REVISION}}"}
+  db_root_password: {file: "./.deploy/secrets/db-root-password${DB_CONFIG_REVISION:+.${DB_CONFIG_REVISION}}"}
+  redis_acl: {file: "./.deploy/secrets/redis.acl${REDIS_CONFIG_REVISION:+.${REDIS_CONFIG_REVISION}}"}
+  mysql_root_cnf: {file: "./.deploy/secrets/mysql-root.cnf${DB_CONFIG_REVISION:+.${DB_CONFIG_REVISION}}"}
+  mysql_app_cnf: {file: "./.deploy/secrets/mysql-app.cnf${DB_CONFIG_REVISION:+.${DB_CONFIG_REVISION}}"}
+  mysql_backup_cnf: {file: "./.deploy/secrets/mysql-backup.cnf${DB_CONFIG_REVISION:+.${DB_CONFIG_REVISION}}"}
 
 volumes:
   db_data:

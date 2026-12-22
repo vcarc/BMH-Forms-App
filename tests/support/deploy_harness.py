@@ -66,9 +66,10 @@ class DeployHarness(unittest.TestCase):
         (self.root / 'scripts/backup.sh').write_text(
             'printf \'{"args": ["backup", "%s", "%s", "%s", "%s"]}\\n\' "$1" "$BMH_DB_CONTAINER" "$BMH_ENVIRONMENT" "${BMH_BACKUP_BUCKET:-}" >> "$BMH_COMMAND_LOG"\n'
             '[ -z "${BMH_FAIL_BACKUP:-}" ]\n')
-        # database-accounts.sh is a recorder too: it only has to be called on every deploy, with the database container and the folder it reads secrets from.
+        # database-accounts.sh is a recorder too: it only has to be called, with its mode and the database container.
         (self.root / 'scripts/database-accounts.sh').write_text(
-            'printf \'{"args": ["database-accounts", "%s", "%s"]}\\n\' "$BMH_DB_CONTAINER" "${BMH_SECRETS_DIR:-}" >> "$BMH_COMMAND_LOG"\n')
+            'printf \'{"args": ["database-accounts", "%s", "%s"]}\\n\' "$1" "$BMH_DB_CONTAINER" >> "$BMH_COMMAND_LOG"\n'
+            '[ "${BMH_FAIL_ACCOUNTS:-}" != "$1" ]\n')
         # The proxy's answer to the host's HTTPS probes, from what the fake Nginx has loaded (state['nginx_route'], set at its creation and by every reload):
         # the maintenance route (127.0.0.1:5000) gives the 503 page with Retry-After, a route to a running web container gives that container's release.
         self.stub('curl', """import json, os, sys

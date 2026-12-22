@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -20,43 +21,118 @@ DUMP = fake_backup_cli.GOOD_DUMP.encode()
 
 
 class DatabaseAccountsTests(unittest.TestCase):
-    """scripts/database-accounts.sh: what the check for the container's password files decides, by docker exec's own exit status."""
+    """scripts/database-accounts.sh against a fake docker that answers for the running container, the current configuration and MySQL."""
 
-    def run_accounts(self, test_status):
+    RUNNING = {"root": "root-old", "app": "app-old", "backup": "backup-old"}
+    DOCKER = r"""#!{python}
+import json, os, sys
+config = json.load(open(os.environ["FAKE_CONFIG"]))
+args = sys.argv[1:]
+with open(os.environ["LOG"], "a") as log:
+    log.write(json.dumps(args) + "\n")
+text = " ".join(args)
+if "test -r" in text:
+    sys.exit(config["test_status"])
+if args[0] == "inspect":
+    print(config["mounted"])
+elif "my_print_defaults" in text:
+    values = config["new" if args[0] == "compose" else "running"]
+    account = text.split("/run/secrets/mysql_")[1].split("_cnf")[0]
+    print("--user=" + (values.get("user", "bmh") if account == "app" else account))
+    print("--password=" + values[account])
+elif "-e SELECT 1" in text:
+    sys.exit(1 if config["refused"] and config["refused"] in text else 0)
+elif "mysql" in args:
+    sql = sys.stdin.read()
+    with open(os.environ["SQL"], "a") as out:
+        out.write(sql)
+    if config["sql_error"]:
+        sys.stderr.write("ERROR 1396 (HY000): Operation failed near " + sql)
+        sys.exit(1)
+"""
+
+    def run_accounts(self, mode="prepare", new=None, running=None, mounted="aaaa", planned="bbbb", test_status=0, refused="", sql_error=False):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         work = Path(folder.name)
         (work / "bin").mkdir()
-        (work / "secrets").mkdir()
-        (work / "secrets/db-backup-password").write_text("A" * 24)
-        # `exec C test -r FILE` exits TEST_STATUS (1: the file is not readable; 125-127: Docker could not run it); the account SQL is only recorded.
         docker = work / "bin/docker"
-        docker.write_text('#!/bin/sh\ncase "$*" in *"test -r"*) exit "$TEST_STATUS" ;; *mysql*) cat > /dev/null; echo account-sql >> "$LOG" ;; esac\n')
+        docker.write_text(self.DOCKER.replace("{python}", sys.executable))
         docker.chmod(0o755)
-        result = subprocess.run(["bash", str(ROOT / "scripts/database-accounts.sh")], capture_output=True, text=True, timeout=30, env=dict(
-            os.environ, PATH=f"{work / 'bin'}{os.pathsep}{os.environ['PATH']}", BMH_DB_CONTAINER="db-1", BMH_SECRETS_DIR=str(work / "secrets"),
-            TEST_STATUS=str(test_status), LOG=str(work / "log")))
-        return result, (work / "log").exists()
+        running = dict(self.RUNNING, **(running or {}))
+        (work / "config.json").write_text(json.dumps({"running": running, "new": dict(running, **(new or {})), "mounted": mounted,
+                                                       "test_status": test_status, "refused": refused, "sql_error": sql_error}))
+        result = subprocess.run(["bash", str(ROOT / "scripts/database-accounts.sh"), mode], capture_output=True, text=True, timeout=30, env=dict(
+            os.environ, PATH=f"{work / 'bin'}{os.pathsep}{os.environ['PATH']}", BMH_DB_CONTAINER="db-1", DB_CONFIG_REVISION=planned,
+            FAKE_CONFIG=str(work / "config.json"), LOG=str(work / "log"), SQL=str(work / "sql")))
+        sql = (work / "sql").read_text() if (work / "sql").exists() else ""
+        log = (work / "log").read_text() if (work / "log").exists() else ""
+        # No password is ever in a command line or in the output.
+        for secret in [*running.values(), *(new or {}).values()]:
+            self.assertNotIn(secret, log + result.stdout + result.stderr)
+        return result, sql
 
-    def test_the_accounts_are_updated_when_the_password_files_are_there(self):
-        result, sql = self.run_accounts(0)
+    def test_an_unchanged_configuration_alters_no_password_but_the_backup_accounts_own(self):
+        result, sql = self.run_accounts(planned="aaaa")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue(sql)
+        self.assertNotIn("RETAIN CURRENT PASSWORD", sql)
+        self.assertNotIn("DISCARD", sql)
+        self.assertIn("ALTER USER 'bmh_backup'@'localhost' IDENTIFIED BY 'backup-old';", sql)
+        self.assertNotIn("ALTER USER 'root'", sql)
+
+    def test_each_changed_password_keeps_the_running_one_beside_the_new_one(self):
+        new = {"root": "root-new", "app": "app-new", "backup": "backup-new"}
+        result, sql = self.run_accounts(new=new)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for name, account in (("'root'@'localhost'", "root"), ("'bmh'@'%'", "app"), ("'bmh_backup'@'localhost'", "backup")):
+            # The running password is made current first, so repeating the step after an interruption cannot lose it.
+            self.assertIn(f"ALTER USER {name} IDENTIFIED BY '{account}-old';\nALTER USER {name} IDENTIFIED BY '{account}-new' RETAIN CURRENT PASSWORD;", sql)
+        self.assertNotIn("DISCARD", sql)
+
+    def test_quotes_backslashes_and_ampersands_stay_inside_the_sql_string(self):
+        result, sql = self.run_accounts(new={"app": "a'b\\c&d"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("IDENTIFIED BY 'a''b\\\\c&d' RETAIN CURRENT PASSWORD;", sql)
+
+    def test_a_renamed_account_or_a_rotation_before_revisions_changes_nothing(self):
+        for label, case, message in (("renamed", {"new": {"user": "other"}}, "db-user changed"),
+                                     ("first rollout", {"new": {"app": "app-new"}, "mounted": ""}, "configuration revisions")):
+            with self.subTest(label):
+                result, sql = self.run_accounts(**case)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(message, result.stderr)
+                self.assertEqual(sql, "")
+
+    def test_a_refused_statement_reports_only_the_error_code(self):
+        result, _ = self.run_accounts(new={"app": "app-new"}, sql_error=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("ERROR 1396 (HY000)", result.stderr)
+
+    def test_old_passwords_are_discarded_only_when_every_account_logs_in(self):
+        result, sql = self.run_accounts("finish")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(sql.count("DISCARD OLD PASSWORD;"), 3)
+        for account in ("mysql_root_cnf", "mysql_app_cnf", "mysql_backup_cnf"):
+            with self.subTest(account):
+                result, sql = self.run_accounts("finish", refused=account)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("no old password was discarded", result.stderr)
+                self.assertEqual(sql, "")
 
     def test_a_container_without_the_password_files_is_left_for_after_its_recreation(self):
-        result, sql = self.run_accounts(1)
+        result, sql = self.run_accounts(test_status=1)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("predates the password files", result.stdout)
-        self.assertFalse(sql)
+        self.assertEqual(sql, "")
 
     def test_docker_failing_to_run_the_check_is_a_failure_not_a_legacy_container(self):
         for status in (125, 126, 127):
             with self.subTest(status=status):
-                result, sql = self.run_accounts(status)
+                result, sql = self.run_accounts(test_status=status)
                 self.assertEqual(result.returncode, 1)
-                self.assertIn(f"docker exec exited {status}", result.stderr)
+                self.assertIn(f"docker exec exit status {status}", result.stderr)
                 self.assertNotIn("predates", result.stdout)
-                self.assertFalse(sql)
+                self.assertEqual(sql, "")
 
 
 class BackupScriptTests(unittest.TestCase):

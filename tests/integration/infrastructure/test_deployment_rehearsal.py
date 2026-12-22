@@ -333,15 +333,27 @@ os.execv({real_openssl!r}, [{real_openssl!r}, *args])
 
     def provision_secrets(self):
         """Configure's own tasks (as root, as on a server) with synthetic parameter values: each file belongs to the one container user that reads it."""
-        value = lambda text: {'Value': text}
         # Registered before anything is made, so a run that stops partway still removes what root already wrote.
         self.addCleanup(self.remove_root_owned_files, '.deploy/secrets', '.deploy/letsencrypt', 'nginx/tls')
-        parameters = {'/bmh/staging/db-user': value('bmh_test'), '/bmh/staging/db-password': value('synthetic-test-user'),
-                      '/bmh/staging/db-root-password': value('synthetic-test-root'), '/bmh/staging/db-backup-password': value('syntheticbackuppassword0123'),
-                      '/bmh/staging/redis-password': value('synthetic-test-redis')}
-        self.ansible(self.tasks('tasks/configuration.yml', 'Create operational directories without changing their contents',
-                                "Create Certbot's private folder", 'Create the secrets directory', 'Write the password files', 'Write the MySQL client option files',
-                                'Write the Redis users file'), bmh_ssm=parameters)
+        self.parameters, self.writes = {}, 0
+        self.write_parameters(**{'db-user': 'bmh_test', 'db-password': 'synthetic-test-user', 'db-root-password': 'synthetic-test-root',
+                                 'db-backup-password': 'syntheticbackuppassword0123', 'redis-password': 'synthetic-test-redis'})
+
+    def write_parameters(self, **values):
+        """What writing a parameter and running Configure does: a new version, then Configure's own tasks, which write the files and name their revisions."""
+        self.writes += 1
+        for name, value in values.items():
+            name = '/bmh/staging/' + name.replace('_', '-')
+            version = self.parameters.get(name, {}).get('Version', 0) + 1
+            self.parameters[name] = {'Value': value, 'Version': version, 'LastModifiedDate': f'2026-12-01T00:00:{self.writes:02d}+00:00'}
+        output = self.ansible(self.tasks('tasks/configuration.yml', 'Create operational directories without changing their contents',
+                                         "Create Certbot's private folder", 'Name the configuration revisions', 'Create the secrets directory',
+                                         'Write the password files', 'Write the MySQL client option files', 'Write the Redis users file') +
+                              [{'ansible.builtin.debug': {'msg': 'REVISIONS {{ bmh_db_revision }} {{ bmh_redis_revision }}'}}], bmh_ssm=self.parameters)
+        revisions = dict(zip(('DB_CONFIG_REVISION', 'REDIS_CONFIG_REVISION'), re.search(r'REVISIONS (r\w+) (r\w+)', output).groups()))
+        self.environment.update(revisions)
+        settings = [line for line in (self.work / '.env').read_text().splitlines() if line.split('=')[0] not in revisions]
+        (self.work / '.env').write_text(''.join(line + '\n' for line in settings + [f'{name}={value}' for name, value in revisions.items()]))
 
     def remove_root_owned_files(self, *folders):
         """The secrets belong to uids 999 and 10001, Certbot's folder and the certificate files to root: only root can remove them.
@@ -963,6 +975,187 @@ os.kill(workers[0], signal.SIGTERM)
     # Steps this machine cannot run; they count as successful when their condition lets them run. Every `uses` step is in the same position.
     NOT_RUN = ('Configure the server with Ansible', 'Check HTTPS, assets and deployed version', 'Collect server diagnostics')
 
+    def redis_counters_and_cache_survive_restart_and_rewrite(self):
+        """The production rate limiter (its Lua scripts, which Redis records as transactions) and a cache entry, read back after Redis replays its file."""
+        def python(code):
+            return self.docker('exec', self.compose('ps', '-q', 'web'), 'python', '-c', """
+import redis
+from limits import parse, storage, strategies
+password = open('/run/secrets/redis_password').read().strip()
+limiter = strategies.FixedWindowRateLimiter(storage.storage_from_string(f'redis://bmh:{password}@redis:6379/1'))
+rule = parse('100/hour')
+""" + code)
+
+        def healthy(container):
+            deadline = time.monotonic() + 60
+            while self.docker('inspect', '-f', '{{.State.Health.Status}}', container) != 'healthy':
+                self.assertLess(time.monotonic(), deadline, 'Redis did not become healthy over its existing data')
+                time.sleep(1)
+
+        redis = lambda database, *args: self.docker('exec', self.compose('ps', '-q', 'redis'), 'redis-cli', '--user', 'bmh', '--pass',
+                                                    'synthetic-test-redis', '--no-auth-warning', '-n', database, *args)
+        hit = lambda times: python(f'for _ in range({times}): assert limiter.hit(rule, "rehearsal")')
+        used = lambda: int(python('print(100 - limiter.get_window_stats(rule, "rehearsal").remaining)'))
+
+        def recreate_and_check(count):
+            before = self.compose('ps', '-q', 'redis')
+            self.compose('up', '-d', '--no-deps', '--force-recreate', 'redis')
+            after = self.compose('ps', '-q', 'redis')
+            self.assertNotEqual(after, before)
+            healthy(after)
+            self.assertEqual(used(), count)
+            key = redis('1', 'keys', 'LIMITS:*rehearsal*')
+            self.assertTrue(key and '\n' not in key, key)
+            self.assertGreater(int(redis('1', 'ttl', key)), 0)                  # still expires: never a counter that blocks for ever
+            self.assertEqual(redis('0', 'keys', 'LIMITS:*'), '')                 # in the limiter's own database
+            self.assertEqual(redis('0', 'get', 'bmh:rehearsal:persisted'), 'synthetic-value')
+            self.assertGreater(int(redis('0', 'ttl', 'bmh:rehearsal:persisted')), 0)
+            self.assertNotIn('errorstat_NOPERM', redis('0', 'info', 'errorstats'))
+            self.assertNotIn('NOPERM', self.docker('logs', after))
+            for login in ((), ('--user', 'default', '--pass', 'synthetic-test-redis')):
+                refused = subprocess.run([self.engine, 'exec', after, 'redis-cli', *login, '--no-auth-warning', 'get', 'bmh:rehearsal:persisted'],
+                                         capture_output=True, text=True, timeout=30, check=False)
+                self.assertNotIn('synthetic-value', refused.stdout)
+                self.assertRegex(refused.stdout + refused.stderr, 'NOAUTH|WRONGPASS')
+
+        hit(3)
+        self.assertEqual(redis('0', 'setex', 'bmh:rehearsal:persisted', '3600', 'synthetic-value'), 'OK')
+        recreate_and_check(3)
+
+        # An AOF rewrite, then more writes after it. No user may ask for one, so this Redis is told to rewrite as soon as the file grows.
+        override = self.work / 'rehearsal.yml'
+        text = override.read_text()
+        production = __import__('yaml').safe_load((ROOT / 'docker-compose.prod.yml').read_text())['services']['redis']['command']
+        command = production + ['--auto-aof-rewrite-min-size', '1kb', '--auto-aof-rewrite-percentage', '1']
+        override.write_text(text.replace('  web: &test-app\n', f'  redis:\n    command: !override {json.dumps(command)}\n  web: &test-app\n', 1))
+        self.compose('up', '-d', '--no-deps', 'redis')
+        healthy(self.compose('ps', '-q', 'redis'))
+        hit(20)
+        deadline = time.monotonic() + 60
+        while not re.search(r'aof_rewrites:[1-9]', redis('0', 'info', 'persistence')) or 'aof_rewrite_in_progress:1' in redis('0', 'info', 'persistence'):
+            self.assertLess(time.monotonic(), deadline, 'Redis did not rewrite its append-only file')
+            hit(1)
+            time.sleep(1)
+        hit(2)
+        total = used()
+        override.write_text(text)
+        recreate_and_check(total)
+
+    def credentials_rotate_without_losing_access(self):
+        """All four passwords, on the deployed stack: deferred, interrupted after MySQL accepted the new ones, a failed start restored, then completed."""
+        old = {'root': 'synthetic-test-root', 'app': 'synthetic-test-user', 'backup': 'syntheticbackuppassword0123'}
+        # Characters SQL and option files must escape, except where the host scripts require letters and digits (the backup account).
+        new = {'root': 'root"two\\ & \'quoted\' $x', 'app': 'app"two\\ & \'quoted\' $x', 'backup': 'rotatedbackuppassword456789'}
+        users = {'root': 'root', 'app': 'bmh_test', 'backup': 'bmh_backup'}
+
+        def logs_in(account, password):
+            option = '[client]\nuser=%s\npassword="%s"\n' % (users[account], password.replace('\\', '\\\\').replace('"', '\\"'))
+            return subprocess.run([self.engine, 'exec', '-i', self.compose('ps', '-q', 'db'), 'sh', '-c',
+                                   'cat > /tmp/login.cnf && mysql --defaults-file=/tmp/login.cnf -e "SELECT 1"; status=$?; rm -f /tmp/login.cnf; exit $status'],
+                                  input=option, capture_output=True, text=True, timeout=30, check=False).returncode == 0
+
+        def assert_accepted(passwords, expected=True):
+            for account, password in passwords.items():
+                self.assertEqual(logs_in(account, password), expected, account)
+
+        def application_reaches_its_services():
+            self.docker('exec', self.compose('ps', '-q', 'web'), 'python', '-c', """
+import pymysql, redis
+read = lambda name: open('/run/secrets/' + name).read()
+pymysql.connect(host='db', user='bmh_test', password=read('db_password'), database='bmh_db').close()
+redis.Redis(host='redis', username='bmh', password=read('redis_password')).ping()
+""")
+
+        def backup_works():
+            count = len(list((self.work / 's3').rglob('*.sql.gz')))
+            self.run_command(['bash', str(self.work / 'current/scripts/backup.sh'), 'manual'], cwd=self.work, env=self.host_environment())
+            self.assertEqual(len(list((self.work / 's3').rglob('*.sql.gz'))), count + 1)
+
+        def deploy_script(release, **environment):
+            return subprocess.run(['bash', str(release / 'scripts/deploy.sh'), self.images[0]], cwd=self.work,
+                                  env=dict(self.environment, **environment), capture_output=True, text=True, timeout=900, check=False)
+
+        secrets = lambda: sorted(path.name for path in (self.work / '.deploy/secrets').iterdir())
+        self.assertEqual(self.running_image(), self.images[0])
+        data = self.sql('SELECT COUNT(*) FROM cvs_member')
+        before = {service: self.compose('ps', '-q', service) for service in ('db', 'redis', 'web')}
+        first_files = secrets()
+        self.write_parameters(db_root_password=new['root'], db_password=new['app'], db_backup_password=new['backup'])
+
+        # Not authorized: nothing changes, and neither does a restart of the containers, which keep the files they were created with.
+        deferred = deploy_script(self.releases[0], BMH_ALLOW_DOWNTIME='0')
+        self.assertEqual(deferred.returncode, 75, deferred.stdout + deferred.stderr)
+        self.docker('restart', before['db'], before['web'])
+        self.data_services_healthy(before['db'], before['web'])
+        assert_accepted(old)
+        assert_accepted(new, False)
+        application_reaches_its_services()
+        backup_works()
+
+        # Interrupted after MySQL accepted the new passwords and before anything was recreated: both work, also after a restart.
+        accounts = dict(self.environment, BMH_DB_CONTAINER=before['db'])
+        for _ in range(2):
+            self.run_command(['bash', str(self.releases[0] / 'scripts/database-accounts.sh'), 'prepare'], cwd=self.work, env=accounts)
+        assert_accepted(old)
+        assert_accepted(new)
+        self.docker('restart', before['db'], before['web'])
+        self.data_services_healthy(before['db'], before['web'])
+        application_reaches_its_services()
+        backup_works()
+
+        # MySQL is recreated and Redis fails to start with the new release's definition: Redis is restored by the active release's definition, and the
+        # application stays stopped against that mixture. Both MySQL passwords are still accepted.
+        broken = self.releases[1] / 'docker-compose.prod.yml'
+        original = broken.read_text()
+        broken.chmod(0o600)
+        broken.write_text(original.replace('      - redis-server\n', '      - redis-server\n      - --no-such-directive\n      - "1"\n', 1))
+        self.assertNotEqual(broken.read_text(), original)
+        failed = deploy_script(self.releases[1])
+        self.assertNotEqual(failed.returncode, 0, failed.stdout)
+        self.assertIn('restarting the previous image and configuration', failed.stderr)
+        self.assertEqual(self.docker('inspect', '-f', '{{.State.Health.Status}}', self.compose('ps', '-q', 'redis')), 'healthy')
+        assert_accepted(old)
+        assert_accepted(new)
+        broken.write_text(original)
+
+        # The next deploy completes it: the application runs on the new passwords, the old ones are gone and so are their files.
+        completed = deploy_script(self.releases[0])
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        assert_accepted(new)
+        assert_accepted(old, False)
+        application_reaches_its_services()
+        backup_works()
+        self.assertEqual(self.sql('SELECT COUNT(*) FROM cvs_member'), data)
+        self.assertEqual(len(secrets()), len(first_files), secrets())
+        for password in [*new.values(), *old.values()]:
+            self.assertNotIn(password, deferred.stdout + deferred.stderr + failed.stdout + failed.stderr + completed.stdout + completed.stderr)
+            self.assertNotIn(password, self.docker('inspect', self.compose('ps', '-q', 'db'), self.compose('ps', '-q', 'web')))
+
+        # A retirement that stopped half way is finished by the next run.
+        self.write_parameters(db_root_password=old['root'], db_password=old['app'])
+        db = self.compose('ps', '-q', 'db')
+        self.run_command(['bash', str(self.releases[0] / 'scripts/database-accounts.sh'), 'prepare'], cwd=self.work, env=dict(self.environment, BMH_DB_CONTAINER=db))
+        self.sql("ALTER USER 'bmh_test'@'%' DISCARD OLD PASSWORD")
+        self.deploy(self.images[0])
+        assert_accepted({'root': old['root'], 'app': old['app']})
+        assert_accepted({'root': new['root'], 'app': new['app']}, False)
+
+        # The Redis password: Redis, web and the scheduler change together, and what Redis holds stays.
+        redis = lambda password, *args: self.docker('exec', self.compose('ps', '-q', 'redis'), 'redis-cli', '--user', 'bmh', '--pass', password,
+                                                    '--no-auth-warning', *args)
+        self.assertEqual(redis('synthetic-test-redis', 'set', 'bmh:rehearsal:rotation', 'kept'), 'OK')
+        self.write_parameters(redis_password='rotated redis & "quoted" password')
+        self.deploy(self.images[0])
+        self.assertEqual(redis('rotated redis & "quoted" password', 'get', 'bmh:rehearsal:rotation'), 'kept')
+        self.assertIn('WRONGPASS', redis('synthetic-test-redis', 'ping'))
+        application_reaches_its_services()
+
+    def data_services_healthy(self, *containers):
+        deadline = time.monotonic() + 180
+        while any(self.docker('inspect', '-f', '{{.State.Health.Status}}', container) != 'healthy' for container in containers):
+            self.assertLess(time.monotonic(), deadline, 'not healthy after a restart')
+            time.sleep(2)
+
     def cd_repository(self):
         """A repository with two commits, as CD checks it out, and the two changes a test machine needs: the inventory names this machine, and the tasks that
         need the real server's address, path and systemd do nothing. Returns (folder, commits)."""
@@ -1338,19 +1531,7 @@ with app.app_context():
         # The backup and the health check, started through `current` against this stack, with synthetic rows in the database.
         self.seed_synthetic_rows()
         key = self.operational_scripts_work_through_current()
-        # Redis restarts over its existing data with the production user, capabilities, read-only filesystem and volume: what was stored is still there.
-        redis = lambda *args: self.docker('exec', self.compose('ps', '-q', 'redis'), 'redis-cli', '--user', 'bmh', '--pass', 'synthetic-test-redis',
-                                          '--no-auth-warning', *args)
-        self.assertEqual(redis('set', 'bmh:rehearsal:persisted', 'synthetic-value'), 'OK')
-        before_recreation = self.compose('ps', '-q', 'redis')
-        self.compose('up', '-d', '--no-deps', '--force-recreate', 'redis')
-        recreated = self.compose('ps', '-q', 'redis')
-        self.assertNotEqual(recreated, before_recreation)
-        deadline = time.monotonic() + 60
-        while self.docker('inspect', '-f', '{{.State.Health.Status}}', recreated) != 'healthy':
-            self.assertLess(time.monotonic(), deadline, 'Redis did not become healthy over its existing data')
-            time.sleep(1)
-        self.assertEqual(redis('get', 'bmh:rehearsal:persisted'), 'synthetic-value')
+        self.redis_counters_and_cache_survive_restart_and_rewrite()
         # Restoring that backup on the deployed stack, through `current`, with the real maintenance window and the real deploy that ends it.
         self.restore_through_current(key, ssl._create_unverified_context())
         self.the_stack_recovers_when_containers_start_in_the_wrong_order(REVISIONS[0])
@@ -1394,3 +1575,7 @@ with app.app_context():
         self.assertEqual(self.running_image(), self.images[0])
         self.deploy(self.images[0])
         self.assertEqual(containers(), second)
+        # Back to the production definition of both (their commands are no longer overridden) before the rotation.
+        override.write_text(volume_text)
+        self.deploy(self.images[0])
+        self.credentials_rotate_without_losing_access()
