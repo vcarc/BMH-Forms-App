@@ -56,7 +56,7 @@ services:
     user: root
     read_only: true
     cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
+    security_opt: [no-new-privileges=true]
     entrypoint: [python, -c]
     command:
       - |
@@ -109,7 +109,7 @@ services:
     # Same Chromium permissions as production web (docker-compose.prod.yml explains them).
     cap_drop: [ALL]
     cap_add: [SYS_CHROOT]
-    security_opt: [no-new-privileges:true, seccomp=./deploy/seccomp/chromium.json]
+    security_opt: [no-new-privileges=true, seccomp=./deploy/seccomp/chromium.json]
     command: [gunicorn, --config, gunicorn.conf.py, 'application:create_stack_app()']
     depends_on:
       seed: {condition: service_completed_successfully}

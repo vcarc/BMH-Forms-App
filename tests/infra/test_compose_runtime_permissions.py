@@ -22,7 +22,7 @@ class ComposeHardeningTests(unittest.TestCase):
             web = services(name)["web"]
             self.assertEqual(web["cap_drop"], ["ALL"], name)
             self.assertEqual(web["cap_add"], ["SYS_CHROOT"], name)
-            self.assertIn("no-new-privileges:true", web["security_opt"], name)
+            self.assertIn("no-new-privileges=true", web["security_opt"], name)
             # The production file takes the profile from the release folder (BMH_RELEASE_DIR, set by scripts/lib.sh); the test stack runs from the checkout.
             profile = "seccomp=${BMH_RELEASE_DIR:?" if name == "docker-compose.prod.yml" else "seccomp=./deploy/seccomp/chromium.json"
             self.assertTrue(any(option.startswith(profile) for option in web["security_opt"]), name)
@@ -35,7 +35,7 @@ class ComposeHardeningTests(unittest.TestCase):
         scheduler = services("docker-compose.prod.yml")["scheduler"]
         self.assertEqual(scheduler["cap_drop"], ["ALL"])
         self.assertNotIn("cap_add", scheduler)
-        self.assertEqual(scheduler["security_opt"], ["no-new-privileges:true"])
+        self.assertEqual(scheduler["security_opt"], ["no-new-privileges=true"])
 
     def test_the_data_services_run_unprivileged_with_the_capabilities_that_were_measured(self):
         compose = services("docker-compose.prod.yml")
@@ -43,12 +43,12 @@ class ComposeHardeningTests(unittest.TestCase):
             self.assertEqual(compose[name]["user"], user, name)
             self.assertEqual(compose[name]["cap_drop"], ["ALL"], name)
             self.assertNotIn("cap_add", compose[name], name)
-            self.assertEqual(compose[name]["security_opt"], ["no-new-privileges:true"], name)
+            self.assertEqual(compose[name]["security_opt"], ["no-new-privileges=true"], name)
         self.assertTrue(compose["redis"]["read_only"])
         phpmyadmin = compose["phpmyadmin"]
         self.assertEqual(phpmyadmin["cap_drop"], ["ALL"])
         self.assertEqual(sorted(phpmyadmin["cap_add"]), sorted(["SETUID", "SETGID", "NET_BIND_SERVICE", "CHOWN", "DAC_OVERRIDE"]))
-        self.assertEqual(phpmyadmin["security_opt"], ["no-new-privileges:true"])
+        self.assertEqual(phpmyadmin["security_opt"], ["no-new-privileges=true"])
         self.assertEqual(phpmyadmin["ports"], ["127.0.0.1:${PHPMYADMIN_PORT:-8081}:80"], "phpMyAdmin is published on the host's loopback only")
         for name in ("db", "redis", "web", "scheduler"):
             self.assertFalse(compose[name].get("ports"), f"{name} publishes no port")
@@ -60,7 +60,7 @@ class ComposeHardeningTests(unittest.TestCase):
         self.assertTrue(nginx["read_only"])
         self.assertEqual(nginx["cap_drop"], ["ALL"])
         self.assertEqual(sorted(nginx["cap_add"]), ["CHOWN", "NET_BIND_SERVICE", "SETGID", "SETUID"])
-        self.assertEqual(nginx["security_opt"], ["no-new-privileges:true"])
+        self.assertEqual(nginx["security_opt"], ["no-new-privileges=true"])
         self.assertIn("/etc/nginx/conf.d", nginx["tmpfs"])
         self.assertEqual(list(nginx["environment"]), ["DOMAIN"])
         self.assertIn("./nginx/tls:/etc/nginx/tls:ro", nginx["volumes"])

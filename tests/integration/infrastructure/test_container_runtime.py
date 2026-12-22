@@ -110,7 +110,7 @@ def create_app():
         docker('run', '--detach', '--name', name, '--network', cls.network, *options,
                '--read-only', '--tmpfs', '/etc/nginx/conf.d', '--tmpfs', '/var/cache/nginx', '--tmpfs', '/var/run', '--tmpfs', '/tmp',
                '--cap-drop', 'ALL', '--cap-add', 'CHOWN', '--cap-add', 'SETUID', '--cap-add', 'SETGID', '--cap-add', 'NET_BIND_SERVICE',
-               '--security-opt', 'no-new-privileges:true',
+               '--security-opt', 'no-new-privileges=true',
                '--mount', f'type=bind,source={tls},target=/etc/nginx/tls,readonly',
                '--mount', f'type=bind,source={cls.root}/{routing},target=/etc/nginx/routing,readonly',
                '--mount', f'type=bind,source={cls.root}/challenge,target=/var/www/certbot,readonly',
