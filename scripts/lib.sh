@@ -55,7 +55,10 @@ bmh_use_running_web_image() {
     web=${web%%$'\n'*}
     [ -n "$web" ] || die 'No web container is running; deploy first.'
     BMH_APP_IMAGE=$(docker inspect -f '{{.Config.Image}}' "$web")
-    export BMH_APP_IMAGE
+    # And with the password files it has: newer ones may be configured but not applied yet (a deferred deploy).
+    DB_CONFIG_REVISION=$(docker inspect -f '{{index .Config.Labels "io.bmh.db-revision"}}' "$web")
+    REDIS_CONFIG_REVISION=$(docker inspect -f '{{index .Config.Labels "io.bmh.redis-revision"}}' "$web")
+    export BMH_APP_IMAGE DB_CONFIG_REVISION REDIS_CONFIG_REVISION
 }
 
 # The domain Nginx answers for (Configure writes it to .env); the checks below reach Nginx through this host's own loopback address with it.

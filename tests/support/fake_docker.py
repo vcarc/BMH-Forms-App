@@ -63,8 +63,27 @@ def planned_image(service):
     return f'{name}:{os.environ.get(key, values[key])}'
 
 
+def revision(service):
+    """The configuration revision Compose would interpolate for a data service: the shell's variable, else .env."""
+    key = {'db': 'DB_CONFIG_REVISION', 'redis': 'REDIS_CONFIG_REVISION'}.get(service)
+    if key is None:
+        return ''
+    if key in os.environ:
+        return os.environ[key]
+    env = Path('.env').read_text() if Path('.env').exists() else ''
+    return next((line.split('=', 1)[1] for line in env.splitlines() if line.startswith(key + '=')), '')
+
+
+def definition():
+    """What a release's Compose file says, as far as a test needs it: its `# fake-definition:` line."""
+    files = os.environ.get('COMPOSE_FILE', '').split(':')[0]
+    found = re.search(r'^# fake-definition: (.*)$', Path(files).read_text(), re.M) if files and Path(files).is_file() else None
+    return '+' + found[1] if found else ''
+
+
 def config_hash(service):
-    return f'{planned_image(service)}#{os.environ.get("BMH_FAKE_CONFIG_" + service.upper().replace("-", "_"), "")}'
+    extra = os.environ.get("BMH_FAKE_CONFIG_" + service.upper().replace("-", "_"), "")
+    return f'{planned_image(service)}#{extra}{revision(service) and "@" + revision(service)}{definition() if service in ("db", "redis") else ""}'
 
 
 def container_hash(c):
@@ -90,6 +109,7 @@ def create(state, service):
     state['next'] += 1
     ident = f'{service}{state["next"]:02d}'
     state['containers'].append({'id': ident, 'service': service, 'image': image, 'hash': config_hash(service) + os.environ.get('BMH_FAKE_LABEL_DRIFT', ''),
+                                'revision': revision(service),
                                 'running': image not in state.get('exits', [])})
     if service == 'nginx':
         # A proxy that starts loads the routing file as it is then; only a reload loads a later one.
@@ -219,6 +239,10 @@ def run(state, args):
     if command == 'compose':
         return compose(state, args[1:])
     if command == 'ps':
+        if '-a' in args and any(a.startswith('label=com.docker.compose.project=') for a in args):
+            for c in state['containers']:
+                print(c['id'])
+            return 0
         # Containers a Compose "run" left behind carry the one-off label.
         for c in state['containers']:
             if c.get('oneoff') and c['running']:
@@ -234,6 +258,11 @@ def run(state, args):
             print('/' + c['id'])
         elif 'config-hash' in fmt:
             print(container_hash(c))
+        elif 'config-revision' in fmt:
+            print(c.get('revision', ''))
+        elif '.Mounts' in fmt:
+            for ident in args[3:]:
+                print('\n'.join(container(state, ident).get('mounts', [])))
         elif '.State.Status' in fmt and 'Health' not in fmt:
             print('restarting' if c['image'] in state.get('restarting', []) else 'running' if c['running'] else 'exited')
         elif 'Health' in fmt:

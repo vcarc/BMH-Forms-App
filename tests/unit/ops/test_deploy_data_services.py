@@ -1,5 +1,6 @@
 """deploy.sh: --maintenance and the MySQL and Redis changes, with their failures and recoveries."""
 
+import shutil
 import unittest
 
 from tests.support.deploy_harness import DeployHarness, OTHER_PIN, PLACEHOLDER_PIN, R1, R2, compose_command, image
@@ -178,7 +179,7 @@ class TestMaintenanceAndDataServices(DeployHarness):
         self.assertNotIn('new MySQL', result.stderr)
         self.assertEqual(self.running('db')[0]['image'], 'mysql:8.0.99')
         self.assertEqual(self.running('redis')[0]['image'], 'redis:7-alpine')
-        self.assertIn('restarting the previous image (redis:7-alpine)', result.stderr)
+        self.assertIn('restarting the previous image and configuration (redis:7-alpine)', result.stderr)
 
     def test_a_changed_mysql_series_is_never_restored_by_the_script(self):
         self.live(R2)
@@ -267,7 +268,7 @@ class TestMaintenanceAndDataServices(DeployHarness):
         self.state['exits'] = list(self.state['unhealthy'])
         result = self.deploy(R2)
         self.assertEqual(result.returncode, 1)
-        self.assertIn('restarting the previous image (mysql:8.0)', result.stderr)
+        self.assertIn('restarting the previous image and configuration (mysql:8.0)', result.stderr)
         self.assertEqual(self.running('db')[0]['image'], 'mysql:8.0')
 
     def test_an_image_form_whose_series_is_unknown_is_never_restored(self):
@@ -315,7 +316,7 @@ class TestMaintenanceAndDataServices(DeployHarness):
         self.state['unhealthy'] = ['redis:7.4-alpine']
         result = self.deploy(R2)
         self.assertEqual(result.returncode, 1)
-        self.assertIn('restarting the previous image (mysql:8.0, redis:7-alpine)', result.stderr)
+        self.assertIn('restarting the previous image and configuration (mysql:8.0, redis:7-alpine)', result.stderr)
         self.assertEqual(self.running('db')[0]['image'], 'mysql:8.0')
 
     def test_unhealthy_database_that_has_exited_restarts_the_previous_image_and_the_old_app(self):
@@ -325,7 +326,7 @@ class TestMaintenanceAndDataServices(DeployHarness):
         self.state['exits'] = ['mysql:8.0.99']
         result = self.deploy(R2)
         self.assertEqual(result.returncode, 1)
-        self.assertIn('restarting the previous image (mysql:8.0', result.stderr)
+        self.assertIn('restarting the previous image and configuration (mysql:8.0', result.stderr)
         self.assertEqual(self.running('db')[0]['image'], 'mysql:8.0')
         self.assertEqual([c['id'] for c in self.running('web')], ['web-old'])
         self.assertEqual([c['id'] for c in self.running('scheduler')], ['scheduler-old'])
@@ -359,7 +360,7 @@ class TestMaintenanceAndDataServices(DeployHarness):
         self.state['exits'] = ['redis:7.4-alpine']
         result = self.deploy(R2)
         self.assertEqual(result.returncode, 1)
-        self.assertIn('restarting the previous image (redis:7-alpine)', result.stderr)
+        self.assertIn('restarting the previous image and configuration (redis:7-alpine)', result.stderr)
         self.assertIn('MySQL was updated and is healthy, while the other data service failed and was put back', result.stderr)
         self.assertIn('NOT restarted against this mixture', result.stderr)
         # MySQL keeps the new image, Redis went back, and the old application stays stopped behind the maintenance route that is loaded in Nginx.
@@ -370,6 +371,95 @@ class TestMaintenanceAndDataServices(DeployHarness):
         self.assertFalse(self.ran(lambda a: a[:1] == ['start']))
         self.assertEqual((self.root / '.deploy/routing/web.conf').read_text(), 'server 127.0.0.1:5000;\n')
         self.assertIn('127.0.0.1:5000', self.state['nginx_route'])
+
+
+class TestCredentialLifecycle(DeployHarness):
+    """Configuration revisions: what a rotated secret does to a deploy, and what a failed or interrupted one leaves."""
+
+    def rotated(self, *, running='aaaa', planned='bbbb'):
+        """A host whose data containers were created with revision `running`, and Configure has since written `planned`."""
+        self.live(R2)
+        for c in self.state['containers']:
+            if c['service'] in ('db', 'redis'):
+                c['revision'] = running
+                c['hash'] = f"{c['image']}#" + (f'@{running}' if running else '')
+        with (self.root / '.env').open('a') as env:
+            env.write(f'DB_CONFIG_REVISION={planned}\nREDIS_CONFIG_REVISION={planned}\n')
+
+    def accounts(self):
+        return [a[1] for a in self.calls() if a[:1] == ['database-accounts']]
+
+    def secret_files(self, *names):
+        folder = self.root / '.deploy/secrets'
+        folder.mkdir(exist_ok=True)
+        for name in names:
+            (folder / name).write_text('x')
+        return folder
+
+    def test_passwords_are_added_before_the_recreation_and_old_ones_discarded_only_after_the_release_serves(self):
+        self.rotated()
+        result = self.deploy(R2)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.accounts(), ['prepare', 'prepare', 'finish'])
+        recreate = self.index(lambda a: compose_command(a)[:3] == ['up', '-d', '--wait'] and 'db' in a)
+        finish = self.index(lambda a: a[:2] == ['database-accounts', 'finish'])
+        self.assertLess(self.index(lambda a: a[:2] == ['database-accounts', 'prepare']), recreate)
+        self.assertLess(max(i for i, a in enumerate(self.calls()) if a[:1] == ['host-curl']), finish)
+        self.assertEqual([self.running(s)[0]['revision'] for s in ('db', 'redis')], ['bbbb', 'bbbb'])
+
+    def test_a_deferred_rotation_changes_no_account(self):
+        self.rotated()
+        self.env['BMH_ALLOW_DOWNTIME'] = '0'
+        self.assertEqual(self.deploy(R2).returncode, 75)
+        self.assertEqual(self.accounts(), [])
+        self.assertEqual(self.running('db')[0]['revision'], 'aaaa')
+
+    def test_a_failed_recreation_restores_the_previous_revision(self):
+        self.rotated()
+        # The new revision's definition fails: an exited container, and the image unchanged.
+        self.write_versions(DB_VERSION='8.0.99')
+        self.state['unhealthy'] = ['mysql:8.0.99']
+        self.state['exits'] = ['mysql:8.0.99']
+        result = self.deploy(R2)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual((self.running('db')[0]['image'], self.running('db')[0]['revision']), ('mysql:8.0', 'aaaa'))
+        self.assertNotIn('finish', self.accounts())
+
+    def test_the_first_rollout_restores_with_the_active_releases_definition(self):
+        self.live(R2)
+        active = self.root / 'releases' / ('1' * 40)
+        active.mkdir(parents=True)
+        shutil.copy(self.root / 'versions.env', active / 'versions.env')
+        (active / 'docker-compose.prod.yml').write_text('# fake-definition: before\nservices: {}\n')
+        (self.root / 'current').symlink_to(active)
+        for c in self.state['containers']:
+            if c['service'] in ('db', 'redis'):
+                c['hash'] = f"{c['image']}#+before"
+        self.write_versions(REDIS_VERSION='7.4-alpine')
+        self.state['unhealthy'] = ['redis:7.4-alpine']
+        self.state['exits'] = ['redis:7.4-alpine']
+        result = self.deploy(R2)
+        self.assertIn('restarting the previous image and configuration', result.stderr)
+        self.assertEqual(self.running('redis')[0]['hash'], 'redis:7-alpine#+before')
+
+    def test_a_failure_to_discard_old_passwords_fails_the_run_but_keeps_the_release_serving(self):
+        self.rotated()
+        self.env['BMH_FAIL_ACCOUNTS'] = 'finish'
+        result = self.deploy(R2)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.web_images(), [R2])
+        self.assertTrue(self.running('scheduler'))
+        self.assertNotIn('127.0.0.1:5000', self.state['nginx_route'] or '')
+        self.assertFalse((self.root / '.deploy/new-release-live').exists())
+
+    def test_only_revision_files_nothing_uses_are_removed(self):
+        current, mounted, unused = 'r' + 'b' * 16, 'r' + 'c' * 16, 'r' + 'd' * 16
+        self.rotated(planned=current)
+        folder = self.secret_files('db-password', f'db-password.{current}', f'db-password.{mounted}', f'db-password.{unused}')
+        next(c for c in self.state['containers'] if c['service'] == 'phpmyadmin')['mounts'] = [str(folder / f'db-password.{mounted}')]
+        result = self.deploy(R2)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), ['db-password', f'db-password.{current}', f'db-password.{mounted}'])
 
 
 class TestClosingTheSite(DeployHarness):

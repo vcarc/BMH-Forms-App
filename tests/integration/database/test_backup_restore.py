@@ -84,10 +84,9 @@ class TestBackupRestore(unittest.TestCase):
         # The backup account does not exist yet in a database that was initialized without it: the deploy creates it, and a second run changes nothing.
         secrets = tempfile.TemporaryDirectory(prefix="bmh-secrets-")
         self.addCleanup(secrets.cleanup)
-        (Path(secrets.name) / "db-backup-password").write_text("syntheticbackuppassword0123")
-        for _ in range(2):
-            accounts = subprocess.run(["bash", str(ROOT / "scripts/database-accounts.sh")], capture_output=True, text=True, timeout=60,
-                                      env=dict(os.environ, BMH_DB_CONTAINER=self.container, BMH_SECRETS_DIR=secrets.name))
+        for mode in ("prepare", "prepare", "finish"):
+            accounts = subprocess.run(["bash", str(ROOT / "scripts/database-accounts.sh"), mode], capture_output=True, text=True, timeout=60,
+                                      env=dict(os.environ, BMH_DB_CONTAINER=self.container, DB_CONFIG_REVISION=""))
             self.assertEqual(accounts.returncode, 0, accounts.stderr)
 
         # The scripts find their state folder (.deploy) next to themselves, so they run from a throwaway copy: the restore marker and everything else

@@ -77,7 +77,7 @@ class TestParametersDeclaration(unittest.TestCase):
         # Only the declared parameters exist: a name a template reads but nobody declares fails with StrictUndefined.
         parameters = {('/bmh/staging/' if e['path'] == 'app' else '/bmh/backup/staging/') + e['name']: {'Type': e['type'], 'Value': 'x'} for e in declared()}
         engine = Environment(loader=FileSystemLoader(str(ANSIBLE / 'templates')), undefined=StrictUndefined, trim_blocks=True)
-        values = dict(bmh_ssm=parameters, bmh_environment='staging', bmh_server='server', bmh_region='us-east-1', bmh_account_id='1', bmh_domain='x')
+        values = dict(bmh_ssm=parameters, bmh_environment='staging', bmh_server='server', bmh_region='us-east-1', bmh_account_id='1', bmh_domain='x', bmh_db_revision='r1', bmh_redis_revision='r2')
         engine.get_template('environment.j2').render(**values)
         keys = {line.split('=', 1)[0] for line in engine.get_template('env.j2').render(**values).splitlines()}
         # The database and Redis passwords are mounted files (config.py reads NAME_FILE), so they are not .env keys.

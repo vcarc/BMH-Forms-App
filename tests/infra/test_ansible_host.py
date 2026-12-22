@@ -71,13 +71,13 @@ def fake_systemd(folder):
 
 
 DOMAIN = 'staging.example.test'
-SYNTHETIC_PARAMETERS = {'/bmh/staging/' + name: {'Type': 'String', 'Value': 'synthetic-' + name} for name in [
+SYNTHETIC_PARAMETERS = {'/bmh/staging/' + name: {'Type': 'String', 'Value': 'synthetic-' + name, 'Version': 1, 'LastModifiedDate': '2026-12-01T00:00:00+00:00'} for name in [
     'server-access-key', 'server-secret-key', 'logs-access-key', 'logs-secret-key', 'db-user', 'db-password', 'db-root-password', 'db-backup-password', 'redis-password',
     'secret-key', 'recaptcha-site-key', 'recaptcha-secret-key', 'mail-server', 'mail-username', 'mail-password', 'mail-sender']}
 # Configure stops when the domain parameter is not the domain Terraform manages.
-SYNTHETIC_PARAMETERS['/bmh/staging/domain'] = {'Type': 'String', 'Value': DOMAIN}
+SYNTHETIC_PARAMETERS['/bmh/staging/domain'] = {'Type': 'String', 'Value': DOMAIN, 'Version': 1, 'LastModifiedDate': '2026-12-01T00:00:00+00:00'}
 # The backup account's password goes into SQL: letters and digits only.
-SYNTHETIC_PARAMETERS['/bmh/staging/db-backup-password'] = {'Type': 'SecureString', 'Value': 'syntheticbackuppassword0123'}
+SYNTHETIC_PARAMETERS['/bmh/staging/db-backup-password'] = {'Type': 'SecureString', 'Value': 'syntheticbackuppassword0123', 'Version': 1, 'LastModifiedDate': '2026-12-01T00:00:00+00:00'}
 BACKUP_PARAMETERS = {'/bmh/backup/staging/' + name: {'Type': 'String', 'Value': 'synthetic-backup-' + name} for name in [
     'bucket']}
 # Configure checks the backup region's format before writing it, so it must look like a real region.
@@ -92,7 +92,7 @@ class TestHostConfiguration(unittest.TestCase):
         self.values = dict(bmh_ssm=dict(SYNTHETIC_PARAMETERS, **BACKUP_PARAMETERS), bmh_environment='staging', bmh_server='synthetic-staging',
                           bmh_user='ubuntu', bmh_home='/home/ubuntu', bmh_domain=DOMAIN,
                           bmh_region='us-east-1', bmh_ssm_region='sa-east-1',
-                          bmh_account_id='000000000000')
+                          bmh_account_id='000000000000', bmh_db_revision='r0123456789abcdef', bmh_redis_revision='rfedcba9876543210')
 
     def render(self, name):
         return self.engine.get_template(name).render(**self.values)
@@ -106,6 +106,7 @@ class TestHostConfiguration(unittest.TestCase):
 
     def test_compose_settings_hold_every_value_compose_and_the_app_need(self):
         values = dict(line.split('=', 1) for line in self.render('env.j2').splitlines() if line)
+        self.assertEqual((values['DB_CONFIG_REVISION'], values['REDIS_CONFIG_REVISION']), ('r0123456789abcdef', 'rfedcba9876543210'))
         for name in ['DB_USER', 'DOMAIN', 'BMH_ENVIRONMENT',
                      'SECRET_KEY', 'RECAPTCHA_SITE_KEY', 'RECAPTCHA_SECRET_KEY', 'MAIL_SERVER', 'MAIL_USERNAME',
                      'MAIL_PASSWORD', 'MAIL_DEFAULT_SENDER']:
@@ -368,7 +369,8 @@ class TestHostConfiguration(unittest.TestCase):
         import hashlib
         acl = self.render('redis.acl.j2')
         self.assertNotIn('synthetic-redis-password', acl)
-        self.assertIn('user default off', acl.splitlines())
+        # default stays off (nobody can log in as it); its few permissions are for Redis checking the rate limiter's transactions when it replays its file.
+        self.assertIn('user default off ~* -@all +select +incrby +pexpireat +del', acl.splitlines())
         self.assertIn('#' + hashlib.sha256(b'synthetic-redis-password').hexdigest(), acl)
         health = next(line for line in acl.splitlines() if line.startswith('user health '))
         self.assertIn('nopass', health)
@@ -757,17 +759,33 @@ class TestHostConfiguration(unittest.TestCase):
             self.assertEqual(secrets.stat().st_mode & 0o777, 0o700)
             expected = {'app-db-password': ('synthetic-db-password', 10001, 0o400), 'app-redis-password': ('synthetic-redis-password', 10001, 0o400),
                         'mysql-db-password': ('synthetic-db-password', 999, 0o400), 'db-root-password': ('synthetic-db-root-password', 999, 0o400),
-                        'db-backup-password': ('syntheticbackuppassword0123', os.getuid(), 0o600),
                         'mysql-root.cnf': ('[client]\nuser=root\npassword="synthetic-db-root-password"\n', 999, 0o400),
                         'mysql-app.cnf': ('[client]\nuser=synthetic-db-user\npassword="synthetic-db-password"\n', 999, 0o400),
                         'mysql-backup.cnf': ('[client]\nuser=bmh_backup\npassword="syntheticbackuppassword0123"\n', 999, 0o400)}
+            settings = dict(line.split('=', 1) for line in (target / '.env').read_text().splitlines() if line)
+            revisions = {key: settings[key] for key in ('DB_CONFIG_REVISION', 'REDIS_CONFIG_REVISION')}
+            for revision in revisions.values():
+                self.assertRegex(revision, r'^r[0-9a-f]{16}$')
+            expected = {f'{name}.{revisions["REDIS_CONFIG_REVISION" if "redis" in name else "DB_CONFIG_REVISION"]}': value for name, value in expected.items()}
             for name, (content, owner, mode) in expected.items():
                 self.assertEqual((secrets / name).read_text(), content, name)
                 self.assertEqual((secrets / name).stat().st_uid, owner, name)
                 self.assertEqual((secrets / name).stat().st_mode & 0o777, mode, name)
-            self.assertEqual((secrets / 'redis.acl').stat().st_uid, 999)
-            self.assertEqual((secrets / 'redis.acl').stat().st_gid, 1000)
-            self.assertNotIn('synthetic-redis-password', (secrets / 'redis.acl').read_text())
+            acl = secrets / f'redis.acl.{revisions["REDIS_CONFIG_REVISION"]}'
+            self.assertEqual((acl.stat().st_uid, acl.stat().st_gid, acl.stat().st_mode & 0o777), (999, 1000, 0o400))
+            self.assertNotIn('synthetic-redis-password', acl.read_text())
+            # A rewritten parameter names a new set of files and leaves the old one exactly as it was: running containers still mount it.
+            before = {path.name: path.read_text() for path in secrets.iterdir()}
+            rotated = dict(self.values['bmh_ssm'])
+            rotated['/bmh/staging/db-password'] = dict(rotated['/bmh/staging/db-password'], Value='rotated-db-password', Version=2,
+                                                       LastModifiedDate='2026-12-02T00:00:00+00:00')
+            run(configure, True, '-e', json.dumps({'bmh_ssm': rotated}))
+            after = dict(line.split('=', 1) for line in (target / '.env').read_text().splitlines() if line)
+            self.assertNotEqual(after['DB_CONFIG_REVISION'], revisions['DB_CONFIG_REVISION'])
+            self.assertEqual(after['REDIS_CONFIG_REVISION'], revisions['REDIS_CONFIG_REVISION'])
+            for name, content in before.items():
+                self.assertEqual((secrets / name).read_text(), content, name)
+            self.assertEqual((secrets / f'app-db-password.{after["DB_CONFIG_REVISION"]}').read_text(), 'rotated-db-password')
             self.assertNotIn('PASSWORD', (target / '.env').read_text().replace('MAIL_PASSWORD', ''))
             # A domain parameter that is not the domain Terraform manages stops Configure, naming both.
             mismatch = run(configure, False, '-e', 'bmh_domain=other.example.test')
