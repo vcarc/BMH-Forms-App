@@ -1,4 +1,4 @@
-# Full validation on every pull request and every push to main; nothing is skipped by changed files.
+# Full validation on every pull request and every push to main, except a push that only changes documentation (see paths-ignore).
 # Static Checks, Unit Tests, Visual Tests and Build & Publish run in parallel. Build & Publish builds the images once, tests those exact images
 # and, on a push to main only, publishes them to GHCR. CD deploys the published digests and never rebuilds.
 
@@ -10,6 +10,13 @@ run-name: "${{ github.event_name == 'pull_request' && format('PR #{0}: Test', gi
     branches: [main]
   push:
     branches: [main]
+    # A push that changes only these documentation files builds, authorizes and deploys nothing. None of them goes into an image or a release folder.
+    # Pull requests still run every check (the ruleset requires them), and a push that also changes anything else runs the whole workflow.
+    paths-ignore:
+      - README.md
+      - 'docs/**/*.md'
+      - infra/README.md
+      - infra/environments/staging/README.md
   workflow_dispatch:
 
 # A newer push to a pull request replaces its running checks. A run on main is never cancelled, so a publish is never cut short.
@@ -53,6 +60,54 @@ jobs:
       # Every tracked shell script, so a new script is checked without editing a list.
       - name: Lint Shell Scripts
         run: git ls-files -z '*.sh' | xargs -0 docker run --rm -v "$PWD":/repo -w /repo koalaman/shellcheck:"$SHELLCHECK_VERSION" -x
+
+      # Semgrep Community Edition over the application's own Python, JavaScript and templates, with rules from one commit of semgrep/semgrep-rules
+      # (checksum-verified; Semgrep Rules License, used here and not redistributed). Findings are reported and do not fail the job. A scan that did not
+      # really happen does: a wrong checksum, a scanner failure, no report, an error other than the HTML parser reading Jinja only in part, or any
+      # tracked file in scope that was not scanned.
+      - name: Scan Code for Security Patterns
+        env:
+          SEMGREP_RULES_COMMIT: bcee624f7732fd29d7fea9a3256a4aa9d3a9bbe3
+          SEMGREP_RULES_SHA256: 608db49226f57d2dc3ac0cf31ddfe1f1c7f45a2f42cf109388d8c8a6d6466ac4
+        run: |
+          work="$RUNNER_TEMP/semgrep"
+          mkdir -p "$work/rules" "$work/report"
+          curl --fail --silent --show-error --location --retry 3 --output "$work/rules.tar.gz" \
+            "https://codeload.github.com/semgrep/semgrep-rules/tar.gz/$SEMGREP_RULES_COMMIT"
+          echo "$SEMGREP_RULES_SHA256  $work/rules.tar.gz" | sha256sum -c -
+          tar -xzf "$work/rules.tar.gz" -C "$work/rules" --strip-components=1
+          configs=()
+          for rules in python/flask python/lang/security python/sqlalchemy python/jinja2 python/requests javascript/browser/security \
+              javascript/lang/security html/security; do
+            configs+=(--config "/rules/$rules")
+          done
+          docker run --rm --network none -v "$PWD":/src:ro -v "$work/rules":/rules:ro -v "$work/report":/report -w /src semgrep/semgrep:"$SEMGREP_VERSION" \
+            semgrep scan --metrics=off --disable-version-check --no-git-ignore "${configs[@]}" --json --output /report/semgrep.json app scripts run_scheduler.py
+          report="$work/report/semgrep.json"
+          jq -e '(.results | type) == "array" and (.errors | type) == "array" and (.paths.scanned | length) > 0' "$report" > /dev/null \
+            || { echo "::error::Semgrep wrote no complete report."; exit 1; }
+          jq -e '[.errors[] | select(.level != "warn" or ((.path // .type[1][0].path // "") | test("^app/templates/.*[.]html$") | not))] | length == 0' \
+            "$report" > /dev/null || { echo "::error::Semgrep could not scan part of the code (see the report)."; exit 1; }
+          git ls-files -- app scripts run_scheduler.py | grep -E '[.](py|js|html)$' | sort > "$work/expected"
+          jq -r '.paths.scanned[]' "$report" | sort > "$work/scanned"
+          missing=$(comm -23 "$work/expected" "$work/scanned")
+          [ -s "$work/expected" ] && [ -z "$missing" ] || { echo "::error::Files in scope were not scanned: ${missing:-none are listed}"; exit 1; }
+          {
+            echo "### Semgrep: $(jq '.results | length' "$report") findings (informational) in $(wc -l < "$work/scanned") files"
+            echo "Templates the HTML parser read only in part: $(jq '[.errors[] | .path // .type[1][0].path] | unique | length' "$report")"
+            echo '| Severity | Rule | Findings |'
+            echo '|---|---|---|'
+            jq -r '.results | group_by([.extra.severity, .check_id])[] | "| \(.[0].extra.severity) | \(.[0].check_id | split(".") | last) | \(length) |"' "$report"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Semgrep Report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: semgrep-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/semgrep/report
+          retention-days: 7
+          if-no-files-found: warn
 
       # Terraform downloads each provider once; the cache is restored while the lock files stay the same.
       - name: Prepare Terraform Cache

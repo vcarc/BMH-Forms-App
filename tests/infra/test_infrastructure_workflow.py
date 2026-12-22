@@ -2,6 +2,7 @@
 
 Run from the repo root with `python -m tests.infra` in a venv with infra/ansible/requirements.txt, as root for the host tests.
 """
+import hashlib
 import json
 import os
 import re
@@ -272,7 +273,17 @@ class TestCiWorkflow(unittest.TestCase):
         for name, job in self.jobs.items():
             self.assertEqual("if" in job or "needs" in job, name == "authorize", name)
         self.assertNotIn("paths", self.trigger["pull_request"] or {})
-        self.assertNotIn("paths-ignore", self.trigger["push"] or {})
+        # The one exception: a push to main that changes only these documentation files. Pull requests run everything, so the required checks always report.
+        self.assertNotIn("paths-ignore", self.trigger["pull_request"] or {})
+        ignored = self.trigger["push"]["paths-ignore"]
+        self.assertEqual(ignored, ["README.md", "docs/**/*.md", "infra/README.md", "infra/environments/staging/README.md"])
+        self.assertNotIn("paths", self.trigger["push"])
+        # None of them reaches an image or a release folder.
+        excluded = (ROOT / ".dockerignore").read_text().splitlines()
+        self.assertTrue({"README.md", "docs/", "*.md", "infra/"} <= set(excluded))
+        archive = next(t for t in yaml.safe_load((ROOT / "infra/ansible/tasks/source.yml").read_text())
+                       if t["name"] == "Prepare the release folder")["block"][1]["ansible.builtin.command"]["argv"]
+        self.assertEqual(archive[-4:], ["docker-compose.prod.yml", "versions.env", "scripts", "deploy"])
         self.assertNotIn("paths-filter", (ROOT / ".github/workflows/ci.yml").read_text())
 
     def test_write_permissions_are_held_only_by_the_jobs_that_need_them_and_nothing_gets_a_cloud_token(self):
@@ -1062,3 +1073,59 @@ class TestTemporarySshAccess(unittest.TestCase):
 
     def test_ansible_checks_the_host_key(self):
         self.assertIn("host_key_checking = True", (ROOT / "infra/ansible/ansible.cfg").read_text())
+
+
+class TestSecurityPatternScan(unittest.TestCase):
+    """The Semgrep step as written in ci.yml, with stand-ins for the download and the scanner: findings pass, a scan that did not happen fails."""
+
+    def run_scan(self, report, scanner_status=0, checksum=None):
+        workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+        step = next(s for s in workflow["jobs"]["static"]["steps"] if s.get("name") == "Scan Code for Security Patterns")
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            repo, bin_folder = temp / "repo", temp / "bin"
+            for name in ("app/a.py", "app/static/b.js", "app/templates/c.html", "scripts/d.py", "run_scheduler.py"):
+                (repo / name).parent.mkdir(parents=True, exist_ok=True)
+                (repo / name).write_text("x")
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+            (temp / "rules/top/python").mkdir(parents=True)
+            subprocess.run(["tar", "-czf", str(temp / "rules.tar.gz"), "-C", str(temp / "rules"), "top"], check=True)
+            bin_folder.mkdir()
+            (bin_folder / "curl").write_text(f'#!/bin/sh\nwhile [ "$1" != --output ]; do shift; done\ncp {temp / "rules.tar.gz"} "$2"\n')
+            written = temp / "report.json"
+            if report is not None:
+                written.write_text(json.dumps(report))
+            (bin_folder / "docker").write_text(f'#!/bin/sh\n[ ! -f {written} ] || cp {written} "{temp}/semgrep/report/semgrep.json"\nexit {scanner_status}\n')
+            for stub in bin_folder.iterdir():
+                stub.chmod(0o755)
+            digest = checksum or hashlib.sha256((temp / "rules.tar.gz").read_bytes()).hexdigest()
+            result = subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], cwd=repo, capture_output=True, text=True, timeout=60,
+                                    env=dict(os.environ, PATH=f"{bin_folder}:{os.environ['PATH']}", RUNNER_TEMP=str(temp), SEMGREP_VERSION="x",
+                                             GITHUB_STEP_SUMMARY=str(temp / "summary"), SEMGREP_RULES_COMMIT="x", SEMGREP_RULES_SHA256=digest))
+            summary = (temp / "summary").read_text() if (temp / "summary").exists() else ""
+        return result, summary
+
+    def report(self, scanned=("app/a.py", "app/static/b.js", "app/templates/c.html", "scripts/d.py", "run_scheduler.py"), errors=()):
+        return {"results": [{"check_id": "rules.python.sample", "extra": {"severity": "ERROR"}}], "errors": list(errors),
+                "paths": {"scanned": list(scanned)}}
+
+    def test_findings_and_partly_read_templates_are_reported_without_failing(self):
+        partial = {"level": "warn", "type": ["PartialParsing", [{"path": "app/templates/c.html"}]]}
+        result, summary = self.run_scan(self.report(errors=[partial]))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("| ERROR | sample | 1 |", summary)
+        self.assertIn("only in part: 1", summary)
+
+    def test_a_scan_that_did_not_happen_fails(self):
+        partial = lambda path, level="warn": {"level": level, "path": path}
+        cases = {"rules checksum": dict(report=self.report(), checksum="0" * 64),
+                 "scanner failure": dict(report=self.report(), scanner_status=2),
+                 "no report": dict(report=None),
+                 "empty report": dict(report={}),
+                 "a file not scanned": dict(report=self.report(scanned=("app/a.py", "app/static/b.js", "app/templates/c.html", "scripts/d.py"))),
+                 "Python read in part": dict(report=self.report(errors=[partial("app/a.py")])),
+                 "an error": dict(report=self.report(errors=[partial("app/templates/c.html", "error")]))}
+        for name, case in cases.items():
+            with self.subTest(name):
+                self.assertNotEqual(self.run_scan(**case)[0].returncode, 0)
