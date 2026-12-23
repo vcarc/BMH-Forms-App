@@ -40,19 +40,20 @@ set +a
 
 # The application locks resolve on the application's Python. The Ansible locks resolve on the infrastructure tooling's Python
 # (INFRA_PYTHON_VERSION), the one CI installs for Ansible, and use the application's base lock as a constraint.
+# Renovate reruns the pip-compile command in each lock's header to update it and rejects a custom one: leave the header as pip-compile writes it.
 docker run --rm \
   --mount "type=bind,source=${lock_dir},target=/workspace" \
   --workdir /workspace \
   --env "LOCK_UPGRADE=$upgrade" \
   "python:$PYTHON_VERSION" sh -c '
     set -e
-    pip install --no-cache-dir pip==25.2 pip-tools==7.5.2
+    pip install --no-cache-dir pip==26.3.1 pip-tools==7.7.0
     set --
     if [ "$LOCK_UPGRADE" = 1 ]; then set -- --upgrade; fi
     cd requirements
-    CUSTOM_COMPILE_COMMAND="scripts/lock_requirements.sh" pip-compile "$@" --generate-hashes --no-emit-index-url --index-url https://pypi.org/simple -o base.txt base.in
-    CUSTOM_COMPILE_COMMAND="scripts/lock_requirements.sh" pip-compile "$@" --generate-hashes --no-emit-index-url --index-url https://pypi.org/simple -c base.txt -o dev.txt dev.in
-    CUSTOM_COMPILE_COMMAND="scripts/lock_requirements.sh" pip-compile "$@" --generate-hashes --no-emit-index-url --index-url https://pypi.org/simple -c base.txt -o prod.txt prod.in
+    pip-compile "$@" --generate-hashes --no-emit-index-url --index-url https://pypi.org/simple -o base.txt base.in
+    pip-compile "$@" --generate-hashes --no-emit-index-url --index-url https://pypi.org/simple -c base.txt -o dev.txt dev.in
+    pip-compile "$@" --generate-hashes --no-emit-index-url --index-url https://pypi.org/simple -c base.txt -o prod.txt prod.in
   '
 docker run --rm \
   --mount "type=bind,source=${lock_dir},target=/workspace" \
@@ -60,12 +61,12 @@ docker run --rm \
   --env "LOCK_UPGRADE=$upgrade" \
   "python:$INFRA_PYTHON_VERSION" sh -c '
     set -e
-    pip install --no-cache-dir pip==25.2 pip-tools==7.5.2
+    pip install --no-cache-dir pip==26.3.1 pip-tools==7.7.0
     set --
     if [ "$LOCK_UPGRADE" = 1 ]; then set -- --upgrade; fi
     cd infra/ansible
-    CUSTOM_COMPILE_COMMAND="scripts/lock_requirements.sh" pip-compile "$@" --generate-hashes --no-emit-index-url --index-url https://pypi.org/simple -o requirements.txt requirements.in
-    CUSTOM_COMPILE_COMMAND="scripts/lock_requirements.sh" pip-compile "$@" --generate-hashes --no-emit-index-url --index-url https://pypi.org/simple -o lint.txt lint.in
+    pip-compile "$@" --generate-hashes --no-emit-index-url --index-url https://pypi.org/simple -o requirements.txt requirements.in
+    pip-compile "$@" --generate-hashes --no-emit-index-url --index-url https://pypi.org/simple -o lint.txt lint.in
   '
 # Require every expected result before replacing any existing lock.
 for lock in requirements/base.txt requirements/dev.txt requirements/prod.txt infra/ansible/requirements.txt infra/ansible/lint.txt; do

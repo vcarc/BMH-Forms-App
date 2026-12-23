@@ -7,10 +7,28 @@
   "automerge": false,
   "timezone": "Europe/Madrid",
   "schedule": [
-    "before 7am on the first day of the month"
+    "* * 1-3 * *"
   ],
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": [
+      "* * 1-3 * *"
+    ]
+  },
+  "vulnerabilityAlerts": {
+    "groupName": "security updates"
+  },
   "pip_requirements": {
     "enabled": false
+  },
+  "pip-compile": {
+    "managerFilePatterns": [
+      "/^requirements/(base|dev|prod)\\.txt$/",
+      "/^infra/ansible/(requirements|lint)\\.txt$/"
+    ]
+  },
+  "constraints": {
+    "pipTools": "==7.7.0"
   },
   "packageRules": [
     {
