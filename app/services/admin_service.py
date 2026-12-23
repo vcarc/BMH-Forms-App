@@ -865,6 +865,8 @@ class AdminService:
             
             form_result_count = len(form_results)
             
+            self._delete_patient_answers(professional_id, FormResult.patient_id == patient_id)
+
             for result in form_results:
                 if result.share_id:
                     OTPCode.query.filter_by(share_id=result.share_id).delete()
@@ -890,6 +892,23 @@ class AdminService:
             logger.error(f"Error in admin patient deletion {patient_id}: {str(e)}")
             return False, 'Não foi possível excluir o paciente. Tente novamente.'
     
+    def _delete_patient_answers(self, professional_id: int, patient_results) -> None:
+        """Delete the answers of the patient results selected by `patient_results`, before those results go. The caller commits.
+
+        An answer belongs to a result through its form token. Emails are not used: they are shared between people. Answers without a token
+        or whose result no longer exists cannot be attributed and are left.
+        """
+        professional = str(professional_id)
+        tokens = db.session.query(FormResult.form_token).filter(
+            patient_results,
+            FormResult.professional_id == professional,
+            FormResult.form_token.isnot(None),
+        )
+        UserResponse.query.filter(
+            UserResponse.professional_id == professional,
+            UserResponse.form_token.in_(tokens),
+        ).delete(synchronize_session=False)
+
     def delete_patients_for_professional(self, professional_id: int) -> Tuple[bool, int, str]:
         """Delete all patients for a professional."""
         try:
@@ -905,6 +924,9 @@ class AdminService:
             
             total_form_results = 0
             
+            own_patients = db.session.query(Patient.id).filter(Patient.professional_id == professional_id)
+            self._delete_patient_answers(professional_id, FormResult.patient_id.in_(own_patients))
+
             for patient in patients:
                 form_results = FormResult.query.filter_by(
                     patient_id=patient.id,

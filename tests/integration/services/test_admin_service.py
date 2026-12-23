@@ -2,11 +2,14 @@
 Integration tests for admin operations with disposable database records
 """
 
+import unittest
+
 import pytest
 from unittest.mock import patch
 from app.services.admin_service import AdminService
 from app.models import User, CVSMember, Patient, FormResult, UserResponse, OTPCode, ResultEmailLog
 from app.extensions import db
+from tests.support.patient_deletion import PatientDeletionRecords, check_deletion, check_rollback
 
 
 class TestAdminService:
@@ -560,6 +563,12 @@ class TestAdminServicePatientManagement(TestAdminService):
         assert success is False
         assert count == 0
         assert 'not found' in message
+
+
+@pytest.mark.parametrize('bulk', [False, True])
+@pytest.mark.parametrize('check', [check_deletion, check_rollback])
+def test_patient_deletion_and_its_answers(app_context, check, bulk):
+    check(unittest.TestCase(), PatientDeletionRecords(), bulk)
 
 
 class TestAdminServiceDataValidation(TestAdminService):

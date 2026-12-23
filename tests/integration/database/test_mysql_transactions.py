@@ -272,6 +272,18 @@ class TestMySQLTransactions(unittest.TestCase):
         self.assertEqual(OTPCode.query.filter_by(share_id=share_id).count(), 0)
         self.assertEqual(ResultEmailLog.query.filter_by(result_id=form_id).count(), 0)
 
+    def test_patient_deletion_removes_only_its_answers(self):
+        from tests.support.patient_deletion import PatientDeletionRecords, check_deletion
+        for bulk in (False, True):
+            with self.subTest(bulk=bulk):
+                check_deletion(self, PatientDeletionRecords(), bulk)
+
+    def test_failed_patient_deletion_restores_the_deleted_answers(self):
+        from tests.support.patient_deletion import PatientDeletionRecords, check_rollback
+        for bulk in (False, True):
+            with self.subTest(bulk=bulk):
+                check_rollback(self, PatientDeletionRecords(), bulk)
+
 
 if __name__ == '__main__':
     unittest.main()
