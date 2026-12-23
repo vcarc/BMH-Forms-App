@@ -17,7 +17,7 @@ flask-migrate
 markupsafe>=2.0.0
 # PDF generation
 playwright>=1.55,<2
-pypdf[crypto]>=6,<7
+pypdf[crypto]>=7.4.2,<8
 Flask-Limiter==3.5.0
 Flask-Caching==2.1.0
 redis==5.0.1
