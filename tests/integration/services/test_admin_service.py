@@ -9,7 +9,8 @@ from unittest.mock import patch
 from app.services.admin_service import AdminService
 from app.models import User, CVSMember, Patient, FormResult, UserResponse, OTPCode, ResultEmailLog
 from app.extensions import db
-from tests.support.patient_deletion import PatientDeletionRecords, check_deletion, check_rollback
+from tests.support.patient_deletion import (AccountRecords, PatientDeletionRecords, check_account_deletion, check_account_rollback,
+                                            check_administrator_is_refused, check_deletion, check_rollback, member_ids)
 
 
 class TestAdminService:
@@ -382,15 +383,15 @@ class TestAdminServiceMemberManagement(TestAdminService):
 
     def test_delete_member_user_success(self, admin_service, app_context, confirmed_user):
         """Test successful user deletion"""
-        member_id = f'user_{confirmed_user.id}'
+        user_id = confirmed_user.id
 
-        success, message = admin_service.delete_member(member_id)
+        success, message = admin_service.delete_member(f'user_{user_id}')
 
         assert success is True
         assert 'excluído com sucesso' in message
 
         # Verify user was deleted
-        deleted_user = db.session.get(User, confirmed_user.id)
+        deleted_user = db.session.get(User, user_id)
         assert deleted_user is None
 
     def test_delete_member_cvs_success(self, admin_service, app_context):
@@ -569,6 +570,27 @@ class TestAdminServicePatientManagement(TestAdminService):
 @pytest.mark.parametrize('check', [check_deletion, check_rollback])
 def test_patient_deletion_and_its_answers(app_context, check, bulk):
     check(unittest.TestCase(), PatientDeletionRecords(), bulk)
+
+
+@pytest.mark.parametrize('check', [check_account_deletion, check_account_rollback])
+def test_deleting_all_members(app_context, check):
+    check(unittest.TestCase(), AccountRecords())
+
+
+@pytest.mark.parametrize('kind', [0, 1, 2], ids=['account', 'cvs-member-with-account', 'cvs-member-alone'])
+def test_deleting_one_member(app_context, kind):
+    records = AccountRecords()
+    check_account_deletion(unittest.TestCase(), records, member_ids(records)[kind])
+
+
+@pytest.mark.parametrize('kind', [0, 1], ids=['account', 'cvs-member-with-account'])
+def test_failing_to_delete_one_member_restores_every_row(app_context, kind):
+    records = AccountRecords()
+    check_account_rollback(unittest.TestCase(), records, member_ids(records)[kind])
+
+
+def test_an_administrator_cannot_be_deleted_as_a_member(app_context):
+    check_administrator_is_refused(unittest.TestCase(), AccountRecords())
 
 
 class TestAdminServiceDataValidation(TestAdminService):

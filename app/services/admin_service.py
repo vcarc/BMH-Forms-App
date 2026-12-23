@@ -15,7 +15,7 @@ from typing import Dict, List, Tuple, Optional
 from datetime import datetime
 from app.extensions import db, cache
 from app.models import (
-    User, CVSMember, Patient, FormResult, UserResponse, 
+    SecuritySettings, User, CVSMember, Patient, FormResult, UserResponse,
     OTPCode, ResultEmailLog, EmailVerificationToken, PasswordResetToken
 )
 from app.services.cache_management_service import CacheManagementService
@@ -552,119 +552,70 @@ class AdminService:
         cache.delete(guard)
         return 'error', 'Email salvo, mas não foi possível enviar o link. Tente novamente.'
 
+    ADMIN_DELETION_REFUSED = 'Contas de administrador não podem ser excluídas. Remova o acesso de administrador antes de excluir.'
+
     def delete_member(self, member_id: str) -> Tuple[bool, str]:
-        """Delete a member and all associated data."""
+        """Delete a member: an account ('user_<id>') or a CVS member with the account of the same CPF, if any. Never an administrator."""
         try:
+            member = None
             if member_id.startswith('user_'):
-                user_id = int(member_id.replace('user_', ''))
-                user = User.query.get_or_404(user_id)
-                user_name = user.full_name
-                
-                # Get associated data counts
-                patients = Patient.query.filter_by(professional_id=user_id).all()
-                patient_count = len(patients)
-                
-                form_result_count = 0
-                for patient in patients:
-                    results = FormResult.query.filter_by(
-                        user_identifier=patient.email,
-                        professional_id=str(user_id)
-                    ).all()
-                    form_result_count += len(results)
-                    
-                    # Delete associated data
-                    for result in results:
-                        if result.share_id:
-                            OTPCode.query.filter_by(share_id=result.share_id).delete()
-                        ResultEmailLog.query.filter_by(result_id=result.id).delete()
-                    
-                    FormResult.query.filter_by(
-                        user_identifier=patient.email,
-                        professional_id=str(user_id)
-                    ).delete()
-                
-                # Delete all associated records
-                Patient.query.filter_by(professional_id=user_id).delete()
-                EmailVerificationToken.query.filter_by(user_id=user_id).delete()
-                PasswordResetToken.query.filter_by(user_id=user_id).delete()
-                UserResponse.query.filter_by(professional_id=str(user_id)).delete()
-                
-                db.session.delete(user)
-                db.session.commit()
-                
-                # Comprehensive cache invalidation for member deletion
-                self.cache_service.invalidate_member_caches()
-                # Dashboard no longer cached - no invalidation needed
-                
-                if patient_count > 0:
-                    message = f'Usuário {user_name} excluído com sucesso. Também foram removidos {patient_count} paciente(s) e {form_result_count} resultado(s) de formulários associados.'
-                else:
-                    message = f'Usuário {user_name} excluído com sucesso.'
-                
-                return True, message
+                user = User.query.get_or_404(int(member_id.replace('user_', '')))
             else:
-                # Handle CVSMember deletion
-                member_id = int(member_id)
-                member = CVSMember.query.get_or_404(member_id)
-                member_name = member.full_name
-                
-                associated_user = User.query.filter_by(cpf=member.cpf).first()
-                if associated_user:
-                    # Cascade delete associated user data
-                    patients = Patient.query.filter_by(professional_id=associated_user.id).all()
-                    patient_count = len(patients)
-                    
-                    form_result_count = 0
-                    for patient in patients:
-                        results = FormResult.query.filter_by(
-                            user_identifier=patient.email,
-                            professional_id=str(associated_user.id)
-                        ).all()
-                        form_result_count += len(results)
-                        
-                        for result in results:
-                            if result.share_id:
-                                OTPCode.query.filter_by(share_id=result.share_id).delete()
-                            ResultEmailLog.query.filter_by(result_id=result.id).delete()
-                        
-                        FormResult.query.filter_by(
-                            user_identifier=patient.email,
-                            professional_id=str(associated_user.id)
-                        ).delete()
-                    
-                    Patient.query.filter_by(professional_id=associated_user.id).delete()
-                    EmailVerificationToken.query.filter_by(user_id=associated_user.id).delete()
-                    PasswordResetToken.query.filter_by(user_id=associated_user.id).delete()
-                    UserResponse.query.filter_by(professional_id=str(associated_user.id)).delete()
-                    
-                    db.session.delete(associated_user)
-                    db.session.delete(member)
-                    db.session.commit()
-                    
-                    # Comprehensive cache invalidation for CVS member deletion
-                    self.cache_service.invalidate_member_caches()
-                    # Dashboard no longer cached - no invalidation needed
-                    
-                    if patient_count > 0:
-                        message = f'Membro CVS {member_name} e usuário associado excluídos com sucesso. Também foram removidos {patient_count} paciente(s) e {form_result_count} resultado(s) de formulários.'
-                    else:
-                        message = f'Membro CVS {member_name} e usuário associado excluídos com sucesso.'
-                else:
-                    db.session.delete(member)
-                    db.session.commit()
-                    
-                    # Invalidate caches for CVS member without associated user
-                    self.cache_service.invalidate_member_caches()
-                    
-                    message = f'Membro CVS {member_name} excluído com sucesso.'
-                
-                return True, message
-            
+                member = CVSMember.query.get_or_404(int(member_id))
+                user = User.query.filter_by(cpf=member.cpf).first()
+            if user and user.is_admin:
+                return False, self.ADMIN_DELETION_REFUSED
+
+            name = member.full_name if member else user.full_name
+            patient_count = form_result_count = 0
+            if user:
+                patient_count = Patient.query.filter_by(professional_id=user.id).count()
+                form_result_count = FormResult.query.filter_by(professional_id=str(user.id)).count()
+                self._delete_accounts([user.id])
+            if member:
+                db.session.delete(member)
+            db.session.commit()
+            self.cache_service.invalidate_member_caches()
+
+            if member is None:
+                message = f'Usuário {name} excluído com sucesso.'
+                if patient_count > 0:
+                    message += f' Também foram removidos {patient_count} paciente(s) e {form_result_count} resultado(s) de formulários associados.'
+            elif user:
+                message = f'Membro CVS {name} e usuário associado excluídos com sucesso.'
+                if patient_count > 0:
+                    message += f' Também foram removidos {patient_count} paciente(s) e {form_result_count} resultado(s) de formulários.'
+            else:
+                message = f'Membro CVS {name} excluído com sucesso.'
+            return True, message
+
         except Exception as e:
             db.session.rollback()
             logger.error(f"Error deleting member: {str(e)}")
             return False, 'Não foi possível excluir o membro. Tente novamente.'
-    
+
+    def _delete_accounts(self, user_ids: List[int]) -> None:
+        """Delete these accounts and everything they own, rows that reference others first. The caller commits.
+
+        Ownership is the account's ID. Rows that name no professional are left.
+        """
+        professionals = [str(user_id) for user_id in user_ids]
+        results = FormResult.query.filter(FormResult.professional_id.in_(professionals))
+        for dependents in (
+            OTPCode.query.filter(OTPCode.share_id.in_(results.with_entities(FormResult.share_id))),
+            ResultEmailLog.query.filter(ResultEmailLog.result_id.in_(results.with_entities(FormResult.id))),
+            UserResponse.query.filter(UserResponse.professional_id.in_(professionals)),
+            results,
+            Patient.query.filter(Patient.professional_id.in_(user_ids)),
+            EmailVerificationToken.query.filter(EmailVerificationToken.user_id.in_(user_ids)),
+            PasswordResetToken.query.filter(PasswordResetToken.user_id.in_(user_ids)),
+        ):
+            dependents.delete(synchronize_session=False)
+        # A setting is the application's, not the account's: it stays, without its author.
+        SecuritySettings.query.filter(SecuritySettings.updated_by.in_(user_ids)).update(
+            {SecuritySettings.updated_by: None, SecuritySettings.updated_at: SecuritySettings.updated_at}, synchronize_session=False)
+        User.query.filter(User.id.in_(user_ids)).delete(synchronize_session=False)
+
     def delete_all_members(self) -> Tuple[bool, str]:
         """Delete all non-admin members."""
         try:
@@ -689,14 +640,8 @@ class AdminService:
             
             # Delete all associated data
             if non_admin_user_ids:
-                form_result_ids = [r.id for r in FormResult.query.filter(FormResult.professional_id.in_([str(uid) for uid in non_admin_user_ids])).all()]
-                if form_result_ids:
-                    ResultEmailLog.query.filter(ResultEmailLog.result_id.in_(form_result_ids)).delete(synchronize_session=False)
-                
-                FormResult.query.filter(FormResult.professional_id.in_([str(uid) for uid in non_admin_user_ids])).delete(synchronize_session=False)
-                Patient.query.filter(Patient.professional_id.in_(non_admin_user_ids)).delete(synchronize_session=False)
-                User.query.filter_by(is_admin=False).delete(synchronize_session=False)
-            
+                self._delete_accounts(non_admin_user_ids)
+
             if admin_cpfs:
                 CVSMember.query.filter(~CVSMember.cpf.in_(admin_cpfs)).delete(synchronize_session=False)
             else:

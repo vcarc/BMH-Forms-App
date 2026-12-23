@@ -284,6 +284,31 @@ class TestMySQLTransactions(unittest.TestCase):
             with self.subTest(bulk=bulk):
                 check_rollback(self, PatientDeletionRecords(), bulk)
 
+    def test_deleting_all_members_removes_what_the_accounts_own(self):
+        from tests.support.patient_deletion import AccountRecords, check_account_deletion
+        check_account_deletion(self, AccountRecords())
+
+    def test_failed_deletion_of_all_members_restores_every_row(self):
+        from tests.support.patient_deletion import AccountRecords, check_account_rollback
+        check_account_rollback(self, AccountRecords())
+
+    def test_deleting_one_member_removes_only_what_it_owns(self):
+        from tests.support.patient_deletion import AccountRecords, check_account_deletion, member_ids
+        for kind in range(3):
+            with self.subTest(kind=kind):
+                records = AccountRecords()
+                check_account_deletion(self, records, member_ids(records)[kind])
+
+    def test_failed_deletion_of_one_member_restores_every_row(self):
+        from tests.support.patient_deletion import AccountRecords, check_account_rollback, member_ids
+        for kind in range(2):
+            with self.subTest(kind=kind):
+                records = AccountRecords()
+                check_account_rollback(self, records, member_ids(records)[kind])
+
+    def test_an_administrator_cannot_be_deleted_as_a_member(self):
+        from tests.support.patient_deletion import AccountRecords, check_administrator_is_refused
+        check_administrator_is_refused(self, AccountRecords())
 
 if __name__ == '__main__':
     unittest.main()
