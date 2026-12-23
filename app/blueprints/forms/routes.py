@@ -83,7 +83,11 @@ def create_form_blueprint(form_name, questions_module):
     @form_bp.route('/', methods=['GET'])
     def root():
         """Single entry point - redirect to intro with any parameters."""
-        return redirect(url_for(f'{form_name}.intro', **request.args))
+        # The query string is appended as text: passed to url_for as arguments, names such as _method or endpoint change how the URL is built.
+        target = url_for(f'{form_name}.intro')
+        if request.query_string:
+            target += '?' + request.query_string.decode(errors='replace')
+        return redirect(target)
 
     @form_bp.route('/question/<int:question_number>', methods=['GET', 'POST'])
     def question(question_number):
