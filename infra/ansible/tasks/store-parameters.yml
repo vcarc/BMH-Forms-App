@@ -1,6 +1,6 @@
 ---
 # Included by create-secrets.yml and create-iam-key.yml: stores each parameter of bmh_parameters (a list of name, type and value)
-# in Parameter Store, never overwriting one that exists. Needs bmh_ssm_region.
+# in Parameter Store. It overwrites one that exists only in a rotation (create-secrets.yml, bmh_rotate). Needs bmh_ssm_region.
 # aws reads each parameter from a private temp file (file:///dev/stdin fails on macOS, and a value in argv shows in the process list).
 # The temp files are removed whatever happens, and only the AWS error code reaches the message (no_log hides the results, so neither stderr nor a value can be printed).
 - name: Store the parameters
@@ -22,7 +22,7 @@
 
     - name: Put each parameter
       ansible.builtin.command:
-        argv: [aws, ssm, put-parameter, --region, "{{ bmh_ssm_region }}", --cli-input-json, "file://{{ entry.0 }}", --no-overwrite]
+        argv: [aws, ssm, put-parameter, --region, "{{ bmh_ssm_region }}", --cli-input-json, "file://{{ entry.0 }}", "{{ '--overwrite' if bmh_rotate | default([]) | length > 0 else '--no-overwrite' }}"]
       loop: "{{ bmh_files.results | map(attribute='path') | zip(bmh_parameters | map(attribute='name')) | list }}"
       loop_control: {label: "{{ entry.1 }}", loop_var: entry}
       register: bmh_put
@@ -34,6 +34,9 @@
       ansible.builtin.fail:
         msg: >-
           {% for r in bmh_put.results if r.rc != 0 %}Could not store {{ r.entry.1 }}: {{ r.stderr | regex_findall('An error occurred \(([A-Za-z]+)\)') | first | default('unknown error', true) }}. {% endfor %}
+          {% if bmh_rotate | default([]) | length > 0 %}The rotation is incomplete. Confirmed as changed:
+          {{ bmh_put.results | selectattr('rc', 'eq', 0) | map(attribute='entry.1') | join(', ') | default('none', true) }}.
+          Run the same rotation again for the others (repeating one that did change is safe) before you run Configure.{% endif %}
       when: bmh_put.results | map(attribute='rc') | select('ne', 0) | list | length > 0
   always:
     - name: Remove the temp files

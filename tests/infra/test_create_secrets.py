@@ -37,8 +37,11 @@ elif action == 'put-parameter':
     if os.environ.get('FAIL_PUT') and body['Name'].endswith(('server-secret-key', 'mail-password')):
         sys.stderr.write('An error occurred (AccessDenied) when calling the PutParameter operation: ' + body['Value'] + '\n')
         sys.exit(254)
+    if os.environ.get('FAIL_NAME') == body['Name']:
+        sys.stderr.write('An error occurred (ThrottlingException) when calling the PutParameter operation: ' + body['Value'] + '\n')
+        sys.exit(254)
     path = store + '/' + body['Name'].replace('/', '%')
-    if os.path.exists(path):
+    if os.path.exists(path) and '--overwrite' not in args:
         sys.exit(254)
     open(path, 'w').write(body['Value'])
 elif action == 'get-parameter':
@@ -63,14 +66,14 @@ elif action == 'create-access-key':
 
 
 class TestCreateSecretsStatic(unittest.TestCase):
-    def test_never_overwrites(self):
+    def test_overwrites_only_in_a_rotation(self):
         files = [*ANSIBLE.glob('*.yml'), *(ANSIBLE / 'tasks').glob('*.yml')]
-        # Every parameter is stored by the one shared task file, with --no-overwrite.
+        # Every parameter is stored by the one shared task file, which overwrites only when bmh_rotate names something.
         self.assertEqual([f for f in files if 'put-parameter' in f.read_text()], [ANSIBLE / 'tasks/store-parameters.yml'])
         text = (ANSIBLE / 'tasks/store-parameters.yml').read_text()
         self.assertEqual(text.count('put-parameter'), 1)
-        self.assertIn('--no-overwrite', text)
-        self.assertNotIn('--overwrite', ''.join(f.read_text() for f in files).replace('--no-overwrite', ''))
+        self.assertIn("'--overwrite' if bmh_rotate | default([]) | length > 0 else '--no-overwrite'", text)
+        self.assertEqual(''.join(f.read_text() for f in files).count("'--overwrite'"), 1)
 
 
 class TestCreateSecretsRun(unittest.TestCase):
@@ -89,6 +92,58 @@ class TestCreateSecretsRun(unittest.TestCase):
             capture_output=True, text=True, cwd=self.home,
             env={**os.environ, 'PATH': self.home + '/bin:' + os.environ['PATH'], 'FAKE_AWS': self.home,
                  'ANSIBLE_LOCALHOST_WARNING': 'False', **env})
+
+    def rotate(self, names, confirm='staging', **env):
+        return subprocess.run(
+            ['ansible-playbook', str(ANSIBLE / 'create-secrets.yml'), '-e', 'bmh_environment=staging', '-e', json.dumps({'bmh_rotate': names}),
+             '-e', f'bmh_rotate_confirm={confirm}'], capture_output=True, text=True, cwd=self.home,
+            env={**os.environ, 'PATH': self.home + '/bin:' + os.environ['PATH'], 'FAKE_AWS': self.home, 'ANSIBLE_LOCALHOST_WARNING': 'False', **env})
+
+    def existing(self, *names):
+        for name in names:
+            self.parameter('staging', name).write_text('old-' + name)
+
+    def values(self):
+        return {name: Path(self.home, 'ssm', name).read_text() for name in self.stored()}
+
+    def test_rotates_only_the_named_passwords_and_prints_none(self):
+        self.existing('db-password', 'redis-password', 'db-root-password', 'secret-key')
+        result = self.rotate(['db-password', 'redis-password'])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(len(self.stored()), 4)
+        for name in ('db-password', 'redis-password'):
+            value = self.parameter('staging', name).read_text()
+            self.assertRegex(value, r'^[A-Za-z0-9]{48}$')
+            self.assertNotIn(value, result.stdout + result.stderr + self.calls())
+        self.assertEqual(self.parameter('staging', 'db-root-password').read_text(), 'old-db-root-password')
+        self.assertEqual(self.parameter('staging', 'secret-key').read_text(), 'old-secret-key')
+        self.assertNotIn('iam ', self.calls())
+        self.assert_temp_files_removed()
+
+    def test_refuses_a_rotation_before_writing_anything(self):
+        self.existing('db-password', 'secret-key')
+        before = self.values()
+        for names, confirm in ((['secret-key'], 'staging'), (['db-password', 'db-password'], 'staging'), ('db-password', 'staging'),
+                               (['db-password'], 'prod'), (['db-password'], ''), (['db-password', 'redis-password'], 'staging')):
+            with self.subTest(names=names, confirm=confirm):
+                result = self.rotate(names, confirm)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('Nothing was changed', result.stdout)
+                self.assertEqual(self.values(), before)
+
+    def test_a_partly_failed_rotation_says_so_and_can_be_run_again(self):
+        self.existing('db-password', 'redis-password')
+        result = self.rotate(['db-password', 'redis-password'], FAIL_NAME='/bmh/staging/redis-password')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Could not store /bmh/staging/redis-password: ThrottlingException', result.stdout)
+        self.assertIn('Confirmed as changed: /bmh/staging/db-password.', result.stdout)
+        self.assertNotIn('Rotated:', result.stdout)
+        self.assertEqual(self.parameter('staging', 'redis-password').read_text(), 'old-redis-password')
+        self.assertNotIn(self.parameter('staging', 'db-password').read_text(), result.stdout + result.stderr)
+        self.assert_temp_files_removed()
+        again = self.rotate(['redis-password'])
+        self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+        self.assertNotEqual(self.parameter('staging', 'redis-password').read_text(), 'old-redis-password')
 
     def stored(self):
         return sorted(os.listdir(self.home + '/ssm'))
