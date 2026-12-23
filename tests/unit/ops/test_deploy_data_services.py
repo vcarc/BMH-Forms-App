@@ -181,18 +181,47 @@ class TestMaintenanceAndDataServices(DeployHarness):
         self.assertEqual(self.running('redis')[0]['image'], 'redis:7-alpine')
         self.assertIn('restarting the previous image and configuration (redis:7-alpine)', result.stderr)
 
-    def test_a_changed_mysql_series_is_never_restored_by_the_script(self):
+    def test_a_mysql_that_is_still_starting_when_redis_fails_is_not_taken_for_failed(self):
+        # Docker reports a crash-looping Redis as unhealthy at once, and Compose stops waiting for both.
         self.live(R2)
-        self.write_versions(DB_VERSION='8.4.1')
-        self.state['unhealthy'] = ['mysql:8.4.1']
-        self.state['exits'] = ['mysql:8.4.1']
+        self.write_versions(DB_VERSION='8.0.99', REDIS_VERSION='7.4-alpine')
+        self.state['unhealthy'] = self.state['restarting'] = ['redis:7.4-alpine']
+        self.state['starting'] = {'mysql:8.0.99': 2}
         result = self.deploy(R2)
         self.assertEqual(result.returncode, 1)
-        self.assertIn('pre-update backup', result.stderr)
+        self.assertNotIn('new MySQL', result.stderr)
+        self.assertIn('restarting the previous image and configuration (redis:7-alpine)', result.stderr)
+        self.assertEqual(self.running('db')[0]['image'], 'mysql:8.0.99')
+        self.assertEqual(self.running('redis')[0]['image'], 'redis:7-alpine')
+
+    def test_a_mysql_that_never_stops_starting_is_reported_after_the_time_limit_and_left_alone(self):
+        self.live(R2)
+        self.write_versions(DB_VERSION='8.0.99', REDIS_VERSION='7.4-alpine')
+        self.state['unhealthy'] = ['redis:7.4-alpine']
+        self.state['starting'] = {'mysql:8.0.99': 1000}
+        result = self.deploy(R2)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('did not become healthy (last state: starting)', result.stderr)
+        self.assertIn('not stopped (state: running', result.stderr)
         self.assertNotIn('restarting the previous image', result.stderr)
-        self.assertNotIn('restore the old release', result.stderr)
+        self.assertEqual(self.running('db')[0]['image'], 'mysql:8.0.99')
         self.assertEqual(self.running('web'), [])
-        self.assertEqual(self.running('db'), [])
+
+    def test_a_changed_mysql_series_is_never_restored_by_the_script(self):
+        for version in ('8.4.1', '8.4.1.1', '9.0.46.1'):
+            with self.subTest(version=version):
+                self.setUp()
+                self.live(R2)
+                self.write_versions(DB_VERSION=version)
+                self.state['unhealthy'] = ['mysql:' + version]
+                self.state['exits'] = ['mysql:' + version]
+                result = self.deploy(R2)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn('pre-update backup', result.stderr)
+                self.assertNotIn('restarting the previous image', result.stderr)
+                self.assertNotIn('restore the old release', result.stderr)
+                self.assertEqual(self.running('web'), [])
+                self.assertEqual(self.running('db'), [])
 
     def test_a_rotated_database_password_restarts_only_the_database_after_a_backup(self):
         self.live(R2)
@@ -262,17 +291,20 @@ class TestMaintenanceAndDataServices(DeployHarness):
         self.assertFalse(self.ran(lambda a: compose_command(a)[:1] in (['stop'], ['up'])))
 
     def test_a_digest_pinned_patch_release_is_restored_but_other_forms_are_not(self):
-        self.live(R2)
-        self.write_versions(DB_VERSION='8.0.46@sha256:' + 'a' * 64)
-        self.state['unhealthy'] = ['mysql:8.0.46@sha256:' + 'a' * 64]
-        self.state['exits'] = list(self.state['unhealthy'])
-        result = self.deploy(R2)
-        self.assertEqual(result.returncode, 1)
-        self.assertIn('restarting the previous image and configuration (mysql:8.0)', result.stderr)
-        self.assertEqual(self.running('db')[0]['image'], 'mysql:8.0')
+        for version in ('8.0.46', '8.0.46.1'):
+            with self.subTest(version=version):
+                self.setUp()
+                self.live(R2)
+                self.write_versions(DB_VERSION=version + '@sha256:' + 'a' * 64)
+                self.state['unhealthy'] = [f'mysql:{version}@sha256:' + 'a' * 64]
+                self.state['exits'] = list(self.state['unhealthy'])
+                result = self.deploy(R2)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn('restarting the previous image and configuration (mysql:8.0)', result.stderr)
+                self.assertEqual(self.running('db')[0]['image'], 'mysql:8.0')
 
     def test_an_image_form_whose_series_is_unknown_is_never_restored(self):
-        for tag in ('latest', '8'):
+        for tag in ('latest', '8', '8.0.46.1.1', '8.0.46.1-oracle'):
             with self.subTest(tag=tag):
                 self.setUp()
                 self.live(R2)
@@ -404,6 +436,19 @@ class TestFailingNewDatabase(DeployHarness):
         self.assertEqual(self.running('db')[0]['image'], 'mysql:8.0')
         self.assertEqual([c['id'] for c in self.running('web')], ['web-old'])
         # The failed container was replaced: nothing is done to it afterwards.
+        self.assertEqual(self.updates(), ['--restart=no'])
+
+    def test_a_crash_looping_build_of_a_four_part_version_is_restored_too(self):
+        self.failing()
+        old, new = ('mysql:8.0.46.1@sha256:' + digest * 64 for digest in 'ba')
+        next(c for c in self.state['containers'] if c['service'] == 'db')['image'] = old
+        self.write_versions(DB_VERSION=new.split(':', 1)[1])
+        self.state['unhealthy'] = self.state['restarting'] = self.state['crashes'] = [new]
+        result = self.deploy(R2)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(f'restarting the previous image and configuration ({old})', result.stderr)
+        self.assertEqual(self.running('db')[0]['image'], old)
+        self.assertEqual([c['id'] for c in self.running('web')], ['web-old'])
         self.assertEqual(self.updates(), ['--restart=no'])
 
     def test_one_that_becomes_healthy_is_kept(self):
