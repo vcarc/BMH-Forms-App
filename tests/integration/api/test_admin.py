@@ -9,6 +9,7 @@ from uuid import uuid4
 from unittest.mock import patch
 from app.models import User, CVSMember, Patient
 from app.extensions import db
+from app.services.admin_service import AdminService
 
 
 class TestAdminMemberManagement:
@@ -238,6 +239,23 @@ class TestAdminErrorHandling:
         assert response.location == '/admin/database-manager'
         with admin_client.session_transaction() as session:
             assert session['_flashes'][-1][0] == 'error'
+
+@pytest.mark.parametrize('by_cpf', [False, True], ids=['account', 'cvs-member'])
+def test_a_request_to_delete_an_administrator_changes_nothing(admin_client, admin_user, app_context, by_cpf):
+    member = CVSMember(cpf=admin_user.cpf, full_name=admin_user.full_name)
+    db.session.add(member)
+    db.session.commit()
+    admin_id, member_row = admin_user.id, member.id
+
+    response = admin_client.post(f'/admin/excluir-membro/{member_row if by_cpf else f"user_{admin_id}"}')
+
+    assert response.status_code == 302
+    with admin_client.session_transaction() as session:
+        assert tuple(session['_flashes'][-1]) == ('error', AdminService.ADMIN_DELETION_REFUSED)
+    db.session.expire_all()
+    assert db.session.get(User, admin_id).is_admin
+    assert db.session.get(CVSMember, member_row) is not None
+
 
 @pytest.mark.parametrize('logged_in', [False, True], ids=['anonymous', 'non-admin'])
 def test_admin_access_rejects_unauthorized_requests(client, confirmed_user, sample_cvs_member, sample_patient, logged_in):
