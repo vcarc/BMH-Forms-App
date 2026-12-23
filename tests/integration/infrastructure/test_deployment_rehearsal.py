@@ -1144,7 +1144,11 @@ rule = parse('100/hour')
         self.write_parameters(redis_password='rotated redis & "quoted" password')
         self.deploy(self.images[0])
         self.assertEqual(redis('rotated redis & "quoted" password', 'get', 'bmh:rehearsal:rotation'), 'kept')
-        self.assertIn('WRONGPASS', redis('synthetic-test-redis', 'ping'))
+        # redis-cli prints the refused login on stderr and the refused command on stdout.
+        refused = subprocess.run([self.engine, 'exec', self.compose('ps', '-q', 'redis'), 'redis-cli', '--user', 'bmh', '--pass', 'synthetic-test-redis',
+                                  '--no-auth-warning', 'ping'], capture_output=True, text=True, timeout=30, check=False)
+        self.assertIn('WRONGPASS', refused.stderr)
+        self.assertIn('NOAUTH', refused.stdout)
         application_reaches_its_services()
 
         # MySQL crash-loops with the new definition while a password change is pending: the previous definition is restored with the running application, both
