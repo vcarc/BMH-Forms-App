@@ -358,12 +358,56 @@ class TestHostConfiguration(unittest.TestCase):
                     self.assertEqual(list((folder / 'login').iterdir()), [])
 
     def test_mysql_option_files_escape_a_password_the_way_mysql_reads_it_back(self):
-        # Checked against MySQL 9.7's own parser (my_print_defaults --show) for these passwords: inside the quotes only \ and " need a backslash.
-        task = next(t for t in yaml.safe_load((ANSIBLE / 'tasks/configuration.yml').read_text()) if t['name'] == 'Write the MySQL client option files')
-        engine = Environment(undefined=StrictUndefined, keep_trailing_newline=True)  # as Ansible renders content
-        template = engine.from_string(task['ansible.builtin.copy']['content'])
-        for password, written in {'plain': 'plain', 'a"b\\c#d e': 'a\\"b\\\\c#d e', 'trail\\': 'trail\\\\'}.items():
-            self.assertEqual(template.render(item={'user': 'bmh', 'password': password}), f'[client]\nuser=bmh\npassword="{written}"\n', password)
+        # Real Ansible: its string rules inside a playbook differ from plain Jinja's. Only the owner is dropped, which needs root.
+        # What MySQL reads back was checked with 9.7's own parser (my_print_defaults --show); the deployment rehearsal logs in with such passwords.
+        configuration = {task['name']: task for task in yaml.safe_load((ANSIBLE / 'tasks/configuration.yml').read_text())}
+        write = dict(configuration['Write the MySQL client option files'])
+        module = write['ansible.builtin.template']
+        write['ansible.builtin.template'] = {key: value for key, value in module.items() if key not in ('owner', 'group')}
+        passwords = {'db-root-password': 'a"b\\c $d \'e\' #f;g ', 'db-password': 'x\\n\\t\\b {{ 7*7 }} {% raw %} \\'}
+        written = {'mysql-root.cnf': 'a\\"b\\\\c $d \'e\' #f;g ', 'mysql-app.cnf': 'x\\\\n\\\\t\\\\b {{ 7*7 }} {% raw %} \\\\'}
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            shutil.copytree(ANSIBLE / 'templates', folder / 'templates')
+            secrets = folder / '.deploy/secrets'
+            secrets.mkdir(parents=True)
+            # Read as data, as Configure reads Parameter Store: a value written in the playbook itself would be templated.
+            (folder / 'play.yml').write_text(yaml.safe_dump([dict(
+                hosts='localhost', gather_facts=False, vars=dict(bmh_root=str(folder), bmh_environment='staging'),
+                tasks=[{'ansible.builtin.set_fact': {'bmh_ssm': "{{ lookup('ansible.builtin.file', 'parameters.json') | from_json }}"}},
+                       configuration['Name the configuration revisions'], configuration['Check the passwords fit the files they go into'], write,
+                       {'ansible.builtin.debug': {'msg': 'REVISIONS {{ bmh_db_revision }} {{ bmh_redis_revision }}'}}])]))
+
+            def configure(success=True, **changed):
+                parameters = dict(SYNTHETIC_PARAMETERS)
+                for name, value in dict(passwords, **changed).items():
+                    parameters['/bmh/staging/' + name] = dict(parameters['/bmh/staging/' + name], Value=value)
+                (folder / 'parameters.json').write_text(json.dumps(parameters))
+                result = subprocess.run(['ansible-playbook', '-i', 'localhost,', '-c', 'local', 'play.yml'], cwd=folder, capture_output=True, text=True, timeout=120,
+                                        env=dict(os.environ, ANSIBLE_LOCAL_TEMP=str(folder / 'local'), ANSIBLE_NOCOLOR='1'))
+                self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
+                return re.search(r'REVISIONS (r\w+) (r\w+)', result.stdout).groups() if success else result.stdout + result.stderr
+
+            database, redis = configure()
+            for name, password in written.items():
+                file = secrets / f'{name}.{database}'
+                user = 'root' if name == 'mysql-root.cnf' else 'synthetic-db-user'
+                self.assertEqual(file.read_text(), f'[client]\nuser={user}\npassword="{password}"\n', name)
+                self.assertEqual(file.stat().st_mode & 0o777, 0o400, name)
+            # A changed template names new files, so the ones running containers mount stay as they are.
+            before = {path.name: path.read_text() for path in secrets.iterdir()}
+            template = folder / 'templates/mysql-client.cnf.j2'
+            template.write_text(template.read_text() + '# changed\n')
+            changed_database, changed_redis = configure()
+            self.assertNotEqual(changed_database, database)
+            self.assertEqual(changed_redis, redis)
+            self.assertEqual({name: (secrets / name).read_text() for name in before}, before)
+            self.assertIn('# changed', (secrets / f'mysql-root.cnf.{changed_database}').read_text())
+            # A line break cannot be written into these files: refused, and the value is not shown.
+            for line_break in ('\n', '\r'):
+                output = configure(False, **{'db-root-password': f'synthetic-hidden{line_break}value'})
+                self.assertIn('has a line break', output)
+                self.assertNotIn('synthetic-hidden', output)
 
     def test_redis_users_file_stores_only_the_hash_and_gives_the_application_no_admin_commands(self):
         import hashlib

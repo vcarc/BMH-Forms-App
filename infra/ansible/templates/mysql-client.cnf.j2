@@ -1,0 +1,5 @@
+{# Written by tasks/configuration.yml, one file per account. Inside the quotes of an option file, backslash and double quote need a backslash. It is a
+   template file on purpose: in a string inside a playbook, Ansible keeps '\\' as two backslashes, and these replacements would not do what they say. #}
+[client]
+user={{ item.user }}
+password="{{ item.password | replace('\\', '\\\\') | replace('"', '\\"') }}"
