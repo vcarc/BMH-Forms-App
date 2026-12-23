@@ -250,21 +250,43 @@ def run(state, args):
     elif command == 'start':
         for name in args[1:]:
             container(state, name)['running'] = True
+    elif command == 'update':
+        c = container(state, args[-1])
+        if c is None:
+            return 1
+        c['policy'] = args[1].split('=', 1)[1]
+        if c['policy'] == 'no':
+            # Without a restart a crashing process stays exited; a recovering one finishes.
+            if c['image'] in state.get('crashes', []):
+                c['running'] = False
+            if c['image'] in state.get('recovers', []):
+                state['unhealthy'].remove(c['image'])
+            if os.getenv('BMH_INTERRUPT_UPDATE'):
+                os.kill(os.getppid(), signal.SIGTERM)
+    elif command == 'volume':
+        return 1 if args[-1] in state.get('missing', []) else 0
     elif command == 'inspect':
         fmt, c = args[2], container(state, args[3])
         if c is None:
             return 1
-        if '.Name' in fmt:
+        if '.Mounts' in fmt and '.Type' in fmt:
+            print('\n'.join(c.get('typed_mounts', [])))
+        elif '.Name' in fmt and 'RestartPolicy' not in fmt:
             print('/' + c['id'])
         elif 'config-hash' in fmt:
             print(container_hash(c))
         elif 'config-revision' in fmt:
             print(c.get('revision', ''))
+        elif 'RestartPolicy' in fmt:
+            print(c.get('policy', 'unless-stopped'))
+        elif fmt.startswith('{{.State.Status}} '):
+            health = 'unhealthy' if c['image'] in state.get('unhealthy', []) else 'healthy'
+            print('running' if c['running'] else 'exited', health)
         elif '.Mounts' in fmt:
             for ident in args[3:]:
                 print('\n'.join(container(state, ident).get('mounts', [])))
         elif '.State.Status' in fmt and 'Health' not in fmt:
-            print('restarting' if c['image'] in state.get('restarting', []) else 'running' if c['running'] else 'exited')
+            print('restarting' if c['image'] in state.get('restarting', []) and c.get('policy') != 'no' else 'running' if c['running'] else 'exited')
         elif 'Health' in fmt:
             found = find_image(state, c['image']) or {}
             if not c['running']:
@@ -307,6 +329,8 @@ def run(state, args):
 
 
 def image_command(state, command, args):
+    if command == 'inspect' and args[-1].startswith('mysql:'):
+        return 1 if args[-1] in state.get('missing', []) else 0
     if command == 'inspect':
         image = find_image(state, args[-1])
         if image is None:

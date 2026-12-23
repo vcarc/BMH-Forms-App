@@ -373,6 +373,102 @@ class TestMaintenanceAndDataServices(DeployHarness):
         self.assertIn('127.0.0.1:5000', self.state['nginx_route'])
 
 
+class TestFailingNewDatabase(DeployHarness):
+    """A new build of the same MySQL version that does not become healthy: Docker keeps restarting it, so deploy.sh turns that off and sees how it ends."""
+
+    NEW = 'mysql:8.0@sha256:' + 'a' * 64
+
+    def failing(self, *, crashes=False, recovers=False):
+        self.live(R2)
+        self.write_versions(DB_VERSION=self.NEW.split(':', 1)[1])
+        self.state['unhealthy'] = [self.NEW]
+        if crashes:
+            self.state['restarting'] = self.state['crashes'] = [self.NEW]
+        if recovers:
+            self.state['recovers'] = [self.NEW]
+
+    def updates(self):
+        return [a[1] for a in self.calls() if a[:1] == ['update']]
+
+    def new_container_is_left(self, result):
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertNotIn('restarting the previous image', result.stderr)
+        self.assertEqual([c['image'] for c in self.running('db')], [self.NEW])
+        self.assertEqual(self.running('web'), [])
+
+    def test_a_crash_looping_one_ends_and_the_previous_one_is_restored(self):
+        self.failing(crashes=True)
+        result = self.deploy(R2)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('restarting the previous image and configuration (mysql:8.0', result.stderr)
+        self.assertEqual(self.running('db')[0]['image'], 'mysql:8.0')
+        self.assertEqual([c['id'] for c in self.running('web')], ['web-old'])
+        # The failed container was replaced: nothing is done to it afterwards.
+        self.assertEqual(self.updates(), ['--restart=no'])
+
+    def test_one_that_becomes_healthy_is_kept(self):
+        self.failing(recovers=True)
+        result = self.deploy(R2)
+        self.new_container_is_left(result)
+        self.assertIn('became healthy after all', result.stderr)
+        self.assertEqual(self.updates(), ['--restart=no', '--restart=unless-stopped'])
+
+    def test_one_that_keeps_running_is_left_alone(self):
+        self.failing()
+        result = self.deploy(R2)
+        self.new_container_is_left(result)
+        self.assertIn('not stopped (state: running', result.stderr)
+        self.assertEqual(self.updates(), ['--restart=no', '--restart=unless-stopped'])
+        self.assertFalse(self.ran(lambda a: a[:1] in (['stop'], ['rm'])))
+
+    def test_a_docker_failure_replaces_nothing(self):
+        for failing, message in (('.HostConfig', 'Could not read the restart policy'), ('--restart=no', 'Could not turn off the restart'),
+                                 ('{{.State.Status}} {{if', 'Could not read the state'), ('{{range .Mounts}}{{.Type}}', 'Could not read what')):
+            with self.subTest(message):
+                self.log.unlink(missing_ok=True)
+                self.failing(crashes=failing == '{{.State.Status}} {{if')
+                self.env['BMH_FAIL'] = failing
+                result = self.deploy(R2)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertNotIn('restarting the previous image', result.stderr)
+                self.assertEqual(self.running('web'), [])
+
+    def test_a_policy_that_cannot_be_put_back_is_reported(self):
+        self.failing()
+        self.env['BMH_FAIL'] = '--restart=unless-stopped'
+        result = self.deploy(R2)
+        self.new_container_is_left(result)
+        self.assertIn('could not be put back', result.stderr)
+
+    def test_missing_recovery_resources_leave_the_failed_container_untouched(self):
+        secrets = self.root / '.deploy/secrets'
+        secrets.mkdir()
+        (secrets / ('mysql-app.cnf.r' + 'c' * 16)).write_text('x')
+        for name, mounts, missing in (('image', [], ['mysql:8.0']), ('volume', ['volume data'], ['data']),
+                                      ('file', [f'bind {secrets}/absent'], []),
+                                      ('file of another revision', [f'bind {secrets}/mysql-app.cnf.r' + 'c' * 16], [])):
+            with self.subTest(name):
+                self.log.unlink(missing_ok=True)
+                self.failing(crashes=True)
+                next(c for c in self.state['containers'] if c['service'] == 'db')['typed_mounts'] = mounts
+                self.state['missing'] = missing
+                # The new container replaces the old one, so what the old one mounted is read before.
+                result = self.deploy(R2)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertNotIn('restarting the previous image', result.stderr)
+                self.assertEqual(self.updates(), [])
+                self.assertEqual(self.running('web'), [])
+
+    def test_an_interrupted_deploy_puts_the_restart_policy_back(self):
+        self.failing()
+        self.env['BMH_INTERRUPT_UPDATE'] = '1'
+        result = self.deploy(R2)
+        self.assertEqual(result.returncode, 143, result.stdout + result.stderr)
+        self.assertEqual(self.updates(), ['--restart=no', '--restart=unless-stopped'])
+        self.assertEqual(self.running('db')[0]['policy'], 'unless-stopped')
+
+
 class TestCredentialLifecycle(DeployHarness):
     """Configuration revisions: what a rotated secret does to a deploy, and what a failed or interrupted one leaves."""
 

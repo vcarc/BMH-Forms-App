@@ -23,6 +23,8 @@ old_web=''                                    # check_server_is_ready: the runni
 db_hash_before='' redis_hash_before=''        # detect_data_service_changes
 db_revision_before='' redis_revision_before='' # detect_data_service_changes
 db_changed=false redis_changed=false          # detect_data_service_changes
+db_mounts=''                                  # update_data_services: what the MySQL container mounted before it was replaced
+restart_off_id='' restart_off_policy=''       # settle_failed_db: the container whose restart is off, and its policy
 pending=false                                 # check_schema: a migration must run
 old_scheduler='' old_pma='' old_image='' old_nginx_image='' web_before=''   # main, before the application is touched
 candidate=''                                  # the recipes: the new web container
@@ -383,10 +385,60 @@ back_up_database_if_needed() {
     )
 }
 
+# What the previous MySQL needs is still there: its image, its volume, and the password files of its own configuration revision. The definition itself
+# is proven by its hash. Files of a revision are never rewritten; the unnamed ones of earlier releases are not written by Configure any more.
+previous_db_available() {
+    local type where
+    docker image inspect "$previous_db" >/dev/null 2>&1 || return 1
+    while read -r type where; do
+        case "$type" in
+            '') ;;
+            volume) docker volume inspect "$where" >/dev/null 2>&1 || return 1 ;;
+            *)
+                [ -e "$where" ] || return 1
+                case "$where" in
+                    */.deploy/secrets/*.r????????????????) [[ "$where" == *".$db_revision_before" ]] || return 1 ;;
+                    */.deploy/secrets/*) [ -z "$db_revision_before" ] || return 1 ;;
+                esac ;;
+        esac
+    done <<< "$db_mounts"
+}
+
+restore_restart_policy() {
+    local id=$restart_off_id
+    [ -n "$id" ] || return 0
+    restart_off_id=''
+    docker update --restart="$restart_off_policy" "$id" >/dev/null ||
+        echo "WARNING: the restart policy of the MySQL container could not be put back. If the container still exists, run: docker update --restart=$restart_off_policy $id" >&2
+}
+
+# Docker starts a mysqld that exits again, so a failing one is never seen as stopped. With the restart off, a process that runs (it may be recovering)
+# is left alone, and the container ends exited or becomes healthy. Returns with the policy back unless the container exited. A SIGKILL of this script
+# or a crash of the host leaves the restart off: docs/OPERATIONS.md.
+settle_failed_db() {
+    local id=$1 waited now policy
+    local untouched='Nothing was replaced. Inspect: scripts/compose.sh ps -a; scripts/compose.sh logs db. The application stays stopped.'
+    policy=$(docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' "$id") && [ -n "$policy" ] ||
+        die "Could not read the restart policy of the MySQL container. $untouched"
+    restart_off_id=$id restart_off_policy=$policy
+    docker update --restart=no "$id" >/dev/null || die "Could not turn off the restart of the MySQL container. $untouched"
+    for ((waited = 0; ; waited += 2)); do
+        now=$(docker inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' "$id") ||
+            die "Could not read the state of the MySQL container. $untouched"
+        case "$now" in
+            'exited '*) return 0 ;;
+            'running healthy') die "MySQL became healthy after all; run CD again. $untouched" ;;
+        esac
+        [ "$waited" -lt "${BMH_READY_TIMEOUT:-180}" ] || break
+        sleep 2
+    done
+    restore_restart_policy
+}
+
 # MySQL or Redis changed (image or Compose definition): the only case with a short outage. A MySQL in-place
 # data upgrade to a new series cannot be undone by starting the old version; that is the manual runbook.
 update_data_services() {
-    local previous_db previous_redis state restore_db=true restore_redis=true failed='' service series restored='' dbid partial
+    local previous_db previous_redis state restore_db=true restore_redis=true failed='' service series restored='' dbid partial planned now_id
     heading 'Updating MySQL and Redis'
     previous_db=$(running_image db)
     previous_redis=$(running_image redis)
@@ -397,6 +449,8 @@ update_data_services() {
     # A newer mysqld may already have upgraded the data dictionary: only a patch release is restored by itself.
     series=$(mysql_series "$previous_db")
     [ -n "$series" ] && [ "$series" = "$(mysql_series "$(planned_image db)")" ] || restore_db=false
+    db_mounts=$(docker inspect -f '{{range .Mounts}}{{.Type}} {{or .Name .Source}}{{println}}{{end}}' "$(dc ps -a -q db)") ||
+        die 'Could not read what the MySQL container mounts; MySQL and Redis were not replaced. The application stays stopped.'
     dc up -d --wait --wait-timeout 600 --no-deps db redis && {
         # A server Compose that hashes differently from its labels would restart them on every deploy.
         for service in db redis; do
@@ -416,13 +470,20 @@ update_data_services() {
         *' db'*)
             dbid=$(dc ps -a -q db)
             [ -n "$dbid" ] || die 'The MySQL container is missing after the restart. Inspect: scripts/compose.sh ps -a; scripts/compose.sh logs db. The application stays stopped.'
+            if [ "$restore_db" = true ] && ! previous_db_available; then restore_db=false; fi
             state=$(docker inspect -f '{{.State.Status}}' "$dbid" 2>/dev/null || echo unknown)
+            planned=$(planned_image db)
+            # The same MySQL version (another build or other settings) has no data upgrade to undo.
+            if [ "$state" != exited ] && [ "$db_changed" = true ] && [ "$restore_db" = true ] && [ "${previous_db%@*}" = "${planned%@*}" ]; then
+                settle_failed_db "$dbid"
+                state=$(docker inspect -f '{{.State.Status}}' "$dbid" 2>/dev/null || echo unknown)
+            fi
             # Still starting or recovering: replacing it now could corrupt the data.
             [ "$state" = exited ] ||
                 die "The new MySQL did not become healthy but is not stopped (state: $state; it may be recovering). Inspect the MySQL logs: scripts/compose.sh logs db. The application stays stopped." ;;
     esac
     case "$failed" in *' db'*) [ "$restore_db" = true ] ||
-        die 'MySQL did not become healthy with the new image or configuration, and the previous one cannot be started by itself: a different MySQL series may have upgraded the data, or the active release does not reproduce the container that ran. Do not start the old MySQL by hand; the pre-update backup is in S3 (mysql/pre-migration/). The settings come from docker-compose.prod.yml, versions.env and Parameter Store (rendered into .env by Configure): never edit .env by hand. The application stays stopped.' ;; esac
+        die 'MySQL did not become healthy with the new image or configuration, and the previous one cannot be started by itself: a different MySQL series may have upgraded the data, the active release does not reproduce the container that ran, or its image, volume or password files are not there. Do not start the old MySQL by hand; the pre-update backup is in S3 (mysql/pre-migration/). The settings come from docker-compose.prod.yml, versions.env and Parameter Store (rendered into .env by Configure): never edit .env by hand. The application stays stopped.' ;; esac
     case "$failed" in *' redis'*) [ "$restore_redis" = true ] ||
         die 'Redis did not become healthy with the new configuration, and the active release does not reproduce the container that ran. The settings come from docker-compose.prod.yml, versions.env and Parameter Store (rendered into .env by Configure): never edit .env by hand. The application stays stopped.' ;; esac
     for service in $failed; do
@@ -432,6 +493,12 @@ update_data_services() {
     # shellcheck disable=SC2086
     DB_VERSION=${previous_db#mysql:} REDIS_VERSION=${previous_redis#redis:} previous_dc up -d --wait --wait-timeout 600 --no-deps ${failed# } ||
         die 'The previous images did not start either: inspect the data volumes before anything else.'
+    # A replaced container took its policy with it; one that was only started again gets it back.
+    if [ -n "$restart_off_id" ]; then
+        now_id=$(dc ps -a -q db) || now_id=$restart_off_id
+        [ "$now_id" = "$restart_off_id" ] || restart_off_id=''
+        restore_restart_policy
+    fi
     # The previous MySQL/Redis run again; the application is still stopped.
     phase=app_stopped
     # One service was updated and is healthy while the other failed and went back: the old application was written for the data services as they were, not for
@@ -625,6 +692,7 @@ on_exit() {
     local status=$?
     trap - EXIT INT TERM
     if [ "$status" -ne 0 ]; then
+        restore_restart_policy
         recover_from_failure
         # The release that took traffic is the one running: `current` says so until CD (or an operator) deploys another. Otherwise it stays on the old release.
         if [ -e "$STATE/$MARKER" ]; then activate_release || echo 'WARNING: could not switch current to the release that is running.' >&2; fi
@@ -684,7 +752,7 @@ recover_from_failure() {
             echo "$app_stopped_message" >&2
             ;;
         data_services)
-            echo 'The application is stopped because MySQL or Redis did not start. Do not redeploy the old image. Inspect: scripts/compose.sh ps; scripts/compose.sh logs db redis. Then put docker-compose.prod.yml and versions.env back to the previous commit (or restore the previous Parameter Store value and run Configure) and run scripts/deploy.sh <image> again.' >&2
+            echo 'The application is stopped because MySQL or Redis did not start. Do not redeploy the old image. Inspect: scripts/compose.sh ps; scripts/compose.sh logs db redis. Then put docker-compose.prod.yml and versions.env back to the previous commit (or restore the previous Parameter Store value and run Configure) and run scripts/deploy.sh <image> again. If MySQL is the one that did not start, read "MySQL did not start" in docs/OPERATIONS.md before removing its container.' >&2
             ;;
         migrating)
             if [ "$path" = maintenance ]; then
