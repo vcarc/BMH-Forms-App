@@ -1,4 +1,4 @@
-from flask import render_template, request, redirect, url_for, flash, session, make_response, jsonify, Response, current_app
+from flask import render_template, request, redirect, url_for, flash, session, make_response, jsonify, current_app
 from app.logging_config import UNEXPECTED_ERROR, describe_error
 from app.models import User, FormResult, Patient, ResultEmailLog
 from app.blueprints.results import bp
@@ -105,20 +105,14 @@ def download_result_pdf(short_id):
     form_display_name = ResultTemplateService.get_form_display_name(result['form_name'])
     
     # Check cache first for PDF
+    from app.blueprints.results.pdf_utils import pdf_download_response
     from app.services.cache_management_service import CacheManagementService
     cache_service = CacheManagementService()
     
     cached_pdf = cache_service.get_cached_pdf(short_id)
     if cached_pdf:
         logger.info(f"Serving cached PDF for {short_id}")
-        return Response(
-            cached_pdf,
-            mimetype='application/pdf',
-            headers={
-                'Content-Disposition': f'attachment; filename=resultado_{short_id}.pdf',
-                'Cache-Control': 'public, max-age=86400'  # Cache in browser for 1 day
-            }
-        )
+        return pdf_download_response(cached_pdf, short_id, patient_name, form_display_name)
     
     # Generate PDF using Playwright (expensive operation)
     print(f"[PDF DEBUG] Starting PDF generation for form: {result['form_name']}")

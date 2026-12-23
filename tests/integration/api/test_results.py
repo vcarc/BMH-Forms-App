@@ -4,6 +4,7 @@ import json
 from uuid import uuid4
 from unittest.mock import patch
 
+from cachelib import SimpleCache
 from flask import Response
 import pytest
 
@@ -210,6 +211,38 @@ def test_pdf_failure_returns_to_result_without_caching_failure(authenticated_cli
     cache_pdf.assert_not_called()
     with authenticated_client.session_transaction() as session:
         assert session['_flashes'][-1][0] == 'error'
+
+
+def test_fresh_and_cached_pdf_downloads_are_the_same_private_file(authenticated_client, completed_result, sample_patient, sample_user):
+    sample_patient.name = 'João Łukasz'
+    completed_result.share_token = uuid4().hex
+    db.session.commit()
+    url = f'/resultados/{completed_result.short_id}/pdf'
+    shared = f'{url}?token={completed_result.share_token}'
+    with patch('app.services.cache_management_service.cache', SimpleCache()), \
+            patch('app.blueprints.results.pdf_utils.run_playwright_in_process', return_value=b'%PDF-synthetic') as generate:
+        fresh, cached = authenticated_client.get(url), authenticated_client.get(url)
+        with authenticated_client.session_transaction() as session:
+            session.clear()
+        logged_out = authenticated_client.get(url)
+        by_link = authenticated_client.get(shared)
+        refused_link = authenticated_client.get(f'{url}?token=wrong')
+        with authenticated_client.session_transaction() as session:
+            session.update(user_id=sample_user.id, user_email=sample_user.email)
+        another_professional = authenticated_client.get(url)
+
+    generate.assert_called_once()  # everything after the first download came from the server's cache
+    for response in (fresh, cached, by_link):
+        assert response.status_code == 200
+        assert response.data == b'%PDF-synthetic'
+        assert response.headers['Content-Type'] == 'application/pdf'
+        assert response.headers['Cache-Control'] == 'private, no-store'
+        assert response.headers['Content-Disposition'] == fresh.headers['Content-Disposition']
+    disposition = fresh.headers['Content-Disposition']
+    assert disposition.startswith('attachment;') and "filename*=UTF-8''BMH_" in disposition and 'Jo%C3%A3o%20%C5%81ukasz' in disposition
+    for response in (logged_out, refused_link, another_professional):
+        assert response.status_code == 302 and response.location == '/login'
+        assert b'%PDF' not in response.data
 
 
 # --- Legacy share links: the stored token is compared in constant time, behaviour unchanged ------------------

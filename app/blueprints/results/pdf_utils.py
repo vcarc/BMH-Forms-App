@@ -213,6 +213,16 @@ if __name__ == "__main__":
             os.unlink(temp_pdf_path)
 
 
+def pdf_download_response(pdf_data, short_id, patient_name, form_display_name):
+    """The download of a result's PDF, generated now or cached: a health report that no browser or shared cache may keep."""
+    # send_file encodes the file name (filename*=UTF-8'' for names outside ASCII): a header written by hand fails for them.
+    response = send_file(BytesIO(pdf_data), mimetype='application/pdf', as_attachment=True,
+                         download_name=f'BMH_{form_display_name}_{patient_name}_{short_id}.pdf')
+    response.headers['Cache-Control'] = 'private, no-store'
+    response.direct_passthrough = False  # the caller reads the body to cache it
+    return response
+
+
 def generate_pdf_response_from_url(short_id, patient_name, form_display_name, token=None, share_id=None):
     """
     Generate PDF by loading URL using Playwright (exactly like browser print preview).
@@ -247,13 +257,7 @@ def generate_pdf_response_from_url(short_id, patient_name, form_display_name, to
         
         print(f"[PDF] PDF generated successfully ({len(pdf_data)} bytes)")
         
-        # Return as download
-        # send_file encodes the file name (filename*=UTF-8'' for names outside ASCII): a header written by hand fails for them.
-        response = send_file(BytesIO(pdf_data), mimetype='application/pdf', as_attachment=True,
-                             download_name=f'BMH_{form_display_name}_{patient_name}_{short_id}.pdf')
-        response.direct_passthrough = False  # the caller reads the body to cache it
-        
-        return response
+        return pdf_download_response(pdf_data, short_id, patient_name, form_display_name)
         
     except ImportError as e:
         print(f"[PDF] ERROR: playwright not available: {_safe(e)}")
