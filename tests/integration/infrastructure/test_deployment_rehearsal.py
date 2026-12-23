@@ -24,7 +24,8 @@ What the fixture still replaces, and what that leaves for staging (each is neede
   a real failure of that command would (nginx -t, a reload, a public release check). Nothing else is simulated: Nginx, Docker's DNS and the HTTP answers are real.
 - The rollback test runs the steps of .github/workflows/deploy-environment.yml. GitHub is replaced by a small loop that reads each step's `if`, `env` and script from
   that file; ssh runs its command on this machine, and the docker wrapper stands for the registry: it maps the ghcr.io digests to images built here. Not
-  validated: GitHub's own runner, the SSH connection, the registry, the Configure step, the browser acceptance check and the systemd units.
+  validated: GitHub's own runner, the SSH connection, the registry, the Configure step, the browser acceptance check (a test can only make it fail) and the
+  systemd units.
 - `.env` and `.deploy/environment` are written by the test with synthetic values; the rest of what Configure writes is not run here.
 Everything else is the production configuration: capabilities, users, read-only filesystems, mounts, health checks and file ownership are not overridden.
 """
@@ -1048,27 +1049,18 @@ rule = parse('100/hour')
         new = {'root': 'root"two\\ & \'quoted\' $x', 'app': 'app"two\\ & \'quoted\' $x', 'backup': 'rotatedbackuppassword456789'}
         users = {'root': 'root', 'app': 'bmh_test', 'backup': 'bmh_backup'}
 
-        def logs_in(account, password):
-            option = '[client]\nuser=%s\npassword="%s"\n' % (users[account], password.replace('\\', '\\\\').replace('"', '\\"'))
-            return subprocess.run([self.engine, 'exec', '-i', self.compose('ps', '-q', 'db'), 'sh', '-c',
-                                   'cat > /tmp/login.cnf && mysql --defaults-file=/tmp/login.cnf -e "SELECT 1"; status=$?; rm -f /tmp/login.cnf; exit $status'],
-                                  input=option, capture_output=True, text=True, timeout=30, check=False).returncode == 0
+        logs_in = lambda account, password: self.mysql_accepts(users[account], password)
 
         def assert_accepted(passwords, expected=True):
             for account, password in passwords.items():
                 self.assertEqual(logs_in(account, password), expected, account)
 
-        def application_reaches_its_services():
-            self.docker('exec', self.compose('ps', '-q', 'web'), 'python', '-c', """
-import pymysql, redis
-read = lambda name: open('/run/secrets/' + name).read()
-pymysql.connect(host='db', user='bmh_test', password=read('db_password'), database='bmh_db').close()
-redis.Redis(host='redis', username='bmh', password=read('redis_password')).ping()
-""")
+        application_reaches_its_services = lambda: self.application_reaches_its_services(self.compose('ps', '-q', 'web'))
 
         def backup_works():
             count = len(list((self.work / 's3').rglob('*.sql.gz')))
-            self.run_command(['bash', str(self.work / 'current/scripts/backup.sh'), 'manual'], cwd=self.work, env=self.host_environment())
+            result = self.run_through_current('backup.sh', 'manual')
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual(len(list((self.work / 's3').rglob('*.sql.gz'))), count + 1)
 
         def deploy_script(release, **environment):
@@ -1076,6 +1068,7 @@ redis.Redis(host='redis', username='bmh', password=read('redis_password')).ping(
                                   env=dict(self.environment, **environment), capture_output=True, text=True, timeout=900, check=False)
 
         secrets = lambda: sorted(path.name for path in (self.work / '.deploy/secrets').iterdir())
+        self.first_rollout_from_unnamed_files(deploy_script, application_reaches_its_services)
         self.assertEqual(self.running_image(), self.images[0])
         data = self.sql('SELECT COUNT(*) FROM cvs_member')
         before = {service: self.compose('ps', '-q', service) for service in ('db', 'redis', 'web')}
@@ -1131,14 +1124,18 @@ redis.Redis(host='redis', username='bmh', password=read('redis_password')).ping(
             self.assertNotIn(password, deferred.stdout + deferred.stderr + failed.stdout + failed.stderr + completed.stdout + completed.stderr)
             self.assertNotIn(password, self.docker('inspect', self.compose('ps', '-q', 'db'), self.compose('ps', '-q', 'web')))
 
-        # A retirement that stopped half way is finished by the next run.
-        self.write_parameters(db_root_password=old['root'], db_password=old['app'])
-        db = self.compose('ps', '-q', 'db')
-        self.run_command(['bash', str(self.releases[0] / 'scripts/database-accounts.sh'), 'prepare'], cwd=self.work, env=dict(self.environment, BMH_DB_CONTAINER=db))
-        self.sql("ALTER USER 'bmh_test'@'%' DISCARD OLD PASSWORD")
+        # A retirement that stopped half way: one account still accepts an earlier password as its second one. The next deploy discards it.
+        quoted = lambda text: "'%s'" % text.replace('\\', '\\\\').replace("'", "''")
+        names = {'root': "'root'@'localhost'", 'app': "'bmh_test'@'%'"}
+        for account, name in names.items():
+            # One statement batch: the session stays authenticated while the primary password changes and changes back.
+            self.sql(f"ALTER USER {name} IDENTIFIED BY 'earlierpassword'; ALTER USER {name} IDENTIFIED BY {quoted(new[account])} RETAIN CURRENT PASSWORD")
+        self.sql(f"ALTER USER {names['app']} DISCARD OLD PASSWORD")
+        self.assertTrue(logs_in('root', 'earlierpassword'))
         self.deploy(self.images[0])
-        assert_accepted({'root': old['root'], 'app': old['app']})
-        assert_accepted({'root': new['root'], 'app': new['app']}, False)
+        self.assertFalse(logs_in('root', 'earlierpassword'))
+        assert_accepted(new)
+        application_reaches_its_services()
 
         # The Redis password: Redis, web and the scheduler change together, and what Redis holds stays.
         redis = lambda password, *args: self.docker('exec', self.compose('ps', '-q', 'redis'), 'redis-cli', '--user', 'bmh', '--pass', password,
@@ -1148,6 +1145,70 @@ redis.Redis(host='redis', username='bmh', password=read('redis_password')).ping(
         self.deploy(self.images[0])
         self.assertEqual(redis('rotated redis & "quoted" password', 'get', 'bmh:rehearsal:rotation'), 'kept')
         self.assertIn('WRONGPASS', redis('synthetic-test-redis', 'ping'))
+        application_reaches_its_services()
+
+        # MySQL crash-loops with the new definition while a password change is pending: the previous definition is restored with the running application, both
+        # passwords still work, and the next deploy of the good release completes the change.
+        self.write_parameters(db_password='rotated after a failed start')
+        broken.chmod(0o600)
+        broken.write_text(original.replace('      --innodb-log-buffer-size=16M\n', '      --innodb-log-buffer-size=16M\n      --no-such-option\n', 1))
+        self.assertNotEqual(broken.read_text(), original)
+        failed = deploy_script(self.releases[1])
+        broken.write_text(original)
+        self.assertNotEqual(failed.returncode, 0, failed.stdout)
+        self.assertIn('restarting the previous image and configuration', failed.stderr)
+        db = self.compose('ps', '-q', 'db')
+        self.data_services_healthy(db)
+        self.assertEqual(self.state(db, '.HostConfig.RestartPolicy.Name'), 'unless-stopped')
+        self.assertTrue(logs_in('app', new['app']))
+        self.assertTrue(logs_in('app', 'rotated after a failed start'))
+        self.assertEqual(self.sql('SELECT COUNT(*) FROM cvs_member'), data)
+        self.deploy(self.images[0])
+        self.assertTrue(logs_in('app', 'rotated after a failed start'))
+        self.assertFalse(logs_in('app', new['app']))
+        application_reaches_its_services()
+
+    def first_rollout_from_unnamed_files(self, deploy_script, application_reaches_its_services):
+        """A server that last ran a release without configuration revisions: its containers mount the unnamed files. A password change is refused there, a
+        failed data service is put back on those files, and the same release then moves to revisions without touching them."""
+        secrets = self.work / '.deploy/secrets'
+        current = (self.environment['DB_CONFIG_REVISION'], self.environment['REDIS_CONFIG_REVISION'])
+        for file in [path for revision in current for path in secrets.glob('*.' + revision)]:
+            self.run_command(['sudo', '-n', 'cp', '-p', '--', str(file), str(file.with_suffix(''))])
+        unnamed = sorted(path.name for path in secrets.iterdir() if not re.search(r'\.r[0-9a-f]{16}$', path.name))
+        for name in ('DB_CONFIG_REVISION', 'REDIS_CONFIG_REVISION'):
+            del self.environment[name]
+        settings = self.work / '.env'
+        settings.write_text(''.join(line for line in settings.read_text().splitlines(True) if '_CONFIG_REVISION=' not in line))
+        self.deploy(self.images[0])
+        label = lambda service: self.state(self.compose('ps', '-q', service), 'index .Config.Labels "io.bmh.config-revision"')
+        self.assertEqual((label('db'), label('redis')), ('', ''))
+
+        # Configure of the new release names revisions; a changed database password is refused and nothing changes.
+        self.write_parameters(db_password='changedtooearly')
+        refused = deploy_script(self.releases[0])
+        self.assertNotEqual(refused.returncode, 0, refused.stdout)
+        self.assertIn('before this server ran a release with configuration revisions', refused.stderr)
+        self.assertEqual((label('db'), label('redis')), ('', ''))
+        application_reaches_its_services()
+        self.write_parameters(db_password='synthetic-test-user')
+
+        # Redis fails to start with the new definition: the previous one comes back, reading the unnamed files.
+        broken = self.releases[1] / 'docker-compose.prod.yml'
+        original = broken.read_text()
+        broken.chmod(0o600)
+        broken.write_text(original.replace('      - redis-server\n', '      - redis-server\n      - --no-such-directive\n      - "1"\n', 1))
+        failed = deploy_script(self.releases[1])
+        broken.write_text(original)
+        self.assertNotEqual(failed.returncode, 0, failed.stdout)
+        self.assertIn('restarting the previous image and configuration', failed.stderr)
+        self.assertEqual(self.state(self.compose('ps', '-q', 'redis'), '.State.Health.Status'), 'healthy')
+        self.assertEqual(label('redis'), '')
+
+        completed = deploy_script(self.releases[0])
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        self.assertEqual((label('db'), label('redis')), (self.environment['DB_CONFIG_REVISION'], self.environment['REDIS_CONFIG_REVISION']))
+        self.assertEqual(sorted(path.name for path in secrets.iterdir() if not re.search(r'\.r[0-9a-f]{16}$', path.name)), unnamed)
         application_reaches_its_services()
 
     def data_services_healthy(self, *containers):
@@ -1200,7 +1261,7 @@ if '/bin/sh' in args:
 os.execv({shutil.which('sudo')!r}, ['sudo', *args])
 """)
 
-    def run_cd_job(self, repository, revision, image, nginx_image):
+    def run_cd_job(self, repository, revision, image, nginx_image, failing=(), allow_downtime=False):
         """Every step of the deploy job in its order, with the workflow's own conditions, settings and scripts. Returns (job status, outcome per step, output)."""
         import yaml
         from tests.infra.gh_expressions import interpolate, runs, to_text
@@ -1210,7 +1271,8 @@ os.execv({shutil.which('sudo')!r}, ['sudo', *args])
         temp.mkdir()
         host = dict(bmh_environment='staging', bmh_domain=self.DOMAIN, bmh_region='us-east-1', bmh_dns_managed=False)
         context = {'github': {'actor': 'synthetic', 'token': 'synthetic-token', 'run_id': 1, 'run_attempt': 1}, 'runner': {'temp': str(temp)},
-                   'inputs': {'environment': 'staging', 'revision': revision, 'image': image, 'nginx_image': nginx_image},
+                   'inputs': {'environment': 'staging', 'revision': revision, 'image': image, 'nginx_image': nginx_image,
+                              'allow_planned_downtime': allow_downtime},
                    'needs': {'host': {'outputs': {'configuration': json.dumps(host), 'address': '127.0.0.1', 'dns_managed': 'false'}}}, 'env': {}, 'steps': {}}
         values = lambda settings: {name: to_text(interpolate(to_text(value), context)) for name, value in (settings or {}).items()}
         context['env'] = {**values(workflow['env']), **values(job['env'])}
@@ -1223,6 +1285,8 @@ os.execv({shutil.which('sudo')!r}, ['sudo', *args])
             outcome = 'skipped'
             if runs(step.get('if'), context, status):
                 outcome = 'success'
+                if step.get('name') in failing:
+                    status = outcome = 'failure'
                 if 'run' in step and step['name'] not in self.NOT_RUN:
                     result = subprocess.run(['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', interpolate(step['run'], context)],
                                             cwd=interpolate(step.get('working-directory', str(repository)), context), env={**base, **values(step.get('env'))},
@@ -1235,9 +1299,9 @@ os.execv({shutil.which('sudo')!r}, ['sudo', *args])
                 context['steps'][step['id']] = {'outcome': outcome, 'conclusion': outcome}
         return status, outcomes, output
 
-    def cd_puts_the_previous_release_back(self, nginx_change, reason):
-        """The second release takes traffic and then fails because of `nginx_change`, a line in the Dockerfile of its Nginx image. The rollback is never called
-        by the test: it runs only if the workflow's condition says so. Returns the output of the failed job."""
+    def cd_releases(self, nginx_change):
+        """Two commits as CD checks them out, their images behind registry digests, and the doubles the job's steps need. `nginx_change` goes into the
+        second release's Nginx image."""
         repository, commits = self.cd_repository()
         # The playbook makes the release folders read-only.
         self.addCleanup(lambda: subprocess.run(['chmod', '-R', 'u+w', str(self.work / 'releases')], check=False))
@@ -1260,6 +1324,12 @@ os.execv({shutil.which('sudo')!r}, ['sudo', *args])
         (self.work / 'digests.json').write_text(json.dumps(digests))
         self.environment.update(BMH_APP_IMAGE=digests[releases[0][0]], BMH_NGINX_IMAGE=digests[releases[0][1]], BMH_SMOKE_ATTEMPTS='5')
         self.cd_commands()
+        return repository, commits, releases
+
+    def cd_puts_the_previous_release_back(self, nginx_change, reason):
+        """The second release takes traffic and then fails because of `nginx_change`, a line in the Dockerfile of its Nginx image. The rollback is never called
+        by the test: it runs only if the workflow's condition says so. Returns the output of the failed job."""
+        repository, commits, releases = self.cd_releases(nginx_change)
         deploy, acceptance, rollback, released = ('Deploy the release with Ansible', 'Check HTTPS, assets and deployed version',
                                                   'Roll back to the previous release', 'Say what was released')
         step_outcomes = lambda outcomes: [outcomes[name] for name in (deploy, acceptance, rollback, released)]
@@ -1300,6 +1370,51 @@ os.execv({shutil.which('sudo')!r}, ['sudo', *args])
         output = self.cd_puts_the_previous_release_back(
             "RUN sed -i 's/proxy_connect_timeout 2s;/& not_a_directive;/' /etc/nginx/templates/default.conf.template", 'did not become healthy')
         self.assertIn('Starting Nginx, which is not serving', output)
+
+    def test_cd_rollback_after_a_password_rotation_keeps_the_current_passwords(self):
+        """The release that rotated the passwords succeeds, so the old ones are discarded, and then fails the acceptance check. The rollback runs no
+        Configure: the previous release must come back on the files and revisions already on the server."""
+        override = self.work / 'rehearsal.yml'
+        # MySQL is recreated, so its database must outlive the container, as the server's volume does.
+        override.write_text(override.read_text().replace('    volumes: !reset []\n    tmpfs: [/var/lib/mysql]\n',
+                                                         '    volumes: !override [db_data:/var/lib/mysql]\n', 1))
+        repository, commits, releases = self.cd_releases('')
+        status, _, output = self.run_cd_job(repository, commits[0], *releases[0])
+        self.assertEqual(status, 'success', output[-6000:])
+        self.sql("INSERT INTO cvs_member (id, id_dav, cpf, full_name) VALUES (1, 'SYN1', '000.000.000-91', 'Synthetic Rollback')")
+        # What writing the parameters and the job's Configure step do before the release is deployed.
+        self.write_parameters(db_root_password='rotatedroot', db_password='rotatedapp', db_backup_password='rotatedbackup456',
+                              redis_password='rotatedredis')
+        status, outcomes, output = self.run_cd_job(repository, commits[1], *releases[1], failing=('Check HTTPS, assets and deployed version',),
+                                                   allow_downtime=True)
+        self.assertEqual(status, 'failure', output[-6000:])
+        self.assertEqual([outcomes[name] for name in ('Deploy the release with Ansible', 'Roll back to the previous release')], ['success', 'success'],
+                         output[-6000:])
+        self.assertEqual(self.answers(), (200, commits[0]))
+        web = self.compose('ps', '-q', 'web')
+        for service, revision in (('db', 'DB_CONFIG_REVISION'), ('redis', 'REDIS_CONFIG_REVISION')):
+            self.assertEqual(self.state(self.compose('ps', '-q', service), 'index .Config.Labels "io.bmh.config-revision"'),
+                             self.environment[revision], service)
+        self.assertFalse(self.mysql_accepts('root', 'synthetic-test-root'))
+        self.assertTrue(self.mysql_accepts('root', 'rotatedroot'))
+        self.application_reaches_its_services(web)
+        backup = self.run_through_current('backup.sh', 'manual')
+        self.assertEqual(backup.returncode, 0, backup.stdout + backup.stderr)
+        self.assertEqual(self.sql('SELECT full_name FROM cvs_member'), 'Synthetic Rollback')
+
+    def mysql_accepts(self, user, password):
+        option = '[client]\nuser=%s\npassword="%s"\n' % (user, password.replace('\\', '\\\\').replace('"', '\\"'))
+        return subprocess.run([self.engine, 'exec', '-i', self.compose('ps', '-q', 'db'), 'sh', '-c',
+                               'cat > /tmp/login.cnf && mysql --defaults-file=/tmp/login.cnf -e "SELECT 1"; status=$?; rm -f /tmp/login.cnf; exit $status'],
+                              input=option, capture_output=True, text=True, timeout=30, check=False).returncode == 0
+
+    def application_reaches_its_services(self, web):
+        self.docker('exec', web, 'python', '-c', """
+import pymysql, redis
+read = lambda name: open('/run/secrets/' + name).read()
+pymysql.connect(host='db', user='bmh_test', password=read('db_password'), database='bmh_db').close()
+redis.Redis(host='redis', username='bmh', password=read('redis_password')).ping()
+""")
 
     def leave_a_placeholder_to_the_deploy_user(self):
         """What the task did before it ran as root: a one-day self-signed bundle written by the deploy user with umask 077, plus the marker."""
