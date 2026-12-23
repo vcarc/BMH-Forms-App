@@ -40,6 +40,20 @@ def test_invalid_link_redirects_without_access(client, query):
     assert response.location == '/login'
 
 
+@pytest.mark.parametrize('query', [
+    '',
+    '?token=abc&prof=1',
+    '?a=1&a=2&name=%C3%A9+x%26y',
+    '?_method=POST&endpoint=x',
+    '?_external=1&_scheme=ftp&_anchor=x',
+    '?next=https://example.invalid//x&x=%0d%0aSet-Cookie:%20a=b',
+])
+def test_form_root_redirects_to_intro_with_the_query_unchanged(client, query):
+    response = client.get('/form1/' + query)
+    assert response.status_code == 302
+    assert response.location == '/form1/intro' + query
+
+
 def test_professional_cannot_answer_patient_form(client, pending_form):
     with client.session_transaction() as session:
         session['user_id'] = int(pending_form.professional_id)
