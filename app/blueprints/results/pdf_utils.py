@@ -4,7 +4,7 @@ import secrets
 
 from pypdf import PdfReader, PdfWriter
 from pypdf.constants import UserAccessPermissions
-from flask import make_response
+from flask import send_file
 from email.mime.application import MIMEApplication
 
 
@@ -248,9 +248,10 @@ def generate_pdf_response_from_url(short_id, patient_name, form_display_name, to
         print(f"[PDF] PDF generated successfully ({len(pdf_data)} bytes)")
         
         # Return as download
-        response = make_response(pdf_data)
-        response.headers['Content-Type'] = 'application/pdf'
-        response.headers['Content-Disposition'] = f'attachment; filename="BMH_{form_display_name}_{patient_name}_{short_id}.pdf"'
+        # send_file encodes the file name (filename*=UTF-8'' for names outside ASCII): a header written by hand fails for them.
+        response = send_file(BytesIO(pdf_data), mimetype='application/pdf', as_attachment=True,
+                             download_name=f'BMH_{form_display_name}_{patient_name}_{short_id}.pdf')
+        response.direct_passthrough = False  # the caller reads the body to cache it
         
         return response
         

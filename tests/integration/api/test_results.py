@@ -8,6 +8,7 @@ from flask import Response
 import pytest
 
 from app.extensions import db
+from app.blueprints.results.pdf_utils import generate_pdf_response_from_url
 from app.models import FormResult, ResultEmailLog, UserResponse
 
 
@@ -86,6 +87,20 @@ def test_pdf_response_uses_pdf_generator(authenticated_client, completed_result)
     assert generate.call_args.args[0] == completed_result.short_id
 
 
+
+
+@pytest.mark.parametrize('name, sent', [
+    ('Maria', 'filename=BMH_Form_Maria_abc.pdf'),
+    ('João', "filename*=UTF-8''BMH_Form_Jo%C3%A3o_abc.pdf"),
+    ('Łukasz Ana', "filename*=UTF-8''BMH_Form_%C5%81ukasz%20Ana_abc.pdf"),
+])
+def test_pdf_download_names_the_patient_in_a_header_the_server_can_send(app, name, sent):
+    with patch('app.blueprints.results.pdf_utils.run_playwright_in_process', return_value=b'%PDF-synthetic'), app.test_request_context():
+        response = generate_pdf_response_from_url('abc', name, 'Form')
+    header = response.headers['Content-Disposition']
+    assert header.startswith('attachment;') and sent in header
+    header.encode('latin-1')  # what the server does with every header
+    assert response.get_data() == b'%PDF-synthetic'
 
 
 def test_email_success_persists_log_and_prevents_accidental_duplicate(authenticated_client, completed_result):
