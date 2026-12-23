@@ -73,7 +73,7 @@ option() {
 
 # The text as an SQL string literal. The replacements are quoted: unquoted, bash gives & in a replacement another meaning.
 literal() {
-    local text=$1 quote="'" backslash='\'
+    local text=$1 quote="'" backslash=$'\\'
     text=${text//"$backslash"/"$backslash$backslash"}
     text=${text//"$quote"/"$quote$quote"}
     printf "'%s'" "$text"
