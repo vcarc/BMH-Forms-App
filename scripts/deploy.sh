@@ -177,10 +177,10 @@ previous_dc() {
 
 previous_hash() { previous_dc config --hash="$1" | awk -v s="$1" '$1 == s {print $2}'; }
 
-# MySQL series of an image reference: mysql:9.7.4@sha256:... gives 9.7. Prints nothing for any other form
+# MySQL series of an image reference: mysql:9.7.4@sha256:... and mysql:9.7.4.1@sha256:... give 9.7. Prints nothing for any other form
 # (mysql:latest, mysql:8, a digest alone): an unknown series is never "the same".
 mysql_series() {
-    [[ "$1" =~ ^mysql:([0-9]+\.[0-9]+)(\.[0-9]+)?(@sha256:[0-9a-f]+)?$ ]] && printf '%s\n' "${BASH_REMATCH[1]}"
+    [[ "$1" =~ ^mysql:([0-9]+\.[0-9]+)(\.[0-9]+){0,2}(@sha256:[0-9a-f]+)?$ ]] && printf '%s\n' "${BASH_REMATCH[1]}"
     return 0
 }
 
@@ -459,8 +459,10 @@ update_data_services() {
         done
         return 0
     }
+    # Compose stops waiting at the first unhealthy service: the other one may still be starting, which is not a failure.
     for service in db redis; do
-        alive "$(dc ps -a -q "$service")" || failed+=" $service"
+        now_id=$(dc ps -a -q "$service") || now_id=''
+        { wait_healthy "$now_id" && alive "$now_id"; } || failed+=" $service"
     done
     phase=data_services
     # `up` reported an error but both look healthy now: nothing is known to be broken, so nothing is replaced.

@@ -9,7 +9,7 @@ state['keep'] lists services whose container `up` leaves alone, even when its im
 Like Compose, a container carries the hash of the definition it was created from (the image plus the
 settings in BMH_FAKE_CONFIG_<SERVICE>, which stand for command flags, environment and so on; BMH_FAKE_LABEL_DRIFT
 makes new containers carry a label that differs from the computed hash; state['restarting'] and state['stale_health']
-list images whose containers report that state), `compose
+list images whose containers report that state; state['starting'] counts, by image, the health reads that still say so), `compose
 config --hash=a,b` prints the hash of the definition on disk, and `up` recreates a container whose hash differs.
 """
 import json
@@ -295,6 +295,9 @@ def run(state, args):
                       'nocheck-exited' if found.get('nocheck') else 'exited')
             elif found.get('nocheck'):
                 print('nocheck-running')  # container without a healthcheck
+            elif state.get('starting', {}).get(c['image'], 0):
+                state['starting'][c['image']] -= 1
+                print('starting')
             else:
                 print('healthy' if found.get('healthy', True) and c['image'] not in state.get('unhealthy', []) else 'unhealthy')
         else:
