@@ -3,7 +3,6 @@
 
 import { handleDelete } from './handlers/DeleteHandler.js';
 import { handleCancel } from './handlers/CancelHandler.js';
-import { handleForm } from './handlers/FormHandler.js';
 import { handleMember } from './handlers/MemberHandler.js';
 
 // Helper to get modal instance (waits for it to be available)
@@ -35,9 +34,6 @@ document.addEventListener('click', (e) => {
         case 'cancel':
         case 'cancel-form':
             handleCancel(action, data, modal);
-            break;
-        case 'form':
-            handleForm(action, data, modal);
             break;
         case 'member':
         case 'member-add':
