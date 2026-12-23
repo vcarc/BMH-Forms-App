@@ -167,9 +167,10 @@ revision_of() {
 previous_dc() {
     local release_before=$ROOT/current
     [ -f "$release_before/docker-compose.prod.yml" ] || release_before=$RELEASE
-    COMPOSE_FILE=$release_before/docker-compose.prod.yml${COMPOSE_FILE#"$RELEASE/docker-compose.prod.yml"} \
-        BMH_RELEASE_DIR=$release_before DB_CONFIG_REVISION=$db_revision_before REDIS_CONFIG_REVISION=$redis_revision_before \
-        docker compose --project-directory "$ROOT" --env-file "$release_before/versions.env" --env-file "$ROOT/.env" "$@"
+    local files=$release_before/docker-compose.prod.yml${COMPOSE_FILE#"$RELEASE/docker-compose.prod.yml"}
+    # dc (lib.sh) reads the release folder from RELEASE.
+    local RELEASE=$release_before
+    COMPOSE_FILE=$files BMH_RELEASE_DIR=$release_before DB_CONFIG_REVISION=$db_revision_before REDIS_CONFIG_REVISION=$redis_revision_before dc "$@"
 }
 
 previous_hash() { previous_dc config --hash="$1" | awk -v s="$1" '$1 == s {print $2}'; }
