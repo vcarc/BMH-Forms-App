@@ -172,10 +172,6 @@ export default class SegmentChart {
                 <div style="text-align: center; color: #666; font-style: italic; padding: 40px;">
                     Nenhum dado de segmento disponível
                 </div>
-                <div style="text-align: left; color: #999; font-size: 12px; padding: 20px; background: #f9f9f9; border-radius: 8px; margin: 20px;">
-                    <strong>Debug - Raw segment data:</strong><br>
-                    <pre style="white-space: pre-wrap; word-break: break-all;">${JSON.stringify(this.segmentData, null, 2)}</pre>
-                </div>
             `;
             this.container.appendChild(noDataMessage);
             return;
