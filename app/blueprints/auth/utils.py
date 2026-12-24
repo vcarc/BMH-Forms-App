@@ -4,10 +4,10 @@ import re
 import secrets
 import unicodedata
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta, timezone
 from typing import Dict, List, Tuple, Optional
 from app.services.time_service import TimeService
-from flask import url_for, session, render_template, current_app
+from flask import url_for, render_template, current_app
 import requests
 import json
 from markupsafe import escape
@@ -577,133 +577,6 @@ def validate_reset_token(token):
             return True, token_record.user
     
     return False, None
-
-def get_session_attempts(email, attempt_type='login'):
-    """
-    Generic session-based rate limiting for any attempt type
-    Returns dict with attempt information and progressive delays
-    """
-    config = RATE_LIMIT_CONFIGS.get(attempt_type, RATE_LIMIT_CONFIGS['login'])
-    session_key = config['session_key']
-    free_attempts = config['free_attempts']
-    delay_schedule = config['delay_schedule']
-    
-    if session_key not in session:
-        session[session_key] = {}
-    
-    current_time = TimeService.get_current_utc()
-    
-    # Clean up old attempts based on progressive delays
-    if email in session[session_key]:
-        valid_attempts = []
-        for attempt_data in session[session_key][email]:
-            # Handle backwards compatibility: old format was just timestamp strings
-            if isinstance(attempt_data, str):
-                # Old format: convert string timestamp to new dict format
-                attempt_time = datetime.fromisoformat(attempt_data)
-                attempt_count = 1  # Assume it was attempt #1 for old data
-            else:
-                # New format: dictionary with timestamp and count
-                attempt_time = datetime.fromisoformat(attempt_data['timestamp'])
-                attempt_count = attempt_data['count']
-            
-            # Only apply delays after free attempts are exhausted
-            if attempt_count <= free_attempts:
-                # Free attempts never expire (until success)
-                valid_attempts.append({
-                    'timestamp': attempt_time.isoformat(),
-                    'count': attempt_count
-                })
-            else:
-                # Determine cooldown period for this attempt
-                delay_minutes = delay_schedule.get(attempt_count, max(delay_schedule.values()))
-                cutoff_time = current_time - timedelta(minutes=delay_minutes)
-                
-                # Keep attempt if still within cooldown period
-                if attempt_time > cutoff_time:
-                    valid_attempts.append({
-                        'timestamp': attempt_time.isoformat(),
-                        'count': attempt_count
-                    })
-        
-        session[session_key][email] = valid_attempts
-    else:
-        session[session_key][email] = []
-    
-    attempts_count = len(session[session_key][email])
-    
-    # Check if user is currently in cooldown (only applies after free attempts)
-    if attempts_count > free_attempts:
-        # Get the most recent attempt to calculate remaining time
-        latest_attempt = session[session_key][email][-1]
-        latest_time = datetime.fromisoformat(latest_attempt['timestamp'])
-        latest_count = latest_attempt['count']
-        
-        # Calculate when user can try again
-        delay_minutes = delay_schedule.get(latest_count, max(delay_schedule.values()))
-        time_until_reset = latest_time + timedelta(minutes=delay_minutes)
-        remaining_time = time_until_reset - current_time
-        
-        if remaining_time.total_seconds() > 0:
-            # User is in cooldown
-            return {
-                'has_recent_request': True,
-                'is_in_cooldown': True,
-                'attempts_count': attempts_count,
-                'free_attempts': free_attempts,
-                'latest_attempt_count': latest_count,
-                'delay_minutes': delay_minutes,
-                'remaining_minutes': max(0, int(remaining_time.total_seconds() / 60)),
-                'remaining_seconds': max(0, int(remaining_time.total_seconds() % 60)),
-                'requires_captcha': (attempts_count >= config['captcha_threshold']) and is_recaptcha_configured()
-            }
-    
-    # Determine next delay and CAPTCHA requirement
-    next_attempt_count = attempts_count + 1
-    next_delay_minutes = delay_schedule.get(next_attempt_count, max(delay_schedule.values())) if next_attempt_count > free_attempts else 0
-    
-    # Only require CAPTCHA if it's configured
-    requires_captcha = (next_attempt_count >= config['captcha_threshold']) and is_recaptcha_configured()
-    
-    return {
-        'has_recent_request': attempts_count > 0,
-        'is_in_cooldown': False,
-        'attempts_count': attempts_count,
-        'free_attempts': free_attempts,
-        'next_delay_minutes': next_delay_minutes,
-        'requires_captcha': requires_captcha
-    }
-
-def record_session_attempt(email, attempt_type='login'):
-    """Generic attempt recording for any attempt type"""
-    config = get_rate_limit_config(attempt_type)
-    session_key = config['session_key']
-    
-    if session_key not in session:
-        session[session_key] = {}
-    
-    if email not in session[session_key]:
-        session[session_key][email] = []
-    
-    # Get current attempt count
-    current_attempts = len(session[session_key][email])
-    next_attempt_number = current_attempts + 1
-    
-    # Record the attempt with timestamp and count
-    attempt_data = {
-        'timestamp': TimeService.get_current_utc().isoformat(),
-        'count': next_attempt_number
-    }
-    
-    session[session_key][email].append(attempt_data)
-
-def clear_session_attempts(email, attempt_type='login'):
-    """Clear attempts for successful authentication"""
-    config = RATE_LIMIT_CONFIGS.get(attempt_type, RATE_LIMIT_CONFIGS['login'])
-    session_key = config['session_key']
-    
-    if session_key in session and email in session[session_key]:
-        del session[session_key][email]
 
 def mask_email(email):
     """Mask email for privacy in format: a****@g****.com"""

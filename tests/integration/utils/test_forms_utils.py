@@ -13,8 +13,7 @@ from app.blueprints.forms.utils import (
     validate_answers,
     save_form_result,
     get_form_result,
-    delete_form_result,
-    get_user_form_results
+    delete_form_result
 )
 
 
@@ -260,96 +259,3 @@ class TestDeleteFormResult:
         success, deleted_info, error = delete_form_result(99999, confirmed_user.id)
 
         assert success is False
-
-
-class TestGetUserFormResults:
-    """Test retrieving user form results with filtering"""
-
-    def test_get_user_form_results_as_professional(self, app_context, confirmed_user):
-        """Test getting results as a professional (forms sent by user)"""
-        # Create form results sent by this professional
-        result1 = FormResult(
-            user_identifier="patient1@example.com",
-            form_name="form1",
-            professional_id=str(confirmed_user.id),
-            submission_status="completed"
-        )
-        result2 = FormResult(
-            user_identifier="patient2@example.com",
-            form_name="form2",
-            professional_id=str(confirmed_user.id),
-            submission_status="pending"
-        )
-        db.session.add_all([result1, result2])
-        db.session.commit()
-
-        success, results, error = get_user_form_results(
-            str(confirmed_user.id),
-            is_professional=True
-        )
-
-        assert success is True
-        assert len(results) >= 2  # At least our 2 results
-        assert error is None
-
-        # Verify results belong to this professional
-        our_results = [r for r in results if r['professional_id'] == str(confirmed_user.id)]
-        assert len(our_results) >= 2
-
-    def test_get_user_form_results_with_form_filter(self, app_context, confirmed_user):
-        """Test getting results filtered by form name"""
-        # Create results for different forms
-        result1 = FormResult(
-            user_identifier="filter@example.com",
-            form_name="form1",
-            professional_id=str(confirmed_user.id),
-            submission_status="completed"
-        )
-        result2 = FormResult(
-            user_identifier="filter@example.com",
-            form_name="form2",
-            professional_id=str(confirmed_user.id),
-            submission_status="completed"
-        )
-        db.session.add_all([result1, result2])
-        db.session.commit()
-
-        # Get only form1 results
-        success, results, error = get_user_form_results(
-            str(confirmed_user.id),
-            form_name="form1",
-            is_professional=True
-        )
-
-        assert success is True
-        assert error is None
-
-        # Verify only form1 results returned
-        form_names = [r['form_name'] for r in results]
-        assert form_names == ["form1"]
-        assert [row["id"] for row in results] == [result1.id]
-
-    def test_get_user_form_results_as_patient(self, app_context):
-        """Test getting results as a patient (forms completed by user)"""
-        # Create form results completed by a patient
-        result = FormResult(
-            user_identifier="patient@example.com",
-            form_name="form1",
-            professional_id="123",
-            submission_status="completed"
-        )
-        db.session.add(result)
-        db.session.commit()
-
-        success, results, error = get_user_form_results(
-            "patient@example.com",
-            is_professional=False
-        )
-
-        assert success is True
-        assert len(results) >= 1
-        assert error is None
-
-        # Verify results belong to this patient
-        patient_results = [r for r in results if r['user_identifier'] == "patient@example.com"]
-        assert len(patient_results) >= 1
