@@ -121,37 +121,3 @@ export const form4StressGaugeConfig = {
         }
     ]
 };
-
-// Shared DASS-21 severity levels for the unified table
-export const form4SharedLevels = [
-    {
-        range: [0, 9],
-        color: '#4CAF50', // Green - Normal
-        label: 'Normal',
-        description: 'Nível normal'
-    },
-    {
-        range: [10, 12],
-        color: '#8BC34A', // Light Green - Mild
-        label: 'Leve',
-        description: 'Nível leve'
-    },
-    {
-        range: [13, 20],
-        color: '#FF9800', // Orange - Moderate
-        label: 'Moderado',
-        description: 'Nível moderado'
-    },
-    {
-        range: [21, 27],
-        color: '#F44336', // Red - Severe
-        label: 'Severo',
-        description: 'Nível severo'
-    },
-    {
-        range: [28, 42],
-        color: '#9C27B0', // Purple - Extremely Severe
-        label: 'Extremamente Severo',
-        description: 'Nível extremamente severo'
-    }
-];

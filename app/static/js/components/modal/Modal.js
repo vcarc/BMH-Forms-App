@@ -330,11 +330,6 @@ class Modal {
         }
     }
     
-    // Helper to get confirmation input value (for validation)
-    getConfirmationInputValue() {
-        return this.input ? this.input.value.trim() : '';
-    }
-    
     // Helper to validate confirmation input
     validateConfirmationInput(requiredText) {
         if (!this.input) return true;

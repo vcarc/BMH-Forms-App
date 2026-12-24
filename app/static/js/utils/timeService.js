@@ -104,21 +104,6 @@ class TimeService {
             }
         });
     }
-
-    isFormExpired(createdAt, hours = 24) {
-        const created = new Date(createdAt);
-        const expiry = new Date(created.getTime() + (hours * 60 * 60 * 1000));
-        return new Date() > expiry;
-    }
-
-    getTimeUntilExpiry(createdAt, hours = 24) {
-        const created = new Date(createdAt);
-        const expiry = new Date(created.getTime() + (hours * 60 * 60 * 1000));
-        const now = new Date();
-        
-        if (now >= expiry) return 0;
-        return expiry - now;
-    }
 }
 
 // Global instance

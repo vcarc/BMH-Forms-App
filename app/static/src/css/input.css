@@ -40,11 +40,6 @@
   display: none !important;
 }
 
-/* Base label style */
-.label-base {
-  @apply px-2 py-0.5 text-xs leading-5 font-semibold rounded-full;
-}
-
 /* Status Labels */
 .label-status-completed {
   @apply px-2 py-0.5 text-xs leading-5 font-semibold rounded-full bg-green-100 text-green-800;
@@ -56,23 +51,6 @@
 
 .label-status-cancelled {
   @apply px-2 py-0.5 text-xs leading-5 font-semibold rounded-full bg-red-100 text-red-800;
-}
-
-/* User Type Labels */
-.label-user-bmh {
-  @apply px-2 py-0.5 text-xs leading-5 font-semibold rounded-full bg-blue-100 text-blue-800;
-}
-
-.label-user-cvs {
-  @apply px-2 py-0.5 text-xs leading-5 font-semibold rounded-full bg-green-100 text-green-800;
-}
-
-.label-user-admin {
-  @apply px-2 py-0.5 text-xs leading-5 font-semibold rounded-full bg-purple-100 text-purple-800;
-}
-
-.label-default {
-  @apply px-2 py-0.5 text-xs leading-5 font-semibold rounded-full bg-gray-100 text-gray-800;
 }
 
 /* Stage Labels - matching readiness chart colors */
@@ -94,11 +72,6 @@
 .stage-action {
   background-color: rgb(236, 253, 245) !important;
   color: rgb(34, 197, 94) !important;
-}
-
-.stage-default {
-  background-color: rgb(243, 244, 246) !important;
-  color: rgb(75, 85, 99) !important;
 }
 
 /* Border colors matching stage labels */

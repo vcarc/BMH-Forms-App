@@ -748,22 +748,6 @@ export class FormSPA {
         }
     }
 
-    clearRadios() {
-        document.querySelectorAll('input[name="answer"]').forEach(input => {
-            input.checked = false;
-        });
-    }
-
-    preselectAnswer(doc) {
-        const newRadios = doc.querySelectorAll('input[name="answer"]');
-        newRadios.forEach((newRadio, index) => {
-            const currentRadio = document.querySelectorAll('input[name="answer"]')[index];
-            if (newRadio.checked && currentRadio) {
-                currentRadio.checked = true;
-            }
-        });
-    }
-
     showError(message) {
         // Use FlashDisplay for error messages
         FlashDisplay.show(message, 'error');

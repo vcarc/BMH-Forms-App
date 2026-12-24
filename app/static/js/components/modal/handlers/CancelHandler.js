@@ -140,27 +140,3 @@ export function handleCancel(action, data, modal) {
         });
     }
 }
-
-// Direct function call support (for backward compatibility)
-export async function showCancelModal(config = {}) {
-    const { modal } = await import('../Modal.js');
-    handleCancel('cancel', {
-        title: config.title,
-        description: config.description,
-        onConfirm: config.onConfirm
-    }, modal);
-}
-
-export async function showCancelFormModal(config = {}) {
-    const { modal } = await import('../Modal.js');
-    handleCancel('cancel-form', {
-        title: config.title,
-        description: config.description,
-        formData: config.formData,
-        formAction: config.formAction,
-        onConfirm: config.onConfirm
-    }, modal);
-}
-
-
-

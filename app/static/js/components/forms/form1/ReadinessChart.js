@@ -188,23 +188,6 @@ class ReadinessChart {
         }
     }
 
-    positionProgressBar() {
-        const progressBar = this.container.querySelector('#progress-bar');
-        if (!progressBar) {
-            console.error('Progress bar not found');
-            return;
-        }
-
-        // Calculate position based on score using 0-14 scale
-        // Bar should reach 100% at score 14, but visual scale goes to 15 for spacing
-        const maxScore = 14; // Use 14 as max for bar positioning
-        const percentage = Math.min(Math.max(this.score / maxScore, 0), 1);
-        
-        // Scale to 93.33% of container width (14/15) to end exactly at position 14
-        // This leaves space for the 15 position without the bar extending past 14
-        progressBar.style.width = `${percentage * (14/15) * 100}%`;
-    }
-
     showBadgeWithFadeIn() {
         // Find the badge element in the score section (scoped to root)
         const scoreSection = this.root.querySelector('.bg-gray-50.rounded-lg');
@@ -249,4 +232,4 @@ class ReadinessChart {
 }
 
 // Export for local use in form1 results
-export default ReadinessChart; 
+export default ReadinessChart;

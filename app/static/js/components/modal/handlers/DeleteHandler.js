@@ -87,16 +87,3 @@ export function handleDelete(action, data, modal) {
         onConfirm: onSubmit
     });
 }
-
-// Backward compatibility exports
-export async function showDeleteModal(config = {}) {
-    const { modal } = await import('../Modal.js');
-    handleDelete('delete', {
-        title: config.title,
-        description: config.description,
-        onConfirm: config.onConfirm
-    }, modal);
-}
-
-
-

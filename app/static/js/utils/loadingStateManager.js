@@ -174,19 +174,6 @@ class LoadingStateManager {
 
         return options;
     }
-
-    /**
-     * Reset all active loading states
-     */
-    resetAll() {
-        this.activeStates.forEach((state, buttonId) => {
-            const button = document.getElementById(buttonId);
-            if (button) {
-                this.setButtonLoading(button, false);
-            }
-        });
-        this.activeStates.clear();
-    }
 }
 
 // Create global instance
@@ -203,4 +190,4 @@ if (document.readyState === 'loading') {
 
 // Export for global access
 window.LoadingStateManager = LoadingStateManager;
-window.loadingStateManager = loadingStateManager; 
+window.loadingStateManager = loadingStateManager;

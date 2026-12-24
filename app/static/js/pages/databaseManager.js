@@ -1200,21 +1200,6 @@ class DatabaseManager {
 
 
 
-    /**
-     * Clear error styling from edit member form when modal is closed
-     */
-    clearEditMemberFormErrors() {
-        debug.log('DatabaseManager: Clearing edit member form errors');
-        const form = document.getElementById('edit-member-form');
-        if (form) {
-            // Clear any validation error styling
-            const inputs = form.querySelectorAll('input, select, textarea');
-            inputs.forEach(input => {
-                input.classList.remove('border-red-500', 'border-red-300');
-            });
-        }
-    }
-
     // LabelManager initialization moved to MemberHandler.js
 
     /**
@@ -1247,4 +1232,4 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 // Make class available globally for debugging
-window.DatabaseManager = DatabaseManager; 
+window.DatabaseManager = DatabaseManager;
