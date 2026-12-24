@@ -75,11 +75,6 @@ def _format_cpf(digits: str) -> str:
     return f"{digits[:3]}.{digits[3:6]}.{digits[6:9]}-{digits[9:]}"
 
 
-def _plural(count: int, one: str, many: str) -> str:
-    """Return one or many based on count."""
-    return one if count == 1 else many.format(n=count).replace('{n}', str(count))
-
-
 def _plural_pt(count: int, one: str, many_template: str) -> str:
     """Portuguese: one='1 linha processada', many_template='{n} linhas processadas'."""
     if count == 1:
@@ -130,17 +125,6 @@ def _parse_row(row: Any, line_num: int) -> Optional[ParsedRow]:
         cpf_display=cpf_display,
         full_name=full_name,
     )
-
-
-def _lookup_professional(cpf_normalized: str, cpf_formatted: str) -> Tuple[Optional[User], Optional[CVSMember]]:
-    """Find User and CVSMember by CPF (normalized or formatted). Single-row lookup."""
-    user = User.query.filter(
-        (User.cpf == cpf_normalized) | (User.cpf == cpf_formatted)
-    ).first()
-    member = CVSMember.query.filter(
-        (CVSMember.cpf == cpf_normalized) | (CVSMember.cpf == cpf_formatted)
-    ).first()
-    return user, member
 
 
 def _load_professionals_by_cpf(

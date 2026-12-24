@@ -120,22 +120,3 @@ def is_valid_answer(form_name: str, answer: int) -> bool:
     """
     is_valid, _ = validate_answer(form_name, answer)
     return is_valid
-
-
-def get_form_scale_description(form_name: str) -> str:
-    """
-    Get a human-readable description of the form's answer scale.
-    
-    Args:
-        form_name: Name of the form
-        
-    Returns:
-        str: Description of the scale (e.g., "1-5" or "0-4")
-    """
-    min_val, max_val = get_form_validation_range(form_name)
-    
-    if min_val is None or max_val is None:
-        return "Unknown scale"
-    
-    return f"{min_val}-{max_val}"
-

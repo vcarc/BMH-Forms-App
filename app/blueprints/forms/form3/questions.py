@@ -194,6 +194,3 @@ MAX_ANSWER = 4
 
 def get_questions():
     return QUESTIONS
-
-def get_categories():
-    return CATEGORIES

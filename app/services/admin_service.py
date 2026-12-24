@@ -43,14 +43,6 @@ class AdminService:
         self.time_service = TimeService()
         self.form_status_service = FormStatusService()
     
-    def _invalidate_members_cache(self) -> None:
-        """Invalidate member list/count caches (used by tests and internal callers)."""
-        self.cache_service.invalidate_member_caches()
-    
-    def _invalidate_patients_cache(self) -> None:
-        """Invalidate patient-related caches (used by tests and internal callers)."""
-        self.cache_service.clear_component_caches('patients')
-    
     # ============================================================================
     # MEMBER MANAGEMENT
     # ============================================================================

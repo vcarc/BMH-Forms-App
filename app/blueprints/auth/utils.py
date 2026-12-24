@@ -523,10 +523,6 @@ def validate_email_verification_token(token):
     return True, token_record.user
 
 # Keep the old function name for backward compatibility during transition
-def generate_confirmation_token(user):
-    """Legacy function - redirects to new email verification token generation"""
-    return generate_email_verification_token(user)
-
 def generate_reset_token(user):
     """
     Generate a password reset token stored in database
@@ -581,60 +577,6 @@ def validate_reset_token(token):
             return True, token_record.user
     
     return False, None
-
-def check_recent_reset_request(user):
-    """
-    Check if user has requested a password reset recently (within 5 minutes)
-    Returns dict with detailed information for better UX
-    """
-    cutoff_time = TimeService.get_current_utc() - timedelta(minutes=5)
-    
-    # Get all recent requests (within 5 minutes)
-    recent_tokens = PasswordResetToken.query.filter_by(
-        user_id=user.id
-    ).filter(
-        PasswordResetToken.created_at > cutoff_time
-    ).order_by(PasswordResetToken.created_at.desc()).all()
-    
-    if not recent_tokens:
-        return {
-            'has_recent_request': False,
-            'attempts_count': 0,
-            'remaining_attempts': 3,
-            'time_until_reset': None
-        }
-    
-    # Count attempts in the last 5 minutes
-    attempts_count = len(recent_tokens)
-    max_attempts = 3  # Allow 3 attempts per 5-minute window
-    
-    # Get the most recent request time
-    latest_request = recent_tokens[0].created_at
-    time_until_reset = latest_request + timedelta(minutes=5)
-    remaining_time = time_until_reset - TimeService.get_current_utc()
-    
-    # If user has exceeded max attempts, they're in cooldown
-    if attempts_count >= max_attempts:
-        return {
-            'has_recent_request': True,
-            'is_in_cooldown': True,
-            'attempts_count': attempts_count,
-            'remaining_attempts': 0,
-            'time_until_reset': time_until_reset,
-            'remaining_minutes': max(0, int(remaining_time.total_seconds() / 60)),
-            'remaining_seconds': max(0, int(remaining_time.total_seconds() % 60))
-        }
-    
-    # User has made requests but hasn't exceeded limit
-    return {
-        'has_recent_request': True,
-        'is_in_cooldown': False,
-        'attempts_count': attempts_count,
-        'remaining_attempts': max_attempts - attempts_count,
-        'time_until_reset': time_until_reset,
-        'remaining_minutes': max(0, int(remaining_time.total_seconds() / 60)),
-        'remaining_seconds': max(0, int(remaining_time.total_seconds() % 60))
-    }
 
 def get_session_attempts(email, attempt_type='login'):
     """
@@ -762,27 +704,6 @@ def clear_session_attempts(email, attempt_type='login'):
     
     if session_key in session and email in session[session_key]:
         del session[session_key][email]
-
-# Convenience functions for specific attempt types
-def get_session_reset_attempts(email):
-    """Get forgot password attempts (maintains backward compatibility)"""
-    return get_session_attempts(email, 'forgot_password')
-
-def record_session_reset_attempt(email):
-    """Record forgot password attempt (maintains backward compatibility)"""
-    return record_session_attempt(email, 'forgot_password')
-
-def get_login_attempts(email):
-    """Get login attempts with login-specific configuration"""
-    return get_session_attempts(email, 'login')
-
-def record_login_attempt(email):
-    """Record login attempt"""
-    return record_session_attempt(email, 'login')
-
-def clear_login_attempts(email):
-    """Clear login attempts after successful login"""
-    return clear_session_attempts(email, 'login')
 
 def mask_email(email):
     """Mask email for privacy in format: a****@g****.com"""

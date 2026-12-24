@@ -1,6 +1,6 @@
 # app/forms/utils.py
 
-from app.models import UserResponse, FormResult, ResultEmailLog, OTPCode  # Import the database models
+from app.models import UserResponse, FormResult  # Import the database models
 from app import db  # Import the SQLAlchemy instance
 import json
 import logging
@@ -210,63 +210,6 @@ def _cache_completed_result(result_id):
     cache_service.get_form_result_summary(result_id)
 
 
-def save_form_result_from_session(user_identifier, form_name, professional_id, result_data):
-    """
-    Save form result data using session information instead of short_id.
-    Update the record to completed.
-    """
-    try:
-        # Find the most recent pending FormResult for this user and form
-        form_result = FormResult.query.filter_by(
-            user_identifier=user_identifier,
-            form_name=form_name,
-            professional_id=str(professional_id),
-            submission_status='pending'
-        ).order_by(FormResult.created_at.desc()).first()
-        
-        if not form_result:
-            return False, None, 'FormResult not found.'
-        
-        # Update the form result
-        form_result.submission_status = 'completed'
-        # Store result_data as simple text summary
-        if isinstance(result_data, dict) and 'total_score' in result_data:
-            form_result.result_data = f"Score: {result_data['total_score']}"
-        elif isinstance(result_data, str):
-            form_result.result_data = result_data
-        else:
-            form_result.result_data = str(result_data)
-        
-        # Update patient completion state
-        from app.models import Patient
-        patient = Patient.query.filter_by(
-            email=form_result.user_identifier,
-            professional_id=form_result.professional_id
-        ).first()
-        
-        if patient:
-            # Use FormStatusService instead of legacy patient method
-            from app.services.form_status_service import FormStatusService
-            service = FormStatusService()
-            service.mark_form_completed(patient.id, form_result.form_name)
-        
-        db.session.commit()
-        
-        # Cache completed result (never changes - dashboard no longer cached)
-        from app.services.cache_management_service import CacheManagementService
-        cache_service = CacheManagementService()
-        
-        # Cache the completed result (never changes)
-        cache_service.get_completed_form_result(form_result.id)
-        cache_service.get_form_result_summary(form_result.id)
-        
-        return True, form_result.id, None
-    except Exception as e:
-        db.session.rollback()
-        logger.error(f"Error in save_form_result_from_session: {str(e)}")
-        return False, None, str(e)
-
-
 def get_form_result(result_id):
     """
     Retrieve a form result by ID.
@@ -303,69 +246,6 @@ def get_form_result(result_id):
     except Exception as e:
         logger.error(f"Error in get_form_result: {str(e)}")
         return False, None, UNEXPECTED_ERROR
-
-
-def cleanup_duplicate_form_results():
-    """
-    Clean up only truly problematic FormResult records (same short_id or clearly corrupted data).
-    This is much more conservative than the previous version that incorrectly treated multiple
-    form instances as duplicates.
-    
-    Returns:
-        tuple: (success, cleaned_count, error_message) where success is a boolean,
-               cleaned_count is the number of records cleaned up, and error_message describes any errors.
-    """
-    try:
-        from app.models import FormResult
-        from sqlalchemy import func
-        
-        cleaned_count = 0
-        
-        # Only clean up records with duplicate short_ids (which should never happen)
-        # This is the only case where we have truly invalid duplicates
-        duplicates = db.session.query(
-            FormResult.short_id,
-            func.count(FormResult.id).label('count')
-        ).group_by(
-            FormResult.short_id
-        ).having(
-            func.count(FormResult.id) > 1
-        ).all()
-        
-        for duplicate in duplicates:
-            # Find all records with this short_id
-            records_to_clean = FormResult.query.filter_by(
-                short_id=duplicate.short_id
-            ).order_by(FormResult.created_at.desc()).all()
-            
-            # Keep the most recent one, delete the rest (this should rarely happen)
-            if len(records_to_clean) > 1:
-                for record in records_to_clean[1:]:  # Skip the first (most recent) one
-                    # Delete related data
-                    UserResponse.query.filter_by(
-                        user_identifier=record.user_identifier,
-                        form_name=record.form_name,
-                        professional_id=record.professional_id
-                    ).delete()
-                    
-                    if record.share_id:
-                        OTPCode.query.filter_by(share_id=record.share_id).delete()
-                    
-                    ResultEmailLog.query.filter_by(result_id=record.id).delete()
-                    
-                    db.session.delete(record)
-                    cleaned_count += 1
-        
-        if cleaned_count > 0:
-            db.session.commit()
-            logger.info(f"Cleaned up {cleaned_count} records with duplicate short_ids")
-        
-        return True, cleaned_count, None
-        
-    except Exception as e:
-        db.session.rollback()
-        logger.error(f"Error in cleanup_duplicate_form_results: {str(e)}")
-        return False, 0, str(e)
 
 
 def delete_form_result(result_id, user_id, form_ids=None):
@@ -544,42 +424,6 @@ def save_answer_to_database(user_identifier, form_name, question_id, answer, pro
         return False
 
 
-def get_answer_from_database(user_identifier, form_name, question_id, professional_id=None, form_token=None):
-    """
-    Get a specific answer from the database.
-    
-    Args:
-        user_identifier (str): The patient's email or identifier
-        form_name (str): The name of the form
-        question_id (int): The question ID
-        professional_id (str, optional): The professional ID for session context
-        form_token (str, optional): The specific form instance token
-        
-    Returns:
-        str: The answer value or None if not found
-    """
-    try:
-        query = UserResponse.query.filter_by(
-            user_identifier=user_identifier,
-            form_name=form_name,
-            question_id=question_id
-        )
-        
-        if professional_id:
-            query = query.filter_by(professional_id=professional_id)
-        
-        if form_token:
-            query = query.filter_by(form_token=form_token)
-        
-        answer = query.first()
-        result = int(answer.answer) if answer else None
-        return result
-        
-    except Exception as e:
-        logger.error(f"Error getting answer from database: {str(e)}")
-        return None
-
-
 def get_all_answers_from_database(user_identifier, form_name, professional_id=None, form_token=None):
     """
     Get all answers for a form from the database.
@@ -681,60 +525,6 @@ def clear_form_answers_from_database(user_identifier, form_name, professional_id
         db.session.rollback()
         logger.error(f"Error clearing answers from database: {str(e)}")
         return False
-
-
-def get_patient_form_history(patient_email, form_name, professional_id):
-    """
-    Get all completed form results for a patient and form type, ordered chronologically.
-    Useful for tracking patient progress/evolution over time.
-    
-    Args:
-        patient_email (str): The patient's email identifier
-        form_name (str): The form type (e.g., 'form1', 'form2')
-        professional_id (str): The professional ID
-        
-    Returns:
-        tuple: (success, results, error_message) where results is a list of form results
-               ordered by completion date (oldest to newest)
-    """
-    try:
-        from app.models import FormResult
-        
-        # Get all completed results for this patient/form/professional combination
-        results = FormResult.query.filter_by(
-            user_identifier=patient_email,
-            form_name=form_name,
-            professional_id=professional_id,
-            submission_status='completed'
-        ).order_by(FormResult.created_at.asc()).all()
-        
-        # Convert to clean dictionaries
-        clean_results = []
-        for result in results:
-            clean_result = {
-                'id': result.id,
-                'created_at': result.created_at,
-                'form_data': None,
-                'result_data': None
-            }
-            
-            # Parse JSON data if it exists
-            try:
-                if result.form_data:
-                    clean_result['form_data'] = json.loads(result.form_data)
-                if result.result_data:
-                    clean_result['result_data'] = json.loads(result.result_data)
-            except json.JSONDecodeError as e:
-                logger.error(f"Error parsing JSON for result {result.id}: {str(e)}")
-                continue
-                
-            clean_results.append(clean_result)
-            
-        return True, clean_results, None
-        
-    except Exception as e:
-        logger.error(f"Error in get_patient_form_history: {str(e)}")
-        return False, None, str(e)
 
 
 def get_form_result_by_short_id(short_id):

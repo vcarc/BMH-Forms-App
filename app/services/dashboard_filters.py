@@ -96,22 +96,3 @@ class DashboardFilters:
             self.date_range != 'all',
             self.status
         ])
-    
-    def get_cache_key(self, professional_id: int) -> str:
-        """
-        Generate a cache key for these filters.
-        
-        Args:
-            professional_id: The professional's database ID
-            
-        Returns:
-            String cache key
-        """
-        key_parts = [
-            f"dashboard:{professional_id}",
-            f"patient:{self.patient_id or 'all'}",
-            f"form:{self.form_name or 'all'}",
-            f"date:{self.date_range}",
-            f"status:{self.status or 'all'}"
-        ]
-        return ":".join(key_parts)

@@ -274,31 +274,6 @@ class FormSessionService:
             return False
     
     @classmethod
-    def clear_all_sessions(cls) -> bool:
-        """
-        Clear all form sessions across all forms.
-        
-        This method removes the entire form_sessions namespace, clearing all
-        active sessions for all forms. Useful for logout or complete reset scenarios.
-        
-        Returns:
-            bool: True if cleared successfully (or if no sessions existed)
-            
-        Note:
-            This method is idempotent - safe to call even if no sessions exist.
-        """
-        try:
-            if cls.SESSION_KEY in session:
-                del session[cls.SESSION_KEY]
-                session.modified = True
-                logger.info("Cleared all form sessions")
-            return True
-            
-        except Exception as e:
-            logger.error("Error clearing all sessions: %s", e, exc_info=True)
-            return False
-    
-    @classmethod
     def _is_session_expired(cls, session_data: Dict[str, Any]) -> bool:
         """
         Check if a session has expired based on its creation timestamp.

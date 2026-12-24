@@ -136,15 +136,6 @@ class SecurityManagementService:
         
         return blocked_users[:limit]
     
-    def _get_last_attempt_time(self, email: str, attempt_type: str = 'login') -> Optional[datetime]:
-        """Get timestamp of last attempt for an email and attempt type"""
-        last_attempt = SecurityAttempt.query.filter_by(
-            email=email,
-            attempt_type=attempt_type
-        ).order_by(SecurityAttempt.attempted_at.desc()).first()
-        
-        return last_attempt.attempted_at if last_attempt else None
-    
     # ============================================================================
     # SECURITY ATTEMPT MANAGEMENT
     # ============================================================================

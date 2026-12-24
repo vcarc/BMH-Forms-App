@@ -266,17 +266,6 @@ class CacheManagementService:
         cache.clear()
         logger.info("All application caches cleared")
     
-    def _get_all_professional_ids(self) -> List[int]:
-        """Get all professional IDs for targeted cache invalidation."""
-        try:
-            from app.models import User
-            from app.extensions import db
-            professional_ids = db.session.query(User.id).filter(User.is_admin == False).all()
-            return [pid[0] for pid in professional_ids]
-        except Exception as e:
-            logger.error(f"Error getting professional IDs: {str(e)}")
-            return []
-    
     # ============================================================================
     # URL-BASED CACHE CLEARING (for cache manager page compatibility)
     # ============================================================================
