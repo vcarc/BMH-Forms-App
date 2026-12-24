@@ -64,7 +64,7 @@ jobs:
       # Semgrep Community Edition over the application's own Python, JavaScript and templates, with rules from one commit of semgrep/semgrep-rules
       # (checksum-verified; Semgrep Rules License, used here and not redistributed). Findings are reported and do not fail the job. A scan that did not
       # really happen does: a wrong checksum, a scanner failure, no report, an error other than the HTML parser reading Jinja only in part, or any
-      # tracked file in scope that was not scanned.
+      # tracked file in scope that was not scanned. On a pull request a second scan reports what the change adds to its base (HEAD^1), as warnings on the lines.
       - name: Scan Code for Security Patterns
         env:
           SEMGREP_RULES_COMMIT: bcee624f7732fd29d7fea9a3256a4aa9d3a9bbe3
@@ -83,6 +83,15 @@ jobs:
           done
           docker run --rm --network none -v "$PWD":/src:ro -v "$work/rules":/rules:ro -v "$work/report":/report -w /src semgrep/semgrep:"$SEMGREP_VERSION" \
             semgrep scan --metrics=off --disable-version-check --no-git-ignore "${configs[@]}" --json --output /report/semgrep.json app scripts run_scheduler.py
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            # The comparison checks out the base inside the folder it scans, so it gets a clone. The clone belongs to the runner's user and Git in the container
+            # runs as root, hence safe.directory.
+            git clone --quiet --depth 2 "file://$PWD" "$work/clone"
+            docker run --rm --network none -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/src \
+              -v "$work/clone":/src -v "$work/rules":/rules:ro -v "$work/report":/report -w /src semgrep/semgrep:"$SEMGREP_VERSION" \
+              semgrep scan --metrics=off --disable-version-check --no-git-ignore "${configs[@]}" --baseline-commit "$(git rev-parse HEAD^1)" \
+              --json --output /report/semgrep-added.json app scripts run_scheduler.py
+          fi
           report="$work/report/semgrep.json"
           jq -e '(.results | type) == "array" and (.errors | type) == "array" and (.paths.scanned | length) > 0' "$report" > /dev/null \
             || { echo "::error::Semgrep wrote no complete report."; exit 1; }
@@ -99,6 +108,12 @@ jobs:
             echo '|---|---|---|'
             jq -r '.results | group_by([.extra.severity, .check_id])[] | "| \(.[0].extra.severity) | \(.[0].check_id | split(".") | last) | \(length) |"' "$report"
           } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            added="$work/report/semgrep-added.json"
+            jq -e '(.results | type) == "array"' "$added" > /dev/null || { echo "::error::Semgrep did not compare the pull request with its base."; exit 1; }
+            echo "Added by this pull request: $(jq '.results | length' "$added")" >> "$GITHUB_STEP_SUMMARY"
+            jq -r '.results[] | "::warning file=\(.path),line=\(.start.line)::Semgrep, new in this pull request: \(.check_id | split(".") | last)"' "$added"
+          fi
 
       - name: Upload Semgrep Report
         if: ${{ !cancelled() }}
