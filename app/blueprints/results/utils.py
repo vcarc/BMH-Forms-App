@@ -1,6 +1,6 @@
-from flask import render_template, url_for, session, request
+from flask import render_template, session, request
 from app.email_service import send_email
-from app.models import User, Patient, FormResult
+from app.models import Patient
 from datetime import datetime, timezone
 from hmac import compare_digest
 from app.services.time_service import TimeService

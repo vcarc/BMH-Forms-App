@@ -226,8 +226,7 @@ def test_success_message_shows_an_apostrophe_once(authenticated_client, confirme
     patient = Patient(name="Joana D'Ávila", email='joana@example.test', professional_id=confirmed_user.id)
     db.session.add(patient)
     db.session.commit()
-    with patch('app.blueprints.forms_management.routes.send_forms_email', return_value=True), \
-            patch('app.blueprints.forms_management.routes.is_email_configured', return_value=True):
+    with patch('app.blueprints.forms_management.routes.send_forms_email', return_value=True):
         page = authenticated_client.post('/avaliacoes/', follow_redirects=True, data={
             'form_type': 'existing_patient', 'recipient_email': patient.email, 'forms': ['form1']}).get_data(as_text=True)
 

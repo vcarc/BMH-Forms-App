@@ -1,6 +1,5 @@
 """Logs say what was asked, never the credentials in the address: the application, Gunicorn and Nginx hide the same things."""
 import datetime
-import logging
 import re
 import runpy
 from pathlib import Path

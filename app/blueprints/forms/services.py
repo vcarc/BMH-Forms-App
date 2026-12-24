@@ -29,7 +29,6 @@ from .session_service import FormSessionService
 from .validation import FormValidator
 from .responses import ResponseHelper
 from .utils import get_all_answers_from_database
-from app.services.form_status_service import FormStatusService
 
 # ============================================================================
 # LOGGING SETUP
@@ -137,7 +136,6 @@ class FormService:
             - Invalid access: Returns error response
         """
         try:
-            from ...models import Patient
             from ...extensions import db
             from .utils import get_latest_answered_question
             
@@ -248,7 +246,6 @@ class FormService:
                 db.session.expire_all()  # Expire all cached queries to get fresh data
                 form_result = FormResult.get_by_form_token(token)
                 patient_id = context.get('patient_id')
-                is_self_evaluation = patient_id is None
                 
                 logger.debug("Intro resume check: form=%s, form_result=%s, status=%s, patient_id=%s",
                            form_name, form_result.id if form_result else 'None', form_result.submission_status if form_result else 'None', patient_id)
@@ -847,7 +844,6 @@ class FormService:
         """
         from app.blueprints.forms.utils import (
             save_form_result, 
-            save_answer_to_database,
             get_all_answers_from_database
         )
         
@@ -1003,7 +999,6 @@ class FormService:
         """
         try:
             from app.services.form_status_service import FormStatusService
-            from app.models import FormResult
             from ...extensions import db
             
             logger.debug("Starting completion page request: form=%s", form_name)
@@ -1381,7 +1376,6 @@ class FormService:
             Prevents users from skipping forms or accessing forms out of order.
         """
         try:
-            from app.services.form_status_service import FormStatusService
             from app.models import FormResult
             
             # --------------------------------------------------------------------

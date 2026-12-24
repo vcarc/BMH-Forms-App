@@ -1,8 +1,7 @@
 # app/forms/form3/scoring.py
 
-import json
 import logging
-from typing import Dict, Any, List
+from typing import Dict, Any
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +55,6 @@ def calculate_scores(form_data: Dict[str, Any]) -> Dict[str, Any]:
     }
     
     segment_scores = {}
-    total_questions = 66  # Total number of questions in the form
     
     for segment, question_indices in segments.items():
         segment_total = sum(answers.get(q, 0) for q in question_indices)
@@ -117,7 +115,7 @@ def calculate_scores(form_data: Dict[str, Any]) -> Dict[str, Any]:
     
     # Calculate symptoms by score (0-4 points)
     symptoms_by_score = {}
-    from app.blueprints.forms.form3.questions import QUESTIONS, CATEGORIES
+    from app.blueprints.forms.form3.questions import QUESTIONS
     
     # Initialize all score levels
     for score in range(5):  # 0, 1, 2, 3, 4

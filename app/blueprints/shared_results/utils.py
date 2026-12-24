@@ -1,7 +1,7 @@
 from flask import render_template
 from app.email_service import send_email, get_patient_first_name
 from app.models import OTPCode
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta, timezone
 from app.services.time_service import TimeService
 import secrets
 

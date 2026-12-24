@@ -6,7 +6,7 @@ import os
 import time
 
 import pytest
-from sqlalchemy import create_engine, inspect, text
+from sqlalchemy import inspect, text
 from sqlalchemy.engine import URL
 
 from app import create_app

@@ -2,10 +2,8 @@
 
 from app.models import UserResponse, FormResult  # Import the database models
 from app import db  # Import the SQLAlchemy instance
-import json
 import logging
 from app.logging_config import UNEXPECTED_ERROR
-from datetime import datetime
 
 logger = logging.getLogger(__name__)
 

@@ -3,10 +3,8 @@ Test forms utility functions for BMH Forms App
 Tests core business logic for form handling, validation, and data management
 """
 
-import pytest
 import json
-from datetime import datetime, timedelta
-from app.models import UserResponse, FormResult, Patient, User
+from app.models import UserResponse, FormResult
 from app.extensions import db
 from app.blueprints.forms.utils import (
     save_response,

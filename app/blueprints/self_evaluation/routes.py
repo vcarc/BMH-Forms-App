@@ -50,7 +50,6 @@ def start():
     
     # Check form statuses (unless force_resend is True)
     if not force_resend:
-        from app.models import FormResult
         
         service = FormStatusService()
         

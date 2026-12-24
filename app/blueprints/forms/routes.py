@@ -1,11 +1,6 @@
-from flask import Blueprint, render_template, request, session, redirect, url_for, flash, jsonify, current_app
-from app.extensions import db
-from app.models import Patient, FormResult, UserResponse
-from app.blueprints.forms.utils import save_answer_to_database, get_all_answers_from_database, get_latest_answered_question, clear_form_answers_from_database, validate_answers, save_form_result
+from flask import Blueprint, render_template, request, redirect, url_for
 # FormSessionManager removed - using clean session_service.py instead
-import json
 import logging
-from datetime import datetime
 
 logger = logging.getLogger(__name__)
 

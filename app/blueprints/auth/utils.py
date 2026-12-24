@@ -5,7 +5,7 @@ import secrets
 import unicodedata
 import logging
 from datetime import timedelta, timezone
-from typing import Dict, List, Tuple, Optional
+from typing import Dict, Tuple, Optional
 from app.services.time_service import TimeService
 from flask import url_for, render_template, current_app
 import requests

@@ -1,5 +1,4 @@
 """Cleanup may erase only exact owned paths, never neighboring suites or sources."""
-from pathlib import Path
 
 import pytest
 

@@ -4,7 +4,6 @@ import re
 import pytest
 
 from app.extensions import db
-from app.models import User
 from tests.integration.api.test_results import completed_result  # noqa: F401  (the fixture)
 
 HOSTILE = '"><img src=x onerror=alert(1)><script>alert(2)</script>'

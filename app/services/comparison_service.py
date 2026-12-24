@@ -380,9 +380,6 @@ class ComparisonService:
                 # Get form answers
                 form_data = form_result.get_form_answers()
                 
-                # Process scores using form-specific scoring
-                score_data = self._process_form_scores(form_name, form_data)
-                
                 # Get patient/professional info
                 result_dict = {
                     'id': form_result.id,

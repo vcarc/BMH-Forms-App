@@ -4,7 +4,7 @@ Tests the actual user journeys that matter for your app
 """
 
 from unittest.mock import patch
-from datetime import datetime, timedelta
+from datetime import datetime
 from app.models import User
 from app.extensions import db
 from werkzeug.security import check_password_hash
@@ -539,7 +539,6 @@ class TestEmailConfirmationFlow:
 
     def test_email_confirmation_flow_complete(self, client, unconfirmed_user):
         """Test complete email confirmation flow"""
-        from app.models import EmailVerificationToken
         from app.blueprints.auth.utils import generate_email_verification_token
 
         # Step 1: Verify unconfirmed user cannot login
@@ -604,7 +603,6 @@ class TestEmailConfirmationFlow:
 
     def test_email_confirmation_token_security(self, client, unconfirmed_user):
         """Test token security measures"""
-        from app.models import EmailVerificationToken
         from app.blueprints.auth.utils import generate_email_verification_token
 
         # Test invalid token

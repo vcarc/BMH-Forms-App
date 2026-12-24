@@ -1,15 +1,12 @@
-from flask import render_template, request, redirect, url_for, flash, session, make_response, jsonify, current_app
+from flask import render_template, request, redirect, url_for, flash, session, jsonify, current_app
 from app.logging_config import UNEXPECTED_ERROR, describe_error
 from app.models import User, FormResult, Patient, ResultEmailLog
 from app.blueprints.results import bp
-from app.blueprints.forms.utils import delete_form_result, delete_form_result_by_short_id
-from app.blueprints.results.utils import send_result_email_with_pdf, check_result_access, is_internal_request
+from app.blueprints.forms.utils import delete_form_result_by_short_id
+from app.blueprints.results.utils import check_result_access, is_internal_request
 from app.services.form_status_service import FormStatusService
 from app.blueprints.admin.decorators import current_user_is_admin
 from app import db
-from datetime import datetime
-import json
-import io
 import logging
 
 logger = logging.getLogger(__name__)

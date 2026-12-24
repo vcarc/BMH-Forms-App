@@ -3,11 +3,10 @@ Integration tests for form creation, access and lifecycle transitions.
 Tests all form lifecycle operations including creation, resending, cancellation, and expiration.
 """
 
-import pytest
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 from app.services.form_status_service import FormStatusService
-from app.models import Patient, FormResult, User, UserResponse
+from app.models import Patient, FormResult, UserResponse
 from app.extensions import db
 
 

@@ -2,7 +2,7 @@
 Dashboard Filters - Type-safe filter handling for dashboard queries.
 """
 
-from typing import Optional, List
+from typing import Optional
 from dataclasses import dataclass
 from enum import Enum
 import logging

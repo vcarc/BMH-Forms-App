@@ -1,11 +1,10 @@
 from flask import render_template, request, redirect, url_for, flash, session, jsonify
 from app.logging_config import UNEXPECTED_ERROR
-from app.models import FormResult, Patient, User, OTPCode
+from app.models import FormResult
 from app.blueprints.shared_results import bp
 from app.blueprints.shared_results.utils import send_otp_email, generate_otp_code, create_otp_record, validate_otp, claim_otp
-from app.services.form_status_service import FormStatusService
 from app.services.time_service import TimeService
-from app import db, limiter
+from app import limiter
 from datetime import datetime, timedelta, timezone
 
 

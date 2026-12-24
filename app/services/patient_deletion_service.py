@@ -4,7 +4,7 @@ Single responsibility: Manage patient deletion and associated data cleanup.
 """
 
 import logging
-from typing import Tuple, List
+from typing import Tuple
 from app.extensions import db
 from app.models import Patient, FormResult, UserResponse, OTPCode, ResultEmailLog
 

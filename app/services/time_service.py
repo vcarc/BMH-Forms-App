@@ -23,7 +23,7 @@ Design Notes:
 # ============================================================================
 
 from datetime import datetime, timezone, timedelta
-from typing import Optional, Union
+from typing import Optional
 import logging
 
 # Third-party imports

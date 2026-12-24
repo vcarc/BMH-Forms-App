@@ -3,7 +3,6 @@ Integration tests for form-result import behavior.
 Tests dry-run validation with minimal CSV (no DB writes), duplicate detection, and confirm skips.
 """
 
-import pytest
 from io import StringIO
 from datetime import datetime
 from unittest.mock import patch

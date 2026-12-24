@@ -1,7 +1,6 @@
 from flask import render_template, jsonify, request, current_app, flash, redirect, session, url_for
 from flask_wtf.csrf import CSRFError
 from werkzeug.exceptions import HTTPException
-import logging
 
 # Blueprints whose POST routes all require a signed-in user (tests/integration/api/test_csrf.py checks every one).
 SIGN_IN_BLUEPRINTS = frozenset({'admin', 'compare', 'forms_management', 'results', 'self_evaluation'})

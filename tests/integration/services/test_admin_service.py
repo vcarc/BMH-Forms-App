@@ -32,15 +32,6 @@ class TestAdminService:
             'is_cvs_member': True
         }
 
-    @pytest.fixture
-    def sample_cvs_member_data(self):
-        """Sample CVS member data for testing"""
-        return {
-            'id_dav': 'test-id-dav',
-            'cpf': '123.456.789-01',
-            'full_name': 'Test CVS Member'
-        }
-
 
 class TestAdminServiceMemberManagement(TestAdminService):
     """Test member management functionality"""

@@ -1,6 +1,5 @@
 """deploy.sh: the rolling release, the schema checks, the first deploy, the guards and the rollbacks."""
 
-import json
 import os
 import shutil
 import subprocess
