@@ -1317,31 +1317,38 @@ os.execv({shutil.which('sudo')!r}, ['sudo', *args])
 
     def cd_releases(self, *nginx_changes):
         """A first release and one more per change, a line for the Dockerfile of its Nginx image: their commits as CD checks them out, their images behind
-        registry digests, and the doubles the job's steps need."""
+        registry digests, and the doubles the job's steps need. Returns (repository, commits, publish): publish(n) builds the images of release n and returns
+        them. Call it right before that release is deployed: a deploy or a rollback removes the images of every release but its own and the previous one."""
         changes = ('', *nginx_changes)
         repository, commits = self.cd_repository(len(changes))
         # The playbook makes the release folders read-only.
         self.addCleanup(lambda: subprocess.run(['chmod', '-R', 'u+w', str(self.work / 'releases')], check=False))
-        digests, releases = {}, []
+        # A deploy keeps the four newest release folders, so the third release removes the fixture's first one. The test queries and takes down the stack
+        # through the file that folder was copied from.
+        installed = str(self.releases[0] / 'docker-compose.prod.yml')
+        self.compose_command = [str(ROOT / 'docker-compose.prod.yml') if part == installed else part for part in self.compose_command]
         # CI names the image by its ID, which a build cannot start from: it needs a local name, as the application image has.
         nginx_base = 'bmh-rehearsal-nginx:' + self.project.rsplit('-', 1)[1]
         self.docker('image', 'tag', self.environment['BMH_NGINX_IMAGE'], nginx_base)
         self.images.append(nginx_base)
-        for index, (commit, nginx_change) in enumerate(zip(commits, changes)):
+        digests = {}
+
+        def publish(index):
             images = []
-            for part, base, change in (('app', self.base, f'ENV STATIC_FILE_VERSION={commit}\nLABEL io.bmh.app="true"'),
-                                       ('nginx', nginx_base, nginx_change)):
+            for part, base, change in (('app', self.base, f'ENV STATIC_FILE_VERSION={commits[index]}\nLABEL io.bmh.app="true"'),
+                                       ('nginx', nginx_base, changes[index])):
                 local = f'{self.project}:{part}-{index}'
                 self.images.append(local)
-                self.run_command([self.engine, 'build', '-t', local, '-'], input=f'FROM {base}\nLABEL org.opencontainers.image.revision={commit}\n{change}\n')
+                self.run_command([self.engine, 'build', '-t', local, '-'], input=f'FROM {base}\nLABEL org.opencontainers.image.revision={commits[index]}\n{change}\n')
                 digest = f'ghcr.io/example/{part}@sha256:' + hashlib.sha256(local.encode()).hexdigest()
                 digests[digest] = local
                 images.append(digest)
-            releases.append(images)
-        (self.work / 'digests.json').write_text(json.dumps(digests))
-        self.environment.update(BMH_APP_IMAGE=digests[releases[0][0]], BMH_NGINX_IMAGE=digests[releases[0][1]], BMH_SMOKE_ATTEMPTS='5')
+            (self.work / 'digests.json').write_text(json.dumps(digests))
+            return images
+
+        self.environment.update(BMH_APP_IMAGE=f'{self.project}:app-0', BMH_NGINX_IMAGE=f'{self.project}:nginx-0', BMH_SMOKE_ATTEMPTS='5')
         self.cd_commands()
-        return repository, commits, releases
+        return repository, commits, publish
 
     def test_cd_puts_the_previous_release_back_when_the_new_one_fails(self):
         """Two releases fail, one after the other, each because of a line in the Dockerfile of its Nginx image. The rollback is never called by the test: it
@@ -1349,7 +1356,7 @@ os.execv({shutil.which('sudo')!r}, ['sudo', *args])
         starts from the same baseline as the first."""
         serves_without_the_release_header = "RUN sed -i 's/proxy_connect_timeout 2s;/& proxy_hide_header X-BMH-Release;/' /etc/nginx/templates/default.conf.template"
         cannot_start = "RUN sed -i 's/proxy_connect_timeout 2s;/& not_a_directive;/' /etc/nginx/templates/default.conf.template"
-        repository, commits, releases = self.cd_releases(serves_without_the_release_header, cannot_start)
+        repository, commits, publish = self.cd_releases(serves_without_the_release_header, cannot_start)
         step_outcomes = lambda outcomes: [outcomes[name] for name in ('Deploy the release with Ansible', 'Check HTTPS, assets and deployed version',
                                                                       'Roll back to the previous release', 'Say what was released')]
 
@@ -1363,7 +1370,7 @@ os.execv({shutil.which('sudo')!r}, ['sudo', *args])
                     'data': self.sql('SELECT full_name FROM cvs_member')}
 
         # A release that works: no rollback.
-        status, outcomes, output = self.run_cd_job(repository, commits[0], *releases[0])
+        status, outcomes, output = self.run_cd_job(repository, commits[0], *publish(0))
         self.assertEqual((status, step_outcomes(outcomes)), ('success', ['success', 'success', 'skipped', 'success']), output[-6000:])
         self.sql("INSERT INTO cvs_member (id, id_dav, cpf, full_name) VALUES (1, 'SYN1', '000.000.000-91', 'Synthetic Rollback')")
         working = baseline()
@@ -1372,7 +1379,7 @@ os.execv({shutil.which('sudo')!r}, ['sudo', *args])
 
         def fails_and_is_rolled_back(release, reason):
             """The job stays red and the working release is back. Returns the output of the job."""
-            status, outcomes, output = self.run_cd_job(repository, commits[release], *releases[release])
+            status, outcomes, output = self.run_cd_job(repository, commits[release], *publish(release))
             self.assertEqual((status, step_outcomes(outcomes)), ('failure', ['failure', 'skipped', 'success', 'skipped']), output[-6000:])
             self.assertIn(reason, output)
             self.assertEqual(baseline(), working)
@@ -1393,14 +1400,14 @@ os.execv({shutil.which('sudo')!r}, ['sudo', *args])
         """The release that rotated the passwords succeeds, so the old ones are discarded, and then fails the acceptance check. The rollback runs no
         Configure: the previous release must come back on the files and revisions already on the server."""
         self.keep_data_volumes()
-        repository, commits, releases = self.cd_releases('')
-        status, _, output = self.run_cd_job(repository, commits[0], *releases[0])
+        repository, commits, publish = self.cd_releases('')
+        status, _, output = self.run_cd_job(repository, commits[0], *publish(0))
         self.assertEqual(status, 'success', output[-6000:])
         self.sql("INSERT INTO cvs_member (id, id_dav, cpf, full_name) VALUES (1, 'SYN1', '000.000.000-91', 'Synthetic Rollback')")
         # What writing the parameters and the job's Configure step do before the release is deployed.
         self.write_parameters(db_root_password='rotatedroot', db_password='rotatedapp', db_backup_password='rotatedbackup456',
                               redis_password='rotatedredis')
-        status, outcomes, output = self.run_cd_job(repository, commits[1], *releases[1], failing=('Check HTTPS, assets and deployed version',),
+        status, outcomes, output = self.run_cd_job(repository, commits[1], *publish(1), failing=('Check HTTPS, assets and deployed version',),
                                                    allow_downtime=True)
         self.assertEqual(status, 'failure', output[-6000:])
         self.assertEqual([outcomes[name] for name in ('Deploy the release with Ansible', 'Roll back to the previous release')], ['success', 'success'],
