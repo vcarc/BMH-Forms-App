@@ -50,6 +50,11 @@ def test_private_result_actions_require_authorization(client, completed_result, 
             response = client.get(f'/resultados/{short_id}{suffix}')
             assert response.status_code == 302
             assert response.location == '/login'
+        for method in ('GET', 'POST'):
+            response = client.open(f'/resultados/{short_id}/enviar', method=method)
+            assert response.status_code == 302
+            assert response.location == ('/dashboard/' if logged_in else '/login')
+            assert completed_result.user_identifier not in response.get_data(as_text=True)
         response = client.post(f'/resultados/{short_id}/enviar-email',
                                json={'email': 'recipient@example.test'})
         assert response.status_code == (403 if logged_in else 401)
