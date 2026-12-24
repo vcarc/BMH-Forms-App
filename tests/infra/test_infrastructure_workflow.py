@@ -1078,7 +1078,7 @@ class TestTemporarySshAccess(unittest.TestCase):
 class TestSecurityPatternScan(unittest.TestCase):
     """The Semgrep step as written in ci.yml, with stand-ins for the download and the scanner: findings pass, a scan that did not happen fails."""
 
-    def run_scan(self, report, scanner_status=0, checksum=None):
+    def run_scan(self, report, scanner_status=0, checksum=None, event="push", added=None):
         workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
         step = next(s for s in workflow["jobs"]["static"]["steps"] if s.get("name") == "Scan Code for Security Patterns")
         with tempfile.TemporaryDirectory() as temporary:
@@ -1089,6 +1089,9 @@ class TestSecurityPatternScan(unittest.TestCase):
                 (repo / name).write_text("x")
             subprocess.run(["git", "init", "-q", str(repo)], check=True)
             subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+            for commit in ("base", "change"):
+                subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-q", "--allow-empty", "-m", commit], check=True)
+            self.base = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD^1"], check=True, capture_output=True, text=True).stdout.strip()
             (temp / "rules/top/python").mkdir(parents=True)
             subprocess.run(["tar", "-czf", str(temp / "rules.tar.gz"), "-C", str(temp / "rules"), "top"], check=True)
             bin_folder.mkdir()
@@ -1096,14 +1099,20 @@ class TestSecurityPatternScan(unittest.TestCase):
             written = temp / "report.json"
             if report is not None:
                 written.write_text(json.dumps(report))
-            (bin_folder / "docker").write_text(f'#!/bin/sh\n[ ! -f {written} ] || cp {written} "{temp}/semgrep/report/semgrep.json"\nexit {scanner_status}\n')
+            compared = temp / "added.json"
+            if added is not None:
+                compared.write_text(json.dumps(added))
+            (bin_folder / "docker").write_text(
+                f'#!/bin/sh\necho "$*" >> {temp}/scans\ncase "$*" in *--baseline-commit*) source={compared} name=semgrep-added ;; *) source={written} name=semgrep ;; esac\n'
+                f'[ ! -f $source ] || cp $source "{temp}/semgrep/report/$name.json"\nexit {scanner_status}\n')
             for stub in bin_folder.iterdir():
                 stub.chmod(0o755)
             digest = checksum or hashlib.sha256((temp / "rules.tar.gz").read_bytes()).hexdigest()
             result = subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], cwd=repo, capture_output=True, text=True, timeout=60,
-                                    env=dict(os.environ, PATH=f"{bin_folder}:{os.environ['PATH']}", RUNNER_TEMP=str(temp), SEMGREP_VERSION="x",
+                                    env=dict(os.environ, PATH=f"{bin_folder}:{os.environ['PATH']}", RUNNER_TEMP=str(temp), SEMGREP_VERSION="x", GITHUB_EVENT_NAME=event,
                                              GITHUB_STEP_SUMMARY=str(temp / "summary"), SEMGREP_RULES_COMMIT="x", SEMGREP_RULES_SHA256=digest))
             summary = (temp / "summary").read_text() if (temp / "summary").exists() else ""
+            self.scans = (temp / "scans").read_text().splitlines() if (temp / "scans").exists() else []
         return result, summary
 
     def report(self, scanned=("app/a.py", "app/static/b.js", "app/templates/c.html", "scripts/d.py", "run_scheduler.py"), errors=()):
@@ -1129,3 +1138,20 @@ class TestSecurityPatternScan(unittest.TestCase):
         for name, case in cases.items():
             with self.subTest(name):
                 self.assertNotEqual(self.run_scan(**case)[0].returncode, 0)
+
+    def test_a_pull_request_also_shows_what_it_adds_to_its_base_without_failing(self):
+        added = {"results": [{"check_id": "rules.python.sample", "path": "app/a.py", "start": {"line": 7}}]}
+        result, summary = self.run_scan(self.report(), event="pull_request", added=added)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("::warning file=app/a.py,line=7::Semgrep, new in this pull request: sample", result.stdout)
+        self.assertIn("1 findings (informational)", summary)
+        self.assertIn("Added by this pull request: 1", summary)
+        full, comparison = self.scans
+        self.assertNotIn("--baseline-commit", full)
+        self.assertIn(f"--baseline-commit {self.base} ", comparison)
+
+    def test_a_comparison_that_did_not_happen_fails_and_a_push_makes_none(self):
+        self.assertNotEqual(self.run_scan(self.report(), event="pull_request")[0].returncode, 0)
+        result, summary = self.run_scan(self.report())
+        self.assertEqual((result.returncode, len(self.scans)), (0, 1))
+        self.assertNotIn("Added by", summary)
