@@ -162,8 +162,9 @@ args = sys.argv[1:]
 body = open(args[args.index('--body-file') + 1]).read() if '--body-file' in args else ''
 with open(os.environ['GH_LOG'], 'a') as log:
     log.write(json.dumps({'args': args, 'body': body}) + '\n')
-if args[:2] == ['issue', 'list']:
-    out = subprocess.run(['jq', '-r', args[args.index('--jq') + 1]], input=os.environ['GH_ISSUES'], capture_output=True, text=True, check=True)
+if args[0] == 'api' or args[:2] == ['issue', 'list']:
+    answer = os.environ['GH_RUNS' if args[0] == 'api' else 'GH_ISSUES']
+    out = subprocess.run(['jq', '-r', args[args.index('--jq') + 1]], input=answer, capture_output=True, text=True, check=True)
     print(out.stdout, end='')
 elif args[:2] == ['issue', 'view']:
     print(json.loads(os.environ['GH_ISSUES'])[-1]['body'])

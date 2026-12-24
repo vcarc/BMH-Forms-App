@@ -14,6 +14,7 @@ import unittest
 import yaml
 
 from tests.infra.gh_expressions import interpolate, job_runs, runs
+from tests.infra.test_scan_images import FAKE_GH
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -54,7 +55,7 @@ def fake_terraform(temp, show_text="", show_json=None, plan_exit_code=0):
 
 
 class TestInfrastructureWorkflow(unittest.TestCase):
-    """infra.yml is the only place Terraform plans, applies and destroys; a pull request only plans and CD never calls it."""
+    """infra.yml is the only place Terraform plans, applies and destroys; a pull request or a push only plans and CD never calls it."""
 
     def setUp(self):
         self.workflow, self.trigger = load_workflow("infra.yml")
@@ -65,24 +66,29 @@ class TestInfrastructureWorkflow(unittest.TestCase):
     def dispatch(self, environment="staging", action="Plan", ref="refs/heads/main"):
         return {"github": {"event_name": "workflow_dispatch", "ref": ref}, "inputs": {"environment": environment, "action": action}}
 
-    def test_it_runs_on_pull_requests_and_by_hand_only_so_cd_cannot_call_it(self):
-        self.assertEqual(set(self.trigger), {"pull_request", "workflow_dispatch"})
+    def test_it_runs_on_pull_requests_pushes_to_main_and_by_hand_only_so_cd_cannot_call_it(self):
+        self.assertEqual(set(self.trigger), {"pull_request", "push", "workflow_dispatch"})
+        self.assertEqual(self.trigger["push"]["branches"], ["main"])
         self.assertNotIn("infra.yml", (ROOT / ".github/workflows/cd.yml").read_text())
         self.assertNotIn("infra.yml", (ROOT / ".github/workflows/deploy-environment.yml").read_text())
 
     def test_the_oidc_token_is_granted_per_job_only(self):
         """Structural only: token permissions exist only on GitHub's runners; this guards the least-privilege rule."""
         self.assertEqual(self.workflow["permissions"], {"contents": "read"})
-        for job in self.jobs.values():
-            self.assertEqual(job["permissions"], {"contents": "read", "id-token": "write"})
+        aws = {"contents": "read", "id-token": "write"}
+        self.assertEqual({name: job["permissions"] for name, job in self.jobs.items()}, {
+            "plan": aws, "apply": aws, "confirm": aws,
+            "report": {"actions": "read", "issues": "write"}, "bootstrap": {"contents": "read", "issues": "write"}})
 
     def test_only_the_apply_job_has_an_environment_and_the_apply_role(self):
         """Structural only: the plan role trusts branches and pull requests, the apply role only the protected GitHub Environment's subject."""
         plan, apply = self.jobs["plan"], self.jobs["apply"]
         self.assertNotIn("environment", plan)
         self.assertEqual(apply["environment"], "${{ inputs.environment }}")
-        roles = {name: next(step for step in job["steps"] if step.get("uses") == "./.github/actions/infra-setup")["with"]["role"] for name, job in self.jobs.items()}
-        self.assertEqual(roles, {"plan": "plan", "apply": "apply"})
+        roles = {name: next(step for step in job["steps"] if step.get("uses") == "./.github/actions/infra-setup")["with"]["role"]
+                 for name, job in self.jobs.items() if "id-token" in job["permissions"]}
+        self.assertEqual(roles, {"plan": "plan", "apply": "apply", "confirm": "plan"})
+        self.assertEqual([name for name, job in self.jobs.items() if "environment" in job], ["apply"])
         self.assertNotIn(" apply ", json.dumps(plan))
 
     def test_what_may_run_is_refused_before_anything_signs_in_to_aws(self):
@@ -111,16 +117,17 @@ class TestInfrastructureWorkflow(unittest.TestCase):
                 ("workflow_dispatch", "refs/heads/main", "Apply", "success", "false", False),
                 ("workflow_dispatch", "refs/heads/main", "Apply", "success", "", False),
                 ("workflow_dispatch", "refs/heads/main", "Apply", "failure", "true", False),
+                ("push", "refs/heads/main", "", "success", "true", False),
                 ("pull_request", "refs/heads/main", "", "success", "true", False)]:
             context = {"github": {"event_name": event, "ref": ref}, "inputs": {"action": action},
                        "needs": {"plan": {"result": plan_result, "outputs": {"changes": changes}}}}
             with self.subTest(event=event, ref=ref, action=action, plan=plan_result, changes=changes):
                 self.assertEqual(job_runs(apply["if"], context), expected)
 
-    def test_a_pull_request_plans_both_environments_and_a_manual_run_the_one_chosen(self):
+    def test_a_pull_request_or_a_push_plans_both_environments_and_a_manual_run_the_one_chosen(self):
         matrix = self.jobs["plan"]["strategy"]["matrix"]["environment"]
-        pull_request = interpolate(matrix, {"github": {"event_name": "pull_request"}, "inputs": {}})
-        self.assertEqual(sorted(pull_request), ["prod", "staging"])
+        for event in ("pull_request", "push"):
+            self.assertEqual(sorted(interpolate(matrix, {"github": {"event_name": event}, "inputs": {}})), ["prod", "staging"])
         for environment in ("staging", "prod"):
             self.assertEqual(interpolate(matrix, self.dispatch(environment)), [environment])
 
@@ -129,7 +136,7 @@ class TestInfrastructureWorkflow(unittest.TestCase):
         for environment, event, action, flags, destroy in [
                 ("staging", "workflow_dispatch", "Plan", False, False), ("prod", "workflow_dispatch", "Apply", False, False),
                 ("staging", "workflow_dispatch", "Destroy", False, True), ("staging", "pull_request", "Plan", True, False),
-                ("prod", "pull_request", "Plan", True, False)]:
+                ("prod", "pull_request", "Plan", True, False), ("staging", "push", "Plan", False, False)]:
             with self.subTest(environment=environment, event=event, action=action), tempfile.TemporaryDirectory(prefix="plan-step-") as directory:
                 temp = Path(directory)
                 bin_dir = fake_terraform(temp)
@@ -140,7 +147,8 @@ class TestInfrastructureWorkflow(unittest.TestCase):
                 call = (temp / "calls").read_text()
                 self.assertIn(f"-chdir=infra/environments/{environment} plan -detailed-exitcode", call)
                 # A pull request plan is advisory: no refresh (a deploy in flight opens the firewall) and no lock (it must never block a deploy).
-                # A manual run refreshes and takes the state lock.
+                # A manual run or a push refreshes and takes the state lock, waiting for whoever holds it.
+                self.assertIn("-lock-timeout=5m", call)
                 self.assertEqual("-refresh=false -lock=false" in call, flags)
                 self.assertEqual("-destroy" in call, destroy)
                 self.assertNotIn("-var", call)
@@ -218,7 +226,7 @@ class TestInfrastructureWorkflow(unittest.TestCase):
         steps = self.jobs["apply"]["steps"]
         names = [step["name"] for step in steps]
         self.assertLess(names.index("Download Plan"), names.index("Apply"))
-        self.assertEqual(steps[names.index("Apply")]["run"], 'terraform -chdir="$TF_ROOT" apply "$RUNNER_TEMP/tfplan"')
+        self.assertEqual(steps[names.index("Apply")]["run"], 'terraform -chdir="$TF_ROOT" apply -lock-timeout=5m "$RUNNER_TEMP/tfplan"')
         self.assertEqual(steps[names.index("Download Plan")]["with"]["path"], "${{ runner.temp }}")
         self.assertEqual(self.steps["Upload Plan"]["with"]["path"], "${{ runner.temp }}/tfplan")
 
@@ -233,6 +241,179 @@ class TestInfrastructureWorkflow(unittest.TestCase):
             self.assertEqual(interpolate(group, context), interpolate(deploy["group"], context))
             self.assertIs(interpolate(cancel, context), False)
         self.assertIs(deploy["cancel-in-progress"], False)
+        # A plan of main never shares that lock, where it could replace a waiting deploy, and is never cancelled while it holds the state lock.
+        push = {"github": {"event_name": "push", "run_id": 9}, "inputs": {}}
+        self.assertEqual(interpolate(group, push), "plan-9")
+        self.assertIs(interpolate(cancel, push), False)
+
+
+class TestUnappliedChanges(unittest.TestCase):
+    """Infrastructure code on main that is not applied: which changes start the check, what a plan means, and the life of the issue."""
+    TITLE = "Unapplied infrastructure changes: staging"
+    COUNTS = "1 to add, 2 to change, 0 to destroy"
+
+    def setUp(self):
+        workflow, self.trigger = load_workflow("infra.yml")
+        self.jobs = workflow["jobs"]
+        directory = tempfile.TemporaryDirectory(prefix="unapplied-")
+        self.addCleanup(directory.cleanup)
+        self.temp = Path(directory.name)
+
+    def step(self, job, name):
+        return next(step for step in self.jobs[job]["steps"] if step["name"] == name)
+
+    def test_only_code_that_terraform_applies_starts_the_check(self):
+        def starts(path):
+            result = False
+            for pattern in self.trigger["push"]["paths"]:
+                expression = re.escape(pattern.lstrip("!")).replace(r"/\*\*/", "/(.*/)?").replace(r"\*\*", ".*").replace(r"\*", "[^/]*")
+                if re.fullmatch(expression, path):
+                    result = not pattern.startswith("!")
+            return result
+        for path in ("infra/environments/prod/main.tf", "infra/environments/staging/.terraform.lock.hcl", "infra/modules/environment/compute.tf",
+                     "infra/bootstrap/iam.tf", "infra/bootstrap/terraform.tfvars"):
+            self.assertTrue(starts(path), path)
+        for path in ("infra/environments/staging/README.md", "infra/modules/environment/tests/safety.tftest.hcl", "infra/bootstrap/tests/github.tftest.hcl",
+                     "infra/ansible/deploy.yml", "infra/parameters.yml", "app/models.py", "versions.env"):
+            self.assertFalse(starts(path), path)
+
+    def classify(self, changes="true", actions=(["update"],), text="", aws=""):
+        """The step after the plan. aws is what the AWS CLI prints when it fails; None means that the server exists."""
+        temp = Path(tempfile.mkdtemp(dir=self.temp))
+        bin_dir = fake_terraform(temp, show_text=text, show_json={"resource_changes": [plan_change(action) for action in actions]})
+        (bin_dir / "aws").write_text("#!/bin/sh\nexit 0\n" if aws is None else f"#!/bin/sh\necho '{aws}' >&2\nexit 254\n")
+        (bin_dir / "aws").chmod(0o755)
+        (temp / "out").touch()
+        result = run_step(self.step("plan", "Classify Pending Changes"), {
+            "RUNNER_TEMP": str(temp), "GITHUB_OUTPUT": str(temp / "out"), "TF_ROOT": "x", "ENVIRONMENT": "staging", "AWS_REGION": "us-east-1", "CHANGES": changes}, bin_dir)
+        return result.returncode, (temp / "out").read_text().strip()
+
+    def test_a_plan_is_reported_as_nothing_left_or_as_terraforms_counts_without_any_value(self):
+        self.assertEqual(self.classify(changes="false"), (0, "staging=none"))
+        plan = f'  ~ cidrs = ["203.0.113.7/32"]\n\nPlan: {self.COUNTS}.\n\nChanges to Outputs:\n  ~ address = "203.0.113.7"\n'
+        self.assertEqual(self.classify(text=plan), (0, f"staging={self.COUNTS}"))
+        self.assertEqual(self.classify(actions=(), text='Changes to Outputs:\n  ~ address = "203.0.113.7"\n'), (0, "staging=only output values change"))
+
+    def test_only_aws_saying_there_is_no_server_means_that_an_environment_was_not_created(self):
+        new = (["create"], ["create"])
+        self.assertEqual(self.classify(actions=new, aws="An error occurred (NotFoundException)"), (0, "staging=unprovisioned"))
+        for name, aws in {"permission": "An error occurred (AccessDeniedException)", "network": "Could not connect to the endpoint URL", "server missing from the state": None}.items():
+            with self.subTest(name):
+                self.assertEqual(self.classify(actions=new, aws=aws), (1, ""))
+        # A creation that stopped halfway left something in the state: that is pending work, not an environment that does not exist.
+        self.assertEqual(self.classify(actions=(["create"], ["no-op"]), text=f"Plan: {self.COUNTS}.\n", aws="NotFoundException"), (0, f"staging={self.COUNTS}"))
+
+    def test_an_apply_with_changes_is_judged_by_the_plan_after_it(self):
+        step_if = self.step("plan", "Classify Pending Changes")["if"]
+        for event, action, changes, outcome, expected in [
+                ("push", "Plan", "true", "success", True), ("workflow_dispatch", "Plan", "true", "success", True), ("workflow_dispatch", "Apply", "false", "success", True),
+                ("workflow_dispatch", "Apply", "true", "success", False), ("push", "Plan", "", "failure", False), ("pull_request", "Plan", "true", "success", False)]:
+            context = {"github": {"event_name": event}, "env": {"ACTION": action}, "steps": {"plan": {"outcome": outcome, "outputs": {"changes": changes}}}}
+            with self.subTest(event=event, action=action, changes=changes, outcome=outcome):
+                self.assertEqual(runs(step_if, context), expected)
+        pending = self.step("report", "Update Infrastructure Issue")["env"]["PENDING"]
+        for planned, confirmed, expected in [("none", "", "none"), (self.COUNTS, "", self.COUNTS), ("", "none", "none"), ("", self.COUNTS, self.COUNTS), ("", "", "")]:
+            needs = {"plan": {"outputs": {"staging": planned, "prod": "none"}}, "confirm": {"outputs": {"staging": confirmed}}}
+            self.assertEqual(interpolate(pending, {"matrix": {"environment": "staging"}, "needs": needs}) or "", expected)
+        confirm = self.jobs["confirm"]
+        self.assertEqual(confirm["env"]["ACTION"], "Plan")
+        for action, apply_result, expected in [("Apply", "success", True), ("Apply", "failure", False), ("Apply", "skipped", False), ("Destroy", "success", False)]:
+            self.assertEqual(job_runs(confirm["if"], {"inputs": {"action": action}, "needs": {"apply": {"result": apply_result}}}), expected)
+
+    def test_the_issue_is_updated_after_every_plan_of_main_even_a_failed_one(self):
+        for event, ref, action, result, expected in [
+                ("push", "refs/heads/main", "", "success", True), ("push", "refs/heads/main", "", "failure", True), ("workflow_dispatch", "refs/heads/main", "Plan", "success", True),
+                ("workflow_dispatch", "refs/heads/main", "Apply", "failure", True), ("workflow_dispatch", "refs/heads/main", "Destroy", "success", False),
+                ("workflow_dispatch", "refs/heads/other", "Plan", "success", False), ("pull_request", "refs/pull/7/merge", "", "success", False)]:
+            context = {"github": {"event_name": event, "ref": ref}, "inputs": {"action": action},
+                       "needs": {"plan": {"result": result}, "apply": {"result": "skipped"}, "confirm": {"result": "skipped"}}}
+            with self.subTest(event=event, ref=ref, action=action, result=result):
+                self.assertEqual(job_runs(self.jobs["report"]["if"], context), expected)
+
+    def gh(self, step, issues=(), later_runs=(), **env):
+        """Run a report step against a stand-in gh and return the calls that change an issue."""
+        temp = Path(tempfile.mkdtemp(dir=self.temp))
+        (temp / "bin").mkdir()
+        (temp / "bin/gh").write_text(FAKE_GH)
+        (temp / "bin/gh").chmod(0o755)
+        result = run_step(step, {"GH_LOG": str(temp / "log"), "GH_ISSUES": json.dumps(list(issues)), "GH_RUNS": json.dumps({"workflow_runs": list(later_runs)}), "RUNNER_TEMP": str(temp),
+                                 "GH_REPO": "owner/repo", "GITHUB_RUN_NUMBER": "20", "GITHUB_SHA": "b" * 40, "ASSIGNEE": "owner", "RUN_URL": "https://example.test/run/9", **env},
+                          temp / "bin", cwd=env.get("cwd"))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        calls = [json.loads(line) for line in (temp / "log").read_text().splitlines()] if (temp / "log").exists() else []
+        return [call for call in calls if call["args"][:2] != ["issue", "list"] and call["args"][0] == "issue" and call["args"][1] != "view"]
+
+    def report(self, pending, body=None, later_runs=(), author="app/github-actions"):
+        issues = [] if body is None else [{"number": 7, "title": self.TITLE, "author": {"login": author}, "body": body}]
+        return self.gh(self.step("report", "Update Infrastructure Issue"), issues, later_runs, TITLE=self.TITLE, ENVIRONMENT="staging", PENDING=pending)
+
+    @staticmethod
+    def verbs(calls):
+        return [call["args"][1] for call in calls]
+
+    def test_pending_changes_open_one_assigned_issue_and_later_ones_update_it(self):
+        [create] = self.report(self.COUNTS)
+        self.assertEqual(create["args"][:4], ["issue", "create", "--title", self.TITLE])
+        self.assertEqual(create["args"][-2:], ["--assignee", "owner"])
+        self.assertIn(self.COUNTS, create["body"])
+        self.assertIn("https://example.test/run/9", create["body"])
+        self.assertEqual(self.verbs(self.report(self.COUNTS, body=create["body"])), ["edit"])
+        edit, comment = self.report("3 to add, 0 to change, 0 to destroy", body=create["body"])
+        self.assertEqual((edit["args"][:3], comment["args"][:3]), (["issue", "edit", "7"], ["issue", "comment", "7"]))
+        self.assertIn("3 to add", edit["body"])
+        self.assertEqual(self.verbs(self.report(self.COUNTS, body="x", author="stranger")), ["create"])
+
+    def test_only_a_plan_that_found_nothing_closes_the_issue(self):
+        [close] = self.report("none", body="x")
+        self.assertEqual(close["args"][:3], ["issue", "close", "7"])
+        self.assertEqual(self.report("none"), [])
+        self.assertEqual(self.report("unprovisioned", body="x") + self.report("unprovisioned"), [])
+        [comment] = self.report("", body="x")
+        self.assertEqual(comment["args"][:3], ["issue", "comment", "7"])
+        self.assertIn("did not finish", comment["args"][-1])
+        self.assertEqual(self.verbs(self.report("")), ["create"])
+
+    def test_a_run_changes_nothing_when_a_later_one_reports_the_same_environment(self):
+        def run(number, event="push", title="main: Terraform Plan", conclusion=None):
+            return {"run_number": number, "event": event, "display_title": title, "conclusion": conclusion}
+        cases = {"later push": (run(21), True), "later apply": (run(21, "workflow_dispatch", "staging: Terraform Apply", "success"), True),
+                 "itself": (run(20), False), "earlier push": (run(19), False), "later run of prod": (run(21, "workflow_dispatch", "prod: Terraform Plan"), False),
+                 "cancelled": (run(21, conclusion="cancelled"), False), "pull request from a fork's main": (run(21, "pull_request", "PR #7: Terraform Plan"), False)}
+        for name, (later, superseded) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.verbs(self.report("none", body="x", later_runs=[later])), [] if superseded else ["close"])
+                self.assertEqual(self.verbs(self.report(self.COUNTS, later_runs=[later])), [] if superseded else ["create"])
+
+    def test_a_change_of_the_bootstrap_asks_for_a_manual_review(self):
+        repository = self.temp / "repository"
+
+        def commit(path):
+            (repository / path).parent.mkdir(parents=True, exist_ok=True)
+            (repository / path).write_text(path)
+            for command in (["add", "."], ["-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-qm", path]):
+                subprocess.run(["git", "-C", str(repository), *command], check=True)
+            return subprocess.run(["git", "-C", str(repository), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+
+        subprocess.run(["git", "init", "-q", str(repository)], check=True)
+        start, role = commit("infra/environments/prod/main.tf"), commit("infra/bootstrap/iam.tf")
+        # Two commits in one push: the first changed the bootstrap.
+        last = commit("infra/bootstrap/tests/iam.tftest.hcl")
+        title = "Unapplied infrastructure changes: bootstrap"
+        issue = {"number": 7, "title": title, "author": {"login": "app/github-actions"}, "body": "x"}
+        for before, after, issues, expected in [(start, last, [], ["create"]), (start, role, [issue], ["comment"]), (role, last, [], [])]:
+            with self.subTest(before=before, issues=len(issues)):
+                calls = self.gh(self.step("bootstrap", "Update Bootstrap Issue"), issues, TITLE=title, BEFORE=before, GITHUB_SHA=after,
+                                COMPARE_URL="https://example.test/compare", cwd=str(repository))
+                self.assertEqual(self.verbs(calls), expected)
+                for call in calls:
+                    self.assertIn("manual review: https://example.test/compare", " ".join(call["args"]))
+        for event, expected in (("push", True), ("pull_request", False), ("workflow_dispatch", False)):
+            self.assertEqual(job_runs(self.jobs["bootstrap"]["if"], {"github": {"event_name": event}}), expected)
+
+    def test_the_jobs_that_write_issues_take_everything_as_environment_variables(self):
+        for job in ("report", "bootstrap"):
+            for step in self.jobs[job]["steps"]:
+                self.assertNotIn("${{", step.get("run", ""))
 
 
 class TestCiWorkflow(unittest.TestCase):
