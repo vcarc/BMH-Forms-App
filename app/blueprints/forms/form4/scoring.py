@@ -1,7 +1,7 @@
 # app/forms/form4/scoring.py
 
 import logging
-from typing import Dict, Any, List
+from typing import Dict, Any
 
 logger = logging.getLogger(__name__)
 

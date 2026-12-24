@@ -50,7 +50,6 @@ class BaseConfig:
     RATELIMIT_ENABLED = True
     RECAPTCHA_VERIFY_URL = "https://www.google.com/recaptcha/api/siteverify"
     RECAPTCHA_BYPASS = False
-    MAIL_USE_SSL = False
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     # Keep bound values (password hashes, personal data) out of exception text and SQL logs.
     SQLALCHEMY_ENGINE_OPTIONS = {"hide_parameters": True}
@@ -70,9 +69,6 @@ class DevelopmentConfig(BaseConfig):
     PERMANENT_SESSION_LIFETIME = timedelta(hours=24)
     CACHE_DEFAULT_TIMEOUT = 300
     CACHE_KEY_PREFIX = "bmh_dev_cache:"
-    CACHE_TIMEOUT_DATABASE_MANAGER = 180
-    CACHE_TIMEOUT_PATIENTS = 60
-    CACHE_TIMEOUT_FORM_RESULTS = 30
 
     def __init__(self):
         self.SECRET_KEY = os.environ.get("SECRET_KEY") or os.urandom(32).hex()
@@ -135,9 +131,6 @@ class ProductionConfig(BaseConfig):
 
     CACHE_DEFAULT_TIMEOUT = 600
     CACHE_KEY_PREFIX = "bmh_prod_cache:"
-    CACHE_TIMEOUT_DATABASE_MANAGER = 300
-    CACHE_TIMEOUT_PATIENTS = 120
-    CACHE_TIMEOUT_FORM_RESULTS = 60
     RATELIMIT_HEADERS_ENABLED = True
     RATELIMIT_IN_MEMORY_FALLBACK_ENABLED = True
     RATELIMIT_SWALLOW_ERRORS = True

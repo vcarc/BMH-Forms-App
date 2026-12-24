@@ -4,11 +4,9 @@ from app.services.form_status_service import FORMS_NOT_CREATED
 from app import db
 from app.models import Patient, FormResult
 from app.blueprints.forms_management import bp
-from app.blueprints.forms_management.utils import is_email_configured, get_form_info, send_forms_email
+from app.blueprints.forms_management.utils import send_forms_email
 from app.blueprints.auth.utils import validate_email_format, validate_name_format
-from app.services.cache_management_service import CacheManagementService
 # SimpleFormStateManager removed - using FormStatusService instead
-import json
 import secrets
 from datetime import datetime
 
@@ -102,16 +100,8 @@ def index():
             return redirect(url_for('forms_management.index'))
             
         # Check if this is a resend from dashboard (clear session if it is)
-        from_dashboard = session.pop('from_dashboard', False)
+        session.pop('from_dashboard', None)
 
-        # Map form IDs to their names and timestamps
-        form_info = get_form_info(patient)
-        
-        # Debug: Print form info
-        # print(f"DEBUG: Form info for patient {patient_name}:")
-        # for form_id, info in form_info.items():
-        #     print(f"DEBUG: {form_id}: {info}")
-        
         # Debug: Print patient object directly
         # print(f"DEBUG: Patient object for {patient_name}:")
         # print(f"DEBUG: Patient ID: {patient.id}")
@@ -127,7 +117,6 @@ def index():
         new_forms = []
         for form in selected_forms:
             # print(f"DEBUG: Checking form {form}")
-            # print(f"DEBUG: Form info for {form}: {form_info.get(form)}")
             
             # Check if there's a FormResult record for this form
             from app.models import FormResult
@@ -269,7 +258,7 @@ def index():
             success_message = f'Formulário{"s" if len(selected_forms) > 1 else ""} enviado{"s" if len(selected_forms) > 1 else ""} com sucesso para {patient_name}!'
             # print(f"DEBUG: Success message: {success_message}")
             flash(success_message, 'success')
-        except Exception as e:
+        except Exception:
             db.session.rollback()
             flash('Erro ao registrar envio dos formulários.', 'error')
         
@@ -391,7 +380,7 @@ def resend_form(result_id):
             db.session.commit()
             success_message = f'Formulário{"s" if len(selected_forms) > 1 else ""} enviado{"s" if len(selected_forms) > 1 else ""} com sucesso para {patient.name}!'
             flash(success_message, 'success')
-        except Exception as e:
+        except Exception:
             db.session.rollback()
             flash('Erro ao registrar envio dos formulários.', 'error')
         
@@ -531,26 +520,19 @@ def resend_form(result_id):
         success, result_data, error = service.resend_cancelled_forms(cancelled_form_ids, user_id)
         
         if success:
-            form_tokens = result_data['form_tokens']  # List of individual form tokens
-            resent_count = result_data['resent_count']
-            patient_name = result_data['patient_name']
             patient_email = result_data['patient_email']
             # Get the actual forms that were resent
             resent_forms = result_data['resent_forms']
             # Extract form names from the resent forms
             form_names = [form['form_name'] for form in resent_forms]
         else:
-            form_tokens = []
-            resent_count = 0
             form_names = []
     
     except Exception as e:
         db.session.rollback()
         success = False
-        resent_count = 0
         current_app.logger.error('Error changing forms: %s', describe_error(e))
         error = UNEXPECTED_ERROR
-        new_token = None
     
     if not success:
         flash('Não foi possível reenviar os formulários. Tente novamente.' if error == UNEXPECTED_ERROR else f'Erro ao reenviar formulários: {error}', 'error')

@@ -16,7 +16,7 @@ from app.models import (
 )
 from app.services.time_service import TimeService
 from app.blueprints.auth.utils import (
-    RATE_LIMIT_CONFIGS, get_db_attempts, clear_db_attempts, is_recaptcha_configured, get_rate_limit_config, mask_email
+    RATE_LIMIT_CONFIGS, get_db_attempts, is_recaptcha_configured, get_rate_limit_config, mask_email
 )
 from flask import current_app
 
@@ -69,23 +69,12 @@ class SecurityManagementService:
         - last_attempt: Timestamp of last attempt
         - user_info: User object if exists in database
         """
-        current_time = self.time_service.get_current_utc()
-        
         # Determine which attempt types to check
         attempt_types_to_check = ['login', 'forgot_password'] if attempt_type is None else [attempt_type]
         
         blocked_users = []
         
         for check_type in attempt_types_to_check:
-            try:
-                config = get_rate_limit_config(check_type)
-            except Exception:
-                # Fallback to default if function fails
-                config = RATE_LIMIT_CONFIGS.get(check_type, {})
-            
-            free_attempts = config.get('free_attempts', 0)
-            delay_schedule = config.get('delay_schedule', {})
-            
             # Get all unique emails with attempts of this type (from database, not filtered)
             # This ensures we show ALL users with attempts, even if they've expired (1-hour rule)
             # This allows admins to manually unblock any user

@@ -9,7 +9,7 @@ separation of concerns.
 import logging
 from app.logging_config import describe_error
 from markupsafe import Markup
-from typing import Dict, Optional, Tuple
+from typing import Dict
 from flask import current_app, url_for
 from app.extensions import db
 from app.models import User, CVSMember
@@ -19,7 +19,6 @@ from app.blueprints.auth.utils import (
     validate_password_strength,
     validate_email_format,
     validate_name_format,
-    sanitize_input,
     generate_email_verification_token,
     validate_email_verification_token,
     generate_reset_token,
@@ -422,7 +421,6 @@ class AuthService:
         
         # Get validation info from CPF validation
         user_exists = cpf_validation.get('user_exists', False)
-        is_member = cpf_validation.get('is_member', False)
         
         # Get existing user if they exist
         existing_user = User.query.filter_by(cpf=cpf).first() if user_exists else None

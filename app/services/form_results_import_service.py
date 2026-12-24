@@ -212,7 +212,6 @@ def run_import(
                 "errors": errors,
             }
 
-        header = rows[0]
         data_rows = rows[1:]
         # Pad rows to 141 columns to avoid IndexError (Excel/CSV may have trailing empty cells omitted)
         REQUIRED_COLS = 141

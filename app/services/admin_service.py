@@ -10,9 +10,7 @@ import logging
 import re
 from app.logging_config import describe_error
 from sqlalchemy.exc import IntegrityError
-import json
 from typing import Dict, List, Tuple, Optional
-from datetime import datetime
 from app.extensions import db, cache
 from app.models import (
     SecuritySettings, User, CVSMember, Patient, FormResult, UserResponse,
@@ -732,7 +730,6 @@ class AdminService:
             patient_data = []
             for patient in patients:
                 try:
-                    patient_forms = self.form_status_service.get_patient_forms(patient.id)
                     progress = self.form_status_service.get_form_progress(patient.id)
                     
                     form_results = FormResult.query.filter_by(

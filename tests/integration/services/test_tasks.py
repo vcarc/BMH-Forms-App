@@ -13,15 +13,10 @@ Best practices: one concern per test, mock at boundaries, arrange-act-assert.
 """
 
 import os
-import tempfile
-import time
-from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
-import pytest
 
 from app import tasks
-from app.extensions import db
 from apscheduler.events import EVENT_JOB_EXECUTED, EVENT_JOB_ERROR, EVENT_JOB_MISSED
 
 

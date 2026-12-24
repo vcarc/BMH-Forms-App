@@ -2,8 +2,7 @@
 import os
 import importlib
 from flask import Flask, redirect, url_for, request, jsonify, session
-from datetime import datetime, timedelta
-from flask_sqlalchemy import SQLAlchemy
+from datetime import datetime
 from flask_session import Session
 from flask_migrate import Migrate
 from config import configure_app
@@ -72,7 +71,7 @@ def create_app(test_config=None):
 
     # Setup comprehensive logging first
     from app.logging_config import setup_logging
-    loggers = setup_logging(app)
+    setup_logging(app)
     
     # Check for required email configuration
     if not all(key in app.config for key in ['MAIL_SERVER', 'MAIL_PORT', 'MAIL_USERNAME', 'MAIL_PASSWORD']):

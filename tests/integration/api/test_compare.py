@@ -6,7 +6,7 @@ Uses app/client/authenticated_client from conftest.
 import pytest
 import json
 from datetime import datetime, timezone, timedelta
-from app.models import User, FormResult
+from app.models import FormResult
 from app.extensions import db
 
 

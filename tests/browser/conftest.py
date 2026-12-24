@@ -3,7 +3,6 @@
 import os
 from pathlib import Path
 import re
-import time
 from urllib.parse import urlsplit
 
 import pytest

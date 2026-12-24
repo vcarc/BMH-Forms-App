@@ -3,7 +3,7 @@ ResultTemplateService - Centralized service for preparing form result template v
 Eliminates code duplication across different result viewing functions.
 """
 
-from flask import url_for, session
+from flask import url_for
 from app.models import Patient, User
 from app import db
 from app.extensions import cache

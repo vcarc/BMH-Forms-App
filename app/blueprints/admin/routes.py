@@ -3,7 +3,7 @@ from app.logging_config import describe_error
 from app.services.professionals_import_service import IMPORT_FAILED
 from app import db
 from app.services.cache_management_service import UnsupportedCacheTarget
-from app.models import User, CVSMember, Patient, FormResult, ResultEmailLog, OTPCode, EmailVerificationToken, PasswordResetToken, UserResponse
+from app.models import User, Patient, FormResult
 from app.blueprints.admin import bp
 from flask_login import current_user
 from app.blueprints.admin.decorators import admin_required
@@ -22,7 +22,6 @@ from app.services.form_results_import_service import (
 )
 from app.services.admin_service import AdminService
 import pandas as pd
-import io
 import json
 from datetime import datetime
 from app.services.time_service import TimeService
@@ -33,7 +32,6 @@ import uuid
 import csv
 from io import StringIO
 import logging
-from app.email_service import send_email
 from app.tasks import cleanup_orphaned_import_temp_files_task
 
 logger = logging.getLogger(__name__)

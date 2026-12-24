@@ -1,34 +1,11 @@
 from flask import render_template
 from app.email_service import send_email
 import logging
-from app.models import FormResult
 
 def is_email_configured():
     """Check if email configuration is properly set up"""
     from app.email_service import is_email_configured as check_email_config
     return check_email_config()
-
-def get_form_info(patient):
-    """Get information about forms and their timestamps for a patient"""
-    form_info = {
-        'form1': {'name': 'Escala de Estágios de Mudança', 'timestamp': None},
-        'form2': {'name': 'Roda da Saúde', 'timestamp': None},
-        'form3': {'name': 'Rastreamento Metabólico', 'timestamp': None},
-        'form4': {'name': 'DASS-21', 'timestamp': None}
-    }
-    
-    if patient:
-        # Get the most recent FormResult for each form type
-        for form_name in ['form1', 'form2', 'form3', 'form4']:
-            latest_form = FormResult.query.filter_by(
-                patient_id=patient.id,
-                form_name=form_name
-            ).order_by(FormResult.created_at.desc()).first()
-            
-            if latest_form:
-                form_info[form_name]['timestamp'] = latest_form.created_at
-
-    return form_info
 
 def send_forms_email(recipient_email, patient_name, selected_forms, form_links, professional_name, professional_email=None):
     """Send email with form links to the patient"""

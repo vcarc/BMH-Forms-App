@@ -9,7 +9,6 @@ on the server-side, following DRY principles and proper separation of concerns.
 import logging
 from datetime import datetime
 from typing import Dict, Any
-from flask import current_app
 from app.extensions import cache
 
 logger = logging.getLogger(__name__)

@@ -1,12 +1,9 @@
-from flask import render_template, redirect, url_for, session, request, flash, jsonify, make_response
-from datetime import datetime, timedelta
+from flask import render_template, redirect, url_for, session, request, flash, make_response
 from app.blueprints.dashboard import bp
-from app.models import User, Patient, FormResult
+from app.models import User
 from app.extensions import db
-from app.services.form_status_service import FormStatusService
 from app.services.dashboard_service import DashboardService
 from app.services.dashboard_filters import DashboardFilters
-import json
 
 # Removed convert_utc_to_local - using TimeService.utc_to_local instead
 

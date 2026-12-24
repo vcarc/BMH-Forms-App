@@ -1,10 +1,7 @@
 from flask import render_template, redirect, url_for, request, flash, session, current_app, jsonify
 from flask_wtf.csrf import generate_csrf
 from markupsafe import Markup
-from flask_login import login_user, logout_user, current_user, login_required
-from werkzeug.security import generate_password_hash, check_password_hash
-from datetime import datetime, timedelta
-import logging
+from werkzeug.security import check_password_hash
 
 from app.blueprints.auth import bp
 from app.blueprints.auth.utils import (
@@ -13,23 +10,12 @@ from app.blueprints.auth.utils import (
     validate_email_format,
     validate_name_format,
     sanitize_input,
-    generate_email_verification_token,
-    validate_email_verification_token,
-    generate_reset_token,
     validate_reset_token,
-    send_confirmation_email,
-    send_reset_email,
-    mask_email,
-    verify_recaptcha,
-    get_login_attempts_db,
-    record_login_attempt_db,
-    clear_login_attempts_db,
     get_reset_attempts_db,
-    record_reset_attempt_db,
     check_rate_limit_cooldown
 )
 from app.extensions import db
-from app.models import User, CVSMember, EmailVerificationToken, PasswordResetToken
+from app.models import User, EmailVerificationToken, PasswordResetToken
 from app.services.auth_service import AuthService
 
 @bp.route('/')

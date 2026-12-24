@@ -1,11 +1,10 @@
 """Scheduled tasks for the application."""
 
 from app.extensions import scheduler, db
-from app.models import FormResult, EmailVerificationToken, PasswordResetToken, SecurityAttempt
+from app.models import EmailVerificationToken, PasswordResetToken, SecurityAttempt
 from apscheduler.jobstores.sqlalchemy import SQLAlchemyJobStore  # Add this import
 from apscheduler.events import EVENT_JOB_EXECUTED, EVENT_JOB_ERROR, EVENT_JOB_MISSED
 # SimpleFormStateManager removed - using FormStatusService instead
-from datetime import timedelta  # for scheduler config; TimeService used for session expiry
 import glob
 import logging
 import os

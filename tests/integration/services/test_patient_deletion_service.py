@@ -6,7 +6,7 @@ import pytest
 from contextlib import nullcontext
 from unittest.mock import patch
 from app.services.patient_deletion_service import PatientDeletionService
-from app.models import User, Patient, FormResult, UserResponse, OTPCode, ResultEmailLog
+from app.models import Patient, FormResult, UserResponse, OTPCode, ResultEmailLog
 from app.extensions import db
 
 

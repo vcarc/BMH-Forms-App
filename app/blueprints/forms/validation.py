@@ -24,7 +24,7 @@ from typing import Tuple, Optional, Dict, Any
 import logging
 
 # Local imports
-from app.models import Patient, FormResult, UserResponse
+from app.models import Patient
 from app.services.form_status_service import FormStatusService
 from app.extensions import db
 

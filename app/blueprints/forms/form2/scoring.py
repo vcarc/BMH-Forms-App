@@ -1,8 +1,7 @@
 # app/forms/form2/scoring.py
 
-import json
 import logging
-from typing import Dict, Any, List
+from typing import Dict, Any
 
 logger = logging.getLogger(__name__)
 

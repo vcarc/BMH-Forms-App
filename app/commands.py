@@ -1,7 +1,5 @@
 import click
 import sys
-import pandas as pd
-import re
 from flask.cli import with_appcontext
 from app import db
 from app.services.time_service import TimeService
@@ -23,11 +21,6 @@ def import_cvs_members_command(file_path, sheet):
             df = pd.read_csv(file_path)
         else:
             df = pd.read_excel(file_path, sheet_name=sheet)
-        
-        # Initialize counters
-        count = 0
-        updated = 0
-        skipped = 0
         
         # Initialize result dictionary
         result = {

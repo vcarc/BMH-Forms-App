@@ -3,11 +3,10 @@ Unit tests for CLI commands.
 Tests all CLI command functionality including data import, user management, and cleanup operations.
 """
 
-import pytest
 import tempfile
 import os
 import pandas as pd
-from unittest.mock import patch, MagicMock, mock_open
+from unittest.mock import patch, MagicMock
 from click.testing import CliRunner
 from app.commands import (
     import_cvs_members_command,

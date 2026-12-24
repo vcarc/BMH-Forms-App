@@ -1,4 +1,3 @@
-import logging
 from app.email_service import send_email
 from app.services.time_service import TimeService
 

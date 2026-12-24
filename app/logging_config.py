@@ -2,7 +2,7 @@ import logging
 import os
 import traceback
 from logging.handlers import RotatingFileHandler, TimedRotatingFileHandler
-from flask import has_request_context, request, g
+from flask import request, g
 import sys
 import time
 

@@ -477,7 +477,6 @@ class FormStatusService:
             # --------------------------------------------------------------------
             if forms_to_clear_sessions:
                 try:
-                    from flask import session
                     from app.blueprints.forms.session_service import FormSessionService
                     for form_name in forms_to_clear_sessions:
                         FormSessionService.clear_session(form_name)
@@ -1188,8 +1187,6 @@ class FormStatusService:
             cutoff_time = TimeService.get_current_utc() - timedelta(hours=hours)
 
             from app.models import FormResult
-            from app.models import User
-            from app.models import Patient
             from app.models import ResultEmailLog
             from app.models import OTPCode
             from app.models import UserResponse
@@ -1531,7 +1528,6 @@ class FormStatusService:
             # STEP 3: For multiple forms, determine which one should be next based on form sequence
             # --------------------------------------------------------------------
             form_order = ['form1', 'form2', 'form3', 'form4']
-            completed_forms = forms['completed']
             
             # Find the first pending form that comes after the last completed form
             for form_name in form_order:
