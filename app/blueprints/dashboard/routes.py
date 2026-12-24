@@ -3,7 +3,6 @@ from datetime import datetime, timedelta
 from app.blueprints.dashboard import bp
 from app.models import User, Patient, FormResult
 from app.extensions import db
-from app.blueprints.forms.utils import get_user_form_results
 from app.services.form_status_service import FormStatusService
 from app.services.dashboard_service import DashboardService
 from app.services.dashboard_filters import DashboardFilters

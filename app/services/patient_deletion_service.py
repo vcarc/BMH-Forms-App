@@ -173,37 +173,3 @@ class PatientDeletionService:
             db.session.rollback()
             logger.error(f"Error in delete_patient_data_cascade for patient {patient_id}: {str(e)}")
             return False
-    
-    def cleanup_orphaned_records(self) -> int:
-        """
-        Clean up orphaned records that reference deleted patients.
-        
-        Returns:
-            int: Number of orphaned records cleaned up
-        """
-        try:
-            # Find orphaned form results (patient_id exists but patient doesn't)
-            orphaned_form_results = db.session.query(FormResult).outerjoin(
-                Patient, FormResult.patient_id == Patient.id
-            ).filter(Patient.id.is_(None), FormResult.patient_id.isnot(None)).all()
-            
-            orphaned_count = len(orphaned_form_results)
-            
-            # Delete orphaned form results
-            for result in orphaned_form_results:
-                if result.share_id:
-                    OTPCode.query.filter_by(share_id=result.share_id).delete()
-                ResultEmailLog.query.filter_by(result_id=result.id).delete()
-                db.session.delete(result)
-            
-            db.session.commit()
-            
-            logger.info(f"Cleaned up {orphaned_count} orphaned form result records")
-            return orphaned_count
-            
-        except Exception as e:
-            db.session.rollback()
-            logger.error(f"Error cleaning up orphaned records: {str(e)}")
-            return 0
-
-
