@@ -839,50 +839,6 @@ def manual_expire_forms():
     
     return redirect(url_for('admin.scheduler_monitor'))
 
-@bp.route('/data-integrity/validate', methods=['GET'])
-@admin_required
-def validate_data_integrity():
-    """Validate data integrity - thin controller that delegates to AdminService"""
-    try:
-        report = admin_service.get_data_integrity_report()
-        
-        return jsonify({
-            'success': True,
-            'report': report
-        })
-    except Exception as e:
-        logger.error(f"Error in validate_data_integrity endpoint: {str(e)}")
-        return jsonify({
-            'success': False,
-            'message': 'Não foi possível validar a integridade dos dados. Tente novamente.'
-        }), 500
-
-@bp.route('/data-integrity/repair', methods=['POST'])
-@admin_required
-def repair_data_integrity():
-    """Repair data inconsistencies - thin controller that delegates to AdminService"""
-    try:
-        repair_counts = admin_service.repair_data_inconsistencies()
-        
-        # Invalidate all caches after repair
-        from app.services.cache_management_service import CacheManagementService
-        cache_service = CacheManagementService()
-        cache_service.clear_all_caches()
-        
-        total_repaired = sum(repair_counts.values())
-        
-        return jsonify({
-            'success': True,
-            'message': f'Reparados {total_repaired} registros inconsistentes',
-            'repair_counts': repair_counts
-        })
-    except Exception as e:
-        logger.error(f"Error in repair_data_integrity endpoint: {str(e)}")
-        return jsonify({
-            'success': False,
-            'message': 'Não foi possível reparar as inconsistências. Tente novamente.'
-        }), 500
-
 # ============================================================================
 # CACHE MANAGEMENT ROUTES
 # ============================================================================

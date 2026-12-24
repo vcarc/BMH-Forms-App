@@ -113,3 +113,28 @@ def test_delete_patient_rejects_another_professionals_patient(app_context, confi
     assert success is False
     assert 'not found' in message
     assert db.session.get(Patient, patient_id).professional_id == sample_user.id
+
+
+def test_orphan_cleanup_preserves_self_evaluations_and_their_answers(app_context, confirmed_user):
+    evaluation = FormResult(form_name='form1', user_identifier=confirmed_user.email,
+                            professional_id=str(confirmed_user.id), patient_id=None,
+                            form_token='valid-self-evaluation', submission_status='completed')
+    orphan = FormResult(form_name='form1', user_identifier='orphan@example.test',
+                        professional_id=str(confirmed_user.id), patient_id=999999,
+                        form_token='orphan-evaluation')
+    answer = UserResponse(form_name='form1', user_identifier=confirmed_user.email,
+                          professional_id=str(confirmed_user.id), form_token=evaluation.form_token,
+                          question_id=1, answer='3')
+    # Legacy answers without a professional_id were previously retained when
+    # their patient still exists. This fix must not broaden destructive cleanup.
+    legacy_patient = Patient(name='Legacy patient', email='legacy@example.test', professional_id=confirmed_user.id)
+    legacy_answer = UserResponse(form_name='form1', user_identifier=legacy_patient.email,
+                                 professional_id=None, question_id=1, answer='2')
+    db.session.add_all([evaluation, orphan, answer, legacy_patient, legacy_answer])
+    db.session.commit()
+    evaluation_id, orphan_id, answer_id, legacy_id = evaluation.id, orphan.id, answer.id, legacy_answer.id
+    assert PatientDeletionService().cleanup_orphaned_records() == 1
+    assert db.session.get(FormResult, orphan_id) is None
+    assert db.session.get(FormResult, evaluation_id) is not None
+    assert db.session.get(UserResponse, answer_id) is not None
+    assert db.session.get(UserResponse, legacy_id) is not None

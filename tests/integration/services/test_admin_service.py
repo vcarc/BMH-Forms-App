@@ -7,7 +7,7 @@ import unittest
 import pytest
 from unittest.mock import patch
 from app.services.admin_service import AdminService
-from app.models import User, CVSMember, Patient, FormResult, UserResponse, OTPCode, ResultEmailLog
+from app.models import User, CVSMember, Patient
 from app.extensions import db
 from tests.support.patient_deletion import (AccountRecords, PatientDeletionRecords, check_account_deletion, check_account_rollback,
                                             check_administrator_is_refused, check_deletion, check_rollback, member_ids)
@@ -591,68 +591,3 @@ def test_failing_to_delete_one_member_restores_every_row(app_context, kind):
 
 def test_an_administrator_cannot_be_deleted_as_a_member(app_context):
     check_administrator_is_refused(unittest.TestCase(), AccountRecords())
-
-
-class TestAdminServiceDataValidation(TestAdminService):
-    """Test data validation functionality"""
-
-    def test_validate_data_integrity_clean(self, admin_service, app_context):
-        """Test data integrity validation with clean data"""
-        issues = admin_service.validate_data_integrity()
-
-        assert issues == []
-
-    def test_validate_data_integrity_with_orphans(self, admin_service, app_context):
-        """Test data integrity validation with orphaned records"""
-        # Create orphaned form result (patient_id that doesn't exist)
-        form_result = FormResult(
-            form_name='form1',
-            user_identifier='orphan@example.com',
-            professional_id='999',
-            patient_id=99999  # Non-existent patient
-        )
-        db.session.add(form_result)
-        db.session.commit()
-
-        issues = admin_service.validate_data_integrity()
-
-        assert len(issues) >= 1
-        assert any('orphaned form results' in issue for issue in issues)
-
-    def test_repair_data_inconsistencies(self, admin_service, app_context):
-        """Test repairing data inconsistencies"""
-        # Create orphaned form result
-        form_result = FormResult(
-            form_name='form1',
-            user_identifier='orphan@example.com',
-            professional_id='999',
-            patient_id=99999
-        )
-        db.session.add(form_result)
-        db.session.commit()
-
-        repair_counts = admin_service.repair_data_inconsistencies()
-
-        assert isinstance(repair_counts, dict)
-        assert 'orphaned_form_results' in repair_counts
-        assert repair_counts['orphaned_form_results'] >= 1
-
-        # Verify orphaned record was deleted
-        remaining_orphans = FormResult.query.filter_by(patient_id=99999).count()
-        assert remaining_orphans == 0
-
-    def test_get_data_integrity_report(self, admin_service, app_context):
-        """Test generating data integrity report"""
-        report = admin_service.get_data_integrity_report()
-
-        assert isinstance(report, dict)
-        assert 'timestamp' in report
-        assert 'total_patients' in report
-        assert 'total_form_results' in report
-        assert 'total_users' in report
-        assert 'integrity_issues' in report
-        assert 'issue_count' in report
-        assert 'status' in report
-        assert report['status'] == 'healthy'
-        assert report['issue_count'] == 0
-        assert report['integrity_issues'] == []

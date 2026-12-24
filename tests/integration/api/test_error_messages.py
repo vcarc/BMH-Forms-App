@@ -135,10 +135,6 @@ ADMIN_FAILURES = [
     # method, URL, what fails, the message the screen gets
     ('get', '/admin/scheduler/health', 'app.services.scheduler_service.get_scheduler_monitor_data',
      'Não foi possível obter o status do agendador. Tente novamente.'),
-    ('get', '/admin/data-integrity/validate', 'app.services.admin_service.AdminService.get_data_integrity_report',
-     'Não foi possível validar a integridade dos dados. Tente novamente.'),
-    ('post', '/admin/data-integrity/repair', 'app.services.admin_service.AdminService.repair_data_inconsistencies',
-     'Não foi possível reparar as inconsistências. Tente novamente.'),
 ]
 
 
