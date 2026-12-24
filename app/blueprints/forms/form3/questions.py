@@ -191,6 +191,3 @@ SCALE_RIGHT = "Frequentemente e Severo"
 # Answer validation range (0-4 scale)
 MIN_ANSWER = 0
 MAX_ANSWER = 4
-
-def get_questions():
-    return QUESTIONS

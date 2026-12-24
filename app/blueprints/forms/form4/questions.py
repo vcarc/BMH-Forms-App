@@ -56,6 +56,3 @@ SCALE_RIGHT = "Aplicou-se muito, na maioria do tempo"
 # Answer validation range (0-3 scale)
 MIN_ANSWER = 0
 MAX_ANSWER = 3
-
-def get_questions():
-    return QUESTIONS

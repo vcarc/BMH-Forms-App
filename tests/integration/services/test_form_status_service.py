@@ -551,64 +551,6 @@ class TestFormStatusService:
         for identifier, status in identifiers[1:]:
             assert db.session.get(FormResult, identifier).submission_status == status
 
-    def test_cleanup_expired_forms_success(self, app_context, confirmed_user):
-        """Test successful cleanup of expired forms."""
-        # Create patient
-        patient = Patient(
-            name="Test Patient",
-            email="patient@example.com",
-            professional_id=confirmed_user.id
-        )
-        db.session.add(patient)
-        db.session.commit()
-
-        # Create expired form (older than 48 hours)
-        from datetime import timedelta
-        from app.services.time_service import TimeService
-        old_time = TimeService.get_current_utc() - timedelta(hours=50)
-        expired_form = FormResult(
-            form_name="form1",
-            user_identifier=patient.email,
-            professional_id=str(confirmed_user.id),
-            patient_id=patient.id,
-            submission_status="expired",
-            form_token="expired-token-123",
-            created_at=old_time
-        )
-
-        # Create pending form
-        pending_form = FormResult(
-            form_name="form2",
-            user_identifier=patient.email,
-            professional_id=str(confirmed_user.id),
-            patient_id=patient.id,
-            submission_status="pending",
-            form_token="pending-token-123"
-        )
-
-        db.session.add_all([expired_form, pending_form])
-        db.session.commit()
-
-        expired_form_id = expired_form.id
-        pending_form_id = pending_form.id
-
-        # Cleanup expired forms
-        success, cleaned_count, error = self.service.cleanup_expired_forms()
-
-        assert success == True
-        assert cleaned_count == 1
-        assert error == ""
-
-        # Verify expired form was converted to cancelled
-        converted_form = db.session.get(FormResult, expired_form_id)
-        assert converted_form is not None
-        assert converted_form.submission_status == 'cancelled'
-
-        # Verify pending form was preserved
-        remaining_form = db.session.get(FormResult, pending_form_id)
-        assert remaining_form is not None
-        assert remaining_form.submission_status == 'pending'
-
     def test_get_patient_forms_success(self, app_context, confirmed_user):
         """Test getting patient forms."""
         # Create patient

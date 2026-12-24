@@ -1084,67 +1084,6 @@ class FormStatusService:
         
         return incorrectly_completed
     
-    def cleanup_expired_forms(self, hours: int = 48) -> Tuple[bool, int, str]:
-        """
-        Convert expired forms to cancelled status after specified hours.
-        
-        This method handles forms that are in 'expired' status and converts
-        them to 'cancelled' status after a grace period. This is typically
-        called by a scheduled task.
-        
-        Workflow:
-        1. Calculate cutoff time (now - hours)
-        2. Find expired forms older than cutoff
-        3. Convert status from 'expired' to 'cancelled'
-        4. Commit transaction
-        
-        Args:
-            hours: Number of hours after which expired forms become cancelled
-                   (default: 48 hours)
-            
-        Returns:
-            Tuple of (success: bool, converted_count: int, error_message: str)
-            - success: True if operation completed successfully
-            - converted_count: Number of forms converted to cancelled
-            - error_message: Empty string on success, error message on failure
-            
-        Note:
-            This is different from expire_old_forms which cancels pending forms.
-            This method converts already-expired forms to cancelled status.
-        """
-        try:
-            # --------------------------------------------------------------------
-            # STEP 1: Calculate cutoff time
-            # --------------------------------------------------------------------
-            cutoff_time = TimeService.get_current_utc() - timedelta(hours=hours)
-            cutoff_time_naive = self._normalize_cutoff_time(cutoff_time)
-            
-            # --------------------------------------------------------------------
-            # STEP 2: Find expired forms older than cutoff
-            # --------------------------------------------------------------------
-            expired_forms = FormResult.query.filter(
-                FormResult.submission_status == 'expired',
-                FormResult.created_at < cutoff_time_naive
-            ).all()
-            
-            # --------------------------------------------------------------------
-            # STEP 3: Convert status to cancelled
-            # --------------------------------------------------------------------
-            for form in expired_forms:
-                form.submission_status = 'cancelled'
-            
-            # --------------------------------------------------------------------
-            # STEP 4: Commit transaction
-            # --------------------------------------------------------------------
-            db.session.commit()
-            logger.info(f"Converted {len(expired_forms)} expired forms to cancelled")
-            return True, len(expired_forms), ""
-            
-        except Exception as e:
-            db.session.rollback()
-            logger.error(f"Error cleaning up expired forms: {str(e)}")
-            return False, 0, str(e)
-
     def delete_old_cancelled_forms(self, hours: int = 48) -> Tuple[bool, int, str]:
         """
         Delete cancelled forms older than specified hours.

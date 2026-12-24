@@ -215,8 +215,6 @@ def init_scheduler(app):
         misfire_grace_time=None
     )
     
-    # Removed cleanup_expired_forms job: now we cancel directly at 24h
-
     scheduler.add_job(
         id='delete_old_cancelled_forms',
         func=delete_old_cancelled_forms_task,
@@ -306,8 +304,6 @@ def cleanup_security_attempts_task():
                 logger.debug("Security attempts cleanup task: No expired records to clean")
     except Exception as e:
         logger.error(f"Error in cleanup_security_attempts_task: {str(e)}")
-
-# Removed cleanup_expired_forms_task: no longer needed
 
 def delete_old_cancelled_forms_task():
     """Delete cancelled forms older than 48 hours."""
