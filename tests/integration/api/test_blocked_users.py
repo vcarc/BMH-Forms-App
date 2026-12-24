@@ -7,7 +7,7 @@ from uuid import uuid4
 
 import pytest
 
-from app.blueprints.auth.utils import (
+from app.services.auth_helpers import (
     get_login_attempts_db,
     get_reset_attempts_db,
     record_login_attempt_db,

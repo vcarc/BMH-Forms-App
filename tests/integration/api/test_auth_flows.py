@@ -136,7 +136,7 @@ class TestLoginFlow:
             assert 'user_id' not in session
 
     def test_login_rate_limiting(self, client, confirmed_user):
-        from app.blueprints.auth.utils import get_login_attempts_db
+        from app.services.auth_helpers import get_login_attempts_db
 
         for attempt in range(1, 6):
             response = client.post('/login', data={
@@ -182,8 +182,8 @@ class TestLoginFlow:
 class TestPasswordRecoveryFlow:
     """Test password recovery flow"""
 
-    @patch('app.blueprints.auth.utils.send_email', return_value=True)
-    @patch('app.blueprints.auth.utils.is_email_configured', return_value=True)
+    @patch('app.services.auth_helpers.send_email', return_value=True)
+    @patch('app.services.auth_helpers.is_email_configured', return_value=True)
     def test_recovery_response_does_not_reveal_account_existence(self, mock_configured, mock_send, client, confirmed_user):
         for email in (confirmed_user.email, 'nonexistent@example.com'):
             response = client.post('/esqueci-senha', data={'email': email})
@@ -254,7 +254,7 @@ class TestPasswordResetFlow:
 
     def test_reset_password_with_weak_password(self, client, confirmed_user):
         """Test password reset with weak password"""
-        from app.blueprints.auth.utils import generate_reset_token
+        from app.services.auth_helpers import generate_reset_token
 
         # Generate a valid reset token
         token = generate_reset_token(confirmed_user)
@@ -273,7 +273,7 @@ class TestPasswordResetFlow:
             assert 'user_id' not in session
 
     def test_reset_password_requires_matching_confirmation(self, client, confirmed_user):
-        from app.blueprints.auth.utils import generate_reset_token, validate_reset_token
+        from app.services.auth_helpers import generate_reset_token, validate_reset_token
 
         original_hash = confirmed_user.password_hash
         token = generate_reset_token(confirmed_user)
@@ -291,7 +291,7 @@ class TestPasswordResetFlow:
 
     def test_reset_password_with_empty_fields(self, client, confirmed_user):
         """Test password reset with empty password fields"""
-        from app.blueprints.auth.utils import generate_reset_token
+        from app.services.auth_helpers import generate_reset_token
 
         # Generate a valid reset token
         token = generate_reset_token(confirmed_user)
@@ -313,8 +313,8 @@ class TestPasswordResetFlow:
 class TestEndToEndAuthFlows:
     """Test complete end-to-end authentication flows"""
 
-    @patch('app.blueprints.auth.utils.send_email', return_value=True)
-    @patch('app.blueprints.auth.utils.is_email_configured', return_value=True)
+    @patch('app.services.auth_helpers.send_email', return_value=True)
+    @patch('app.services.auth_helpers.is_email_configured', return_value=True)
     def test_complete_password_reset_journey(self, mock_is_configured, mock_send_email, client, confirmed_user):
         import re
         from app.models import PasswordResetToken
@@ -461,8 +461,8 @@ class TestLogoutFlow:
 class TestAccountVerification:
     """Test email verification flow"""
 
-    @patch('app.blueprints.auth.utils.send_email', return_value=True)
-    @patch('app.blueprints.auth.utils.is_email_configured', return_value=True)
+    @patch('app.services.auth_helpers.send_email', return_value=True)
+    @patch('app.services.auth_helpers.is_email_configured', return_value=True)
     def test_resend_confirmation(self, mock_is_configured, mock_send_email, client, unconfirmed_user):
         from app.models import EmailVerificationToken
 
@@ -497,8 +497,8 @@ class TestAccountVerification:
 class TestEmailConfirmationFlow:
     """Test complete email confirmation flow"""
 
-    @patch('app.blueprints.auth.utils.send_email')
-    @patch('app.blueprints.auth.utils.is_email_configured')
+    @patch('app.services.auth_helpers.send_email')
+    @patch('app.services.auth_helpers.is_email_configured')
     def test_registration_sends_confirmation_email(self, mock_is_configured, mock_send_email, client, sample_cvs_member):
         """Test that registration automatically sends confirmation email"""
         # Mock email configuration
@@ -539,7 +539,7 @@ class TestEmailConfirmationFlow:
 
     def test_email_confirmation_flow_complete(self, client, unconfirmed_user):
         """Test complete email confirmation flow"""
-        from app.blueprints.auth.utils import generate_email_verification_token
+        from app.services.auth_helpers import generate_email_verification_token
 
         # Step 1: Verify unconfirmed user cannot login
         response = client.post('/login', data={
@@ -603,7 +603,7 @@ class TestEmailConfirmationFlow:
 
     def test_email_confirmation_token_security(self, client, unconfirmed_user):
         """Test token security measures"""
-        from app.blueprints.auth.utils import generate_email_verification_token
+        from app.services.auth_helpers import generate_email_verification_token
 
         # Test invalid token
         response = client.get('/confirmar-email/invalid-token-123', follow_redirects=True)
@@ -625,8 +625,8 @@ class TestRegistrationEmailFlow:
     """Test registration email flow and edge cases"""
 
 
-    @patch('app.blueprints.auth.utils.send_email')
-    @patch('app.blueprints.auth.utils.is_email_configured')
+    @patch('app.services.auth_helpers.send_email')
+    @patch('app.services.auth_helpers.is_email_configured')
     def test_registration_email_failure_handling(self, mock_is_configured, mock_send_email, client, sample_cvs_member):
         """Test handling when confirmation email fails to send"""
         # Mock email configuration
@@ -658,8 +658,8 @@ class TestRegistrationEmailFlow:
 
     def test_registration_without_email_configuration(self, client, sample_cvs_member):
         """Test registration when email is not configured"""
-        with patch('app.blueprints.auth.utils.is_email_configured') as mock_config, \
-                patch('app.blueprints.auth.utils.send_email') as mock_send:
+        with patch('app.services.auth_helpers.is_email_configured') as mock_config, \
+                patch('app.services.auth_helpers.send_email') as mock_send:
             mock_config.return_value = False
 
             response = client.post('/criar-conta', data={'terms': 'on',
@@ -688,8 +688,8 @@ class TestPasswordResetEmailFlow:
     """Test password reset email flow and content"""
 
 
-    @patch('app.blueprints.auth.utils.send_email')
-    @patch('app.blueprints.auth.utils.is_email_configured')
+    @patch('app.services.auth_helpers.send_email')
+    @patch('app.services.auth_helpers.is_email_configured')
     def test_password_reset_email_failure_handling(self, mock_is_configured, mock_send_email, client, confirmed_user):
         """Test handling when password reset email fails to send"""
         # Mock email configuration

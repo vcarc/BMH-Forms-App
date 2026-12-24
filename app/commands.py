@@ -254,7 +254,7 @@ def run_scheduler_job_command(job_id):
 @with_appcontext
 def create_admin_command(email, name, cpf, password, password_stdin, cvs_member):
     """Create a new admin user. If no password is provided, user will be pre-registered."""
-    from app.blueprints.auth.utils import validate_cpf, validate_email_format
+    from app.services.auth_helpers import validate_cpf, validate_email_format
 
     if password_stdin:
         if password is not None:
@@ -333,7 +333,7 @@ def create_admin_command(email, name, cpf, password, password_stdin, cvs_member)
 @with_appcontext
 def reset_password_command(email, password_stdin):
     """Set a new password for an existing user. Prompts for it unless --password-stdin is given."""
-    from app.blueprints.auth.utils import validate_email_format, validate_password_strength
+    from app.services.auth_helpers import validate_email_format, validate_password_strength
 
     email_validation = validate_email_format(email)
     if not email_validation['valid']:

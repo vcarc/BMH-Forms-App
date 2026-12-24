@@ -10,7 +10,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import URL
 
 from app import create_app
-from app.blueprints.auth.utils import get_login_attempts_db, get_reset_attempts_db, record_login_attempt_db
+from app.services.auth_helpers import get_login_attempts_db, get_reset_attempts_db, record_login_attempt_db
 from app.extensions import db
 from app.models import SecurityAttempt
 from app.services.time_service import TimeService

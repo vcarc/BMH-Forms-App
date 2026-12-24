@@ -8,7 +8,7 @@ from app.blueprints.admin import bp
 from flask_login import current_user
 from app.blueprints.admin.decorators import admin_required
 from app.blueprints.admin.utils import send_test_email
-from app.blueprints.auth.utils import CAPTCHA_THRESHOLD_MINIMUM
+from app.services.auth_helpers import CAPTCHA_THRESHOLD_MINIMUM
 from app.services.professionals_import_service import (
     run_import as run_professionals_import,
     to_validation_session as professionals_to_validation_session,
@@ -1030,7 +1030,7 @@ def updated_security_setting(setting_key, form):
 
     Raises ValueError for a malformed submission, so nothing is stored.
     """
-    from app.blueprints.auth.utils import load_rate_limit_config
+    from app.services.auth_helpers import load_rate_limit_config
     from app.services.security_management_service import SecurityManagementService
     setting_type = SECURITY_SETTING_TYPES[setting_key]
     if setting_type == 'bool':

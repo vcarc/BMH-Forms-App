@@ -68,7 +68,7 @@ def mode(request, site, monkeypatch):
     """Both modes: off (the default) and turned on in the Security panel, with Google answering a passing score."""
     from app.models import SecuritySettings
     if request.param == 'captcha on':
-        utils = importlib.import_module('app.blueprints.auth.utils')
+        utils = importlib.import_module('app.services.auth_helpers')
         monkeypatch.setitem(site.config, 'RECAPTCHA_SITE_KEY', 'synthetic-site-key')
         monkeypatch.setitem(site.config, 'RECAPTCHA_SECRET_KEY', 'synthetic-secret')
 
@@ -184,7 +184,7 @@ def test_parallel_password_reset_requests_send_one_email(site, mode):
 
 @pytest.mark.parametrize('clearing', ['works', 'fails'])
 def test_a_password_reset_and_its_cleared_failures_are_saved_together(site, monkeypatch, clearing):
-    from app.blueprints.auth.utils import generate_reset_token
+    from app.services.auth_helpers import generate_reset_token
     failures(site, EMAIL, minutes_ago=0, count=5)
     with site.app_context():
         token = generate_reset_token(User.query.filter_by(email=EMAIL).first())

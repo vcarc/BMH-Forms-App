@@ -14,7 +14,7 @@ from flask import current_app, url_for
 from app.extensions import db
 from app.models import User, CVSMember
 from app.services.time_service import TimeService
-from app.blueprints.auth.utils import (
+from app.services.auth_helpers import (
     validate_cpf,
     validate_password_strength,
     validate_email_format,

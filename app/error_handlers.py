@@ -140,7 +140,7 @@ def register_error_handlers(app):
         if request.endpoint != 'auth.login':
             return bad_request(error)
 
-        from app.blueprints.auth.utils import sanitize_input
+        from app.services.auth_helpers import sanitize_input
         from app.services.auth_service import AuthService
 
         email = sanitize_input(request.form.get('email', ''), max_length=254)

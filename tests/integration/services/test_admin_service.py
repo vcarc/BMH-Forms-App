@@ -163,7 +163,7 @@ class TestAdminServiceMemberManagement(TestAdminService):
         db.session.commit()
         assert admin_service.get_member_counts() == (2, 1, 3)
 
-    @patch('app.blueprints.auth.utils.validate_cpf')
+    @patch('app.services.auth_helpers.validate_cpf')
     def test_add_member_success(self, mock_validate_cpf, admin_service, app_context, sample_user_data):
         """Test successful member addition"""
         mock_validate_cpf.return_value = {'valid': True, 'cpf': '123.456.789-01'}
@@ -189,7 +189,7 @@ class TestAdminServiceMemberManagement(TestAdminService):
         assert success is False
         assert 'obrigatórios' in message
 
-    @patch('app.blueprints.auth.utils.validate_cpf')
+    @patch('app.services.auth_helpers.validate_cpf')
     def test_add_member_invalid_cpf(self, mock_validate_cpf, admin_service, app_context, sample_user_data):
         """Test adding member with invalid CPF"""
         mock_validate_cpf.return_value = {'valid': False, 'message': 'CPF inválido'}
@@ -199,7 +199,7 @@ class TestAdminServiceMemberManagement(TestAdminService):
         assert success is False
         assert 'CPF inválido' in message
 
-    @patch('app.blueprints.auth.utils.validate_cpf')
+    @patch('app.services.auth_helpers.validate_cpf')
     def test_add_member_duplicate_email(self, mock_validate_cpf, admin_service, app_context, sample_user_data, confirmed_user):
         """Test adding member with duplicate email"""
         mock_validate_cpf.return_value = {'valid': True, 'cpf': '123.456.789-01'}
@@ -210,7 +210,7 @@ class TestAdminServiceMemberManagement(TestAdminService):
         assert success is False
         assert 'já existe' in message
 
-    @patch('app.blueprints.auth.utils.validate_cpf')
+    @patch('app.services.auth_helpers.validate_cpf')
     def test_edit_member_success(self, mock_validate_cpf, admin_service, app_context, confirmed_user):
         """Test successful member editing"""
         mock_validate_cpf.return_value = {'valid': True, 'cpf': confirmed_user.cpf}
@@ -247,7 +247,7 @@ class TestAdminServiceMemberManagement(TestAdminService):
         assert success is False
         assert 'não encontrado' in message
 
-    @patch('app.blueprints.auth.utils.validate_cpf')
+    @patch('app.services.auth_helpers.validate_cpf')
     def test_edit_member_cvs_checkbox_behavior_with_id_dav(self, mock_validate_cpf, admin_service, app_context, confirmed_user):
         """Test that CVS member checkbox state is respected even when id_dav is present"""
         mock_validate_cpf.return_value = {'valid': True, 'cpf': confirmed_user.cpf}
@@ -289,7 +289,7 @@ class TestAdminServiceMemberManagement(TestAdminService):
         assert cvs_member is not None
         assert cvs_member.id_dav == 'TEST123'
 
-    @patch('app.blueprints.auth.utils.validate_cpf')
+    @patch('app.services.auth_helpers.validate_cpf')
     def test_edit_member_cvs_checkbox_behavior_without_id_dav(self, mock_validate_cpf, admin_service, app_context, confirmed_user):
         """Test CVS member checkbox behavior when no id_dav is present"""
         mock_validate_cpf.return_value = {'valid': True, 'cpf': confirmed_user.cpf}
@@ -321,7 +321,7 @@ class TestAdminServiceMemberManagement(TestAdminService):
         assert cvs_member is not None
         assert cvs_member.id_dav is None  # No id_dav provided
 
-    @patch('app.blueprints.auth.utils.validate_cpf')
+    @patch('app.services.auth_helpers.validate_cpf')
     def test_add_member_cvs_checkbox_behavior(self, mock_validate_cpf, admin_service, app_context):
         """Test CVS member checkbox behavior when adding new members"""
 

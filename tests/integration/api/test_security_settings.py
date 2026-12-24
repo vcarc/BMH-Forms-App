@@ -127,7 +127,7 @@ def assert_signed_in(site, email):
 
 
 def attempts(site, email):
-    from app.blueprints.auth.utils import get_login_attempts_db
+    from app.services.auth_helpers import get_login_attempts_db
     with site.app_context():
         info = get_login_attempts_db(email)
         db.session.remove()
@@ -189,7 +189,7 @@ def test_wrong_passwords_follow_the_stored_schedule_and_expire(site, clock, name
 ])
 def test_the_captcha_is_asked_from_the_stored_threshold(site, clock, row, threshold):
     store(site, row)
-    with patch('app.blueprints.auth.utils.is_recaptcha_configured', return_value=True):
+    with patch('app.services.auth_helpers.is_recaptcha_configured', return_value=True):
         for _ in range(threshold - 2):
             fail(site, clock)
         assert not attempts(site, PROFESSIONAL)['requires_captcha']
@@ -357,7 +357,7 @@ def google(site):
     store(site, 'true', key='recaptcha_enabled', setting_type='bool')
     fake = FakeGoogle()
     try:
-        with patch('app.blueprints.auth.utils.requests.post', side_effect=fake):
+        with patch('app.services.auth_helpers.requests.post', side_effect=fake):
             yield fake
     finally:
         site.config.update(RECAPTCHA_SITE_KEY=None, RECAPTCHA_SECRET_KEY=None)

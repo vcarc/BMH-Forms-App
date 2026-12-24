@@ -9,8 +9,8 @@ from uuid import uuid4
 import pytest
 import requests
 
-import app.blueprints.auth.utils as auth_utils
-from app.blueprints.auth.utils import generate_reset_token, get_login_attempts_db, get_reset_attempts_db
+import app.services.auth_helpers as auth_utils
+from app.services.auth_helpers import generate_reset_token, get_login_attempts_db, get_reset_attempts_db
 from app.extensions import db
 from app.models import SecurityAttempt, SecuritySettings, User
 from app.services.time_service import TimeService

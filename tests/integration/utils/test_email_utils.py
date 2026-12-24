@@ -4,7 +4,7 @@ Tests email sending, configuration checking, and attachment handling
 """
 
 from unittest.mock import patch
-from app.blueprints.auth.utils import send_confirmation_email, send_reset_email
+from app.services.auth_helpers import send_confirmation_email, send_reset_email
 from app.blueprints.forms_management.utils import send_forms_email
 from app.blueprints.shared_results.utils import send_otp_email
 from app.models import User
@@ -18,7 +18,7 @@ class TestAuthEmailUtils:
     """Test authentication-related email utilities"""
 
 
-    @patch('app.blueprints.auth.utils.is_email_configured')
+    @patch('app.services.auth_helpers.is_email_configured')
     def test_send_confirmation_email_not_configured(self, mock_is_configured, app_context):
         """Test confirmation email when email is not configured"""
         mock_is_configured.return_value = False
@@ -29,8 +29,8 @@ class TestAuthEmailUtils:
         assert result is False
 
 
-    @patch('app.blueprints.auth.utils.send_email')
-    @patch('app.blueprints.auth.utils.is_email_configured')
+    @patch('app.services.auth_helpers.send_email')
+    @patch('app.services.auth_helpers.is_email_configured')
     def test_send_reset_email_failure(self, mock_is_configured, mock_send_email, app_context):
         """Test password reset email sending failure"""
         mock_is_configured.return_value = True

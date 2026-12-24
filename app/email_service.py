@@ -23,7 +23,7 @@ def is_email_configured(settings=None):
 
 def _masked(recipients):
     """The recipients as the log may show them (a****@g****.com)."""
-    from app.blueprints.auth.utils import mask_email
+    from app.services.auth_helpers import mask_email
     return [mask_email(recipient) for recipient in recipients]
 
 
