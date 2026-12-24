@@ -1,0 +1,7 @@
+# Accepted findings of the application image, in Trivy's ignore-file format; read only by "Find Outstanding Findings" in scan-images.yml, never by a gate or a saved report.
+# One finding per entry: exact package versions, a review date (the finding is reported again from that day) and the reason. tests/infra/test_scan_images.py checks this.
+vulnerabilities:
+  - {id: CVE-2023-45853, purls: ["pkg:deb/debian/zlib1g@1.2.13.dfsg-1%2Bdeb12u1"], expired_at: 2027-01-17, statement: "MiniZip is not part of the zlib1g package"}
+  - {id: CVE-2026-58016, purls: ["pkg:deb/debian/libglib2.0-0@2.74.6-2%2Bdeb12u9"], expired_at: 2027-01-17, statement: "Needs a D-Bus peer sending introspection XML; the container has no D-Bus"}
+  - {id: CVE-2025-7458, purls: ["pkg:deb/debian/libsqlite3-0@3.40.1-2%2Bdeb12u2"], expired_at: 2027-01-17, statement: "Needs attacker-written SQL in SQLite; the application never uses the system SQLite"}
+  - {id: CVE-2026-6653, purls: ["pkg:deb/debian/libxml2@2.9.14%2Bdfsg-1.3~deb12u6"], expired_at: 2027-01-17, statement: "Only update-mime-database, a build-time tool, loads the system libxml2"}
