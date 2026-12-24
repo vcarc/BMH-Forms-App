@@ -5,6 +5,8 @@
 #   builds are already scanned by CI.
 # A fixable CRITICAL finding, or a scanner error, fails the run. HIGH findings and unfixed CRITICAL findings are counted in the run summary and saved
 # as JSON reports (7 days, like the CI reports). Most HIGH findings have no fix yet: failing on them would only block releases until upstream rebuilds.
+# On main, one issue lists what needs a decision: CRITICAL findings and fixable HIGH ones that .github/accepted-findings does not cover (new, a changed
+# version, or past the review date). Accepted findings change only that issue: the reports, the counts and the gate never read them.
 
 name: Scan Images - Trivy
 run-name: "${{ github.event_name == 'pull_request' && format('PR #{0}', github.event.pull_request.number) || 'main' }}: Scan Runtime Images"
@@ -32,6 +34,9 @@ jobs:
     permissions:
       contents: read
       packages: read
+    outputs:
+      complete: ${{ steps.outstanding.outputs.complete }}
+      findings: ${{ steps.outstanding.outputs.findings }}
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -135,6 +140,23 @@ jobs:
               "$report" >> "$GITHUB_STEP_SUMMARY"
           done
 
+      # Trivy applies each image's accepted findings to its saved report. "complete" is set last, and only when all six reports exist and name the packages of
+      # an operating system: a scan that failed or did not run leaves it unset, whatever the other images show.
+      - name: Find Outstanding Findings
+        id: outstanding
+        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+        run: |
+          : > "$RUNNER_TEMP/findings"
+          for name in application nginx mysql redis certbot phpmyadmin; do
+            jq -e 'any(.Results[]?; .Class == "os-pkgs")' "reports/trivy-$name.json" > /dev/null || { echo "::error::There is no complete report of the $name image."; exit 1; }
+            docker run --rm --network none -v "$PWD/reports:/reports:ro" -v "$PWD/.github/accepted-findings:/accepted:ro" ghcr.io/aquasecurity/trivy:"$TRIVY_VERSION" \
+              convert --format json --ignorefile "/accepted/$name.yaml" --quiet "/reports/trivy-$name.json" > "$RUNNER_TEMP/outstanding.json"
+            jq -r --arg name "$name" '[.Results[] | .Vulnerabilities[]? | select(.Severity == "CRITICAL" or .FixedVersion)] | group_by([.Severity, .VulnerabilityID])[]
+              | "| \($name) | \(.[0].Severity) | \(.[0].VulnerabilityID) | \(map("\(.PkgName) \(.InstalledVersion)") | unique | join(", ")) | \(.[0].FixedVersion // "no fix yet") |"' \
+              "$RUNNER_TEMP/outstanding.json" >> "$RUNNER_TEMP/findings"
+          done
+          { echo 'findings<<END_OF_FINDINGS'; cat "$RUNNER_TEMP/findings"; echo 'END_OF_FINDINGS'; echo 'complete=true'; } >> "$GITHUB_OUTPUT"
+
       - name: Save Scan Reports
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -142,3 +164,49 @@ jobs:
           name: image-scan-reports-${{ github.run_id }}
           path: reports/
           retention-days: 7
+
+  # The only job that can write to issues. It runs on main alone, never for a pull request, and checks out no code: it gets the finished list as text.
+  report:
+    name: Report Outstanding Findings
+    needs: scan
+    if: ${{ always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && (needs.scan.result == 'success' || needs.scan.result == 'failure') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      # One issue, assigned to the repository owner (which notifies them). A complete scan rewrites its list, comments only when the list changed, and closes it
+      # when nothing is left. An incomplete scan never edits or closes it: it only says so. Anyone may use the same title, so only the workflow's own issue counts.
+      - name: Update Findings Issue
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TITLE: Security findings to review
+          COMPLETE: ${{ needs.scan.outputs.complete }}
+          FINDINGS: ${{ needs.scan.outputs.findings }}
+          ASSIGNEE: ${{ github.repository_owner }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          number=$(gh issue list --state open --limit 200 --json number,title,author \
+            --jq 'map(select(.title == env.TITLE and .author.login == "app/github-actions")) | .[0].number // empty')
+          incomplete="The image scan did not finish ($RUN_URL), so nothing can be said about new or fixed findings. See the failed step of that run."
+          if [ "$COMPLETE" != true ]; then
+            if [ -n "$number" ]; then gh issue comment "$number" --body "$incomplete"
+            else gh issue create --title "$TITLE" --body "$incomplete" --assignee "$ASSIGNEE"; fi
+          elif [ -z "$FINDINGS" ]; then
+            if [ -n "$number" ]; then gh issue close "$number" --comment "Nothing is left to review: $RUN_URL scanned all six images."; fi
+          else
+            marker="<!-- findings: $(sha256sum <<< "$FINDINGS" | cut -d ' ' -f 1) -->"
+            printf '%s\n' "These findings of the images that run in production need a decision: update the image, or accept the finding in \`.github/accepted-findings\` with a reason and a review date." \
+              '' '| Image | Severity | Finding | Packages | Fixed in |' '|---|---|---|---|---|' "$FINDINGS" '' \
+              "Listed: every CRITICAL finding, and HIGH ones that have a fix, unless accepted for exactly that version and not past the review date. HIGH findings without a fix are only in the full reports of the [latest complete scan]($RUN_URL)." \
+              '' "$marker" > "$RUNNER_TEMP/body.md"
+            if [ -z "$number" ]; then
+              gh issue create --title "$TITLE" --body-file "$RUNNER_TEMP/body.md" --assignee "$ASSIGNEE"
+            else
+              previous=$(gh issue view "$number" --json body --jq .body)
+              gh issue edit "$number" --body-file "$RUNNER_TEMP/body.md"
+              if ! grep -qF "$marker" <<< "$previous"; then gh issue comment "$number" --body "The list of findings changed: $RUN_URL"; fi
+            fi
+          fi

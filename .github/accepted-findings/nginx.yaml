@@ -1,0 +1,6 @@
+# Accepted findings of the nginx image, in Trivy's ignore-file format; read only by "Find Outstanding Findings" in scan-images.yml, never by a gate or a saved report.
+# One finding per entry: exact package versions, a review date (the finding is reported again from that day) and the reason. tests/infra/test_scan_images.py checks this.
+vulnerabilities:
+  - {id: CVE-2026-140044, purls: ["pkg:apk/alpine/busybox-binsh@1.37.0-r31", "pkg:apk/alpine/busybox@1.37.0-r31", "pkg:apk/alpine/ssl_client@1.37.0-r31"], expired_at: 2027-01-17, statement: "BusyBox httpd is never started"}
+  - {id: CVE-2026-124747, purls: ["pkg:apk/alpine/busybox-binsh@1.37.0-r31", "pkg:apk/alpine/busybox@1.37.0-r31", "pkg:apk/alpine/ssl_client@1.37.0-r31"], expired_at: 2027-01-17, statement: "BusyBox wget is never run"}
+  - {id: CVE-2026-38754, purls: ["pkg:apk/alpine/busybox-binsh@1.37.0-r31", "pkg:apk/alpine/busybox@1.37.0-r31", "pkg:apk/alpine/ssl_client@1.37.0-r31"], expired_at: 2027-01-17, statement: "The BusyBox shell runs only start-up scripts with fixed input"}
