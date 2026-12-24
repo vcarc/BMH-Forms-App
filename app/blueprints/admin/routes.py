@@ -970,15 +970,6 @@ def clear_component_caches(component):
             'message': 'Não foi possível limpar o cache. Tente novamente.'
         }), 500
 
-@bp.route('/cache/warm', methods=['POST'])
-@admin_required
-def warm_caches():
-    """Cache warming removed - not needed for small app"""
-    return jsonify({
-        'success': True,
-        'message': 'Cache warming removed - not needed for small app'
-    })
-
 @bp.route('/cache-manager', methods=['GET'])
 @admin_required
 def cache_manager():

@@ -151,7 +151,7 @@ def test_every_cache_action_failure(app, admin_client):
     # Exactly these: the unused legacy clear routes were removed, so a new cache route must be added here on purpose.
     assert {rule.rule for rule in rules} == {
         '/admin/cache/stats', '/admin/cache/clear/all', '/admin/cache/clear/url/<path:url_path>',
-        '/admin/cache/clear/component/<component>', '/admin/cache/warm', '/admin/cache-manager'}
+        '/admin/cache/clear/component/<component>', '/admin/cache-manager'}
     with patch.multiple('app.services.cache_management_service.CacheManagementService', get_cache_stats=database_down,
                         clear_all_caches=database_down, clear_url_caches=database_down,
                         clear_component_caches=database_down):
