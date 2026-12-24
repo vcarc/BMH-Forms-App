@@ -1228,8 +1228,8 @@ rule = parse('100/hour')
             self.assertLess(time.monotonic(), deadline, 'not healthy after a restart')
             time.sleep(2)
 
-    def cd_repository(self):
-        """A repository with two commits, as CD checks it out, and the two changes a test machine needs: the inventory names this machine, and the tasks that
+    def cd_repository(self, releases):
+        """A repository with one commit per release, as CD checks it out, and the two changes a test machine needs: the inventory names this machine, and the tasks that
         need the real server's address, path and systemd do nothing. Returns (folder, commits)."""
         import yaml
         repository = self.work / 'repository'
@@ -1247,10 +1247,10 @@ rule = parse('100/hour')
         git = lambda *args: self.run_command(['git', '-C', str(repository), '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', *args])
         git('init', '-q')
         commits = []
-        for release in ('first', 'second'):
-            (repository / 'deploy/rehearsal').write_text(release + '\n')
+        for release in range(releases):
+            (repository / 'deploy/rehearsal').write_text(f'{release}\n')
             git('add', '-A')
-            git('commit', '-q', '-m', release)
+            git('commit', '-q', '-m', f'Release {release}')
             commits.append(git('rev-parse', 'HEAD'))
         git('update-ref', 'refs/remotes/origin/main', 'HEAD')
         return repository, commits
@@ -1310,10 +1310,11 @@ os.execv({shutil.which('sudo')!r}, ['sudo', *args])
                 context['steps'][step['id']] = {'outcome': outcome, 'conclusion': outcome}
         return status, outcomes, output
 
-    def cd_releases(self, nginx_change):
-        """Two commits as CD checks them out, their images behind registry digests, and the doubles the job's steps need. `nginx_change` goes into the
-        second release's Nginx image."""
-        repository, commits = self.cd_repository()
+    def cd_releases(self, *nginx_changes):
+        """A first release and one more per change, a line for the Dockerfile of its Nginx image: their commits as CD checks them out, their images behind
+        registry digests, and the doubles the job's steps need."""
+        changes = ('', *nginx_changes)
+        repository, commits = self.cd_repository(len(changes))
         # The playbook makes the release folders read-only.
         self.addCleanup(lambda: subprocess.run(['chmod', '-R', 'u+w', str(self.work / 'releases')], check=False))
         digests, releases = {}, []
@@ -1321,10 +1322,10 @@ os.execv({shutil.which('sudo')!r}, ['sudo', *args])
         nginx_base = 'bmh-rehearsal-nginx:' + self.project.rsplit('-', 1)[1]
         self.docker('image', 'tag', self.environment['BMH_NGINX_IMAGE'], nginx_base)
         self.images.append(nginx_base)
-        for index, commit in enumerate(commits):
+        for index, (commit, nginx_change) in enumerate(zip(commits, changes)):
             images = []
             for part, base, change in (('app', self.base, f'ENV STATIC_FILE_VERSION={commit}\nLABEL io.bmh.app="true"'),
-                                       ('nginx', nginx_base, '' if index == 0 else nginx_change)):
+                                       ('nginx', nginx_base, nginx_change)):
                 local = f'{self.project}:{part}-{index}'
                 self.images.append(local)
                 self.run_command([self.engine, 'build', '-t', local, '-'], input=f'FROM {base}\nLABEL org.opencontainers.image.revision={commit}\n{change}\n')
@@ -1337,49 +1338,50 @@ os.execv({shutil.which('sudo')!r}, ['sudo', *args])
         self.cd_commands()
         return repository, commits, releases
 
-    def cd_puts_the_previous_release_back(self, nginx_change, reason):
-        """The second release takes traffic and then fails because of `nginx_change`, a line in the Dockerfile of its Nginx image. The rollback is never called
-        by the test: it runs only if the workflow's condition says so. Returns the output of the failed job."""
-        repository, commits, releases = self.cd_releases(nginx_change)
-        deploy, acceptance, rollback, released = ('Deploy the release with Ansible', 'Check HTTPS, assets and deployed version',
-                                                  'Roll back to the previous release', 'Say what was released')
-        step_outcomes = lambda outcomes: [outcomes[name] for name in (deploy, acceptance, rollback, released)]
-        running = lambda: {service: self.state(self.compose('ps', '-q', service), '.Config.Image') for service in ('web', 'scheduler', 'nginx')}
+    def test_cd_puts_the_previous_release_back_when_the_new_one_fails(self):
+        """Two releases fail, one after the other, each because of a line in the Dockerfile of its Nginx image. The rollback is never called by the test: it
+        runs only if the workflow's condition says so. After each one the server must be exactly as the working release left it, so the second failure
+        starts from the same baseline as the first."""
+        serves_without_the_release_header = "RUN sed -i 's/proxy_connect_timeout 2s;/& proxy_hide_header X-BMH-Release;/' /etc/nginx/templates/default.conf.template"
+        cannot_start = "RUN sed -i 's/proxy_connect_timeout 2s;/& not_a_directive;/' /etc/nginx/templates/default.conf.template"
+        repository, commits, releases = self.cd_releases(serves_without_the_release_header, cannot_start)
+        step_outcomes = lambda outcomes: [outcomes[name] for name in ('Deploy the release with Ansible', 'Check HTTPS, assets and deployed version',
+                                                                      'Roll back to the previous release', 'Say what was released')]
+
+        def baseline():
+            """What visitors get, what runs (one container per service) and the data."""
+            containers = {service: self.compose('ps', '-q', service) for service in ('web', 'scheduler', 'nginx')}
+            return {'answer': self.answers(), 'current': os.readlink(self.work / 'current'), 'database': self.compose('ps', '-q', 'db'),
+                    'running': {service: (self.state(container, '.State.Status'), self.state(container, '.Config.Image'))
+                                for service, container in containers.items()},
+                    'files': self.state(containers['web'], 'index .Config.Labels "com.docker.compose.project.config_files"').split(',')[0],
+                    'data': self.sql('SELECT full_name FROM cvs_member')}
 
         # A release that works: no rollback.
         status, outcomes, output = self.run_cd_job(repository, commits[0], *releases[0])
         self.assertEqual((status, step_outcomes(outcomes)), ('success', ['success', 'success', 'skipped', 'success']), output[-6000:])
-        self.assertEqual(self.answers(), (200, commits[0]))
-        first, database = running(), self.compose('ps', '-q', 'db')
         self.sql("INSERT INTO cvs_member (id, id_dav, cpf, full_name) VALUES (1, 'SYN1', '000.000.000-91', 'Synthetic Rollback')")
+        working = baseline()
+        self.assertEqual((working['answer'], working['current'], working['data']), ((200, commits[0]), 'releases/' + commits[0], 'Synthetic Rollback'))
+        self.assertIn(f'releases/{commits[0]}/docker-compose.prod.yml', working['files'])
 
-        # A release that fails after it took traffic: the job stays red and the previous release is back, with its own images and files.
-        status, outcomes, output = self.run_cd_job(repository, commits[1], *releases[1])
-        self.assertEqual((status, step_outcomes(outcomes)), ('failure', ['failure', 'skipped', 'success', 'skipped']), output[-6000:])
-        self.assertIn(reason.format(release=commits[1]), output)
-        self.assertEqual(running(), first)
-        self.assertEqual(self.answers(), (200, commits[0]))
-        self.assertEqual(os.readlink(self.work / 'current'), 'releases/' + commits[0])
-        # The failed release had become the active one, so it did take traffic.
-        self.assertEqual((self.work / '.deploy/previous-release').read_text(), commits[1] + '\n')
-        self.assertFalse((self.work / '.deploy/new-release-live').exists())
-        files = self.state(self.compose('ps', '-q', 'web'), 'index .Config.Labels "com.docker.compose.project.config_files"')
-        self.assertIn(f'releases/{commits[0]}/docker-compose.prod.yml', files)
-        self.assertEqual(self.compose('ps', '-q', 'db'), database)
-        self.assertEqual(self.sql('SELECT full_name FROM cvs_member'), 'Synthetic Rollback')
-        return output
+        def fails_and_is_rolled_back(release, reason):
+            """The job stays red and the working release is back. Returns the output of the job."""
+            status, outcomes, output = self.run_cd_job(repository, commits[release], *releases[release])
+            self.assertEqual((status, step_outcomes(outcomes)), ('failure', ['failure', 'skipped', 'success', 'skipped']), output[-6000:])
+            self.assertIn(reason, output)
+            self.assertEqual(baseline(), working)
+            # The failed release had become the active one, so it did take traffic.
+            self.assertEqual((self.work / '.deploy/previous-release').read_text(), commits[release] + '\n')
+            self.assertFalse((self.work / '.deploy/new-release-live').exists())
+            return output
 
-    def test_cd_puts_the_previous_release_back_when_a_deploy_fails_after_it_took_traffic(self):
-        """The new Nginx serves, but drops the header that names the release: the public check fails."""
-        output = self.cd_puts_the_previous_release_back(
-            "RUN sed -i 's/proxy_connect_timeout 2s;/& proxy_hide_header X-BMH-Release;/' /etc/nginx/templates/default.conf.template",
-            'did not serve release {release}')
+        # The new Nginx serves, but drops the header that names the release: the public check fails, and the rollback finds an Nginx that serves.
+        output = fails_and_is_rolled_back(1, f'did not serve release {commits[1]}')
         self.assertNotIn('Starting Nginx, which is not serving', output)
 
-    def test_cd_puts_the_previous_release_back_when_the_new_nginx_cannot_start(self):
-        """Docker restarts the new Nginx again and again, so nothing can run inside it: the rollback must start the previous Nginx before it moves traffic."""
-        output = self.cd_puts_the_previous_release_back(
-            "RUN sed -i 's/proxy_connect_timeout 2s;/& not_a_directive;/' /etc/nginx/templates/default.conf.template", 'did not become healthy')
+        # Docker restarts the new Nginx again and again, so nothing can run inside it: the rollback must start the previous Nginx before it moves traffic.
+        output = fails_and_is_rolled_back(2, 'did not become healthy')
         self.assertIn('Starting Nginx, which is not serving', output)
 
     def test_cd_rollback_after_a_password_rotation_keeps_the_current_passwords(self):
