@@ -174,19 +174,6 @@ class PatientDeletionService:
             logger.error(f"Error in delete_patient_data_cascade for patient {patient_id}: {str(e)}")
             return False
     
-    def invalidate_related_caches(self, professional_id: int) -> None:
-        """
-        Invalidate all caches related to the professional's patients.
-        
-        Note: Patient data is not cached (dashboard uses no caching).
-        This method is kept for API compatibility but does nothing.
-        
-        Args:
-            professional_id: The professional's database ID
-        """
-        # Patient data is not cached - no action needed
-        logger.debug(f"Cache invalidation called for professional {professional_id} (no-op - patients not cached)")
-    
     def cleanup_orphaned_records(self) -> int:
         """
         Clean up orphaned records that reference deleted patients.

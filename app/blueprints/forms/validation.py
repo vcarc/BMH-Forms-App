@@ -52,7 +52,6 @@ class FormValidator:
     - Validate form tokens and retrieve form context
     - Check form completion readiness (all questions answered)
     - Prevent professional self-answer attempts
-    - Support progress tracking for navigation
     
     Design Principles:
     - All validation methods return (success: bool, error_message: str, ...)
@@ -257,59 +256,3 @@ class FormValidator:
             logger.warning("Professional self-answer attempt blocked: professional_id=%s", professional_id)
         
         return is_self_answer
-    
-    # ========================================================================
-    # SECTION 4: PROGRESS TRACKING
-    # ========================================================================
-    
-    @staticmethod
-    def get_last_answered_question(user_email: str, form_name: str, 
-                                 professional_id: int, token: str) -> int:
-        """
-        Get the last answered question number from database for form navigation.
-        
-        This method retrieves the highest question number that has been answered
-        from the database. Used as a fallback when session data is not available
-        (e.g., expired session, new form instance) to determine where user left off.
-        
-        Args:
-            user_email: User email identifier
-            form_name: Name of the form to check progress for
-            professional_id: Professional ID who sent the form
-            token: Form token identifying the specific form instance
-            
-        Returns:
-            int: Highest answered question number (1-indexed), or 0 if no
-                 questions have been answered yet
-                 
-        Use Case:
-            Used in intro page handling as a fallback when session doesn't have
-            progress data. Helps resume functionality when session expires or
-            user starts a new form instance.
-            
-        Note:
-            This queries the database, not session. Session is preferred for
-            performance, but database is used as fallback. Returns 0 (not None)
-            to make numeric comparisons easier in calling code.
-        """
-        try:
-            from app.blueprints.forms.utils import get_all_answers_from_database
-            
-            answers = get_all_answers_from_database(
-                user_identifier=user_email,
-                form_name=form_name,
-                professional_id=professional_id,
-                form_token=token
-            )
-            
-            if not answers:
-                return 0
-            
-            latest_question = max(int(q_id) for q_id in answers.keys())
-            logger.debug("Last answered question from database: form=%s, question=%s", 
-                        form_name, latest_question)
-            return latest_question
-            
-        except Exception as e:
-            logger.error("Error getting last answered question for %s: %s", form_name, e, exc_info=True)
-            return 0

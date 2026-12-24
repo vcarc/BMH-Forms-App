@@ -156,26 +156,6 @@ def _validate_form_answers(row: List[str], form_name: str) -> Tuple[bool, Dict[s
     return all_valid, form_data
 
 
-def _get_form_answers(row: List[str], form_name: str) -> Dict[str, str]:
-    """Extract form answers as {question_id: value} for valid cells only (no validation)."""
-    start, end, _min, _max = FORM_COLUMNS[form_name]
-    form_data = {}
-    for i in range(start, min(end, len(row))):
-        q_id = i - start + 1
-        cell = row[i]
-        if cell is None:
-            continue
-        s = str(cell).strip()
-        if s == '':
-            continue
-        try:
-            v = int(s)
-            form_data[str(q_id)] = str(v)
-        except (ValueError, TypeError):
-            pass
-    return form_data
-
-
 def run_import(
     file_path_or_stream,
     dry_run: bool = True,

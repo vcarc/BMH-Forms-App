@@ -3,7 +3,6 @@ from app.extensions import db
 from app.models import Patient, FormResult, UserResponse
 from app.blueprints.forms.utils import save_answer_to_database, get_all_answers_from_database, get_latest_answered_question, clear_form_answers_from_database, validate_answers, save_form_result
 # FormSessionManager removed - using clean session_service.py instead
-from app.services.form_status_service import FormStatusService
 import json
 import logging
 from datetime import datetime
@@ -11,25 +10,6 @@ from datetime import datetime
 logger = logging.getLogger(__name__)
 
 # OLD: decorators.py and session_manager.py DELETED - replaced with clean session_service.py, validation.py, responses.py
-
-def get_required_forms_for_patient(patient):
-    """
-    Determine which forms are required for a patient.
-    
-    Args:
-        patient (Patient): The patient object
-        
-    Returns:
-        list: List of form names required for this patient
-    """
-    try:
-        # Use FormStatusService to get pending forms
-        service = FormStatusService()
-        forms = service.get_patient_forms(patient.id)
-        return [form['form_name'] for form in forms['pending']]
-    except Exception as e:
-        logger.error(f"Error getting required forms for patient {patient.id}: {str(e)}")
-        return []
 
 def get_current_active_form(patient, professional_id):
     """
