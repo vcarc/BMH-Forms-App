@@ -4,6 +4,7 @@ import fcntl
 import gzip
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -86,6 +87,16 @@ elif "mysql" in args:
             # The running password is made current first, so repeating the step after an interruption cannot lose it.
             self.assertIn(f"ALTER USER {name} IDENTIFIED BY '{account}-old';\nALTER USER {name} IDENTIFIED BY '{account}-new' RETAIN CURRENT PASSWORD;", sql)
         self.assertNotIn("DISCARD", sql)
+
+    def test_one_changed_password_leaves_the_other_accounts_alone(self):
+        for account in ("root", "app", "backup"):
+            with self.subTest(account):
+                result, sql = self.run_accounts(new={account: f"{account}-new"})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"IDENTIFIED BY '{account}-new' RETAIN CURRENT PASSWORD;", sql)
+                self.assertEqual(sql.count("RETAIN CURRENT PASSWORD"), 1)
+                # Setting an account's own password again changes nothing; only the backup account's is always set (it may just have been created).
+                self.assertEqual(sorted(set(re.findall(r"IDENTIFIED BY '(\w+)-old'", sql))), sorted({account, "backup"}))
 
     def test_quotes_backslashes_and_ampersands_stay_inside_the_sql_string(self):
         result, sql = self.run_accounts(new={"app": "a'b\\c&d"})

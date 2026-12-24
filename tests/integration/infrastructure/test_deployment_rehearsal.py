@@ -1073,8 +1073,8 @@ rule = parse('100/hour')
         recreate_and_check(total)
 
     def test_credentials_rotate_without_losing_access(self):
-        """The MySQL passwords and then the Redis one, on a deployed stack: deferred, interrupted after MySQL accepted the new ones, a failed start of each
-        service restored, and completed. test_cd_rollback_after_a_password_rotation_keeps_the_current_passwords changes all four in one deploy."""
+        """The MySQL passwords, then the application's alone and the Redis one alone, on a deployed stack: deferred, interrupted after MySQL accepted the
+        new ones, a failed start of each service restored, and completed. test_cd_rollback_after_a_password_rotation_keeps_the_current_passwords changes all four in one deploy."""
         old = {'root': 'synthetic-test-root', 'app': 'synthetic-test-user', 'backup': 'syntheticbackuppassword0123'}
         # Characters SQL and option files must escape, except where the host scripts require letters and digits (the backup account).
         new = {'root': 'root"two\\ & \'quoted\' $x', 'app': 'app"two\\ & \'quoted\' $x', 'backup': 'rotatedbackuppassword456789'}
@@ -1159,7 +1159,8 @@ rule = parse('100/hour')
             self.assertNotIn(password, printed)
             self.assertNotIn(password, self.docker('inspect', self.compose('ps', '-q', 'db'), self.compose('ps', '-q', 'web')))
 
-        # A retirement that stopped half way: one account still accepts an earlier password as its second one. The next deploy discards it.
+        # A retirement that stopped half way: root still accepts an earlier password as its second one. The next deploy, which changes only the
+        # application's password, discards it; root and the backup account keep their passwords.
         quoted = lambda text: "'%s'" % text.replace('\\', '\\\\').replace("'", "''")
         names = {'root': "'root'@'localhost'", 'app': "'bmh_test'@'%'"}
         for account, name in names.items():
@@ -1167,10 +1168,14 @@ rule = parse('100/hour')
             self.sql(f"ALTER USER {name} IDENTIFIED BY 'earlierpassword'; ALTER USER {name} IDENTIFIED BY {quoted(new[account])} RETAIN CURRENT PASSWORD")
         self.sql(f"ALTER USER {names['app']} DISCARD OLD PASSWORD")
         self.assertTrue(logs_in('root', 'earlierpassword'))
+        self.write_parameters(db_password='application-only')
         self.deploy(self.images[0])
         self.assertFalse(logs_in('root', 'earlierpassword'))
-        assert_accepted(new)
+        assert_accepted({**new, 'app': 'application-only'})
+        assert_accepted({'app': new['app']}, False)
         application_reaches_its_services()
+        backup_works()
+        assert_data_is_kept()
 
         # The Redis password: Redis, web and the scheduler change together, and what Redis holds stays.
         redis = lambda password, *args: self.docker('exec', self.compose('ps', '-q', 'redis'), 'redis-cli', '--user', 'bmh', '--pass', password,
