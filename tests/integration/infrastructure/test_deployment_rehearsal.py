@@ -6,7 +6,7 @@ file, the production images, a real MySQL and Redis, and the real Ansible tasks 
 AWS/staging acceptance.
 
 What the fixture still replaces, and what that leaves for staging (each is needed to run safely outside AWS):
-- MySQL's data directory is a tmpfs and Redis has no volume: the data is disposable. The second test restores a MySQL volume. Not validated here:
+- MySQL's data directory is a tmpfs and Redis has no volume: the data is disposable. keep_data_volumes gives a test the volumes. Not validated here:
   the server's real volumes and their ownership. MySQL's command is the production one, unchanged.
 - Nginx publishes 443 on a loopback port of Docker's choosing (the runner's 80 and 443 are not ours), and the client's name lookup is mapped to it.
   Not validated: the firewall, the public address, DNS. The Compose network is Docker's default one; there is no network alias: Nginx finds phpMyAdmin (a real
@@ -286,6 +286,35 @@ os.execv({real_openssl!r}, [{real_openssl!r}, *args])
             logs = subprocess.run(self.compose_command + ['logs', '--tail', '15', 'nginx', 'web'],
                 cwd=self.work, env=self.environment, capture_output=True, text=True, timeout=30)
             raise AssertionError(str(error) + '\nHTTPS diagnostics: ' + details[-2000:] + '\n' + logs.stdout[-3000:]) from None
+
+    def deploy_result(self, release, **environment):
+        """deploy.sh of `release` with the first image, for a deploy that may stop: the test reads its exit status and output."""
+        return subprocess.run(['bash', str(release / 'scripts/deploy.sh'), self.images[0]], cwd=self.work,
+                              env=dict(self.environment, **environment), capture_output=True, text=True, timeout=900, check=False)
+
+    def deploy_that_cannot_start(self, line, options):
+        """The second release with `options` added after `line` of its Compose file, which the service refuses: the deploy fails and puts the previous one back."""
+        definition = self.releases[1] / 'docker-compose.prod.yml'
+        original = definition.read_text()
+        self.assertIn(line, original)
+        definition.chmod(0o600)
+        definition.write_text(original.replace(line, line + options, 1))
+        failed = self.deploy_result(self.releases[1])
+        definition.write_text(original)
+        self.assertNotEqual(failed.returncode, 0, failed.stdout)
+        self.assertIn('restarting the previous image and configuration', failed.stderr)
+        return failed
+
+    def keep_data_volumes(self):
+        """MySQL and Redis are recreated in this test, so their data must outlive the container, as the server's volumes do. Returns the override."""
+        override = self.work / 'rehearsal.yml'
+        text = override.read_text()
+        kept = text.replace('    volumes: !reset []\n    tmpfs: [/var/lib/mysql]\n', '    volumes: !override [db_data:/var/lib/mysql]\n', 1)
+        kept = kept.replace('  redis:\n    volumes: !reset []\n', '', 1)
+        self.assertIn('db_data:/var/lib/mysql', kept)
+        self.assertNotIn('  redis:', kept)
+        override.write_text(kept)
+        return kept
 
     # ---- What Ansible does on a server, run by its own tasks ----
     def install_release(self, revision):
@@ -1043,8 +1072,9 @@ rule = parse('100/hour')
         override.write_text(text)
         recreate_and_check(total)
 
-    def credentials_rotate_without_losing_access(self):
-        """All four passwords, on the deployed stack: deferred, interrupted after MySQL accepted the new ones, a failed start restored, then completed."""
+    def test_credentials_rotate_without_losing_access(self):
+        """The MySQL passwords and then the Redis one, on a deployed stack: deferred, interrupted after MySQL accepted the new ones, a failed start of each
+        service restored, and completed. test_cd_rollback_after_a_password_rotation_keeps_the_current_passwords changes all four in one deploy."""
         old = {'root': 'synthetic-test-root', 'app': 'synthetic-test-user', 'backup': 'syntheticbackuppassword0123'}
         # Characters SQL and option files must escape, except where the host scripts require letters and digits (the backup account).
         new = {'root': 'root"two\\ & \'quoted\' $x', 'app': 'app"two\\ & \'quoted\' $x', 'backup': 'rotatedbackuppassword456789'}
@@ -1064,65 +1094,69 @@ rule = parse('100/hour')
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual(len(list((self.work / 's3').rglob('*.sql.gz'))), count + 1)
 
-        def deploy_script(release, **environment):
-            return subprocess.run(['bash', str(release / 'scripts/deploy.sh'), self.images[0]], cwd=self.work,
-                                  env=dict(self.environment, **environment), capture_output=True, text=True, timeout=900, check=False)
-
         secrets = lambda: sorted(path.name for path in (self.work / '.deploy/secrets').iterdir())
-        self.first_rollout_from_unnamed_files(deploy_script, application_reaches_its_services)
+        self.keep_data_volumes()
+        self.provision_placeholder()
+        self.first_rollout_from_unnamed_files(application_reaches_its_services)
         self.assertEqual(self.running_image(), self.images[0])
-        data = self.sql('SELECT COUNT(*) FROM cvs_member')
-        before = {service: self.compose('ps', '-q', service) for service in ('db', 'redis', 'web')}
+        self.sql("INSERT INTO cvs_member (id, id_dav, cpf, full_name) VALUES (1, 'SYN1', '000.000.000-91', 'Synthetic Rotation')")
+        assert_data_is_kept = lambda: self.assertEqual(self.sql('SELECT full_name FROM cvs_member'), 'Synthetic Rotation')
+        before = {service: self.compose('ps', '-q', service) for service in ('db', 'web')}
         first_files = secrets()
         self.write_parameters(db_root_password=new['root'], db_password=new['app'], db_backup_password=new['backup'])
 
-        # Not authorized: nothing changes, and neither does a restart of the containers, which keep the files they were created with.
-        deferred = deploy_script(self.releases[0], BMH_ALLOW_DOWNTIME='0')
+        # Not authorized: nothing changes.
+        deferred = self.deploy_result(self.releases[0], BMH_ALLOW_DOWNTIME='0')
         self.assertEqual(deferred.returncode, 75, deferred.stdout + deferred.stderr)
-        self.docker('restart', before['db'], before['web'])
-        self.data_services_healthy(before['db'], before['web'])
         assert_accepted(old)
         assert_accepted(new, False)
         application_reaches_its_services()
         backup_works()
 
-        # Interrupted after MySQL accepted the new passwords and before anything was recreated: both work, also after a restart.
+        # Interrupted after MySQL accepted the new passwords and before anything was recreated: both work, also after a restart, and the containers keep
+        # the files they were created with (both passwords log in now, so only the files show which one a container reads).
         accounts = dict(self.environment, BMH_DB_CONTAINER=before['db'])
         for _ in range(2):
             self.run_command(['bash', str(self.releases[0] / 'scripts/database-accounts.sh'), 'prepare'], cwd=self.work, env=accounts)
-        assert_accepted(old)
-        assert_accepted(new)
         self.docker('restart', before['db'], before['web'])
         self.data_services_healthy(before['db'], before['web'])
+        for service in ('db', 'web'):
+            self.assertEqual(self.docker('exec', before[service], 'cat', '/run/secrets/db_password'), old['app'], service)
+        assert_accepted(old)
+        assert_accepted(new)
         application_reaches_its_services()
         backup_works()
 
-        # MySQL is recreated and Redis fails to start with the new release's definition: Redis is restored by the active release's definition, and the
-        # application stays stopped against that mixture. Both MySQL passwords are still accepted.
-        broken = self.releases[1] / 'docker-compose.prod.yml'
-        original = broken.read_text()
-        broken.chmod(0o600)
-        broken.write_text(original.replace('      - redis-server\n', '      - redis-server\n      - --no-such-directive\n      - "1"\n', 1))
-        self.assertNotEqual(broken.read_text(), original)
-        failed = deploy_script(self.releases[1])
-        self.assertNotEqual(failed.returncode, 0, failed.stdout)
-        self.assertIn('restarting the previous image and configuration', failed.stderr)
-        self.assertEqual(self.docker('inspect', '-f', '{{.State.Health.Status}}', self.compose('ps', '-q', 'redis')), 'healthy')
+        # MySQL crash-loops with the new definition: the previous one is restored with the running application, and both passwords still work.
+        crashed = self.deploy_that_cannot_start('      --innodb-log-buffer-size=16M\n', '      --no-such-option\n')
+        db = self.compose('ps', '-q', 'db')
+        self.data_services_healthy(db)
+        self.assertEqual(self.state(db, '.HostConfig.RestartPolicy.Name'), 'unless-stopped')
         assert_accepted(old)
         assert_accepted(new)
-        broken.write_text(original)
+        application_reaches_its_services()
+        assert_data_is_kept()
+
+        # MySQL is recreated and Redis fails to start with the new release's definition: Redis is restored by the active release's definition, and the
+        # application stays stopped against that mixture. Both MySQL passwords are still accepted.
+        failed = self.deploy_that_cannot_start('      - redis-server\n', '      - --no-such-directive\n      - "1"\n')
+        self.assertEqual(self.state(self.compose('ps', '-q', 'redis'), '.State.Health.Status'), 'healthy')
+        self.assertEqual(self.compose('ps', '-q', '--status', 'running', 'web'), '')
+        assert_accepted(old)
+        assert_accepted(new)
 
         # The next deploy completes it: the application runs on the new passwords, the old ones are gone and so are their files.
-        completed = deploy_script(self.releases[0])
+        completed = self.deploy_result(self.releases[0])
         self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
         assert_accepted(new)
         assert_accepted(old, False)
         application_reaches_its_services()
         backup_works()
-        self.assertEqual(self.sql('SELECT COUNT(*) FROM cvs_member'), data)
+        assert_data_is_kept()
         self.assertEqual(len(secrets()), len(first_files), secrets())
+        printed = ''.join(result.stdout + result.stderr for result in (deferred, crashed, failed, completed))
         for password in [*new.values(), *old.values()]:
-            self.assertNotIn(password, deferred.stdout + deferred.stderr + failed.stdout + failed.stderr + completed.stdout + completed.stderr)
+            self.assertNotIn(password, printed)
             self.assertNotIn(password, self.docker('inspect', self.compose('ps', '-q', 'db'), self.compose('ps', '-q', 'web')))
 
         # A retirement that stopped half way: one account still accepts an earlier password as its second one. The next deploy discards it.
@@ -1152,28 +1186,7 @@ rule = parse('100/hour')
         self.assertIn('NOAUTH', refused.stdout)
         application_reaches_its_services()
 
-        # MySQL crash-loops with the new definition while a password change is pending: the previous definition is restored with the running application, both
-        # passwords still work, and the next deploy of the good release completes the change.
-        self.write_parameters(db_password='rotated after a failed start')
-        broken.chmod(0o600)
-        broken.write_text(original.replace('      --innodb-log-buffer-size=16M\n', '      --innodb-log-buffer-size=16M\n      --no-such-option\n', 1))
-        self.assertNotEqual(broken.read_text(), original)
-        failed = deploy_script(self.releases[1])
-        broken.write_text(original)
-        self.assertNotEqual(failed.returncode, 0, failed.stdout)
-        self.assertIn('restarting the previous image and configuration', failed.stderr)
-        db = self.compose('ps', '-q', 'db')
-        self.data_services_healthy(db)
-        self.assertEqual(self.state(db, '.HostConfig.RestartPolicy.Name'), 'unless-stopped')
-        self.assertTrue(logs_in('app', new['app']))
-        self.assertTrue(logs_in('app', 'rotated after a failed start'))
-        self.assertEqual(self.sql('SELECT COUNT(*) FROM cvs_member'), data)
-        self.deploy(self.images[0])
-        self.assertTrue(logs_in('app', 'rotated after a failed start'))
-        self.assertFalse(logs_in('app', new['app']))
-        application_reaches_its_services()
-
-    def first_rollout_from_unnamed_files(self, deploy_script, application_reaches_its_services):
+    def first_rollout_from_unnamed_files(self, application_reaches_its_services):
         """A server that last ran a release without configuration revisions: its containers mount the unnamed files. A password change is refused there, a
         failed data service is put back on those files, and the same release then moves to revisions without touching them."""
         secrets = self.work / '.deploy/secrets'
@@ -1191,7 +1204,7 @@ rule = parse('100/hour')
 
         # Configure of the new release names revisions; a changed database password is refused and nothing changes.
         self.write_parameters(db_password='changedtooearly')
-        refused = deploy_script(self.releases[0])
+        refused = self.deploy_result(self.releases[0])
         self.assertNotEqual(refused.returncode, 0, refused.stdout)
         self.assertIn('before this server ran a release with configuration revisions', refused.stderr)
         self.assertEqual((label('db'), label('redis')), ('', ''))
@@ -1199,18 +1212,11 @@ rule = parse('100/hour')
         self.write_parameters(db_password='synthetic-test-user')
 
         # Redis fails to start with the new definition: the previous one comes back, reading the unnamed files.
-        broken = self.releases[1] / 'docker-compose.prod.yml'
-        original = broken.read_text()
-        broken.chmod(0o600)
-        broken.write_text(original.replace('      - redis-server\n', '      - redis-server\n      - --no-such-directive\n      - "1"\n', 1))
-        failed = deploy_script(self.releases[1])
-        broken.write_text(original)
-        self.assertNotEqual(failed.returncode, 0, failed.stdout)
-        self.assertIn('restarting the previous image and configuration', failed.stderr)
+        self.deploy_that_cannot_start('      - redis-server\n', '      - --no-such-directive\n      - "1"\n')
         self.assertEqual(self.state(self.compose('ps', '-q', 'redis'), '.State.Health.Status'), 'healthy')
         self.assertEqual(label('redis'), '')
 
-        completed = deploy_script(self.releases[0])
+        completed = self.deploy_result(self.releases[0])
         self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
         self.assertEqual((label('db'), label('redis')), (self.environment['DB_CONFIG_REVISION'], self.environment['REDIS_CONFIG_REVISION']))
         self.assertEqual(sorted(path.name for path in secrets.iterdir() if not re.search(r'\.r[0-9a-f]{16}$', path.name)), unnamed)
@@ -1379,10 +1385,7 @@ os.execv({shutil.which('sudo')!r}, ['sudo', *args])
     def test_cd_rollback_after_a_password_rotation_keeps_the_current_passwords(self):
         """The release that rotated the passwords succeeds, so the old ones are discarded, and then fails the acceptance check. The rollback runs no
         Configure: the previous release must come back on the files and revisions already on the server."""
-        override = self.work / 'rehearsal.yml'
-        # MySQL is recreated, so its database must outlive the container, as the server's volume does.
-        override.write_text(override.read_text().replace('    volumes: !reset []\n    tmpfs: [/var/lib/mysql]\n',
-                                                         '    volumes: !override [db_data:/var/lib/mysql]\n', 1))
+        self.keep_data_volumes()
         repository, commits, releases = self.cd_releases('')
         status, _, output = self.run_cd_job(repository, commits[0], *releases[0])
         self.assertEqual(status, 'success', output[-6000:])
@@ -1612,15 +1615,9 @@ with app.app_context():
             self.assertIn('Serviço temporariamente indisponível', response.read().decode())
 
     def test_database_and_redis_setting_changes_are_applied_and_an_unchanged_definition_is_left_alone(self):
+        # Redis starts as the redis user, without capabilities and read-only, over data that is already there.
+        volume_text = self.keep_data_volumes()
         override = self.work / 'rehearsal.yml'
-        text = override.read_text()
-        # Keep the database files through the restart, as the server's volume does.
-        volume_text = text.replace('    volumes: !reset []\n    tmpfs: [/var/lib/mysql]\n', '    volumes: !override [db_data:/var/lib/mysql]\n', 1)
-        # Keep Redis's volume as well: it starts as the redis user, without capabilities and read-only, over data that is already there.
-        volume_text = volume_text.replace('  redis:\n    volumes: !reset []\n', '', 1)
-        self.assertNotEqual(volume_text, text)
-        self.assertNotIn('  redis:', volume_text)
-        override.write_text(volume_text)
         services = ('db', 'redis', 'nginx', 'phpmyadmin')
         containers = lambda: {service: self.compose('ps', '-q', service) for service in services}
         # The state a failed staging deploy left: the placeholder an older version wrote as the deploy user, which the hardened Nginx cannot read.
@@ -1674,8 +1671,7 @@ with app.app_context():
         override.write_text(changed)
         # As CD runs it without "Allow planned downtime": deferred before anything is stopped, with the requirement on one line.
         web = self.compose('ps', '-q', 'web')
-        deferred = subprocess.run(['bash', str(self.releases[0] / 'scripts/deploy.sh'), self.images[0]], cwd=self.work,
-                                  env=dict(self.environment, BMH_ALLOW_DOWNTIME='0'), capture_output=True, text=True, timeout=600, check=False)
+        deferred = self.deploy_result(self.releases[0], BMH_ALLOW_DOWNTIME='0')
         self.assertEqual(deferred.returncode, 75, deferred.stdout + deferred.stderr)
         self.assertIn('BMH-MAINTENANCE: {"release": ', deferred.stdout)
         self.assertEqual(containers(), first)
@@ -1695,7 +1691,3 @@ with app.app_context():
         self.assertEqual(self.running_image(), self.images[0])
         self.deploy(self.images[0])
         self.assertEqual(containers(), second)
-        # Back to the production definition of both (their commands are no longer overridden) before the rotation.
-        override.write_text(volume_text)
-        self.deploy(self.images[0])
-        self.credentials_rotate_without_losing_access()
