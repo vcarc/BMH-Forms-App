@@ -15,8 +15,6 @@ from tests.support import fake_backup_cli
 from tests.support.deploy_harness import OTHER_PIN, PLACEHOLDER_PIN
 
 ROOT = Path(__file__).resolve().parents[3]
-KEY = "mysql/daily/bmh-staging-2030-01-01-00-00-3fa9c2d1.sql.gz"
-OLD_KEY = "mysql/daily/20300101T000000Z-" + "a" * 32 + ".sql.gz"
 DUMP = fake_backup_cli.GOOD_DUMP.encode()
 
 
@@ -210,7 +208,7 @@ class BackupScriptTests(unittest.TestCase):
         self.run_script("backup.sh", "manual")
         (self.work / "s3/mysql/manual").mkdir(parents=True, exist_ok=True)
         key = [p for p in self.uploaded()][0]
-        self.run_script("restore.sh", str(key), FAKE_TABLES="0", AWS_PROFILE="operator-restore")
+        self.run_script("restore.sh", str(self.work / "s3" / key), FAKE_TABLES="0")
         commands = [c for c in self.calls("docker") if c[0] == "exec" and c[2] != "test"]
         self.assertTrue(commands)
         backup_calls = [c for c in commands if "--defaults-extra-file=/run/secrets/mysql_backup_cnf" in c]
@@ -295,35 +293,11 @@ class BackupScriptTests(unittest.TestCase):
         self.assertNotEqual(self.run_script("backup.sh", "daily", BMH_BACKUP_BUCKET="").returncode, 0)
         self.assertEqual(self.calls(), [])
 
-    def restore_setup(self):
-        (self.work / "s3" / "mysql/daily").mkdir(parents=True)
-        (self.work / "s3" / KEY).write_bytes(gzip.compress(DUMP))
-
-    def test_restore_imports_into_an_empty_database_with_the_operator_profile(self):
-        self.restore_setup()
-        result = self.run_script("restore.sh", KEY, FAKE_TABLES="0", AWS_PROFILE="operator-restore")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual((self.work / "imported.sql").read_bytes(), DUMP)
-        [download] = self.calls("aws")
-        self.assertNotIn("--profile", download)
-        self.assertIn("s3://synthetic-bucket/" + KEY, download)
-        self.assertEqual(list(self.work.glob("bmh-restore.*")), [])
-
-    def test_restore_refuses_a_non_empty_database_before_downloading(self):
-        self.restore_setup()
-        result = self.run_script("restore.sh", KEY, FAKE_TABLES="3", AWS_PROFILE="operator-restore")
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("not empty", result.stderr)
-        self.assertEqual(self.calls("aws"), [])
-        self.assertFalse((self.work / "imported.sql").exists())
-
     def test_restore_stops_when_the_table_count_fails_or_the_import_fails(self):
-        self.restore_setup()
-        failed = self.run_script("restore.sh", KEY, FAKE_QUERY_FAIL="1", AWS_PROFILE="operator-restore")
+        failed = self.run_script("restore.sh", self.local_dump(), FAKE_QUERY_FAIL="1")
         self.assertNotEqual(failed.returncode, 0)
-        self.assertEqual(self.calls("aws"), [])
         self.assertFalse((self.work / "imported.sql").exists())
-        broken = self.run_script("restore.sh", KEY, FAKE_TABLES="0", FAKE_IMPORT_FAIL="1", AWS_PROFILE="operator-restore")
+        broken = self.run_script("restore.sh", self.local_dump(), FAKE_TABLES="0", FAKE_IMPORT_FAIL="1")
         self.assertEqual(broken.returncode, 1)
         self.assertIn("partly restored", broken.stderr)
 
@@ -341,63 +315,10 @@ class BackupScriptTests(unittest.TestCase):
         [key] = self.uploaded()
         self.assertRegex(str(key), r"^mysql/manual/bmh-prod-\d{4}(-\d{2}){4}-[a-f0-9]{8}\.sql\.gz$")
 
-    def test_restore_accepts_the_new_and_the_old_key_shape(self):
-        for key in (KEY, OLD_KEY,
-                    "mysql/pre-migration/bmh-prod-2030-12-31-23-59-3fa9c2d1.sql.gz",
-                    "mysql/manual/bmh-staging-2030-01-01-00-00-3fa9c2d1.sql.gz"):
-            with self.subTest(key=key):
-                (self.work / "s3" / key).parent.mkdir(parents=True, exist_ok=True)
-                (self.work / "s3" / key).write_bytes(gzip.compress(DUMP))
-                result = self.run_script("restore.sh", key, FAKE_TABLES="0", AWS_PROFILE="x")
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual((self.work / "imported.sql").read_bytes(), DUMP)
-
-    def test_restore_refuses_keys_of_the_wrong_shape(self):
-        self.restore_setup()
-        for key in ("mysql/weekly/20300101T000000Z-" + "a" * 32 + ".sql.gz",
-                    "mysql/daily/20300101T000000Z-" + "A" * 32 + ".sql.gz",
-                    "mysql/daily/20300101T000000Z-" + "a" * 31 + ".sql.gz",
-                    "mysql/weekly/bmh-staging-2030-01-01-00-00-3fa9c2d1.sql.gz",
-                    "mysql/daily/bmh-staging-2030-01-01-00-00-00-3fa9c2d1.sql.gz",
-                    "mysql/daily/bmh-staging-2030-01-01-00-00-3FA9C2D1.sql.gz",
-                    "mysql/daily/bmh-staging-2030-01-01-00-00-3fa9c2d.sql.gz",
-                    "mysql/daily/bmh-staging-2030-01-01-00-00-3fa9c2d1a.sql.gz",
-                    "mysql/daily/bmh-dev-2030-01-01-00-00-3fa9c2d1.sql.gz",
-                    "mysql/daily/bmh-Staging-2030-01-01-00-00-3fa9c2d1.sql.gz",
-                    "mysql/daily/BMH-staging-2030-01-01-00-00-3fa9c2d1.sql.gz",
-                    "mysql/daily/bmh-staging-2030-1-01-00-00-3fa9c2d1.sql.gz",
-                    "mysql/daily/bmh-staging-2030-01-01-00-00-3fa9c2d1.sql",
-                    "mysql/daily/../daily/bmh-staging-2030-01-01-00-00-3fa9c2d1.sql.gz",
-                    "mysql/daily/bmh-staging-2030-01-01-00-00-3fa9c2d1.sql.gz/../x.sql.gz",
-                    "mysql/daily/x/bmh-staging-2030-01-01-00-00-3fa9c2d1.sql.gz",
-                    "other/daily/bmh-staging-2030-01-01-00-00-3fa9c2d1.sql.gz",
-                    "x/mysql/daily/bmh-staging-2030-01-01-00-00-3fa9c2d1.sql.gz",
-                    "mysql/daily/bmh-staging-2030-01-01-00-00-3fa9c2d1.sql.gz\n"):
-            with self.subTest(key=key):
-                result = self.run_script("restore.sh", key, FAKE_TABLES="0", AWS_PROFILE="x")
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn("Not a backup key", result.stderr)
-                self.assertEqual(self.calls("aws"), [])
-
-    def test_restore_needs_a_profile_and_a_backup_key(self):
-        self.restore_setup()
-        env = {k: v for k, v in self.env.items() if k != "AWS_PROFILE"}
-        self.env = env
-        self.assertNotEqual(self.run_script("restore.sh", KEY, FAKE_TABLES="0").returncode, 0)
-        self.assertNotEqual(self.run_script("restore.sh", "../etc/passwd", FAKE_TABLES="0", AWS_PROFILE="x").returncode, 0)
-        self.assertEqual(self.calls("aws"), [])
-
     def local_dump(self, content=DUMP, name="move.sql.gz"):
         path = self.work / name
         path.write_bytes(gzip.compress(content))
         return str(path)
-
-    def test_restore_refuses_a_bad_download_before_importing(self):
-        (self.work / "s3" / "mysql/daily").mkdir(parents=True)
-        (self.work / "s3" / KEY).write_bytes(b"not gzip")
-        result = self.run_script("restore.sh", KEY, FAKE_TABLES="0", AWS_PROFILE="operator-restore")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertFalse((self.work / "imported.sql").exists())
 
     def test_restore_imports_a_local_file_with_no_aws_settings(self):
         env = {k: v for k, v in self.env.items() if k not in ("AWS_PROFILE", "BMH_BACKUP_BUCKET", "BMH_BACKUP_REGION")}
@@ -407,9 +328,8 @@ class BackupScriptTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.work / "imported.sql").read_bytes(), DUMP)
         self.assertEqual(self.calls("aws"), [])
-        # Read in place: nothing is copied, and the operator's file stays.
+        # Read in place: the operator's file stays.
         self.assertTrue(Path(path).exists())
-        self.assertEqual(list(self.work.glob("bmh-restore.*")), [])
 
     def test_restore_refuses_an_incomplete_or_other_schema_dump_before_importing(self):
         complete = fake_backup_cli.GOOD_DUMP
@@ -431,16 +351,22 @@ class BackupScriptTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertFalse((self.work / "imported.sql").exists())
 
-    def test_a_relative_path_is_a_key_and_a_missing_local_file_is_refused(self):
-        self.local_dump()
-        result = self.run_script("restore.sh", "move.sql.gz", FAKE_TABLES="0", AWS_PROFILE="x")
-        self.assertIn("Not a backup key", result.stderr)
-        result = self.run_script("restore.sh", str(self.work / "missing.sql.gz"), FAKE_TABLES="0")
-        self.assertIn("Cannot read the dump file", result.stderr)
-        self.assertEqual(self.calls("aws"), [])
+    def test_restore_takes_only_the_full_path_of_a_readable_sql_gz_file(self):
+        path = self.local_dump()
+        plain = self.work / "move.sql"
+        plain.write_bytes(DUMP)
+        # A backup key of S3 is refused like any other relative path, also when a restore profile is set.
+        for source, message in ((Path(path).name, "Not the full path"), (str(plain), "Not the full path"), ("", "Not the full path"),
+                                ("mysql/daily/bmh-staging-2030-01-01-00-00-3fa9c2d1.sql.gz", "Not the full path"),
+                                (str(self.work / "missing.sql.gz"), "Cannot read the dump file")):
+            with self.subTest(source=source):
+                result = self.run_script("restore.sh", source, FAKE_TABLES="0", AWS_PROFILE="x")
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(message, result.stderr)
+        self.assertEqual(self.calls(), [])
         self.assertFalse((self.work / "imported.sql").exists())
 
-    def test_restore_refuses_a_non_empty_database_for_a_local_file_too(self):
+    def test_restore_refuses_a_non_empty_database(self):
         result = self.run_script("restore.sh", self.local_dump(), FAKE_TABLES="3")
         self.assertEqual(result.returncode, 1)
         self.assertIn("not empty", result.stderr)

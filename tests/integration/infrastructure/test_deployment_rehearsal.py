@@ -702,6 +702,7 @@ with app.app_context():
 
     def restore_through_current(self, key, context):
         """The operator's procedure of scripts/restore.sh, command by command, on the deployed stack and the backup just taken."""
+        dump = str(self.work / 's3' / key)   # the file the operator downloads from S3 (the double) and copies to the server
         rows = self.synthetic_rows()
         marker = self.work / '.deploy/restore-in-progress'
         services = self.running_services
@@ -726,7 +727,7 @@ with app.app_context():
         with self.subTest('the data is intact'):
             self.assertEqual(self.restored_data(), data_before)
         with self.subTest('a restore is refused because maintenance was not entered'):
-            refused = self.run_through_current('restore.sh', key, AWS_PROFILE='bmh-restore-staging')
+            refused = self.run_through_current('restore.sh', dump)
             self.assertNotEqual(refused.returncode, 0)
             self.assertIn('Run scripts/restore.sh maintenance-on first', refused.stderr)
         (self.work / 'fail-counts.json').unlink(missing_ok=True)
@@ -743,15 +744,15 @@ with app.app_context():
         with self.assertRaises(AssertionError) as refused:
             self.deploy(self.images[0])
         self.assertIn('A database restore did not finish', str(refused.exception))
-        not_empty = self.run_through_current('restore.sh', key, AWS_PROFILE='bmh-restore-staging')
+        not_empty = self.run_through_current('restore.sh', dump)
         self.assertNotEqual(not_empty.returncode, 0)
         self.assertIn('is not empty; nothing was restored', not_empty.stderr)
-        # 2. The operator empties the database on purpose, as MySQL root, then restores the backup from S3 (the double) with the restore profile. The database is
+        # 2. The operator empties the database on purpose, as MySQL root, then restores the backup file. The database is
         # recreated as it was created (character set, collation, no default encryption), which is what a real restore needs.
         database = self.compose('ps', '-q', 'db')
         self.docker('exec', database, 'mysql', '--defaults-extra-file=/run/secrets/mysql_root_cnf', '-e',
                     "DROP DATABASE bmh_db; CREATE DATABASE bmh_db DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT ENCRYPTION='N'")
-        restored = self.run_through_current('restore.sh', key, AWS_PROFILE='bmh-restore-staging')
+        restored = self.run_through_current('restore.sh', dump)
         self.assertEqual(restored.returncode, 0, restored.stdout + restored.stderr)
         self.assertIn('Restore complete', restored.stdout)
         # The application stays stopped, with the marker, until the documented deploy.

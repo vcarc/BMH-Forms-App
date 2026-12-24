@@ -3,7 +3,7 @@
 Install one with install(directory, name): a wrapper named `aws` or `docker` that runs this file.
 Every call is appended to $FAKE_LOG as one JSON line. Nothing here touches the network.
 
-aws    `s3 cp` copies between a local file and the folder $FAKE_S3; `cloudwatch put-metric-data` only logs.
+aws    `s3 cp` copies a local file to the folder $FAKE_S3 (nothing here downloads); `cloudwatch put-metric-data` only logs.
 docker `ps` prints one container id (with --format, the services in $FAKE_RUNNING_SERVICES, comma separated); `exec` plays MySQL: the number of tables is $FAKE_TABLES, mysqldump
        prints a dump chosen by $FAKE_DUMP (good, truncated, no-tables, fail, fail-after-output), and an import is saved to $FAKE_IMPORT.
        $FAKE_QUERY_FAIL makes a table count fail and $FAKE_IMPORT_FAIL makes the import fail.
@@ -40,13 +40,9 @@ def fake_aws(args):
         sys.exit(1)
     if "s3" in args:
         source, target = args[args.index("cp") + 1:args.index("cp") + 3]
-        remote = Path(os.environ["FAKE_S3"])
-        if target.startswith("s3://"):
-            destination = remote / target.split("/", 3)[3]
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source, destination)
-        else:
-            shutil.copyfile(remote / source.split("/", 3)[3], target)
+        destination = Path(os.environ["FAKE_S3"]) / target.split("/", 3)[3]
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, destination)
 
 
 def fake_curl(args):

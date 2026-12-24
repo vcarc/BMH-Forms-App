@@ -191,13 +191,13 @@ DO INSERT INTO restore_audit VALUES ('event-fired');
 
             # A database that still has tables is never overwritten.
             marker.touch()
-            refused = script("restore.sh", str(key), AWS_PROFILE="synthetic-restore")
+            refused = script("restore.sh", str(work / "s3" / key))
             self.assertEqual(refused.returncode, 1)
             self.assertIn("not empty", refused.stderr)
 
             # Emptied on purpose, as an operator would after a disaster; the restore must then reproduce everything.
             self.sql("mysql", "DROP DATABASE bmh_db; CREATE DATABASE bmh_db;")
-            restored = script("restore.sh", str(key), AWS_PROFILE="synthetic-restore")
+            restored = script("restore.sh", str(work / "s3" / key))
             self.assertEqual(restored.returncode, 0, restored.stderr)
             after = self.docker("exec", self.container, "mysqldump", "--defaults-extra-file=/run/secrets/mysql_root_cnf",
                                 "--skip-comments", "--hex-blob", "--skip-masking-policies",
