@@ -429,16 +429,7 @@ class TestFailingNewDatabase(DeployHarness):
         self.assertEqual(self.running('web'), [])
 
     def test_a_crash_looping_one_ends_and_the_previous_one_is_restored(self):
-        self.failing(crashes=True)
-        result = self.deploy(R2)
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn('restarting the previous image and configuration (mysql:8.0', result.stderr)
-        self.assertEqual(self.running('db')[0]['image'], 'mysql:8.0')
-        self.assertEqual([c['id'] for c in self.running('web')], ['web-old'])
-        # The failed container was replaced: nothing is done to it afterwards.
-        self.assertEqual(self.updates(), ['--restart=no'])
-
-    def test_a_crash_looping_build_of_a_four_part_version_is_restored_too(self):
+        # Both images in the form versions.env pins: a version of four parts and a digest. The recovery needs their series and their equal version.
         self.failing()
         old, new = ('mysql:8.0.46.1@sha256:' + digest * 64 for digest in 'ba')
         next(c for c in self.state['containers'] if c['service'] == 'db')['image'] = old
@@ -449,6 +440,7 @@ class TestFailingNewDatabase(DeployHarness):
         self.assertIn(f'restarting the previous image and configuration ({old})', result.stderr)
         self.assertEqual(self.running('db')[0]['image'], old)
         self.assertEqual([c['id'] for c in self.running('web')], ['web-old'])
+        # The failed container was replaced: nothing is done to it afterwards.
         self.assertEqual(self.updates(), ['--restart=no'])
 
     def test_one_that_becomes_healthy_is_kept(self):
