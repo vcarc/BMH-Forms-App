@@ -1,8 +1,9 @@
 # Terraform for staging and prod, each with its own root and state. A pull request only plans; Apply and Destroy are manual runs from main.
+# Infrastructure code that reaches main is planned too, and one issue per environment says what is not applied yet. Nothing is applied by that.
 # Staging: Plan, Apply, Destroy. Prod: Plan, Apply. This workflow is independent of CD.
 
 name: Infra - Terraform
-run-name: "${{ github.event_name == 'pull_request' && format('PR #{0}', github.event.pull_request.number) || inputs.environment }}: Terraform ${{ inputs.action || 'Plan' }}"
+run-name: "${{ github.event_name == 'pull_request' && format('PR #{0}', github.event.pull_request.number) || inputs.environment || 'main' }}: Terraform ${{ inputs.action || 'Plan' }}"
 
 'on':
   pull_request:
@@ -13,6 +14,15 @@ run-name: "${{ github.event_name == 'pull_request' && format('PR #{0}', github.e
       - .github/workflows/infra.yml
       - .github/actions/infra-setup/**
       - versions.env
+  # Only what Terraform applies, with the provider lock files. infra/bootstrap is applied by hand, so it only gets a reminder.
+  push:
+    branches: [main]
+    paths:
+      - infra/environments/**
+      - infra/modules/**
+      - infra/bootstrap/**
+      - '!infra/**/*.md'
+      - '!infra/**/tests/**'
   workflow_dispatch:
     inputs:
       environment:
@@ -29,9 +39,10 @@ run-name: "${{ github.event_name == 'pull_request' && format('PR #{0}', github.e
         description: Plan previews; Apply creates and updates; Destroy removes everything Terraform created in staging (never prod).
 
 # A pull request plan never waits for a deploy and a newer push replaces it. Every manual run holds the same lock as the deploy job,
-# from plan to apply, so a plan, an apply and a deploy of one environment never overlap.
+# from plan to apply, so a plan, an apply and a deploy of one environment never overlap. A push to main stays out of that group: GitHub keeps
+# one waiting run per group, so it could replace a waiting deploy. Terraform's own state lock keeps its plan apart from an apply.
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('plan-pr-{0}', github.event.pull_request.number) || format('{0}-host', inputs.environment) }}
+  group: ${{ github.event_name == 'pull_request' && format('plan-pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && format('plan-{0}', github.run_id) || format('{0}-host', inputs.environment) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -58,14 +69,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # A pull request plans both environments because both may use a changed module; a manual run plans the one chosen.
-        environment: ${{ fromJSON(github.event_name == 'pull_request' && '["staging","prod"]' || format('["{0}"]', inputs.environment)) }}
+        # A pull request or a push plans both environments because both may use a changed module; a manual run plans the one chosen.
+        environment: &environments ${{ fromJSON(github.event_name != 'workflow_dispatch' && '["staging","prod"]' || format('["{0}"]', inputs.environment)) }}
     env:
       ENVIRONMENT: ${{ matrix.environment }}
       ACTION: ${{ inputs.action || 'Plan' }}
       TF_ROOT: infra/environments/${{ matrix.environment }}
     outputs:
       changes: ${{ steps.plan.outputs.changes }}
+      # One output per environment: the jobs of a matrix share their outputs.
+      staging: ${{ steps.pending.outputs.staging }}
+      prod: ${{ steps.pending.outputs.prod }}
     steps:
       # Before anything authenticates to AWS.
       - name: Check Permissions
@@ -79,20 +93,24 @@ jobs:
             exit 1
           fi
 
-      - name: Checkout
+      - &checkout
+        name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Setup Terraform
+      - &setup
+        name: Setup Terraform
         uses: ./.github/actions/infra-setup
         with:
           role: plan
 
-      - name: Plan
+      - &plan
+        name: Plan
         id: plan
         run: |
-          args=(-out="$RUNNER_TEMP/tfplan")
+          # Another run may hold the state lock for a moment: wait for it instead of failing.
+          args=(-out="$RUNNER_TEMP/tfplan" -lock-timeout=5m)
           if [ "$ACTION" = Destroy ]; then args+=(-destroy); fi
           # A pull request previews the code against the saved state: no refresh, so it ignores the firewall a running deploy opens,
           # and no lock, so it never blocks a deploy. Its plan is never applied.
@@ -130,6 +148,33 @@ jobs:
             echo '</details>'
           } >> "$GITHUB_STEP_SUMMARY"
 
+      # What the issue will say: "none", "unprovisioned" or Terraform's own counts, never a value of the plan. Nothing is written when any of it fails.
+      # An Apply with changes is judged by the plan that follows it (job confirm).
+      - &pending
+        name: Classify Pending Changes
+        id: pending
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.plan.outcome == 'success' && (env.ACTION == 'Plan' || steps.plan.outputs.changes == 'false') }}
+        env:
+          CHANGES: ${{ steps.plan.outputs.changes }}
+        run: |
+          if [ "$CHANGES" = false ]; then
+            pending=none
+          elif terraform -chdir="$TF_ROOT" show -json "$RUNNER_TEMP/tfplan" \
+              | jq -e '[.resource_changes[]? | select(.mode == "managed") | .change.actions] | length > 0 and all(. == ["create"])' > /dev/null; then
+            # Everything would be new. As in the CD deploy, only AWS saying that the server does not exist means "not created"; any other error fails.
+            if aws lightsail get-instance --instance-name "bmh-$ENVIRONMENT" --region "$AWS_REGION" > /dev/null 2> "$RUNNER_TEMP/aws.err"; then
+              echo "::error::AWS has a server bmh-$ENVIRONMENT that Terraform's state does not list. Fix the state before any Apply."
+              exit 1
+            elif ! grep -q NotFoundException "$RUNNER_TEMP/aws.err"; then
+              echo "::error::AWS could not say whether bmh-$ENVIRONMENT exists: $(head -c 300 "$RUNNER_TEMP/aws.err")"
+              exit 1
+            fi
+            pending=unprovisioned
+          else
+            pending=$(terraform -chdir="$TF_ROOT" show -no-color "$RUNNER_TEMP/tfplan" | sed -n 's/^Plan: \(.*\)\.$/\1/p')
+          fi
+          echo "$ENVIRONMENT=${pending:-only output values change}" >> "$GITHUB_OUTPUT"
+
       # Only an Apply or Destroy needs the plan again. The plan can hold sensitive values, so it is kept for one day and never uploaded for a preview.
       - name: Upload Plan
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.action != 'Plan' && steps.plan.outputs.changes == 'true' }}
@@ -156,10 +201,7 @@ jobs:
       ENVIRONMENT: ${{ inputs.environment }}
       TF_ROOT: infra/environments/${{ inputs.environment }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
       - name: Setup Terraform
         uses: ./.github/actions/infra-setup
@@ -174,4 +216,121 @@ jobs:
           path: ${{ runner.temp }}
 
       - name: Apply
-        run: terraform -chdir="$TF_ROOT" apply "$RUNNER_TEMP/tfplan"
+        run: terraform -chdir="$TF_ROOT" apply -lock-timeout=5m "$RUNNER_TEMP/tfplan"
+
+  # An apply that ended well is not proof that nothing is left: plan again, with the read-only role.
+  confirm:
+    name: Confirm Apply
+    needs: apply
+    if: ${{ inputs.action == 'Apply' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      ENVIRONMENT: ${{ inputs.environment }}
+      ACTION: Plan
+      TF_ROOT: infra/environments/${{ inputs.environment }}
+    outputs:
+      staging: ${{ steps.pending.outputs.staging }}
+      prod: ${{ steps.pending.outputs.prod }}
+    steps:
+      - *checkout
+      - *setup
+      - *plan
+      - *pending
+
+  # This job and the next are the only ones that can write to issues. They run on main alone and hold no AWS role.
+  report:
+    name: Report Unapplied Changes
+    needs: [plan, apply, confirm]
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && inputs.action != 'Destroy' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      issues: write
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: *environments
+    steps:
+      # One issue per environment, assigned to the repository owner (which notifies them). Only a plan that found nothing closes it; a failed plan says so and
+      # leaves it open. Anyone may use the same title, so only the workflow's own issue counts.
+      - name: Update Infrastructure Issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ENVIRONMENT: ${{ matrix.environment }}
+          TITLE: "Unapplied infrastructure changes: ${{ matrix.environment }}"
+          PENDING: ${{ needs.confirm.outputs[matrix.environment] || needs.plan.outputs[matrix.environment] }}
+          ASSIGNEE: ${{ github.repository_owner }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          # A later run on main for this environment has newer code or a newer state and reports by itself. A re-run keeps its old number, so it is older too.
+          newer=$(gh api "repos/$GH_REPO/actions/workflows/infra.yml/runs?branch=main&per_page=100" --jq '[.workflow_runs[]
+            | select(.run_number > (env.GITHUB_RUN_NUMBER | tonumber) and .conclusion != "cancelled")
+            | select(.event == "push" or (.event == "workflow_dispatch" and (.display_title | startswith(env.ENVIRONMENT + ": "))))] | length')
+          if [ "$newer" != 0 ]; then echo "A newer run reports $ENVIRONMENT; nothing was changed."; exit 0; fi
+
+          number=$(gh issue list --state open --limit 200 --json number,title,author \
+            --jq 'map(select(.title == env.TITLE and .author.login == "app/github-actions")) | .[0].number // empty')
+          case "$PENDING" in
+            none)
+              if [ -n "$number" ]; then gh issue close "$number" --comment "A plan of \`$GITHUB_SHA\` found nothing left to apply: $RUN_URL"; fi ;;
+            unprovisioned)
+              echo "$ENVIRONMENT has not been created, so nothing is pending there. An open issue stays as it is." ;;
+            '')
+              failed="The plan of \`$GITHUB_SHA\` for $ENVIRONMENT did not finish, so it is not known what is left to apply. See the failed step: $RUN_URL"
+              if [ -n "$number" ]; then gh issue comment "$number" --body "$failed"
+              else gh issue create --title "$TITLE" --body "$failed" --assignee "$ASSIGNEE"; fi ;;
+            *)
+              marker="<!-- $GITHUB_SHA: $PENDING -->"
+              printf '%s\n' "The infrastructure code on main is not fully applied to **$ENVIRONMENT**." '' \
+                "- **Changes:** $PENDING" "- **Commit:** $GITHUB_SHA" "- **Plan:** $RUN_URL" '' \
+                "To apply it, run Infra - Terraform from main for $ENVIRONMENT: Plan to review, then Apply. This issue closes when a plan finds nothing left." '' \
+                "A deploy that was running may show as one change, the firewall ports it opens for a moment. Run Plan again to check." '' "$marker" > "$RUNNER_TEMP/body.md"
+              if [ -z "$number" ]; then
+                gh issue create --title "$TITLE" --body-file "$RUNNER_TEMP/body.md" --assignee "$ASSIGNEE"
+              else
+                previous=$(gh issue view "$number" --json body --jq .body)
+                gh issue edit "$number" --body-file "$RUNNER_TEMP/body.md"
+                if ! grep -qF "$marker" <<< "$previous"; then gh issue comment "$number" --body "The pending changes were updated ($PENDING): $RUN_URL"; fi
+              fi ;;
+          esac
+
+  bootstrap:
+    name: Report Bootstrap Changes
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      # The whole history, to compare with the commit main was at before this push.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      # No role of this workflow can plan the bootstrap, so a person reviews it, applies it and closes the issue. Later changes are added as comments.
+      - name: Update Bootstrap Issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TITLE: "Unapplied infrastructure changes: bootstrap"
+          BEFORE: ${{ github.event.before }}
+          ASSIGNEE: ${{ github.repository_owner }}
+          COMPARE_URL: ${{ github.server_url }}/${{ github.repository }}/compare/${{ github.event.before }}...${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          files=$(git diff --name-only "$BEFORE" "$GITHUB_SHA" -- infra/bootstrap ':(exclude)*.md' ':(exclude)infra/bootstrap/tests')
+          if [ -z "$files" ]; then echo "infra/bootstrap did not change."; exit 0; fi
+          number=$(gh issue list --state open --limit 200 --json number,title,author \
+            --jq 'map(select(.title == env.TITLE and .author.login == "app/github-actions")) | .[0].number // empty')
+          body="\`infra/bootstrap\` changed on main and needs a manual review: $COMPARE_URL (run: $RUN_URL). It is planned and applied by hand (\`terraform -chdir=infra/bootstrap plan\`), before the environments that depend on it. Close this issue when that is done."
+          if [ -n "$number" ]; then gh issue comment "$number" --body "$body"
+          else gh issue create --title "$TITLE" --body "$body" --assignee "$ASSIGNEE"; fi
