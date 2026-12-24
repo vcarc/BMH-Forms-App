@@ -2,7 +2,7 @@ from flask import render_template, request, redirect, url_for, flash, session, m
 from app.logging_config import UNEXPECTED_ERROR, describe_error
 from app.models import User, FormResult, Patient, ResultEmailLog
 from app.blueprints.results import bp
-from app.blueprints.forms.utils import get_form_result, delete_form_result, delete_form_result_by_short_id
+from app.blueprints.forms.utils import delete_form_result, delete_form_result_by_short_id
 from app.blueprints.results.utils import send_result_email_with_pdf, check_result_access, is_internal_request
 from app.services.form_status_service import FormStatusService
 from app.blueprints.admin.decorators import current_user_is_admin
@@ -384,11 +384,6 @@ def regenerate_share_token(short_id):
         current_app.logger.error('Error regenerating the share token: %s', describe_error(e))
         return jsonify({'success': False, 'error': 'Não foi possível gerar um novo link. Tente novamente.'}), 500
 
-@bp.route('/reenviar')
-def reenviar():
-    """Portuguese alias for result_resend_confirm"""
-    return result_resend_confirm()
-
 @bp.route('/<short_id>/enviar', methods=['GET', 'POST'])
 def prepare_send_result(short_id):
     """Prepare to send result email - show confirmation page. GET so confirm_url redirect works."""
@@ -455,78 +450,3 @@ def prepare_send_result(short_id):
     }
     
     return render_template('result_resend_confirm.html', **template_vars)
-
-@bp.route('/reenviar-resultado')
-def result_resend_confirm():
-    """Show confirmation page for sending/resending result email"""
-    from app.models import User, ResultEmailLog
-    from app.blueprints.forms.utils import get_form_result
-    import secrets
-    
-    if 'user_email' not in session or 'user_id' not in session:
-        return redirect(url_for('auth.login'))
-    
-    # Get parameters from session (more secure than URL)
-    resend_data = session.get('result_resend_data')
-    if not resend_data:
-        flash('Link expirado ou inválido.', 'error')
-        return redirect(url_for('dashboard.index'))
-    
-    result_id = resend_data.get('result_id')
-    email = resend_data.get('email')
-    attach_pdf = resend_data.get('attach_pdf', False)
-    
-    if not result_id:
-        flash('Parâmetros inválidos.', 'error')
-        return redirect(url_for('dashboard.index'))
-    
-    # Find the form result
-    form_result = db.session.get(FormResult, result_id)
-    if not form_result:
-        flash('Resultado não encontrado.', 'error')
-        return redirect(url_for('dashboard.index'))
-    
-    # Check authorization
-    user_id = session['user_id']
-    if str(user_id) != form_result.professional_id and not current_user_is_admin():
-        flash('Não autorizado.', 'error')
-        return redirect(url_for('dashboard.index'))
-    
-    # Get form name for display
-    success, result, error = get_form_result(result_id)
-    if not success:
-        flash('Não foi possível carregar o resultado. Tente novamente.' if error == UNEXPECTED_ERROR else f'Erro ao recuperar resultado: {error}', 'error')
-        return redirect(url_for('dashboard.index'))
-    
-    # Get proper form name (matching old_routes.py exactly)
-    form_name = result['form_name']
-    if form_name == 'form1':
-        form_name = 'Escala de Estágios de Mudança'
-    elif form_name == 'form2':
-        form_name = 'Roda da Saúde'
-    elif form_name == 'form3':
-        form_name = 'Rastreamento Metabólico'
-    elif form_name == 'form4':
-        form_name = 'DASS-21'
-    else:
-        form_name = form_name.capitalize()
-    
-    # Check if this email was sent recently using ResultEmailLog
-    last_log = None
-    if email:
-        last_log = ResultEmailLog.query.filter_by(
-            result_id=result_id,
-            email=email
-        ).order_by(ResultEmailLog.sent_at.desc()).first()
-    
-    # Generate a submission token
-    submission_token = secrets.token_urlsafe(16)
-    
-    return render_template('result_resend_confirm.html',
-                         result_id=result_id,
-                         recipient_email=email,
-                         form_name=form_name,
-                         last_sent_time=last_log.sent_at.strftime('%d/%m/%Y às %H:%M') if last_log else None,
-                         last_sent_time_utc=(last_log.sent_at.isoformat() + 'Z') if last_log else None,
-                         submission_token=submission_token,
-                         attach_pdf=attach_pdf) 
