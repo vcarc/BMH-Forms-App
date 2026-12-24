@@ -5,8 +5,7 @@ This module handles all time-related operations including:
 - UTC time operations for database storage
 - Timezone conversion and localization
 - Datetime formatting for display
-- Form expiration calculations
-- User timezone detection and management
+- User timezone detection
 - Relative time descriptions
 
 Single Responsibility: Handle all time operations, timezone conversions, and time formatting.
@@ -22,7 +21,7 @@ Design Notes:
 # IMPORTS
 # ============================================================================
 
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 from typing import Optional
 import logging
 
@@ -56,8 +55,7 @@ class TimeService:
     - Provide UTC time for database storage
     - Convert between UTC and local timezones for display
     - Format datetimes consistently across the application
-    - Calculate form expiration times
-    - Detect and manage user timezone preferences
+    - Detect the user timezone
     - Generate relative time descriptions
     
     Design Principles:
@@ -242,84 +240,7 @@ class TimeService:
             return local_dt.strftime('%d/%m/%y às %H:%M')
     
     # ========================================================================
-    # SECTION 5: FORM EXPIRATION CHECKS
-    # ========================================================================
-    
-    @staticmethod
-    def is_form_expired(created_at: datetime, hours: int = 24) -> bool:
-        """
-        Check if a form has expired based on creation time.
-        
-        Determines if a form has passed its expiration time. Expiration is
-        calculated from the form's creation time plus the specified number
-        of hours. All comparisons are done in UTC for consistency.
-        
-        Args:
-            created_at: Form creation timestamp (timezone-aware or naive UTC)
-            hours: Number of hours until expiration (default: 24)
-            
-        Returns:
-            bool: True if form has expired, True if created_at is None (fail-safe)
-            
-        Use Case:
-            Used to check if form links are still valid before allowing access.
-            Forms expire after a certain period (e.g., 24 hours, 7 days) to
-            ensure data freshness and security.
-            
-        Note:
-            If created_at is None, returns True (expired) as a fail-safe.
-            Assumes naive datetimes are in UTC.
-        """
-        if created_at is None:
-            return True
-        
-        if created_at.tzinfo is None:
-            created_at = created_at.replace(tzinfo=timezone.utc)
-        
-        expiry_time = created_at + timedelta(hours=hours)
-        return TimeService.get_current_utc() > expiry_time
-    
-    @staticmethod
-    def get_time_until_expiry(created_at: datetime, hours: int = 24) -> Optional[timedelta]:
-        """
-        Get time remaining until form expires.
-        
-        Calculates the time difference between now and the form's expiration
-        time. Returns a timedelta representing how much time is left before
-        expiration, or timedelta(0) if already expired.
-        
-        Args:
-            created_at: Form creation timestamp (timezone-aware or naive UTC)
-            hours: Number of hours until expiration (default: 24)
-            
-        Returns:
-            Optional[timedelta]: Time remaining until expiry, timedelta(0) if
-                               already expired, or None if created_at is None
-                               
-        Use Case:
-            Used to display countdown timers or expiration warnings to users.
-            Shows how much time is left before a form link expires.
-            
-        Note:
-            Returns timedelta(0) if form is already expired (not negative).
-            Assumes naive datetimes are in UTC.
-        """
-        if created_at is None:
-            return None
-        
-        if created_at.tzinfo is None:
-            created_at = created_at.replace(tzinfo=timezone.utc)
-        
-        expiry_time = created_at + timedelta(hours=hours)
-        now = TimeService.get_current_utc()
-        
-        if now >= expiry_time:
-            return timedelta(0)
-        
-        return expiry_time - now
-    
-    # ========================================================================
-    # SECTION 6: USER TIMEZONE MANAGEMENT
+    # SECTION 5: USER TIMEZONE MANAGEMENT
     # ========================================================================
     
     @staticmethod
@@ -405,41 +326,8 @@ class TimeService:
         
         return TimeService.DEFAULT_TIMEZONE
     
-    @staticmethod
-    def set_user_timezone(timezone_name: str) -> bool:
-        """
-        Set user's timezone preference in session.
-        
-        Stores the user's timezone preference in the session for future use.
-        This allows users to explicitly set their timezone, which takes priority
-        over automatic detection.
-        
-        Args:
-            timezone_name: Timezone name (e.g., 'America/Sao_Paulo', 'UTC')
-                          Must be a valid pytz timezone name.
-            
-        Returns:
-            bool: True if timezone was set successfully, False otherwise
-            
-        Use Case:
-            Called when user explicitly sets their timezone preference (e.g.,
-            from user settings page). This preference will be used for all
-            future timezone conversions.
-            
-        Note:
-            Only accepts valid pytz timezone names. Invalid timezones are
-            rejected and False is returned.
-        """
-        try:
-            if timezone_name in pytz.all_timezones:
-                session['user_timezone'] = timezone_name
-                return True
-        except Exception:
-            pass
-        return False
-    
     # ========================================================================
-    # SECTION 7: RELATIVE TIME DISPLAY
+    # SECTION 6: RELATIVE TIME DISPLAY
     # ========================================================================
     
     @staticmethod

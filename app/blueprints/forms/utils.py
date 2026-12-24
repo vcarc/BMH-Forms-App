@@ -18,44 +18,6 @@ def format_readiness_score(score):
     else:
         return f"{score_float:.2f}"
 
-def save_response(user_identifier, answers, form_name, professional_id=None):
-    """
-    Save the response data to the database.
-
-    Args:
-        user_identifier (str): The unique identifier for the user.
-        answers (dict): A dictionary of question IDs and their corresponding answers.
-        form_name (str): The name of the form.
-        professional_id (str, optional): The ID of the professional who sent the form.
-
-    Returns:
-        tuple: (success, error_message) where success is a boolean indicating if the save was successful,
-               and error_message is a string describing any errors that occurred.
-    """
-    try:
-        # Delete any existing responses for this user and form to avoid duplicates
-        UserResponse.query.filter_by(user_identifier=user_identifier, form_name=form_name).delete()
-
-        # Save each answer to the database
-        for question_id, answer in answers.items():
-            response = UserResponse(
-                user_identifier=user_identifier,
-                form_name=form_name,
-                question_id=int(question_id),
-                answer=str(answer),
-                professional_id=professional_id  # Include professional_id in the response
-            )
-            db.session.add(response)
-
-        # Commit the changes to the database
-        db.session.commit()
-        return True, None
-    except Exception as e:
-        # Rollback the transaction in case of an error
-        db.session.rollback()
-        return False, str(e)
-
-
 def validate_answers(answers, total_questions):
     """
     Validate that all questions have been answered.

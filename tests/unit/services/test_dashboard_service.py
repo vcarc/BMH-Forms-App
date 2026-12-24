@@ -1,6 +1,7 @@
 """Dashboard filtering and output contracts; database journeys live in integration."""
 
 import json
+from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import call, patch
@@ -233,7 +234,7 @@ def test_status_normalization_preserves_current_and_legacy_records(service):
 
 
 def test_filter_request_round_trip_and_defaults():
-    assert DashboardFilters.from_request_args(MultiDict()).to_dict() == {
+    assert asdict(DashboardFilters.from_request_args(MultiDict())) == {
         "patient_id": None,
         "form_name": None,
         "date_range": "all",
@@ -246,29 +247,19 @@ def test_filter_request_round_trip_and_defaults():
         "status": "completed",
     }
     filters = DashboardFilters.from_request_args(MultiDict(values))
-    assert filters.to_dict() == values
-    assert filters.has_filters() is True
-    assert DashboardFilters().has_filters() is False
+    assert asdict(filters) == values
 
 
-def test_invalid_filter_values_are_normalized_and_single_valid_filters_are_detected():
+def test_invalid_filter_values_are_normalized():
     filters = DashboardFilters(
         date_range="invalid", status="invalid", form_name="invalid"
     )
-    assert filters.to_dict() == {
+    assert asdict(filters) == {
         "patient_id": None,
         "form_name": None,
         "date_range": "all",
         "status": None,
     }
-    assert filters.has_filters() is False
-    for values in [
-        {"patient_id": "2"},
-        {"form_name": "form4"},
-        {"date_range": "month"},
-        {"status": "expired"},
-    ]:
-        assert DashboardFilters(**values).has_filters() is True
 
 
 @pytest.mark.parametrize("serialized", [True, False])

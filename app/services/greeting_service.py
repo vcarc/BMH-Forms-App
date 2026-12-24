@@ -8,7 +8,7 @@ on the server-side, following DRY principles and proper separation of concerns.
 
 import logging
 from datetime import datetime
-from typing import Dict, Any
+from typing import Dict
 from app.extensions import cache
 
 logger = logging.getLogger(__name__)
@@ -172,34 +172,3 @@ class GreetingService:
     def _get_cached_icon_impl() -> Dict[str, str]:
         """Internal cached implementation."""
         return GreetingService.get_time_based_icon()
-    
-    @staticmethod
-    def get_greeting_data(user_name: str) -> Dict[str, Any]:
-        """
-        Get complete greeting data including text and icon.
-        
-        Args:
-            user_name: User's full name
-            
-        Returns:
-            Dict[str, Any]: Complete greeting data
-        """
-        return {
-            'greeting_text': GreetingService.get_cached_greeting(user_name),
-            'icon': GreetingService.get_cached_icon(),
-            'time_period': GreetingService.get_current_time_period()
-        }
-    
-    @staticmethod
-    def invalidate_greeting_cache() -> None:
-        """
-        Invalidate greeting-related cache entries.
-        Call this when time period changes or cache needs refresh.
-        """
-        try:
-            # Clear cached greeting and icon
-            cache.delete_memoized(GreetingService._get_cached_greeting_impl)
-            cache.delete_memoized(GreetingService._get_cached_icon_impl)
-            logger.info("Greeting cache invalidated successfully")
-        except Exception as e:
-            logger.error(f"Error invalidating greeting cache: {e}")

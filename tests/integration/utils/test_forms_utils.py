@@ -4,63 +4,14 @@ Tests core business logic for form handling, validation, and data management
 """
 
 import json
-from app.models import UserResponse, FormResult
+from app.models import FormResult
 from app.extensions import db
 from app.blueprints.forms.utils import (
-    save_response,
     validate_answers,
     save_form_result,
     get_form_result,
     delete_form_result
 )
-
-
-class TestSaveResponse:
-    """Test saving form responses to database"""
-
-
-    def test_save_response_overwrites_existing(self, app_context):
-        """Test that new responses overwrite existing ones"""
-        # Save initial responses
-        initial_answers = {"1": "1", "2": "2"}
-        save_response("test@example.com", initial_answers, "form1", "123")
-
-        # Save new responses
-        new_answers = {"1": "5", "2": "4", "3": "3"}
-        success, error = save_response("test@example.com", new_answers, "form1", "123")
-
-        assert success is True
-
-        # Verify old responses were deleted and new ones saved
-        responses = UserResponse.query.filter_by(
-            user_identifier="test@example.com",
-            form_name="form1"
-        ).all()
-
-        assert len(responses) == 3  # Should have 3 new responses, not 5
-        assert {str(row.question_id): row.answer for row in responses} == new_answers
-        assert all(row.professional_id == '123' for row in responses)
-
-    def test_save_response_database_error(self, app_context, monkeypatch):
-        """Test handling of database errors during save"""
-        assert save_response('test@example.com', {'1': '2'}, 'form1')[0]
-        original = UserResponse.query.one()
-        original_id = original.id
-        # Fail the replacement commit and verify transaction rollback.
-        def mock_commit():
-            raise Exception("Database error")
-
-        monkeypatch.setattr(db.session, 'commit', mock_commit)
-
-        answers = {"1": "5"}
-        success, error = save_response("test@example.com", answers, "form1")
-
-        assert success is False
-        assert "Database error" in error
-        db.session.expire_all()
-        remaining = UserResponse.query.one()
-        assert remaining.id == original_id
-        assert remaining.answer == '2'
 
 
 class TestValidateAnswers:

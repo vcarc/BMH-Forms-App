@@ -244,34 +244,6 @@ class TestMySQLTransactions(unittest.TestCase):
         self.assertEqual(form.submission_status, 'completed')
         self.assertEqual(UserResponse.query.filter_by(form_token=token).count(), len(questions.QUESTIONS))
 
-    def test_patient_cleanup_obeys_mysql_foreign_keys(self):
-        from datetime import timedelta
-        from app.models import Patient, OTPCode, ResultEmailLog
-        from app.services.patient_deletion_service import PatientDeletionService
-        professional = User(email=f'{uuid4().hex}@example.test', cpf=uuid4().hex[:11],
-                            full_name='Synthetic Professional')
-        db.session.add(professional)
-        db.session.flush()
-        patient = Patient(name='Synthetic Patient', email=f'{uuid4().hex}@example.test',
-                          professional_id=professional.id)
-        db.session.add(patient)
-        db.session.flush()
-        form = FormResult(form_name='form1', user_identifier=patient.email,
-                          professional_id=str(professional.id), patient_id=patient.id, share_id=str(uuid4()))
-        db.session.add(form)
-        db.session.flush()
-        form_id, share_id = form.id, form.share_id
-        db.session.add_all([
-            ResultEmailLog(result_id=form_id, email=patient.email, professional_id=str(professional.id)),
-            OTPCode(share_id=share_id, email=patient.email, code='123456',
-                    expires_at=datetime.utcnow() + timedelta(hours=1)),
-        ])
-        db.session.commit()
-        self.assertTrue(PatientDeletionService().delete_patient_data_cascade(patient.id))
-        self.assertIsNone(db.session.get(FormResult, form_id))
-        self.assertEqual(OTPCode.query.filter_by(share_id=share_id).count(), 0)
-        self.assertEqual(ResultEmailLog.query.filter_by(result_id=form_id).count(), 0)
-
     def test_patient_deletion_removes_only_its_answers(self):
         from tests.support.patient_deletion import PatientDeletionRecords, check_deletion
         for bulk in (False, True):
