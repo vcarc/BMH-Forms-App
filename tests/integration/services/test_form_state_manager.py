@@ -25,31 +25,28 @@ def add_form(patient, name, token, status):
     return form
 
 
+def form_state(patient, professional):
+    service = FormStatusService()
+    return service.get_current_active_form(patient.id, professional.id), service.get_form_progress(patient.id)
+
+
 def test_state_comes_from_form_instances(patient, confirmed_user):
     add_form(patient, 'form1', 'completed-1', 'completed')
     add_form(patient, 'form2', 'pending-2', 'pending')
     add_form(patient, 'form3', 'cancelled-3', 'cancelled')
-    state = FormStatusService.get_patient_form_state(patient.id, confirmed_user.id)
-    assert state['forms_in_progress'] == ['form2']
-    assert state['forms_completed'] == ['form1']
-    assert state['current_active_form'] == 'form2'
-    assert not state['all_forms_completed']
+    assert form_state(patient, confirmed_user) == (
+        'form2', {'total': 3, 'completed': 1, 'pending': 1, 'cancelled': 1, 'expired': 0})
 
 
 def test_all_completed_state(patient, confirmed_user):
     add_form(patient, 'form1', 'done-1', 'completed')
-    state = FormStatusService.get_patient_form_state(patient.id, confirmed_user.id)
-    assert state['all_forms_completed']
-    assert state['current_active_form'] is None
-    assert state['progress']['is_complete']
+    assert form_state(patient, confirmed_user) == (
+        None, {'total': 1, 'completed': 1, 'pending': 0, 'cancelled': 0, 'expired': 0})
 
 
 def test_no_forms_state(patient, confirmed_user):
-    state = FormStatusService.get_patient_form_state(patient.id, confirmed_user.id)
-    assert state['forms_in_progress'] == []
-    assert state['forms_completed'] == []
-    assert state['current_active_form'] is None
-    assert not state['all_forms_completed']
+    assert form_state(patient, confirmed_user) == (
+        None, {'total': 0, 'completed': 0, 'pending': 0, 'cancelled': 0, 'expired': 0})
 
 
 def test_completion_targets_only_requested_instance(patient):

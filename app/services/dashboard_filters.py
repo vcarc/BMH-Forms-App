@@ -78,21 +78,3 @@ class DashboardFilters:
             date_range=request_args.get('date_range', 'all'),
             status=request_args.get('status')
         )
-    
-    def to_dict(self) -> dict:
-        """Convert filters to dictionary for template rendering."""
-        return {
-            'patient_id': self.patient_id,
-            'form_name': self.form_name,
-            'date_range': self.date_range,
-            'status': self.status
-        }
-    
-    def has_filters(self) -> bool:
-        """Check if any filters are applied."""
-        return any([
-            self.patient_id,
-            self.form_name,
-            self.date_range != 'all',
-            self.status
-        ])

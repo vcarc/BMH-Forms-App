@@ -414,39 +414,6 @@ class FormSessionService:
             return False
     
     @classmethod
-    def get_answer(cls, form_name: str, question_id: int) -> Optional[int]:
-        """
-        Get a specific answer from the session.
-        
-        Retrieves the stored answer for a specific question. Returns None if
-        the question hasn't been answered yet or if the session doesn't exist.
-        
-        Args:
-            form_name: Name of the form to get answer from
-            question_id: Question number to retrieve answer for
-            
-        Returns:
-            int: Answer value if found, None if not answered or session doesn't exist
-            
-        Use Case:
-            Used when displaying a question page to show the user's previous
-            answer if they've already answered it (e.g., when navigating back).
-        """
-        try:
-            if (cls.SESSION_KEY not in session or 
-                form_name not in session[cls.SESSION_KEY] or
-                'answers' not in session[cls.SESSION_KEY][form_name]):
-                return None
-            
-            answer = session[cls.SESSION_KEY][form_name]['answers'].get(str(question_id))
-            logger.debug("Retrieved answer Q%s=%s for %s", question_id, answer, form_name)
-            return answer
-            
-        except Exception as e:
-            logger.error("Error retrieving answer for %s Q%s: %s", form_name, question_id, e, exc_info=True)
-            return None
-    
-    @classmethod
     def get_all_answers(cls, form_name: str) -> Dict[str, int]:
         """
         Get all answers from the session for a form.

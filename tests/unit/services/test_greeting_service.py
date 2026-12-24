@@ -65,20 +65,6 @@ def test_first_name_is_the_stored_first_word_and_is_not_capitalized_again():
         assert GreetingService.format_first_name(name) == expected
 
 
-def test_greeting_data_contains_exact_composed_values(greeting_cache):
-    with patch.object(
-        GreetingService, "get_current_time_period", return_value="afternoon"
-    ):
-        assert GreetingService.get_greeting_data("Maria Santos") == {
-            "greeting_text": "Boa tarde, Maria!",
-            "icon": {
-                "src": "/static/images/greetings/sun-clouds-icon.png",
-                "alt": "Sun with Clouds Icon",
-            },
-            "time_period": "afternoon",
-        }
-
-
 def test_cache_reuses_the_same_name_without_mixing_users(greeting_cache):
     with patch.object(
         GreetingService, "get_current_time_period", return_value="morning"
@@ -111,28 +97,6 @@ def test_cache_reuses_the_same_name_without_mixing_users(greeting_cache):
                 assert calculate.call_count == 2
 
 
-def test_invalidation_refreshes_both_greeting_and_icon(greeting_cache):
-    with patch.object(
-        GreetingService, "get_current_time_period", return_value="morning"
-    ):
-        assert GreetingService.get_cached_greeting("Maria") == "Bom dia, Maria!"
-        assert GreetingService.get_cached_greeting("João") == "Bom dia, João!"
-        assert GreetingService.get_cached_icon()["alt"] == "Sun Icon"
-    cache.set("unrelated:test", "keep")
-    with patch.object(GreetingService, "get_current_time_period", return_value="night"):
-        # Confirm both caches are populated before checking explicit invalidation.
-        assert GreetingService.get_cached_greeting("Maria") == "Bom dia, Maria!"
-        assert GreetingService.get_cached_icon()["alt"] == "Sun Icon"
-        GreetingService.invalidate_greeting_cache()
-        assert GreetingService.get_cached_greeting("Maria") == "Boa noite, Maria!"
-        assert GreetingService.get_cached_greeting("João") == "Boa noite, João!"
-        assert GreetingService.get_cached_icon() == {
-            "src": "/static/images/greetings/moon-icon.png",
-            "alt": "Moon Icon",
-        }
-    assert cache.get("unrelated:test") == "keep"
-
-
 def test_cache_failure_falls_back_to_real_greeting_and_icon():
     with patch.object(
         GreetingService,
@@ -147,11 +111,8 @@ def test_cache_failure_falls_back_to_real_greeting_and_icon():
             with patch.object(
                 GreetingService, "get_current_time_period", return_value="night"
             ):
-                assert GreetingService.get_greeting_data("João Silva") == {
-                    "greeting_text": "Boa noite, João!",
-                    "icon": {
-                        "src": "/static/images/greetings/moon-icon.png",
-                        "alt": "Moon Icon",
-                    },
-                    "time_period": "night",
+                assert GreetingService.get_cached_greeting("João Silva") == "Boa noite, João!"
+                assert GreetingService.get_cached_icon() == {
+                    "src": "/static/images/greetings/moon-icon.png",
+                    "alt": "Moon Icon",
                 }

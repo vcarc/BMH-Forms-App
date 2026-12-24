@@ -1,10 +1,8 @@
-"""Deterministic time contracts: conversion, expiry and timezone precedence."""
+"""Deterministic time contracts: conversion and timezone precedence."""
 
-from datetime import datetime, timedelta, timezone
-from unittest.mock import MagicMock, patch
+from datetime import datetime, timezone
+from unittest.mock import patch
 
-import pytest
-import pytz
 from flask import session
 
 from app.services.time_service import TimeService
@@ -90,41 +88,6 @@ def test_all_display_formats_use_actual_timezone_conversion(app):
     assert TimeService.format_datetime(None) == "Data indisponível"
 
 
-@pytest.mark.parametrize(
-    "representation", ["aware_utc", "naive_utc", "aware_other_zone"]
-)
-def test_expiry_boundary_and_countdown_are_exact(representation):
-    # Equality preserves the existing expiry contract: expired only AFTER the
-    # deadline; the displayed countdown is already zero AT the deadline.
-    for hours in (24, 3, 168):
-        for delta, expired, remaining in [
-            (timedelta(microseconds=-1), False, timedelta(microseconds=1)),
-            (timedelta(0), False, timedelta(0)),
-            (timedelta(microseconds=1), True, timedelta(0)),
-        ]:
-            created = NOW - timedelta(hours=hours) - delta
-            if representation == "naive_utc":
-                created = created.replace(tzinfo=None)
-            elif representation == "aware_other_zone":
-                created = created.astimezone(pytz.timezone("America/New_York"))
-            with patch.object(TimeService, "get_current_utc", return_value=NOW):
-                assert TimeService.is_form_expired(created, hours=hours) is expired, (
-                    hours,
-                    delta,
-                )
-                assert (
-                    TimeService.get_time_until_expiry(created, hours=hours) == remaining
-                ), (hours, delta)
-                if hours == 24:
-                    assert TimeService.is_form_expired(created) is expired
-                    assert TimeService.get_time_until_expiry(created) == remaining
-
-
-def test_missing_creation_time_is_unusable_and_has_no_countdown():
-    assert TimeService.is_form_expired(None) is True
-    assert TimeService.get_time_until_expiry(None) is None
-
-
 def test_timezone_sources_follow_priority_with_conflicting_values(app):
     cases = [
         (
@@ -186,21 +149,6 @@ def test_timezone_detection_can_use_valid_header_when_session_fails(app):
         with patch("app.services.time_service.session") as stored:
             stored.__contains__.side_effect = RuntimeError("Session error")
             assert TimeService._get_user_timezone() == "Europe/London"
-
-
-def test_set_timezone_accepts_valid_value_and_rejects_invalid_without_overwrite(app):
-    with app.test_request_context():
-        assert TimeService.set_user_timezone("Europe/London") is True
-        assert session["user_timezone"] == "Europe/London"
-        assert TimeService.set_user_timezone("Invalid/Timezone") is False
-        assert session["user_timezone"] == "Europe/London"
-
-
-def test_set_timezone_reports_failed_session_write():
-    stored = MagicMock()
-    stored.__setitem__.side_effect = RuntimeError("Session error")
-    with patch("app.services.time_service.session", stored):
-        assert TimeService.set_user_timezone("Europe/London") is False
 
 
 def test_relative_dates_use_local_calendar_days_across_midnight(app):

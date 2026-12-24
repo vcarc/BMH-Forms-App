@@ -1,6 +1,6 @@
 """
 Integration tests for CacheManagementService.
-Tests cache operations for the simplified API: form questions, results, members, PDFs, clear operations.
+Tests cache operations for the simplified API: results, members, PDFs, clear operations.
 """
 
 import pytest
@@ -17,29 +17,6 @@ class TestCacheManagementService:
         self.service = CacheManagementService()
 
 
-
-    # ---------------------------------------------------------------------------
-    # Form questions
-    # ---------------------------------------------------------------------------
-
-    @patch('app.services.cache_management_service.cache')
-    def test_get_form_questions_cache_miss_loads_from_module(self, mock_cache, app_context):
-        """get_form_questions loads from module when not cached and caches result."""
-        mock_cache.get.return_value = None
-        from app.blueprints.forms.form1.questions import QUESTIONS
-
-        result = self.service.get_form_questions('form1')
-        assert result == QUESTIONS
-        mock_cache.set.assert_called_once_with(
-            'form:questions:form1', QUESTIONS, timeout=CacheTTL.STATIC_DATA)
-
-    @patch('app.services.cache_management_service.cache')
-    def test_get_form_questions_cache_hit(self, mock_cache, app_context):
-        """get_form_questions returns cached list on hit."""
-        mock_cache.get.return_value = ['Cached Q1', 'Cached Q2']
-        result = self.service.get_form_questions('form1')
-        assert result == ['Cached Q1', 'Cached Q2']
-        mock_cache.set.assert_not_called()
 
     # ---------------------------------------------------------------------------
     # Member caching

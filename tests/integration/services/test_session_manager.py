@@ -41,7 +41,6 @@ def test_answers_are_isolated_and_resume_progress_is_retained(app):
         assert Sessions.store_answer("form2", 1, 5)
         assert Sessions.store_answer("form1", 1, 2)
         assert Sessions.store_answer("form1", 2, 4)
-        assert Sessions.get_answer("form1", 1) == 2
         assert Sessions.get_all_answers("form1") == {"1": 2, "2": 4}
         assert Sessions.get_latest_answered_question("form1") == 2
         assert Sessions.get_all_answers("form2") == {"1": 5}
@@ -70,7 +69,6 @@ def test_rejected_answers_preserve_existing_draft_progress(
             # Check before calling getters: successful reads intentionally
             # refresh last_activity and must retain that behavior.
             assert session[Sessions.SESSION_KEY][form_name] == before
-            assert Sessions.get_answer(form_name, 1) == minimum
             assert Sessions.get_all_answers(form_name) == {"1": minimum}
             assert Sessions.get_latest_answered_question(form_name) == 1
 

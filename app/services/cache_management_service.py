@@ -4,7 +4,6 @@ No pattern matching, no cache warming, optimized for small app.
 
 Cache Strategy:
 - Static data: Long TTL (1 day), never invalidate
-  * Form questions (never change)
   * Completed form results (immutable once completed)
   * Form result summaries (immutable once completed)
   * Generated PDFs (immutable once generated)
@@ -18,7 +17,7 @@ Cache Strategy:
 """
 
 import logging
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any
 from flask import current_app
 from app.extensions import cache
 
@@ -26,7 +25,7 @@ logger = logging.getLogger(__name__)
 
 class CacheTTL:
     """Cache TTL constants to avoid magic numbers."""
-    STATIC_DATA = 86400      # 1 day - for form questions, completed results, PDFs
+    STATIC_DATA = 86400      # 1 day - for completed results, PDFs
     MEMBERS = 180            # 3 minutes - for member lists and counts
 
 class UnsupportedCacheTarget(ValueError):
@@ -55,49 +54,6 @@ class CacheManagementService:
         # Only initialize once
         if not hasattr(self, '_initialized'):
             self._initialized = True
-    
-    # ============================================================================
-    # STATIC DATA CACHING (Never changes)
-    # ============================================================================
-    
-    def get_form_questions(self, form_name: str) -> List[str]:
-        """Get cached form questions (1 day TTL - never changes)."""
-        cache_key = f"form:questions:{form_name}"
-        cached_questions = cache.get(cache_key)
-        if cached_questions:
-            logger.debug(f"Cache hit: form questions for {form_name}")
-            return cached_questions
-        
-        # Load questions from module
-        questions = self._load_questions_from_module(form_name)
-        
-        # Cache for 1 day (static data - never changes)
-        cache.set(cache_key, questions, timeout=CacheTTL.STATIC_DATA)
-        logger.debug(f"Cached form questions for {form_name}")
-        
-        return questions
-    
-    def _load_questions_from_module(self, form_name: str) -> List[str]:
-        """Load questions from the appropriate form module."""
-        try:
-            if form_name == 'form1':
-                from app.blueprints.forms.form1.questions import QUESTIONS
-                return QUESTIONS
-            elif form_name == 'form2':
-                from app.blueprints.forms.form2.questions import QUESTIONS
-                return QUESTIONS
-            elif form_name == 'form3':
-                from app.blueprints.forms.form3.questions import QUESTIONS
-                return QUESTIONS
-            elif form_name == 'form4':
-                from app.blueprints.forms.form4.questions import QUESTIONS
-                return QUESTIONS
-            else:
-                logger.error(f"Unknown form name: {form_name}")
-                return []
-        except ImportError as e:
-            logger.error(f"Error importing questions for {form_name}: {str(e)}")
-            return []
     
     # ============================================================================
     # COMPLETED RESULTS CACHING (Never changes once completed)
