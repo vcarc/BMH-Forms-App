@@ -2,5 +2,7 @@
 # One finding per entry: exact package versions, a review date (the finding is reported again from that day) and the reason. tests/infra/test_scan_images.py checks this.
 vulnerabilities:
   - {id: CVE-2026-140044, purls: ["pkg:apk/alpine/busybox-binsh@1.37.0-r20", "pkg:apk/alpine/busybox@1.37.0-r20", "pkg:apk/alpine/ssl_client@1.37.0-r20"], expired_at: 2027-01-17, statement: "BusyBox httpd is never started"}
+  - {id: CVE-2026-124747, purls: ["pkg:apk/alpine/busybox-binsh@1.37.0-r20", "pkg:apk/alpine/busybox@1.37.0-r20", "pkg:apk/alpine/ssl_client@1.37.0-r20"], expired_at: 2027-01-17, statement: "BusyBox wget is never run"}
+  - {id: CVE-2026-38754, purls: ["pkg:apk/alpine/busybox-binsh@1.37.0-r20", "pkg:apk/alpine/busybox@1.37.0-r20", "pkg:apk/alpine/ssl_client@1.37.0-r20"], expired_at: 2027-01-17, statement: "The BusyBox shell runs only the start-up script and the health check, both with fixed input"}
   - {id: CVE-2026-107494, purls: ["pkg:apk/alpine/libcrypto3@3.5.9-r0", "pkg:apk/alpine/libssl3@3.5.9-r0"], expired_at: 2027-01-17, statement: "OpenSSL QUIC, which Redis does not use"}
   - {id: CVE-2026-124709, purls: ["pkg:apk/alpine/libcrypto3@3.5.9-r0", "pkg:apk/alpine/libssl3@3.5.9-r0"], expired_at: 2027-01-17, statement: "OpenSSL QUIC, which Redis does not use"}
