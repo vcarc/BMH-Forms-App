@@ -353,21 +353,6 @@ export class FormSubmissionHandler {
         this.isProcessing = loading;
     }
 
-    // Check if form is currently processing
-    isFormProcessing() {
-        return this.isProcessing;
-    }
-
-    // Get form data as object
-    getFormData() {
-        const formData = new FormData(this.form);
-        const data = {};
-        for (let [key, value] of formData.entries()) {
-            data[key] = value;
-        }
-        return data;
-    }
-
     // Cleanup resources
     destroy() {
         if (this.rateLimiter) {
@@ -407,15 +392,6 @@ export class FormSubmissionHandler {
             loadingText: 'Enviando...'
         });
     }
-
-    // Setup with custom AJAX handler (for forms that don't do regular submission)
-    static setupAjaxForm(formSelector, ajaxHandler, options = {}) {
-        return new FormSubmissionHandler(formSelector, {
-            autoSubmit: false,
-            customHandler: ajaxHandler,
-            ...options
-        });
-    }
 }
 
 // Auto-initialize forms with data attributes
@@ -448,5 +424,3 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 });
-
- 

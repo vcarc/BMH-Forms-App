@@ -77,14 +77,6 @@ export class FlashDisplay {
     }
     
     /**
-     * Check if the flash container exists
-     * @returns {boolean}
-     */
-    static isAvailable() {
-        return !!document.querySelector('.relative[style*="z-index: 30"]');
-    }
-    
-    /**
      * Ensure animation styles are available in the document
      */
     static ensureAnimationStyles() {
@@ -105,4 +97,4 @@ export class FlashDisplay {
             document.head.appendChild(animStyle);
         }
     }
-} 
+}

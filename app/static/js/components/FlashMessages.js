@@ -198,26 +198,6 @@ export class FlashMessages {
         // Add to history to prevent duplicates
         this.addToHistory(message, category);
     }
-    
-    // Handle JSON responses from AJAX endpoints
-    handleAjaxResponse(response) {
-        if (response.message) {
-            this.addFlashMessage(response.message, response.category || 'info');
-        }
-        if (response.error) {
-            this.addFlashMessage(response.error, 'error');
-        }
-    }
-    
-    // Static method to clear global instance (useful for testing or page transitions)
-    static clearInstance() {
-        if (window.flashMessagesInstance) {
-            if (window.flashMessagesInstance.errorTimeout) {
-                clearTimeout(window.flashMessagesInstance.errorTimeout);
-            }
-            window.flashMessagesInstance = null;
-        }
-    }
 }
 
 // Export for global access
@@ -226,4 +206,4 @@ window.FlashMessages = FlashMessages;
 // Export for module systems if available
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = FlashMessages;
-} 
+}

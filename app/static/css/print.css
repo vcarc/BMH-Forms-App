@@ -111,8 +111,6 @@
     }
     
     /* Expand accordion content for print */
-    #responsesContent,
-    #escalaContent,
     [data-accordion-target] + *,
     .symptom-content {
         max-height: none !important;
@@ -215,14 +213,8 @@
     }
     
     /* Preserve question background colors in PDF output - only for question containers */
-    #responsesContent .bg-gray-50,
     .sibling-space-y-4 .bg-gray-50 {
         background: #f9fafb !important;
-    }
-    
-    /* Ensure proper page breaks */
-    .page-break {
-        page-break-before: always;
     }
     
     /* Form3 specific background fixes - must come after general bg-gray-50 rule */
@@ -271,16 +263,6 @@
         display: none !important;
     }
 
-    /* Force segment text to maintain desktop font size in print */
-    .segment-text {
-        font-weight: 600 !important;
-    }
-    
-    /* Remove shadows from Form3 segment chart in print */
-    .segment-rect {
-        filter: none !important;
-    }
-    
     /* Form1 Radar Chart Print Styles */
     .radar-chart-container {
         max-width: 100% !important;

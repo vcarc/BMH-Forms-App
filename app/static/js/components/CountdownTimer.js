@@ -128,17 +128,6 @@ export class CountdownTimer {
     }
 
     /**
-     * Get current remaining time
-     * @returns {{minutes: number, seconds: number}}
-     */
-    getRemainingTime() {
-        return {
-            minutes: this.remainingMinutes,
-            seconds: this.remainingSeconds
-        };
-    }
-
-    /**
      * Static method to auto-initialize all countdown timers from data attributes
      * Finds elements with .countdown-timer class and data-minutes/data-seconds attributes
      * 
@@ -259,4 +248,3 @@ if (typeof window !== 'undefined') {
     // Make available globally
     window.CountdownTimer = CountdownTimer;
 }
-

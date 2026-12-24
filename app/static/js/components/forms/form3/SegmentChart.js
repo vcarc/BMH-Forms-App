@@ -481,73 +481,6 @@ export default class SegmentChart {
     }
     
     /**
-     * Prioritize specific segments: Cabeça and Mente in first row, Emoções in second row
-     */
-    prioritizeSegments(segments) {
-        // Define priority segments for specific rows
-        const firstRowPriority = ['Cabeça', 'Mente'];
-        const secondRowPriority = ['Emoções'];
-        
-        // Sort all segments by score (highest first)
-        const allSegments = [...segments].sort((a, b) => b.rawScore - a.rawScore);
-        
-        // Build first row (5 segments): Cabeça, Mente + 3 highest-scoring others
-        const firstRow = [];
-        const secondRow = [];
-        const remaining = [];
-        
-        // Add Cabeça and Mente to first row
-        firstRowPriority.forEach(priorityName => {
-            const segment = allSegments.find(seg => 
-                (seg.name || seg.originalName) === priorityName
-            );
-            if (segment) {
-                firstRow.push(segment);
-            }
-        });
-        
-        // Add other high-scoring segments to complete first row (5 total)
-        allSegments.forEach(segment => {
-            const segmentName = segment.name || segment.originalName || '';
-            if (!firstRowPriority.includes(segmentName) && firstRow.length < 5) {
-                firstRow.push(segment);
-            }
-        });
-        
-        // Add Emoções to second row
-        const emocoesSegment = allSegments.find(seg => 
-            (seg.name || seg.originalName) === 'Emoções'
-        );
-        if (emocoesSegment && !firstRow.includes(emocoesSegment)) {
-            secondRow.push(emocoesSegment);
-        }
-        
-        // Add other segments to complete second row (5 total)
-        allSegments.forEach(segment => {
-            const segmentName = segment.name || segment.originalName || '';
-            if (!firstRowPriority.includes(segmentName) && 
-                !secondRowPriority.includes(segmentName) && 
-                !firstRow.includes(segment) && 
-                secondRow.length < 5) {
-                secondRow.push(segment);
-            }
-        });
-        
-        // Add remaining segments
-        allSegments.forEach(segment => {
-            if (!firstRow.includes(segment) && !secondRow.includes(segment)) {
-                remaining.push(segment);
-            }
-        });
-        
-        // Combine: first row (5), second row (5), then remaining
-        const result = [...firstRow, ...secondRow, ...remaining];
-        
-        
-        return result;
-    }
-    
-    /**
      * Hierarchical treemap algorithm that organizes segments from biggest to smallest
      * Creates the structure where largest segments get prominent positions
      */
@@ -889,13 +822,6 @@ export default class SegmentChart {
         };
     }
     
-    // Public method to update data
-    updateData(newSegmentData) {
-        this.segmentData = newSegmentData;
-        this.calculateSegmentSizes();
-        this.renderChart();
-    }
-    
     // Public method to destroy the chart
     destroy() {
         if (this.container) {
@@ -903,5 +829,3 @@ export default class SegmentChart {
         }
     }
 }
-
-

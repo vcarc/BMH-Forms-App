@@ -32,14 +32,6 @@ function getReadinessColorFromStages(score, stages) {
     return stages[stages.length - 1].color;
 }
 
-// Subscale line color: readiness stages by label; Manutenção uses its own color from config
-function getReadinessColorForLabel(label, stages, maintenanceColor) {
-    if (label === 'Manutenção' && maintenanceColor) return maintenanceColor;
-    if (!stages || !stages.length) return '#6b7280';
-    const stage = stages.find((st) => st.label === label);
-    return stage ? stage.color : '#6b7280';
-}
-
 export default class ComparisonLineCharts {
     constructor(sectionElement, chartData, seriesConfig) {
         this.section = sectionElement;
@@ -135,11 +127,6 @@ export default class ComparisonLineCharts {
             );
             this.renderLegend(labels, colors);
         }
-    }
-
-    renderTotalLegend(stages) {
-        if (!this.totalLegend) return;
-        this.renderLegendForStages(this.totalLegend, stages);
     }
 
     renderLegendForStages(legendEl, stages) {

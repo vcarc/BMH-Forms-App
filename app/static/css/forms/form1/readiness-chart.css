@@ -102,18 +102,6 @@
     margin: 0 4px;
 }
 
-/* Progress value text */
-.progress-value {
-    position: absolute;
-    top: 50%;
-    transform: translateY(-50%);
-    color: white;
-    font-weight: 600;
-    font-size: 14px;
-    white-space: nowrap;
-    z-index: 10;
-}
-
 /* Numerical scale */
 .numerical-scale {
     display: flex;
@@ -177,10 +165,6 @@
         height: 24px; /* Slightly thinner on mobile */
     }
     
-    .progress-value {
-        font-size: 12px;
-    }
-    
     .scale-number {
         font-size: 10px;
     }
@@ -203,11 +187,7 @@
         height: 22px; /* Slightly thinner on smaller mobile */
     }
     
-    .progress-value {
-        font-size: 11px;
-    }
-    
     .scale-number {
         font-size: 9px;
     }
-} 
+}

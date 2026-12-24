@@ -126,17 +126,6 @@ class MobileMenu {
     }
 
     /**
-     * Get current menu state
-     * @returns {Object} Current state information
-     */
-    getState() {
-        return {
-            isOpen: this.isMenuOpen(),
-            hasElements: !!(this.menuButton && this.mobileMenu)
-        };
-    }
-
-    /**
      * Auto-initialize for all MobileMenu instances on the page
      */
     static autoInit() {
@@ -163,4 +152,4 @@ if (typeof module !== 'undefined' && module.exports) {
 }
 
 // Make available globally
-window.MobileMenu = MobileMenu; 
+window.MobileMenu = MobileMenu;

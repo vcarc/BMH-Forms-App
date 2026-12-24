@@ -277,12 +277,3 @@ export function handleMember(action, data, modal) {
         }
     }, 150);
 }
-
-// Direct function call support (for backward compatibility)
-export async function showMemberModal(config = {}) {
-    const { modal } = await import('../Modal.js');
-    handleMember(config.mode || 'add', config, modal);
-}
-
-
-

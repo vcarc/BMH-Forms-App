@@ -552,23 +552,6 @@ class TabToggle {
      */
     
     /**
-     * Programmatically activate a tab
-     */
-    activateTabById(targetId) {
-        const button = document.querySelector(`[data-tab-target="${targetId}"]`);
-        if (button) {
-            this.activateTab(targetId, button);
-        }
-    }
-    
-    /**
-     * Get the currently active tab
-     */
-    getActiveTab() {
-        return this.state.activeTab;
-    }
-    
-    /**
      * Expand accordion by ID (for search integration)
      */
     expandAccordion(targetId) {
@@ -745,4 +728,4 @@ if (typeof module !== 'undefined' && module.exports) {
     module.exports = TabToggle;
 }
 
-} // End of guard condition 
+} // End of guard condition
