@@ -1,39 +1,36 @@
 #!/usr/bin/env bash
-# Restore one dump into the EMPTY production database: a backup from S3, or a local file.
+# Restore one local dump file into the EMPTY production database.
 #
-# Run on the server by an operator, as the deployment user (the one in the docker group), never by the server's backup credentials (they cannot read S3).
+# Run on the server by an operator, as the deployment user (the one in the docker group), and never with AWS credentials:
+# the server cannot read the backups in S3. An operator downloads one on their own computer, with the restore profile, and copies it here.
 # The database must have no tables: this script never overwrites data. To restore over a damaged database, an operator empties it first, on purpose.
 # The restore is an explicit maintenance window, in three commands; the existing maintenance page (Nginx answers 503 while the web service is stopped) is
 # what visitors see throughout:
 #   1. scripts/restore.sh maintenance-on     takes the host lock, writes .deploy/restore-in-progress and stops web, scheduler and phpMyAdmin.
 #                                            No deploy (it refuses while the marker exists), backup-triggered start or timer brings the application back.
 #   2. Empty the database as MySQL root:  DROP DATABASE bmh_db; CREATE DATABASE bmh_db   (the grants survive)
-#      scripts/restore.sh KEY|/full/path/dump.sql.gz
+#      scripts/restore.sh /full/path/dump.sql.gz
 #                                            needs the marker and no running writer; refuses a database that has tables. If the import fails,
 #                                            the database is partly restored and the application STAYS stopped: empty it and restore again.
 #   3. bash scripts/deploy.sh <image> --maintenance
 #                                            starts the application: it backs up the restored data, migrates an older schema, checks, and only
 #                                            then removes the marker. (Aborting before step 2 is the same command.)
-# Usage: AWS_PROFILE=<restore profile> scripts/restore.sh mysql/<kind>/<name>.sql.gz   (S3 key; needs BMH_BACKUP_BUCKET and BMH_BACKUP_REGION too)
-#        scripts/restore.sh /full/path/dump.sql.gz   (a local file, read in place; no AWS needed)
-#        scripts/restore.sh maintenance-on
+# Usage: scripts/restore.sh maintenance-on
+#        scripts/restore.sh /full/path/dump.sql.gz   (read in place, never copied or removed)
 # Optional BMH_DB_CONTAINER, otherwise the container is found by Compose labels. Logs in to MySQL as root through the container's option file.
 #
-# Moving the data from another server (patient data: keep the dump private and delete it afterwards):
-#   Freeze writes on the old site, stream a dump (or download a backup key instead) to /var/tmp/bmh-move.sql.gz with umask 077, run the three
-#   steps above with that file, and delete it afterwards.
+# The dump holds patient data: write it to /var/tmp with umask 077, run the three steps above with that file, and delete it afterwards. The same steps move
+# the data from another server: freeze writes on the old site first, then stream its dump to that file.
 set -euo pipefail
 # shellcheck source=scripts/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 bmh_locate
 
 DATABASE=bmh_db
-work=''        # temporary directory of an S3 download; global because the exit trap runs after main has returned
 container=''   # database container, set by find_database_container and used by in_database
 
 usage() {
     echo 'Usage: scripts/restore.sh maintenance-on' >&2
-    echo '       AWS_PROFILE=<restore profile> scripts/restore.sh mysql/<kind>/<name>.sql.gz' >&2
     echo '       scripts/restore.sh /full/path/dump.sql.gz' >&2
     exit 2
 }
@@ -129,30 +126,17 @@ import_dump() {
         die 'The import failed; the database is partly restored and the application stays stopped (maintenance is still on). Empty the database and restore again.'
 }
 
-# Only keys the backup script writes; this also rules out "..". Two shapes: the current
-# bmh-<env>-YYYY-MM-DD-HH-MM-<8 hex>, and the older <date>T<time>Z-<random> of backups already in S3.
-check_key() {
-    local kinds='(daily|pre-migration|manual)'
-    local current="^mysql/$kinds/bmh-(staging|prod)-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{2}-[0-9]{2}-[a-f0-9]{8}\\.sql\\.gz$"
-    local legacy="^mysql/$kinds/[0-9]{8}T[0-9]{6}Z-[a-f0-9]{32}\\.sql\\.gz$"
-    [[ "$1" =~ $current || "$1" =~ $legacy ]] || die "Not a backup key: $1"
-}
-
 main() {
     [ "$#" -eq 1 ] || usage
     if [ "$1" = maintenance-on ]; then
         enter_maintenance
         return
     fi
-    local source=$1 dump tables
+    local dump=$1 tables
 
-    # An S3 key never starts with a slash, so a leading slash means a local file.
-    case "$source" in
-        /*.sql.gz) { [ -f "$source" ] && [ -r "$source" ]; } || die "Cannot read the dump file: $source"
-                   dump=$source ;;
-        /*) die "A local dump must end in .sql.gz: $source" ;;
-        *) check_key "$source"
-           : "${BMH_BACKUP_BUCKET:?}" "${BMH_BACKUP_REGION:?}" "${AWS_PROFILE:?Set AWS_PROFILE to the restore profile.}" ;;
+    case "$dump" in
+        /*.sql.gz) { [ -f "$dump" ] && [ -r "$dump" ]; } || die "Cannot read the dump file: $dump" ;;
+        *) die "Not the full path of a .sql.gz file on this server: $dump" ;;
     esac
 
     # The host lock deploy.sh and the daily backup take: a deploy during a restore would migrate a half-restored database.
@@ -163,14 +147,6 @@ main() {
     tables=$(count_tables)
     [[ $tables =~ ^[0-9]+$ ]] || die 'Could not count the tables in the database.'
     [ "$tables" -eq 0 ] || die "The database $DATABASE is not empty; nothing was restored."
-
-    if [ -z "${dump:-}" ]; then
-        work=$(mktemp -d "${TMPDIR:-/tmp}/bmh-restore.XXXXXX")
-        trap 'rm -rf "$work"' EXIT
-        dump=$work/dump.sql.gz
-        echo "Downloading s3://$BMH_BACKUP_BUCKET/$source"
-        aws --region "$BMH_BACKUP_REGION" s3 cp "s3://$BMH_BACKUP_BUCKET/$source" "$dump" --only-show-errors
-    fi
 
     # Check the file before touching the database.
     check_dump "$dump"
