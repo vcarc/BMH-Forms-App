@@ -61,3 +61,21 @@ test('questionnaire navigation reinitialization keeps one handler per action', a
     else globalThis.document = previousDocument;
   }
 });
+
+test('the Form 3 chart without segments shows only its message, never the raw data', async () => {
+  const source = readFileSync(resolve('app/static/js/components/forms/form3/SegmentChart.js'), 'utf8');
+  const { default: SegmentChart } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
+  const previousDocument = globalThis.document;
+  const shown = [];
+  globalThis.document = { createElement: () => ({ innerHTML: '' }) };
+  try {
+    SegmentChart.prototype.renderChart.call({
+      segments: [], segmentData: { raw_marker: 1 }, container: { appendChild: element => shown.push(element.innerHTML) },
+    });
+  } finally {
+    if (previousDocument === undefined) delete globalThis.document;
+    else globalThis.document = previousDocument;
+  }
+  assert.equal(shown.length, 1);
+  assert.equal(shown[0].replace(/<[^>]+>/g, '').trim(), 'Nenhum dado de segmento disponível');
+});
