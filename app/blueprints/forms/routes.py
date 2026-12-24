@@ -1,29 +1,7 @@
 from flask import Blueprint, render_template, request, redirect, url_for
 # FormSessionManager removed - using clean session_service.py instead
-import logging
-
-logger = logging.getLogger(__name__)
 
 # OLD: decorators.py and session_manager.py DELETED - replaced with clean session_service.py, validation.py, responses.py
-
-def get_current_active_form(patient, professional_id):
-    """
-    Determine which form the patient should be working on currently.
-    
-    Args:
-        patient (Patient): The patient object
-        professional_id (int): The professional ID
-        
-    Returns:
-        str: The form name the patient should be working on, or None if all completed
-    """
-    try:
-        # Use FormService for session-aware form navigation
-        from .services import FormService
-        return FormService.get_session_aware_active_form(patient.id, professional_id)
-    except Exception as e:
-        logger.error(f"Error getting current active form for patient {patient.id}: {str(e)}")
-        return None
 
 def create_form_blueprint(form_name, questions_module):
     form_bp = Blueprint(form_name, __name__, url_prefix=f'/{form_name}')

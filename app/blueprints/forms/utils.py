@@ -369,40 +369,6 @@ def get_latest_answered_question(user_identifier, form_name, professional_id=Non
         return 0
 
 
-def clear_form_answers_from_database(user_identifier, form_name, professional_id=None, form_token=None):
-    """
-    Clear all answers for a form from the database for the current session.
-    
-    Args:
-        user_identifier (str): The patient's email or identifier
-        form_name (str): The name of the form
-        professional_id (str, optional): The professional ID for session context
-        form_token (str, optional): The specific form instance token
-        
-    Returns:
-        bool: True if successful, False otherwise
-    """
-    try:
-        query = UserResponse.query.filter_by(
-            user_identifier=user_identifier,
-            form_name=form_name
-        )
-        
-        if professional_id:
-            query = query.filter_by(professional_id=professional_id)
-        
-        if form_token:
-            query = query.filter_by(form_token=form_token)
-        
-        query.delete()
-        db.session.commit()
-        return True
-    except Exception as e:
-        db.session.rollback()
-        logger.error(f"Error clearing answers from database: {str(e)}")
-        return False
-
-
 def get_form_result_by_short_id(short_id):
     """
     Retrieve a form result by short_id.

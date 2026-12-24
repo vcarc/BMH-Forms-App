@@ -67,6 +67,3 @@ SCALE_RIGHT = "Concordo Totalmente"
 # Answer validation range (1-5 scale)
 MIN_ANSWER = 1
 MAX_ANSWER = 5
-
-def get_questions():
-    return QUESTIONS

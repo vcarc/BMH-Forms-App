@@ -180,28 +180,3 @@ def get_logger(name='bmh'):
         Logger instance
     """
     return logging.getLogger(name)
-
-# Convenience functions for different log types
-def log_security_event(message, user_email=None, ip_address=None, **kwargs):
-    """Log security-related events"""
-    security_logger = get_logger('bmh.security')
-    extra_info = f" - User: {user_email or 'Unknown'}" if user_email else ""
-    ip_info = f" - IP: {ip_address}" if ip_address else ""
-    security_logger.warning(f"SECURITY: {message}{extra_info}{ip_info}")
-
-def log_business_event(message, user_email=None, **kwargs):
-    """Log business logic events"""
-    business_logger = get_logger('bmh.business')
-    extra_info = f" - User: {user_email}" if user_email else ""
-    business_logger.info(f"BUSINESS: {message}{extra_info}")
-
-def log_user_action(action, user_email, details=None):
-    """Log user actions"""
-    business_logger = get_logger('bmh.business')
-    detail_info = f" - Details: {details}" if details else ""
-    business_logger.info(f"USER_ACTION: {action} - User: {user_email}{detail_info}")
-
-# Examples of usage:
-# log_security_event("Failed login attempt", user_email="user@example.com", ip_address="192.168.1.1")
-# log_business_event("Form submitted", user_email="user@example.com", form_name="form1")
-# log_user_action("Login", "user@example.com", "Successful authentication") 

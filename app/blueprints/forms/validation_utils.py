@@ -96,27 +96,3 @@ def validate_answer(form_name: str, answer: int) -> Tuple[bool, Optional[str]]:
         )
     
     return True, None
-
-
-def is_valid_answer(form_name: str, answer: int) -> bool:
-    """
-    Quick boolean check if answer is valid for a form.
-    
-    This is a convenience function for cases where you only need to know
-    if the answer is valid or not, without needing the error message.
-    
-    Args:
-        form_name: Name of the form
-        answer: Answer value to validate
-        
-    Returns:
-        bool: True if answer is valid, False otherwise
-        
-    Examples:
-        >>> is_valid_answer('form1', 3)
-        True
-        >>> is_valid_answer('form1', 0)
-        False
-    """
-    is_valid, _ = validate_answer(form_name, answer)
-    return is_valid
