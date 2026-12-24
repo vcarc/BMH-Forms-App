@@ -155,7 +155,7 @@ def create_app(test_config=None):
                 cache.get('health_check')
 
             # Login reads these settings on every attempt: one that cannot be read is not ready for traffic.
-            from app.blueprints.auth.utils import RATE_LIMIT_CONFIGS, load_rate_limit_config
+            from app.services.auth_helpers import RATE_LIMIT_CONFIGS, load_rate_limit_config
             for attempt_type in RATE_LIMIT_CONFIGS:
                 if load_rate_limit_config(attempt_type)[1]:
                     raise RuntimeError(f'Stored {attempt_type} rate limit settings cannot be read')

@@ -66,12 +66,12 @@ def test_the_playwright_process_output_is_redacted_before_it_is_printed(capsys):
 
 def test_the_forms_email_and_confirmation_email_leave_no_names_addresses_or_links(app, capsys, captured):
     from app.blueprints.forms_management.utils import send_forms_email
-    from app.blueprints.auth.utils import send_confirmation_email
+    from app.services.auth_helpers import send_confirmation_email
     user = type('U', (), {'email': 'maria.souza@example.test', 'full_name': 'Maria Souza'})()
     with app.test_request_context('/'), patch('app.blueprints.forms_management.utils.send_email', return_value=True), \
             patch('app.blueprints.forms_management.utils.is_email_configured', return_value=True), \
-            patch('app.blueprints.auth.utils.is_email_configured', return_value=True), \
-            patch('app.blueprints.auth.utils.send_email', return_value=True):
+            patch('app.services.auth_helpers.is_email_configured', return_value=True), \
+            patch('app.services.auth_helpers.send_email', return_value=True):
         send_forms_email('maria.souza@example.test', 'Maria Souza', ['form1'], ['https://forms.example.test/form1/intro?token=SECRET-SHARE-TOKEN'], 'Dr. Silva')
         send_confirmation_email(user, 'SECRET-CONFIRM-TOKEN')
     everything = capsys.readouterr().out + '\n'.join(captured)

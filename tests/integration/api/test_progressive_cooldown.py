@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import pytest
 
-from app.blueprints.auth.utils import (
+from app.services.auth_helpers import (
     RATE_LIMIT_CONFIGS,
     delay_for_failure,
     get_login_attempts_db,

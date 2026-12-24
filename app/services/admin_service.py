@@ -292,7 +292,7 @@ class AdminService:
                 return False, 'Nome completo e CPF são obrigatórios.'
             
             # Validate CPF format (skip database checks for editing)
-            from app.blueprints.auth.utils import validate_cpf
+            from app.services.auth_helpers import validate_cpf
             cpf_validation = validate_cpf(cpf, validation_mode='admin_creation')
             if not cpf_validation['valid']:
                 return False, cpf_validation['message']
@@ -368,7 +368,7 @@ class AdminService:
                 return False, 'ID, nome completo e CPF são obrigatórios.'
             
             # Validate CPF format (skip database checks for editing)
-            from app.blueprints.auth.utils import validate_cpf
+            from app.services.auth_helpers import validate_cpf
             cpf_validation = validate_cpf(cpf, validation_mode='admin_creation')
             if not cpf_validation['valid']:
                 return False, cpf_validation['message']
@@ -492,7 +492,7 @@ class AdminService:
         user of a CVS member imported without one. The professional can still use another email when creating the account.
         Returns (flash category, message).
         """
-        from app.blueprints.auth.utils import validate_email_format, send_account_creation_email
+        from app.services.auth_helpers import validate_email_format, send_account_creation_email
         checked = validate_email_format((email or '').strip())
         if not checked['valid']:
             return 'error', checked['message']

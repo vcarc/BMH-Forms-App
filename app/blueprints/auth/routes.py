@@ -4,7 +4,7 @@ from markupsafe import Markup
 from werkzeug.security import check_password_hash
 
 from app.blueprints.auth import bp
-from app.blueprints.auth.utils import (
+from app.services.auth_helpers import (
     validate_cpf,
     validate_password_strength,
     validate_email_format,

@@ -14,7 +14,7 @@ from app.dev_seed import (
 )
 from app.extensions import db
 from app.models import CVSMember, User
-from app.blueprints.auth.utils import is_recaptcha_configured, verify_recaptcha
+from app.services.auth_helpers import is_recaptcha_configured, verify_recaptcha
 
 
 def test_seed_creates_usable_fixtures_and_preserves_existing_password(

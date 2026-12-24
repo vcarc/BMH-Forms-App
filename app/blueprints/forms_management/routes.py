@@ -5,7 +5,7 @@ from app import db
 from app.models import Patient, FormResult
 from app.blueprints.forms_management import bp
 from app.blueprints.forms_management.utils import send_forms_email
-from app.blueprints.auth.utils import validate_email_format, validate_name_format
+from app.services.auth_helpers import validate_email_format, validate_name_format
 # SimpleFormStateManager removed - using FormStatusService instead
 import secrets
 from datetime import datetime

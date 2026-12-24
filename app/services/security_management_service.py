@@ -15,7 +15,7 @@ from app.models import (
     User, SecurityAttempt, SecuritySettings
 )
 from app.services.time_service import TimeService
-from app.blueprints.auth.utils import (
+from app.services.auth_helpers import (
     RATE_LIMIT_CONFIGS, get_db_attempts, is_recaptcha_configured, get_rate_limit_config, mask_email
 )
 from flask import current_app

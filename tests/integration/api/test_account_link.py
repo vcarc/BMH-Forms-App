@@ -99,8 +99,8 @@ def as_admin(site, email=ADMIN):
 @pytest.fixture
 def mail():
     """The SMTP send is replaced; everything before it (template, URL, recipient) is real."""
-    with patch('app.blueprints.auth.utils.is_email_configured', return_value=True), \
-         patch('app.blueprints.auth.utils.send_email', return_value=True) as send:
+    with patch('app.services.auth_helpers.is_email_configured', return_value=True), \
+         patch('app.services.auth_helpers.send_email', return_value=True) as send:
         yield send
 
 

@@ -160,7 +160,7 @@ def render_pages(output):
             ('result-send', '/resultados/result01/enviar'),
         ]:
             save(client, name, path)
-        from app.blueprints.auth.utils import generate_reset_token
+        from app.services.auth_helpers import generate_reset_token
         reset_token = generate_reset_token(user)
         save(public, 'reset-password', f'/reset-password/{reset_token}')
         save(public, 'error-403', '/errors/403', status=403)

@@ -1,13 +1,23 @@
 """
 Integration tests for AuthService (focused on logic that can be tested in isolation).
-Import AuthService inside fixture (after app is created) to avoid circular import
-when collecting tests.
 """
+
+import subprocess
+import sys
 
 import pytest
 from unittest.mock import patch
 from app.models import User
 from app.extensions import db
+from app.services.auth_service import AuthService
+
+
+@pytest.mark.parametrize("module", ["auth_service", "auth_helpers"])
+def test_the_auth_services_load_before_any_blueprint(module):
+    """In a new process, because here another test may already have loaded the blueprints."""
+    code = f"import sys, app.services.{module}; sys.exit(any(name.startswith('app.blueprints') for name in sys.modules))"
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr
 
 
 class TestAuthService:
@@ -15,8 +25,6 @@ class TestAuthService:
 
     @pytest.fixture
     def service(self, app):
-        """Lazy import after app is created so AuthService is already loaded via blueprints."""
-        from app.services.auth_service import AuthService
         return AuthService()
 
     def test_create_user_session(self, service, confirmed_user):
@@ -48,7 +56,7 @@ class TestAuthService:
         assert result["user"].id == confirmed_user.id
 
     def test_authenticate_user_wrong_password(self, service, app_context, confirmed_user):
-        from app.blueprints.auth.utils import get_login_attempts_db
+        from app.services.auth_helpers import get_login_attempts_db
 
         result = service.authenticate_user(confirmed_user.email, "WrongPassword")
         assert result["success"] is False

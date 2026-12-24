@@ -6,7 +6,7 @@ Tests all validation, sanitization, and security functions
 
 import pytest
 
-from app.blueprints.auth.utils import (
+from app.services.auth_helpers import (
     sanitize_input,
     validate_email_format,
     validate_name_format,
