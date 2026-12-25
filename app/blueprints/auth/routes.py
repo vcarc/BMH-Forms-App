@@ -50,10 +50,11 @@ def login():
                     'Esta conta ainda não foi confirmada. '
                     'Verifique seu e-mail ou '
                     '<form action="{action}" method="POST" style="display:inline;">'
+                    '<input type="hidden" name="csrf_token" value="{csrf_token}">'
                     '<input type="hidden" name="email" value="{email}">'
                     '<button type="submit" class="text-blue-600 hover:text-blue-800 font-medium bg-transparent border-0 p-0">'
                     'Reenviar e-mail de confirmação</button></form>.'
-                ).format(action=url_for("auth.resend_confirmation"), email=user.email), 'warning')
+                ).format(action=url_for("auth.resend_confirmation"), csrf_token=generate_csrf(), email=user.email), 'warning')
                 return render_template('auth/login.html', prefill_email=user.email)
 
             # Create session under a new identifier: one known before login (fixation) or captured later is useless.

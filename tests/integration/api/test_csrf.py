@@ -1,6 +1,7 @@
 """CSRF enforcement, not merely the presence of a configuration flag."""
 
 import re
+from unittest.mock import patch
 
 import pytest
 
@@ -290,3 +291,14 @@ def test_other_csrf_failures_on_a_signed_in_page_keep_the_error_page(protected_a
     response = client.post('/admin/security/update-setting', data=data, headers=NAVIGATION)
 
     assert response.status_code == 400 and 'Location' not in response.headers
+
+
+def test_the_resend_confirmation_button_on_the_login_page_works(protected_app, unconfirmed_user):
+    client = protected_app.test_client()
+    page = client.post('/login', data={'email': unconfirmed_user.email, 'password': 'UnconfirmedPass123!', 'csrf_token': token(client)})
+    form = re.search(r'<form action="/reenviar-confirmacao".*?</form>', page.get_data(as_text=True), re.S).group(0)
+    fields = dict(re.findall(r'name="([^"]+)" value="([^"]*)"', form))
+    with patch('app.services.auth_service.send_confirmation_email') as send:
+        response = client.post('/reenviar-confirmacao', data=fields)
+    assert response.location == '/login'
+    send.assert_called_once()
