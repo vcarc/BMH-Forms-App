@@ -278,13 +278,13 @@ def test_public_and_api_requests_without_a_session_are_never_sent_to_login(prote
 
 
 @pytest.mark.parametrize('case', ['no token', 'forged with a live session', 'signed in without a secret'])
-def test_other_csrf_failures_on_a_signed_in_page_keep_the_error_page(protected_app, case):
+def test_other_csrf_failures_on_a_signed_in_page_keep_the_error_page(protected_app, admin_user, case):
     client = protected_app.test_client()
     if case == 'forged with a live session':
         token(client)
     elif case == 'signed in without a secret':
         with client.session_transaction() as session:
-            session['user_id'] = 1
+            session['user_id'] = admin_user.id
     data = {} if case == 'no token' else {'csrf_token': 'forged'}
 
     response = client.post('/admin/security/update-setting', data=data, headers=NAVIGATION)

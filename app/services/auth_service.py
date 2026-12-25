@@ -14,6 +14,7 @@ from flask import current_app, url_for
 from app.extensions import db
 from app.models import User, CVSMember
 from app.services.time_service import TimeService
+from app.session_security import ACCOUNT_STAMP, account_stamp
 from app.services.auth_helpers import (
     validate_cpf,
     validate_password_strength,
@@ -331,7 +332,8 @@ class AuthService:
             'user_id': user.id,
             'is_cvs_member': user.is_cvs_member,
             'is_admin': user.is_admin,
-            'full_name': user.full_name
+            'full_name': user.full_name,
+            ACCOUNT_STAMP: account_stamp(user)
         }
     
     # ============================================================================
