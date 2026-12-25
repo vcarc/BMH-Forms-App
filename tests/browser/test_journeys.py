@@ -408,7 +408,9 @@ def test_csv_upload_preview_then_confirm(context_factory, database):
     page = context.new_page()
     login(page, "admin")
     page.goto("/admin/importar")
-    cpf = "98765432101"
+    cpf, formatted_cpf = "98765432101", "987.654.321-01"
+    saved = lambda: database("SELECT cpf, full_name, id_dav FROM cvs_member WHERE cpf IN (:cpf, :formatted)",
+                             cpf=cpf, formatted=formatted_cpf)
     page.locator("#csv_file").set_input_files(
         {
             "name": "synthetic.csv",
@@ -421,11 +423,11 @@ def test_csv_upload_preview_then_confirm(context_factory, database):
         'form[action="/admin/importar-profissionais/confirmar"]'
     )
     expect(confirmation).to_be_visible()
-    assert database("SELECT id FROM cvs_member WHERE cpf=:cpf", cpf=cpf) == []
+    assert saved() == []
     confirmation.get_by_role("button", name="Confirmar importação").click()
     expect(confirmation).to_have_count(0)
-    rows = database("SELECT full_name, id_dav FROM cvs_member WHERE cpf=:cpf", cpf=cpf)
-    assert rows == [{"full_name": "Browser Import", "id_dav": "BROWSER"}]
+    # One record, saved with the formatted CPF; none with the digits alone, as the file has it.
+    assert saved() == [{"cpf": formatted_cpf, "full_name": "Browser Import", "id_dav": "BROWSER"}]
 
 
 def test_password_reset_email_new_password_and_single_use_token(context_factory):
