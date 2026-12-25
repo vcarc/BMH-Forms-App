@@ -24,10 +24,7 @@ def admin_required(f):
             flash('Por favor, faça login para acessar esta página.', 'error')
             return redirect(url_for('auth.login'))
             
-        # Get the user from database
-        user = User.query.filter_by(email=session['user_email']).first()
-        
-        if not user or not user.is_admin:
+        if not current_user_is_admin():
             flash('Você não tem permissão para acessar esta página.', 'error')
             return redirect(url_for('home.home'))
             

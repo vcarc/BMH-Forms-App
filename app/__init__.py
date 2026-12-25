@@ -126,6 +126,9 @@ def create_app(test_config=None):
     from app.blueprints.self_evaluation import bp as self_evaluation_bp
     app.register_blueprint(self_evaluation_bp, url_prefix='/paciente-zero')
     
+    from app.session_security import StoredSessionInterface, end_login_of_changed_account
+    app.session_interface.__class__ = StoredSessionInterface  # built by Flask-Session from its own settings
+    app.before_request(end_login_of_changed_account)
     # Register the admin blueprint
     from app.blueprints.admin import bp as admin_bp
     app.register_blueprint(admin_bp, url_prefix='/admin')

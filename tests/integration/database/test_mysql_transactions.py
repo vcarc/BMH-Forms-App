@@ -161,6 +161,25 @@ class TestMySQLTransactions(unittest.TestCase):
         replay.set_cookie('session', before)
         self.assertEqual(replay.get('/__test__/identity').json, {'user_id': None, 'user_email': None})
 
+    def test_a_request_still_running_at_logout_does_not_bring_the_login_back(self):
+        user = User(email=f'{uuid4().hex}@example.test', cpf=uuid4().hex[:11],
+                    full_name='Synthetic User', is_confirmed=True)
+        user.set_password('synthetic-valid-password')
+        db.session.add(user)
+        db.session.commit()
+        user_id = user.id
+        client = self.app.test_client()
+        client.post('/login', data={'email': user.email, 'password': 'synthetic-valid-password'})
+        cookie = client.get_cookie('session').value
+        row = self.store_id_of(cookie)
+        with self.app.test_request_context('/', headers={'Cookie': f'session={cookie}'}) as running:
+            self.assertEqual(running.session['user_id'], user_id)  # this transaction has read the row, and still sees it after the logout
+            self.app.test_client(use_cookies=False).get('/logout', headers={'Cookie': f'session={cookie}'})
+            self.assertNotIn(row, self.stored_session_ids())
+            running.session['changed'] = True
+            self.app.session_interface.save_session(self.app, running.session, self.app.response_class())
+        self.assertNotIn(row, self.stored_session_ids())
+
     def test_duplicate_cpf_is_explained_without_the_mysql_text(self):
         from app.services.admin_service import AdminService
         # The migration tests in this process run logging.config.fileConfig, which disables loggers created before it.
