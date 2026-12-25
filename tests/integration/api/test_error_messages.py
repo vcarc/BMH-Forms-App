@@ -113,7 +113,7 @@ def test_patient_registration_failure_in_the_route(authenticated_client, caplog)
         assert [tuple(item) for item in session['_flashes']] == [('error', 'Não foi possível cadastrar o paciente. Tente novamente.')]
 
 
-def test_result_email_and_share_link_failures_in_the_routes(authenticated_client, sample_form_result, caplog):
+def test_result_email_failure_in_the_route(authenticated_client, sample_form_result, caplog):
     sample_form_result.generate_share_id()
     db.session.commit()
     short_id = sample_form_result.short_id
@@ -121,13 +121,9 @@ def test_result_email_and_share_link_failures_in_the_routes(authenticated_client
     with patch('app.blueprints.results.utils.send_result_email_with_pdf', database_down):
         sent = authenticated_client.post(f'/resultados/{short_id}/enviar-email',
                                          json={'email': SECRET, 'force_resend': True})
-    with fail_first_commit():
-        link = authenticated_client.post(f'/resultados/regenerate-share-token/{short_id}')
 
     assert (sent.status_code, sent.json) == (500, {'success': False,
                                                    'error': 'Não foi possível enviar o e-mail. Tente novamente.'})
-    assert (link.status_code, link.json) == (500, {'success': False,
-                                                   'error': 'Não foi possível gerar um novo link. Tente novamente.'})
     assert SECRET not in caplog.text
 
 

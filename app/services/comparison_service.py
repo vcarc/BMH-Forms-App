@@ -406,10 +406,7 @@ class ComparisonService:
                     patient_name=patient_name,
                     professional_name=professional_name,
                     is_shared_view=False,
-                    is_print_mode=False,
-                    include_share_url=False,
-                    user_id=user_id,
-                    form_result_obj=form_result
+                    is_print_mode=False
                 )
                 
                 # Add comparison-specific fields

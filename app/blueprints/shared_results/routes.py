@@ -1,8 +1,7 @@
 from flask import render_template, request, redirect, url_for, flash, session, jsonify
 from app.logging_config import UNEXPECTED_ERROR
-from app.models import FormResult
 from app.blueprints.shared_results import bp
-from app.blueprints.shared_results.utils import send_otp_email, generate_otp_code, create_otp_record, validate_otp, claim_otp, share_recipient
+from app.blueprints.shared_results.utils import send_otp_email, generate_otp_code, create_otp_record, validate_otp, claim_otp, find_shared_result
 from app.services.time_service import TimeService
 from app import limiter
 from datetime import datetime, timedelta, timezone
@@ -12,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 @limiter.limit("10 per minute")  # Limit verification attempts to 10 per minute per IP
 def verify_share(share_id):
     """Handle OTP verification for shared results. This route is publicly accessible."""
-    form_result = FormResult.query.filter_by(share_id=share_id).first()
+    form_result = find_shared_result(share_id)
     
     if not form_result:
         flash('Link inválido ou expirado.', 'error')
@@ -50,7 +49,7 @@ def verify_share(share_id):
             return redirect(url_for('shared_results.verify_share', share_id=share_id))
             
         # Validate that the email matches the intended recipient
-        recipient = share_recipient(form_result)
+        recipient = form_result.recipient_email
         if email.lower() != recipient.lower():
             if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
                 return jsonify({'success': False, 'error': 'Email não autorizado para acessar este resultado.'}), 403
@@ -87,7 +86,7 @@ def verify_share(share_id):
 @limiter.limit("5 per minute")  # Limit OTP requests to 5 per minute per IP
 def request_otp(share_id):
     """Request a new OTP code for result verification"""
-    form_result = FormResult.query.filter_by(share_id=share_id).first()
+    form_result = find_shared_result(share_id)
     
     # A request from the page's own script gets its message in the JSON answer. Flashing it as well would leave it in the session, shared by
     # every tab, and the next page opened anywhere would show it.
@@ -107,7 +106,7 @@ def request_otp(share_id):
         return answer('Email é obrigatório.', 'error', 400)
 
     # Validate that the email matches the intended recipient
-    recipient = share_recipient(form_result)
+    recipient = form_result.recipient_email
     if email.lower() != recipient.lower():
         return answer('Email não autorizado para acessar este resultado.', 'error', 403)
 
@@ -142,7 +141,7 @@ def view_shared_result(share_id):
         flash('Link expirado ou inválido.', 'error')
         return redirect(url_for('shared_results.verify_share', share_id=share_id))
     
-    form_result = FormResult.query.filter_by(share_id=share_id).first()
+    form_result = find_shared_result(share_id)
     
     if not form_result:
         flash('Link inválido ou expirado.', 'error')
@@ -166,10 +165,7 @@ def view_shared_result(share_id):
         patient_name=patient_name,
         professional_name=professional_name,
         is_shared_view=True,
-        is_print_mode=is_print_mode,
-        include_share_url=False,  # Shared views don't need share URLs
-        user_id=None,
-        form_result_obj=None
+        is_print_mode=is_print_mode
     )
     
     # Add is_self_evaluation flag to template vars
@@ -180,53 +176,3 @@ def view_shared_result(share_id):
     
     # Return the form-specific result template
     return render_template(f'results/{result["form_name"]}/view_result.html', **template_vars)
-
-
-@bp.route('/shared-result/<token>')
-def shared_result(token):
-    """View a result using a share token (no login required) - Legacy support"""
-    # Check for print mode parameter
-    is_print_mode = request.args.get('print_mode') == '1'
-    
-    # Find the form result by share token
-    form_result = FormResult.query.filter_by(share_token=token).first()
-    
-    if not form_result:
-        flash('Link inválido ou expirado.', 'error')
-        return redirect(url_for('auth.login'))
-    
-    result_id = form_result.id
-    
-    # Get the form result data
-    from app.blueprints.forms.utils import get_form_result
-    success, result, error = get_form_result(result_id)
-    
-    if not success:
-        flash('Não foi possível carregar o resultado. Tente novamente.' if error == UNEXPECTED_ERROR else f'Erro ao recuperar resultado: {error}', 'error')
-        return redirect(url_for('auth.login'))
-    
-    # Use the centralized service to prepare template variables
-    from app.services.result_template_service import ResultTemplateService
-    
-    patient_name, professional_name, is_self_evaluation = ResultTemplateService.get_patient_and_professional_info(result, form_result)
-    
-    template_vars = ResultTemplateService.prepare_template_vars(
-        result=result,
-        patient_name=patient_name,
-        professional_name=professional_name,
-        is_shared_view=True,
-        is_print_mode=is_print_mode,
-        include_share_url=False,  # Legacy shared views don't need share URLs
-        user_id=None,
-        form_result_obj=None
-    )
-    
-    # Add is_self_evaluation flag to template vars
-    template_vars['is_self_evaluation'] = is_self_evaluation
-    
-    # Add legacy-specific variables
-    template_vars['token'] = token  # Pass the token to the template for any actions that need it
-    template_vars['pdf_download_url'] = url_for('results.download_result_pdf', short_id=result['short_id'], token=token)
-    
-    # Render the result template directly - no redirect, keep the token in the URL
-    return render_template(f'results/{result["form_name"]}/view_result.html', **template_vars) 

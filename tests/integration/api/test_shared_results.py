@@ -164,7 +164,7 @@ def test_rate_limit_blocks_next_attempt_before_processing(client, shared_result,
 
 def test_database_failure_returns_unavailable_without_internal_details(client, app, monkeypatch):
     monkeypatch.setitem(app.config, 'PROPAGATE_EXCEPTIONS', False)
-    with patch('app.blueprints.shared_results.routes.FormResult') as model:
+    with patch('app.blueprints.shared_results.utils.FormResult') as model:
         model.query.filter_by.side_effect = RuntimeError('synthetic database failure')
         response = client.get('/verify-share/unknown')
     assert response.status_code == 503
@@ -318,19 +318,46 @@ def test_a_code_request_without_the_page_script_still_reports_by_flash(client, s
         assert [tuple(item) for item in session.get('_flashes', [])] == [('success', 'Código enviado com sucesso!')]
 
 
-def test_a_result_not_sent_yet_opens_only_for_the_email_of_the_assessment(client, shared_result, sample_patient):
-    shared_result.recipient_email = None  # as when the professional has only looked at the result
+def test_viewing_a_result_creates_no_link(authenticated_client, shared_result):
+    shared_result.share_id = shared_result.recipient_email = None
     db.session.commit()
-    url = f'/request-otp/{shared_result.share_id}'
-    with patch('app.blueprints.shared_results.routes.send_otp_email', return_value=True) as send:
-        assert client.post(url, data={'email': 'stranger@example.test'}, headers=AJAX).status_code == 403
-        send.assert_not_called()
-        assert OTPCode.query.count() == 0
-        assert client.post(url, data={'email': sample_patient.email}, headers=AJAX).status_code == 200
-    code = OTPCode.query.one().code
-    verify = f'/verify-share/{shared_result.share_id}'
-    assert client.post(verify, data={'email': 'stranger@example.test', 'otp': code}, headers=AJAX).status_code == 403
-    assert client.post(verify, data={'email': sample_patient.email, 'otp': code}).location.startswith('/view-shared-result/')
+    page = authenticated_client.get(f'/resultados/{shared_result.short_id}')
+    assert page.status_code == 200 and b'id="send-patient-link"' in page.data  # it still offers to send the result
+    db.session.refresh(shared_result)
+    assert shared_result.share_id is None
+
+
+def test_a_link_opens_nothing_until_the_professional_sends_the_result(client, authenticated_client, shared_result, sample_patient):
+    shared_result.recipient_email = None  # viewing a result used to create its link
+    db.session.commit()
+    share = shared_result.share_id
+    db.session.add(OTPCode(share_id=share, email=sample_patient.email, code='123456',
+                           expires_at=TimeService.get_current_utc() + timedelta(minutes=10)))
+    db.session.commit()
+    with authenticated_client.session_transaction() as session:
+        professional = dict(session)
+        session.clear()
+        session['verified_shares'] = {share: '2999-01-01T00:00:00'}
+    assert client.get(f'/view-shared-result/{share}').location == '/login'
+    with client.session_transaction() as session:
+        session.clear()
+    with patch('app.blueprints.shared_results.routes.send_otp_email', return_value=True) as code:
+        assert client.get(f'/verify-share/{share}').location == '/login'
+        assert client.post(f'/request-otp/{share}', data={'email': sample_patient.email}, headers=AJAX).status_code == 404
+        assert client.post(f'/verify-share/{share}', data={'email': sample_patient.email, 'otp': '123456'}).location == '/login'
+        code.assert_not_called()
+        with client.session_transaction() as session:
+            assert not session.get('verified_shares')
+            session.update(professional)
+        with patch('app.blueprints.results.utils.send_email', return_value=True) as sent:
+            response = client.post(f'/resultados/{shared_result.short_id}/enviar-email', json={'email': sample_patient.email})
+        assert response.json['success'] is True and f'/verify-share/{share}' in sent.call_args.kwargs['html_body']
+        with client.session_transaction() as session:
+            session.clear()
+        assert client.post(f'/request-otp/{share}', data={'email': sample_patient.email}, headers=AJAX).status_code == 200
+    otp = OTPCode.query.filter_by(share_id=share, is_used=False).one().code
+    opened = client.post(f'/verify-share/{share}', data={'email': sample_patient.email, 'otp': otp}, follow_redirects=True)
+    assert opened.status_code == 200 and sample_patient.name in opened.get_data(as_text=True)
 
 
 def test_the_code_goes_to_the_stored_address_not_to_the_typed_one(client, shared_result):
