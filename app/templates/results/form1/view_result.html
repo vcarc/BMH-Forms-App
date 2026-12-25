@@ -42,7 +42,7 @@
 {% block result_scripts %}
 {% if score_data %}
 <!-- Custom Readiness Chart and Radar Chart -->
-<script type="module">
+<script type="module" nonce="{{ csp_nonce() }}">
     import ReadinessChart from "{{ 'js/components/forms/form1/ReadinessChart.js'|static_versioned }}";
     import RadarChart from "{{ 'js/components/forms/form1/RadarChart.js'|static_versioned }}";
     import { form1ReadinessConfig, form1RadarConfig } from "{{ 'js/components/forms/form1/config.js'|static_versioned }}";
@@ -74,7 +74,7 @@
         initializeRadarChart();
     });
 </script>
-<script>
+<script nonce="{{ csp_nonce() }}">
     // Initialize TabToggle for accordion functionality
     document.addEventListener('DOMContentLoaded', function() {
         if (typeof TabToggle !== 'undefined') {

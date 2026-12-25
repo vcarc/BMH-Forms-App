@@ -1,7 +1,8 @@
 # app/__init__.py
 import os
 import importlib
-from flask import Flask, redirect, url_for, request, jsonify, session
+import secrets
+from flask import Flask, g, redirect, url_for, request, jsonify, session
 from datetime import datetime
 from flask_session import Session
 from flask_migrate import Migrate
@@ -13,6 +14,32 @@ migrate = Migrate()
 
 # Import extensions
 from app.extensions import db, limiter, cache, csrf
+
+# Scripts run from the application's own files and, inside a page, only with the nonce of that response. reCAPTCHA needs the Google addresses.
+CONTENT_SECURITY_POLICY = '; '.join((
+    "default-src 'self'",
+    "script-src 'self' 'nonce-{nonce}' https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data:",
+    "connect-src 'self' https://www.google.com/recaptcha/",
+    "frame-src https://www.google.com/recaptcha/ https://recaptcha.google.com/recaptcha/",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+    "frame-ancestors 'self'",
+))
+# Pages with a person's results that did not already forbid the browser to keep a copy.
+NOT_STORED_BY_BROWSERS = frozenset({
+    'results.view_result', 'shared_results.view_shared_result', 'shared_results.shared_result', 'compare.view_compare',
+    'admin.get_patients_data', 'admin.get_patients_data_table',
+})
+
+
+def csp_nonce():
+    """The value that lets this response's own inline scripts run."""
+    if 'csp_nonce' not in g:
+        g.csp_nonce = secrets.token_urlsafe(16)
+    return g.csp_nonce
 
 def create_app(test_config=None):
     app = Flask(__name__, static_folder='static')
@@ -37,6 +64,7 @@ def create_app(test_config=None):
         return {
             'static_version': app.config['STATIC_FILE_VERSION'],
             'frontend_debug': app.config.get('DEBUG', False),
+            'csp_nonce': csp_nonce,
         }
     
     # Custom template filter for versioned static files
@@ -67,6 +95,14 @@ def create_app(test_config=None):
         response.headers['X-BMH-Release'] = app.config['STATIC_FILE_VERSION']
         return response
 
+    @app.after_request
+    def add_page_security_headers(response):
+        if response.mimetype == 'text/html':
+            response.headers['Content-Security-Policy'] = CONTENT_SECURITY_POLICY.format(nonce=csp_nonce())
+        if request.endpoint in NOT_STORED_BY_BROWSERS:
+            response.headers['Cache-Control'] = 'private, no-store'
+        return response
+
     configure_app(app, overrides=test_config)
 
     # Setup comprehensive logging first
@@ -90,6 +126,9 @@ def create_app(test_config=None):
     login_manager.init_app(app)
     
     Session(app)
+    from app.session_security import StoredSessionInterface, end_login_of_changed_account
+    app.session_interface.__class__ = StoredSessionInterface  # built by Flask-Session from its own settings
+    app.before_request(end_login_of_changed_account)
     limiter.init_app(app)
     csrf.init_app(app)
     
@@ -126,9 +165,6 @@ def create_app(test_config=None):
     from app.blueprints.self_evaluation import bp as self_evaluation_bp
     app.register_blueprint(self_evaluation_bp, url_prefix='/paciente-zero')
     
-    from app.session_security import StoredSessionInterface, end_login_of_changed_account
-    app.session_interface.__class__ = StoredSessionInterface  # built by Flask-Session from its own settings
-    app.before_request(end_login_of_changed_account)
     # Register the admin blueprint
     from app.blueprints.admin import bp as admin_bp
     app.register_blueprint(admin_bp, url_prefix='/admin')

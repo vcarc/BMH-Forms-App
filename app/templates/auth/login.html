@@ -104,7 +104,7 @@
 <script src="{{ 'js/components/PasswordToggle.js'|static_versioned }}"></script>
 
 <!-- Form submission handling with rate limiting, reCAPTCHA, and loading states -->
-<script type="module">
+<script type="module" nonce="{{ csp_nonce() }}">
     import { FormSubmissionHandler } from '{{ 'js/utils/formSubmissionHandler.js'|static_versioned }}';
     
     // Initialize login form with comprehensive handling

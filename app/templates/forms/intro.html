@@ -58,7 +58,7 @@
 <script type="module" src="{{ 'js/components/FlashMessages.js'|static_versioned }}"></script>
 
 <!-- FormSPA Orchestrator -->
-<script type="module">
+<script type="module" nonce="{{ csp_nonce() }}">
 import { FormSPA } from '{{ 'js/components/FormSPA.js'|static_versioned }}';
 
 document.addEventListener('DOMContentLoaded', () => {

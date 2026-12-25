@@ -186,18 +186,18 @@
     </div>
     {% endif %}
 
-    <script>
+    <script nonce="{{ csp_nonce() }}">
         window.__DEBUG__ = {{ frontend_debug | tojson }};
     </script>
     <script src="{{ 'js/utils/debugLogger.js'|static_versioned }}"></script>
-    <script>
+    <script nonce="{{ csp_nonce() }}">
         // Set user name for the greeting system
         window.timeGreetingUserName = {{ format_first_name(session.get('full_name', '')) | tojson }};
     </script>
     <script src="{{ 'js/timeBasedGreeting.js'|static_versioned }}"></script>
     <script src="{{ 'js/utils/timeService.js'|static_versioned }}"></script>
 
-    <script>
+    <script nonce="{{ csp_nonce() }}">
         document.addEventListener('DOMContentLoaded', function() {
             // console.log('DEBUG: base.html DOMContentLoaded - Flash message initialization starting');
             

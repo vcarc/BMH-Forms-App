@@ -273,9 +273,10 @@ class CacheManager {
             this.elements.statsContainer.innerHTML = `
                 <div class="text-yellow-600 text-sm">
                     <p class="font-medium">⚠️ Estatísticas limitadas</p>
-                    <p class="mt-1">${stats.error}</p>
+                    <p class="mt-1" data-error></p>
                 </div>
             `;
+            this.elements.statsContainer.querySelector('[data-error]').textContent = stats.error;
             return;
         }
 
