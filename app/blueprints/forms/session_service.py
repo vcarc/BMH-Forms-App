@@ -391,7 +391,10 @@ class FormSessionService:
                 logger.warning("No session found for %s, cannot store answer", form_name)
                 return False
             
-            from .validation_utils import validate_answer  # Avoid circular dependencies
+            from .validation_utils import is_question, validate_answer  # Avoid circular dependencies
+            if not is_question(form_name, question_id):
+                logger.error("Unknown question for %s: Q%s", form_name, question_id)
+                return False
             
             is_valid, error_msg = validate_answer(form_name, answer)
             if not is_valid:
