@@ -224,7 +224,7 @@ def test_a_google_script_that_loads_in_part_never_keeps_the_form_waiting(context
             if request.method == "POST" and request.url.endswith(FLOWS[flow][0]) else None)
     page.locator("#submitBtn").click()
     if simulated:
-        page.wait_for_function("window.askedGoogle")
+        page.wait_for_function("() => window.askedGoogle")
         skip_to_the_time_limit(page, sent)
     expect(page.get_by_text(REFUSED)).to_be_visible(timeout=15000)
     expect(page.locator("#submitBtn")).to_be_enabled()

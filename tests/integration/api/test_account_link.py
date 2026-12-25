@@ -202,10 +202,11 @@ def test_a_failed_delivery_keeps_the_saved_email_and_can_be_retried_at_once(site
 
 
 def test_two_professionals_given_the_same_new_email_at_once_get_it_only_once(site, mail):
-    admin = as_admin(site)
+    # One login per request: the messages wait in the login's session, so a shared one can show the other request's message too.
+    admins = [as_admin(site), as_admin(site)]
     members = [ids(site)['401.002.004-00'], ids(site)['401.002.005-91']]
     with ThreadPoolExecutor(max_workers=2) as pool:
-        pages = list(pool.map(lambda member: send(admin, member, 'shared@example.test'), members))
+        pages = list(pool.map(lambda admin, member: send(admin, member, 'shared@example.test'), admins, members))
     assert sum(SENT.format('shared@example.test') in page for page in pages) == 1
     assert sum(IN_USE in page for page in pages) == 1
     owners = [cpf for cpf in ('401.002.004-00', '401.002.005-91') if (user(site, cpf) or {}).get('email') == 'shared@example.test']
