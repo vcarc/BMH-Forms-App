@@ -216,7 +216,7 @@ def _handle_row_without_id_dav(
         )
     # CPF doesn't exist: always register (professional, not CVS member)
     if not dry_run:
-        db.session.add(CVSMember(full_name=parsed.full_name, cpf=parsed.cpf_normalized, id_dav=None))
+        db.session.add(CVSMember(full_name=parsed.full_name, cpf=parsed.cpf_formatted, id_dav=None))
     return RowOutcome(
         message=f"Linha {parsed.line_num}: importando profissional {parsed.full_name} ({parsed.cpf_display}).",
         log_kind=LOG_GREEN,
@@ -243,7 +243,7 @@ def _handle_row_with_id_dav(
                 rows_skipped_delta=1,
             )
         if not dry_run:
-            member.cpf = parsed.cpf_normalized
+            member.cpf = parsed.cpf_formatted
             member.id_dav = id_dav
         if user and not dry_run:
             user.is_cvs_member = True
@@ -254,7 +254,7 @@ def _handle_row_with_id_dav(
             skipped_delta=1,
         )
     if not dry_run:
-        db.session.add(CVSMember(full_name=parsed.full_name, cpf=parsed.cpf_normalized, id_dav=id_dav))
+        db.session.add(CVSMember(full_name=parsed.full_name, cpf=parsed.cpf_formatted, id_dav=id_dav))
         if user:
             user.is_cvs_member = True
     return RowOutcome(

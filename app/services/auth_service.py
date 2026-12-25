@@ -17,6 +17,7 @@ from app.services.time_service import TimeService
 from app.session_security import ACCOUNT_STAMP, account_stamp
 from app.services.auth_helpers import (
     validate_cpf,
+    find_by_cpf,
     validate_password_strength,
     validate_email_format,
     validate_name_format,
@@ -425,14 +426,14 @@ class AuthService:
         user_exists = cpf_validation.get('user_exists', False)
         
         # Get existing user if they exist
-        existing_user = User.query.filter_by(cpf=cpf).first() if user_exists else None
+        existing_user = find_by_cpf(User, cpf) if user_exists else None
         
         # Check if member exists in CVS database
-        member = CVSMember.query.filter_by(cpf=cpf).first()
+        member = find_by_cpf(CVSMember, cpf)
         
         # Check if email already exists
         existing_email = User.query.filter_by(email=email).first()
-        if existing_email and existing_email.cpf != cpf:
+        if existing_email and existing_email is not existing_user:
             validation_errors['email'] = 'Um usuário com este email já existe.'
             return {
                 'success': False,
@@ -442,9 +443,12 @@ class AuthService:
             }
         
         try:
+            if member:
+                member.cpf = cpf  # the account and its CVS member are matched by CPF
             if existing_user:
                 # Update existing pre-registered user
                 user = existing_user
+                user.cpf = cpf
                 user.email = email
                 user.full_name = full_name or (member.full_name if member else user.full_name)
                 user.is_cvs_member = bool(member and member.id_dav)

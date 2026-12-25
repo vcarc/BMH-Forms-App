@@ -269,6 +269,12 @@ def is_recaptcha_configured():
                           'placeholder', 'PLACEHOLDER']
     return bool(secret_key and site_key) and secret_key not in placeholder_values and site_key not in placeholder_values
 
+def find_by_cpf(model, formatted_cpf):
+    """The row with this CPF. Imports of professionals used to save the digits alone, so both forms are accepted."""
+    rows = model.query.filter(model.cpf.in_((formatted_cpf, re.sub(r'\D', '', formatted_cpf)))).all()
+    return next((row for row in rows if row.cpf == formatted_cpf), rows[0] if rows else None)
+
+
 def validate_cpf(cpf, validation_mode='user_registration'):
     """
     Validate CPF format and check if it exists in our database.
@@ -333,10 +339,10 @@ def validate_cpf(cpf, validation_mode='user_registration'):
         }
     
     # Check if user already exists with this CPF
-    existing_user = User.query.filter_by(cpf=formatted_cpf).first()
+    existing_user = find_by_cpf(User, formatted_cpf)
     
     # Check if exists in CVSMember database
-    member = CVSMember.query.filter_by(cpf=formatted_cpf).first()
+    member = find_by_cpf(CVSMember, formatted_cpf)
     
     # If user exists and has password, they're already registered
     if existing_user and existing_user.password_hash:

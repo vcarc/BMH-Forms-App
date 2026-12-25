@@ -159,5 +159,5 @@ def test_a_legitimate_professionals_excel_file_is_previewed_then_imported(admin_
     assert admin_client.post('/admin/importar-profissionais/confirmar').status_code == 302
 
     member = CVSMember.query.one()
-    assert (member.id_dav, member.cpf, member.full_name) == ('XLSX1', '12345678903', "João D'Ávila & Filhos")
+    assert (member.id_dav, member.cpf, member.full_name) == ('XLSX1', '123.456.789-03', "João D'Ávila & Filhos")
     assert list(import_directory.iterdir()) == []
