@@ -5,6 +5,8 @@ Tests the actual user journeys that matter for your app
 
 from unittest.mock import patch
 from datetime import datetime
+import pytest
+
 from app.models import User
 from app.extensions import db
 from werkzeug.security import check_password_hash
@@ -707,3 +709,11 @@ class TestPasswordResetEmailFlow:
         mock_send_email.assert_called_once()
         db.session.refresh(confirmed_user)
         assert confirmed_user.check_password('ConfirmedPass123!')
+
+
+@pytest.mark.parametrize('site,ends', [('cross-site', False), ('same-origin', True), ('none', True), (None, True)])
+def test_only_another_site_cannot_end_the_login(authenticated_client, site, ends):
+    response = authenticated_client.get('/logout', headers={'Sec-Fetch-Site': site} if site else {})
+    assert response.location == ('/login' if ends else '/home/')
+    with authenticated_client.session_transaction() as session:
+        assert ('user_id' in session) is not ends
