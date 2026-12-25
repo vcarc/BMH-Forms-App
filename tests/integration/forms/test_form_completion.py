@@ -88,3 +88,18 @@ def test_repeated_completion_preserves_saved_result(client, pending_result):
     assert pending_result.submission_status == 'completed'
     assert pending_result.result_data == '{"total":9}'
     assert UserResponse.query.filter_by(form_token=pending_result.form_token).one().answer == '3'
+
+
+@pytest.mark.parametrize('form_name', ['form1', 'form2', 'form3', 'form4'])
+def test_only_the_questions_of_the_form_can_be_answered(app, form_name):
+    from importlib import import_module
+    from app.blueprints.forms.session_service import FormSessionService
+    questions = import_module(f'app.blueprints.forms.{form_name}.questions')
+    last, answer = len(questions.QUESTIONS), questions.MAX_ANSWER
+    with app.test_request_context('/'):
+        FormSessionService.create_session('token', 1, form_name, 1, 'patient@example.test')
+        assert FormSessionService.store_answer(form_name, 1, answer)
+        assert FormSessionService.store_answer(form_name, last, answer)
+        for unknown in (-1, 0, last + 1, 999):
+            assert not FormSessionService.store_answer(form_name, unknown, answer)
+        assert set(FormSessionService.get_all_answers(form_name)) == {'1', str(last)}

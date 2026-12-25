@@ -59,6 +59,12 @@ def get_form_validation_range(form_name: str) -> Tuple[Optional[int], Optional[i
         return None, None
 
 
+def is_question(form_name: str, question_id: int) -> bool:
+    """Whether the form has a question with this number: they run from 1 to the last one."""
+    questions_module = importlib.import_module(f'app.blueprints.forms.{form_name}.questions')
+    return 1 <= question_id <= len(questions_module.QUESTIONS)
+
+
 def validate_answer(form_name: str, answer: int) -> Tuple[bool, Optional[str]]:
     """
     Validate an answer for a specific form.
