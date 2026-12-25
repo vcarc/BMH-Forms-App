@@ -50,7 +50,7 @@ def test_a_failed_pdf_hides_the_share_token_and_the_patient_name(capsys):
     address = f'http://localhost:5000/resultados/abc123?print_mode=1&token={token}'
     with patch.object(pdf_utils, 'run_playwright_in_process', side_effect=Exception(f'Page.goto: net::ERR at {address}')):
         with pytest.raises(Exception):
-            pdf_utils.generate_pdf_response_from_url('abc123', name, 'Form', token=token)
+            pdf_utils.generate_pdf_response_from_url('abc123', name, 'Form')
         assert pdf_utils.generate_pdf_attachment_from_url('abc123', name, 'Form') is None
     output = capsys.readouterr().out
     assert 'SECRET-SHARE-TOKEN' not in output and 'Maria Souza' not in output

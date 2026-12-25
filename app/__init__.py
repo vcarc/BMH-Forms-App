@@ -30,7 +30,7 @@ CONTENT_SECURITY_POLICY = '; '.join((
 ))
 # Pages with a person's results that did not already forbid the browser to keep a copy.
 NOT_STORED_BY_BROWSERS = frozenset({
-    'results.view_result', 'shared_results.view_shared_result', 'shared_results.shared_result', 'compare.view_compare',
+    'results.view_result', 'shared_results.view_shared_result', 'compare.view_compare',
     'admin.get_patients_data', 'admin.get_patients_data_table',
 })
 

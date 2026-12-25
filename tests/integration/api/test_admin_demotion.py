@@ -22,8 +22,8 @@ def test_a_demoted_admin_keeps_no_access_with_the_existing_session(admin_client,
     pdf = admin_client.get(f'/resultados/{completed_result.short_id}/pdf')
     assert pdf.status_code == 302
 
-    regenerate = admin_client.post(f'/resultados/regenerate-share-token/{completed_result.short_id}')
-    assert regenerate.status_code == 403
+    send = admin_client.post(f'/resultados/{completed_result.short_id}/enviar-email', json={'email': 'recipient@example.test'})
+    assert send.status_code == 403
 
     db.session.refresh(completed_result)
     assert completed_result.share_id == token_before

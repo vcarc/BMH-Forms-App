@@ -73,7 +73,7 @@ def download_result_pdf(short_id):
         return redirect(url_for('dashboard.index'))
     
     # Check permissions using shared helper function
-    is_authorized, is_shared_view, token, share_id = check_result_access(form_result, allow_internal_request=False)
+    is_authorized, _, _ = check_result_access(form_result, allow_internal_request=False)
     
     if not is_authorized:
         flash('Por favor, faça login para acessar este resultado.', 'error')
@@ -114,15 +114,7 @@ def download_result_pdf(short_id):
     # Generate PDF using Playwright (expensive operation)
     try:
         from app.blueprints.results.pdf_utils import generate_pdf_response_from_url
-        # Generate PDF - pass token/share_id if it's a shared view
-        pdf_token = None
-        pdf_share_id = None
-        if is_shared_view:
-            if token:
-                pdf_token = token
-            elif share_id:
-                pdf_share_id = share_id
-        pdf_response = generate_pdf_response_from_url(short_id, patient_name, form_display_name, token=pdf_token, share_id=pdf_share_id)
+        pdf_response = generate_pdf_response_from_url(short_id, patient_name, form_display_name)
         
         # Extract PDF content and cache it
         pdf_content = pdf_response.get_data()
@@ -269,7 +261,7 @@ def view_result(short_id):
         return redirect(url_for('dashboard.index'))
     
     # Check permissions using shared helper function (allow internal requests for PDF generation)
-    is_authorized, is_shared_view, token, share_id = check_result_access(form_result, allow_internal_request=is_print_mode)
+    is_authorized, is_shared_view, share_id = check_result_access(form_result, allow_internal_request=is_print_mode)
     
     if not is_authorized:
         flash('Por favor, faça login para acessar este resultado.', 'error')
@@ -297,12 +289,6 @@ def view_result(short_id):
             'submission_status': form_result.submission_status
         }
     
-    # Get user_id for template
-    if internal:
-        user_id = result.get('professional_id')
-    else:
-        user_id = session.get('user_id')
-        
     # Use the centralized service to prepare template variables
     from app.services.result_template_service import ResultTemplateService
     
@@ -314,9 +300,7 @@ def view_result(short_id):
         professional_name=professional_name,
         is_shared_view=is_shared_view,
         is_print_mode=is_print_mode,
-        include_share_url=not internal,
-        user_id=user_id,
-        form_result_obj=form_result
+        user_id=None if internal else session.get('user_id')
     )
     
     # Add is_self_evaluation flag to template vars
@@ -325,54 +309,11 @@ def view_result(short_id):
     # Add form_name for template selection
     template_vars['form_name'] = result['form_name']
     
-    # Add token/share_id for shared views (needed for PDF download links)
-    if is_shared_view:
-        template_vars['token'] = token
-        template_vars['share_id'] = share_id
-    else:
-        template_vars['token'] = None
-        template_vars['share_id'] = None
+    # Add share_id for shared views (needed for PDF download links); None otherwise
+    template_vars['share_id'] = share_id
     
     # Return the form-specific result template
     return render_template(f'results/{result["form_name"]}/view_result.html', **template_vars)
-
-@bp.route('/regenerate-share-token/<short_id>', methods=['POST'])
-def regenerate_share_token(short_id):
-    """Regenerate share token for a result"""
-    if 'user_id' not in session:
-        return jsonify({'success': False, 'error': 'Usuário não autenticado'}), 401
-    
-    user_id = session['user_id']
-    is_admin = current_user_is_admin()
-    
-    # Get the form result by short_id
-    from app.models import FormResult
-    form_result = FormResult.get_by_short_id(short_id)
-    
-    if not form_result:
-        return jsonify({'success': False, 'error': 'Resultado não encontrado'}), 404
-    
-    # Check permissions
-    if not is_admin and str(user_id) != form_result.professional_id:
-        return jsonify({'success': False, 'error': 'Sem permissão'}), 403
-    
-    try:
-        # Generate new share_id
-        form_result.generate_share_id()
-        db.session.commit()
-        
-        # Generate new share URL
-        share_url = url_for('shared_results.verify_share', share_id=form_result.share_id, _external=True)
-        
-        return jsonify({
-            'success': True, 
-            'message': 'Token de compartilhamento regenerado com sucesso',
-            'share_url': share_url
-        })
-    except Exception as e:
-        db.session.rollback()
-        current_app.logger.error('Error regenerating the share token: %s', describe_error(e))
-        return jsonify({'success': False, 'error': 'Não foi possível gerar um novo link. Tente novamente.'}), 500
 
 @bp.route('/<short_id>/enviar', methods=['GET', 'POST'])
 def prepare_send_result(short_id):

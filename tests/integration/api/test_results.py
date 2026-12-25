@@ -59,9 +59,6 @@ def test_private_result_actions_require_authorization(client, completed_result, 
                                json={'email': 'recipient@example.test'})
         assert response.status_code == (403 if logged_in else 401)
         assert response.json['success'] is False
-        response = client.post(f'/resultados/regenerate-share-token/{short_id}')
-        assert response.status_code == (403 if logged_in else 401)
-        assert response.json['success'] is False
         for payload in ({}, {'formIds': str(completed_result.id)}):
             response = client.post(f'/resultados/{short_id}/excluir', data=payload)
             assert response.status_code == 302
@@ -149,21 +146,6 @@ def test_email_failure_does_not_create_success_log(authenticated_client, complet
     assert ResultEmailLog.query.filter_by(result_id=completed_result.id).count() == 0
 
 
-def test_share_token_regeneration_updates_persisted_token(authenticated_client, completed_result):
-    completed_result.generate_share_id()
-    db.session.commit()
-    old = completed_result.share_id
-    assert old
-    response = authenticated_client.post(f'/resultados/regenerate-share-token/{completed_result.short_id}')
-    assert response.status_code == 200
-    assert response.json['success'] is True
-    db.session.refresh(completed_result)
-    assert completed_result.share_id
-    assert completed_result.share_id != old
-    assert completed_result.share_id in response.json['share_url']
-    assert FormResult.query.filter_by(share_id=old).first() is None
-
-
 def test_deleting_result_removes_only_its_submission_and_email_logs(authenticated_client, completed_result):
     result_id, short_id, token = completed_result.id, completed_result.short_id, completed_result.form_token
     other_token = uuid4().hex
@@ -220,18 +202,20 @@ def test_pdf_failure_returns_to_result_without_caching_failure(authenticated_cli
 
 def test_fresh_and_cached_pdf_downloads_are_the_same_private_file(authenticated_client, completed_result, sample_patient, sample_user):
     sample_patient.name = 'João Łukasz'
-    completed_result.share_token = uuid4().hex
+    completed_result.generate_share_id()
     db.session.commit()
     url = f'/resultados/{completed_result.short_id}/pdf'
-    shared = f'{url}?token={completed_result.share_token}'
+    shared = f'{url}?share_id={completed_result.share_id}'
     with patch('app.services.cache_management_service.cache', SimpleCache()), \
             patch('app.blueprints.results.pdf_utils.run_playwright_in_process', return_value=b'%PDF-synthetic') as generate:
         fresh, cached = authenticated_client.get(url), authenticated_client.get(url)
         with authenticated_client.session_transaction() as session:
             session.clear()
         logged_out = authenticated_client.get(url)
+        unverified_link = authenticated_client.get(shared)
+        with authenticated_client.session_transaction() as session:
+            session['verified_shares'] = {completed_result.share_id: '2999-01-01T00:00:00'}
         by_link = authenticated_client.get(shared)
-        refused_link = authenticated_client.get(f'{url}?token=wrong')
         with authenticated_client.session_transaction() as session:
             session.update(user_id=sample_user.id, user_email=sample_user.email)
         another_professional = authenticated_client.get(url)
@@ -245,45 +229,24 @@ def test_fresh_and_cached_pdf_downloads_are_the_same_private_file(authenticated_
         assert response.headers['Content-Disposition'] == fresh.headers['Content-Disposition']
     disposition = fresh.headers['Content-Disposition']
     assert disposition.startswith('attachment;') and "filename*=UTF-8''BMH_" in disposition and 'Jo%C3%A3o%20%C5%81ukasz' in disposition
-    for response in (logged_out, refused_link, another_professional):
+    for response in (logged_out, unverified_link, another_professional):
         assert response.status_code == 302 and response.location == '/login'
         assert b'%PDF' not in response.data
 
 
-# --- Legacy share links: the stored token is compared in constant time, behaviour unchanged ------------------
+# --- Nothing opens a result without the verified email code ---------------------------------------------------
 
-@pytest.fixture
-def legacy_shared_result(completed_result):
-    completed_result.share_token = uuid4().hex
+@pytest.mark.parametrize('address', ['/shared-result/{token}', '/shared-result/{token}?print_mode=1', '/resultados/{short}?token={token}',
+                                     '/resultados/{short}/pdf?token={token}', '/resultados/{short}?token={token}&print_mode=1',
+                                     '/resultados/{short}?share_id={share}', '/resultados/{short}/pdf?share_id={share}'])
+def test_no_link_opens_a_result_or_its_pdf_without_the_code(client, completed_result, sample_patient, address):
+    completed_result.share_token = uuid4().hex  # rows from before the email code still have one
+    completed_result.recipient_email = sample_patient.email
+    completed_result.generate_share_id()
     db.session.commit()
-    return completed_result
-
-
-def test_legacy_share_link_still_opens_the_result_without_signing_in(client, legacy_shared_result, sample_patient):
-    response = client.get(f'/resultados/{legacy_shared_result.short_id}?token={legacy_shared_result.share_token}')
-    assert response.status_code == 200
-    assert sample_patient.name in response.get_data(as_text=True)
-
-
-@pytest.mark.parametrize('token', ['wrong', 'a' * 5000, 'çãõ-não-ascii', '%00', ''],
-                         ids=['wrong', 'very-long', 'non-ascii', 'nul', 'empty'])
-def test_wrong_legacy_tokens_are_refused_without_error(client, legacy_shared_result, sample_patient, token):
-    response = client.get(f'/resultados/{legacy_shared_result.short_id}', query_string={'token': token})
-    assert response.status_code in (302, 403, 404)
+    address = address.format(token=completed_result.share_token, short=completed_result.short_id, share=completed_result.share_id)
+    with patch('app.blueprints.results.pdf_utils.run_playwright_in_process') as generate:
+        response = client.get(address, environ_base={'REMOTE_ADDR': '203.0.113.9'})
+    assert response.status_code == 404 if address.startswith('/shared-result') else response.location == '/login'
     assert sample_patient.name not in response.get_data(as_text=True)
-
-
-def test_a_result_without_a_legacy_token_is_never_opened_by_a_token(client, completed_result, sample_patient):
-    assert completed_result.share_token is None
-    for token in ('None', 'null', '0'):
-        response = client.get(f'/resultados/{completed_result.short_id}', query_string={'token': token})
-        assert response.status_code in (302, 403, 404)
-        assert sample_patient.name not in response.get_data(as_text=True)
-
-
-def test_legacy_token_is_compared_with_the_constant_time_function(client, legacy_shared_result):
-    from app.blueprints.results import utils
-    with patch.object(utils, 'compare_digest', wraps=utils.compare_digest) as compare:
-        client.get(f'/resultados/{legacy_shared_result.short_id}?token={legacy_shared_result.share_token}')
-        client.get(f'/resultados/{legacy_shared_result.short_id}?token=wrong')
-    assert compare.call_count == 2
+    generate.assert_not_called()

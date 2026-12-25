@@ -60,7 +60,7 @@ def seed_profiles(form_name):
             result = FormResult(form_name=form_name, form_data=json.dumps(answers),
                                 result_data=json.dumps(scoring(answers)), user_identifier=patient.email,
                                 professional_id=str(professional.id), patient_id=patient.id,
-                                form_token=token, share_id=str(uuid4()), share_token=secrets.token_urlsafe(32),
+                                form_token=token, share_id=str(uuid4()),
                                 submission_status='completed')
             db.session.add(result)
             for question, answer in answers.items():

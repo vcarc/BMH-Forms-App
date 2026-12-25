@@ -3,7 +3,6 @@ ResultTemplateService - Centralized service for preparing form result template v
 Eliminates code duplication across different result viewing functions.
 """
 
-from flask import url_for
 from app.models import Patient, User
 from app import db
 from app.extensions import cache
@@ -44,7 +43,7 @@ class ResultTemplateService:
     @staticmethod
     def prepare_template_vars(result, patient_name, professional_name, 
                             is_shared_view=False, is_print_mode=False, 
-                            include_share_url=False, user_id=None, form_result_obj=None):
+                            user_id=None):
         """
         Prepare template variables for any result view.
         
@@ -54,9 +53,7 @@ class ResultTemplateService:
             professional_name: Name of the professional
             is_shared_view: Whether this is a shared view (affects template behavior)
             is_print_mode: Whether this is for PDF generation
-            include_share_url: Whether to include share URL in template vars
-            user_id: Current user ID (for permission checks)
-            form_result_obj: FormResult object (for share URL generation)
+            user_id: Current user ID, for a page that may offer to send the result
         
         Returns:
             Dictionary with all template variables needed for result rendering
@@ -78,9 +75,10 @@ class ResultTemplateService:
         # Add form-specific processing
         ResultTemplateService._add_form_specific_vars(template_vars, form_name, result)
         
-        # Add share URL if requested and user has permission
-        if include_share_url and form_result_obj and user_id:
-            ResultTemplateService._add_share_url(template_vars, form_result_obj, user_id)
+        # Offer to send the result to its professional and to administrators. Only sending creates the link (results.send_result_email).
+        if user_id:
+            from app.blueprints.admin.decorators import current_user_is_admin  # imported here: the admin blueprint imports this service
+            template_vars['can_send'] = str(user_id) == result['professional_id'] or current_user_is_admin()
         
         # Add patient email if available
         if not is_shared_view:
@@ -199,21 +197,6 @@ class ResultTemplateService:
             template_vars.update({
                 'score_data': None
             })
-    
-    @staticmethod
-    def _add_share_url(template_vars, form_result_obj, user_id):
-        """Add share URL if user has permission."""
-        is_professional = str(user_id) == form_result_obj.professional_id
-        from app.blueprints.admin.decorators import current_user_is_admin  # imported here: the admin blueprint imports this service
-        is_admin = current_user_is_admin()
-        
-        if is_professional or is_admin:
-            if not form_result_obj.share_id:
-                form_result_obj.generate_share_id()
-                db.session.commit()
-            
-            share_url = url_for('shared_results.verify_share', share_id=form_result_obj.share_id, _external=True)
-            template_vars["share_url"] = share_url
     
     @staticmethod
     def _add_patient_email(template_vars, result):

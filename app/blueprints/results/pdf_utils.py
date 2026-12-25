@@ -1,4 +1,5 @@
 from io import BytesIO
+import os
 import re
 import secrets
 
@@ -9,7 +10,7 @@ from email.mime.application import MIMEApplication
 
 
 def _safe(text):
-    """Text for the log with the query string of every address in it hidden: result addresses carry the share token, and errors quote the address."""
+    """Text for the log with the query string of every address in it hidden: errors quote the address, which can carry an identifier."""
     return re.sub(r'(https?://[^\s\'"?]+)\?[^\s\'"]*', r'\1?[redacted]', str(text))
 
 
@@ -40,7 +41,6 @@ def run_playwright_in_process(url):
     """
     import subprocess
     import tempfile
-    import os
     
     print(f"[PLAYWRIGHT] Starting PDF generation for URL: {_safe(url)}")
 
@@ -223,7 +223,7 @@ def pdf_download_response(pdf_data, short_id, patient_name, form_display_name):
     return response
 
 
-def generate_pdf_response_from_url(short_id, patient_name, form_display_name, token=None, share_id=None):
+def generate_pdf_response_from_url(short_id, patient_name, form_display_name):
     """
     Generate PDF by loading URL using Playwright (exactly like browser print preview).
     This replaces the old pyppeteer approach with modern Playwright.
@@ -232,8 +232,6 @@ def generate_pdf_response_from_url(short_id, patient_name, form_display_name, to
         short_id: The short ID of the result
         patient_name: Patient name for filename
         form_display_name: Form display name for filename
-        token: Optional token for legacy shared results (share_token)
-        share_id: Optional share_id for new shared results system
     """
     print(f"[PDF] Generating PDF from URL for result: {short_id}")
     print(f"[PDF] Form: {form_display_name}")
@@ -243,12 +241,6 @@ def generate_pdf_response_from_url(short_id, patient_name, form_display_name, to
         # In Docker, Flask runs on localhost:5000
         # Note: results blueprint is registered with /resultados prefix
         result_url = f"http://localhost:5000/resultados/{short_id}?print_mode=1"
-        if token:
-            # Add token parameter for legacy shared results
-            result_url += f"&token={token}"
-        elif share_id:
-            # Add share_id parameter for new shared results system
-            result_url += f"&share_id={share_id}"
         print(f"[PDF] Loading URL: {_safe(result_url)}")
         
         # Run Playwright in a separate process - gives 100% print preview accuracy

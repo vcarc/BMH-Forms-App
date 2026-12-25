@@ -6,7 +6,6 @@ from app.logging_config import describe_error
 from app.email_service import send_email
 from app.models import Patient
 from datetime import datetime, timezone
-from hmac import compare_digest
 from app.services.time_service import TimeService
 from app.blueprints.admin.decorators import current_user_is_admin
 from .pdf_utils import generate_pdf_attachment_from_url
@@ -33,10 +32,9 @@ def check_result_access(form_result, allow_internal_request=False):
         allow_internal_request: If True, allow localhost requests (for PDF generation)
     
     Returns:
-        tuple: (is_authorized: bool, is_shared_view: bool, token: str or None, share_id: str or None)
+        tuple: (is_authorized: bool, is_shared_view: bool, share_id: str or None)
     """
-    # Check for token/share_id parameters (for shared results)
-    token = request.args.get('token')
+    # Check for the share_id parameter (for shared results)
     share_id = request.args.get('share_id')
     
     # Allow internal requests from Playwright (localhost) for PDF generation
@@ -52,14 +50,8 @@ def check_result_access(form_result, allow_internal_request=False):
         is_admin = current_user_is_admin()
         if is_admin or str(user_id) == form_result.professional_id:
             is_authorized = True
-    elif token:
-        # Legacy share_token validation
-        # Constant-time comparison on bytes (accepts any characters; a result without a legacy token never matches).
-        if form_result.share_token and compare_digest(form_result.share_token.encode(), token.encode()):
-            is_authorized = True
-            is_shared_view = True
     elif share_id:
-        # New share_id validation (OTP verified)
+        # share_id validation (OTP verified)
         verified_shares = session.get('verified_shares', {})
         if share_id in verified_shares:
             expires_at = datetime.fromisoformat(verified_shares[share_id])
@@ -68,11 +60,8 @@ def check_result_access(form_result, allow_internal_request=False):
                 is_authorized = True
                 is_shared_view = True
     
-    # Return token/share_id only if this is a shared view
-    return_token = token if (is_shared_view and token) else None
-    return_share_id = share_id if (is_shared_view and share_id) else None
-    
-    return is_authorized, is_shared_view, return_token, return_share_id
+    # Return share_id only if this is a shared view
+    return is_authorized, is_shared_view, share_id if is_shared_view else None
 
 def send_result_email_with_pdf(recipient_email, result, user, share_url, attach_pdf=False, form_result_obj=None):
     """Send result link via email to patient with optional PDF attachment."""

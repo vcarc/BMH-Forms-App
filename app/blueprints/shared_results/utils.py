@@ -1,14 +1,15 @@
 from flask import render_template
 from app.email_service import send_email, get_patient_first_name
-from app.models import OTPCode
+from app.models import FormResult, OTPCode
 from datetime import timedelta, timezone
 from app.services.time_service import TimeService
 import secrets
 
 
-def share_recipient(form_result):
-    """The only address a shared result opens for: the one it was sent to, or the assessment's own before it is sent."""
-    return form_result.recipient_email or form_result.user_identifier
+def find_shared_result(share_id):
+    """The result that a link opens, or None until its professional sends it: sending records the only address that can open it."""
+    form_result = FormResult.query.filter_by(share_id=share_id).first()
+    return form_result if form_result and form_result.recipient_email else None
 
 
 def send_otp_email(email, otp, patient_id=None):
