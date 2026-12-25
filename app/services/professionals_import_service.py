@@ -11,6 +11,7 @@ Blank row or duplicate CPF in file → skip.
 """
 import logging
 from app.logging_config import describe_error
+from app.services.import_file_check import check_import_file
 import re
 from dataclasses import dataclass
 from io import StringIO
@@ -91,6 +92,7 @@ def _read_dataframe(source: Union[str, Any]) -> pd.DataFrame:
         if isinstance(content, bytes):
             content = content.decode('utf-8-sig', errors='replace')
         return pd.read_csv(StringIO(content), sep=';', encoding='utf-8-sig')
+    check_import_file(source)
     path_lower = source.lower()
     if path_lower.endswith('.xlsx') or path_lower.endswith('.xls'):
         return pd.read_excel(source)
