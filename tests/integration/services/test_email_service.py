@@ -153,12 +153,11 @@ class TestEmailService:
         patient = Patient(name=name, email='patient@example.test', professional_id=confirmed_user.id)
         db.session.add(patient)
         db.session.commit()
-        assert get_patient_first_name(patient.email) == expected
+        assert get_patient_first_name(patient.id) == expected
 
     def test_missing_patient_has_no_first_name(self, app_context):
-        assert get_patient_first_name('missing@example.test') == ''
+        assert get_patient_first_name(999) == get_patient_first_name(None) == ''
 
     def test_patient_lookup_failure_has_no_first_name(self, app_context):
-        with patch('app.models.Patient.query') as query:
-            query.filter_by.side_effect = RuntimeError('Synthetic database error')
-            assert get_patient_first_name('patient@example.test') == ''
+        with patch('app.email_service.db.session.get', side_effect=RuntimeError('Synthetic database error')):
+            assert get_patient_first_name(1) == ''

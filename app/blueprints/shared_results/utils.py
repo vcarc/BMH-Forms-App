@@ -6,10 +6,15 @@ from app.services.time_service import TimeService
 import secrets
 
 
-def send_otp_email(email, otp):
+def share_recipient(form_result):
+    """The only address a shared result opens for: the one it was sent to, or the assessment's own before it is sent."""
+    return form_result.recipient_email or form_result.user_identifier
+
+
+def send_otp_email(email, otp, patient_id=None):
     """Send OTP code via email for shared result verification"""
     # Get patient first name automatically
-    patient_first_name = get_patient_first_name(email)
+    patient_first_name = get_patient_first_name(patient_id)
     
     # Render email template (using simple version from old_routes.py)
     html_body = render_template('shared_results/emails/otp.html',

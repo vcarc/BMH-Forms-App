@@ -1,4 +1,8 @@
+import logging
+
 from flask import render_template, session, request
+from app.extensions import db
+from app.logging_config import describe_error
 from app.email_service import send_email
 from app.models import Patient
 from datetime import datetime, timezone
@@ -6,6 +10,8 @@ from hmac import compare_digest
 from app.services.time_service import TimeService
 from app.blueprints.admin.decorators import current_user_is_admin
 from .pdf_utils import generate_pdf_attachment_from_url
+
+logger = logging.getLogger(__name__)
 
 
 def is_internal_request():
@@ -74,17 +80,10 @@ def send_result_email_with_pdf(recipient_email, result, user, share_url, attach_
     from app.services.result_template_service import ResultTemplateService
     form_display_name = ResultTemplateService.get_form_display_name(result['form_name'])
     
-    # Check if this is a self-evaluation
-    is_self_evaluation = False
-    if form_result_obj:
-        is_self_evaluation = form_result_obj.patient_id is None
-    elif result.get('patient_id') is None:
-        is_self_evaluation = True
-    
-    # Find the patient associated with this result
-    patient = None
-    if not is_self_evaluation:
-        patient = Patient.query.filter_by(email=result['user_identifier']).first()
+    # The result names its patient. The email does not: several professionals can have a patient with the same one.
+    patient_id = form_result_obj.patient_id if form_result_obj else result.get('patient_id')
+    is_self_evaluation = patient_id is None
+    patient = None if is_self_evaluation else db.session.get(Patient, patient_id)
     
     # For self-evaluation, use professional name; otherwise use patient name
     if is_self_evaluation:
@@ -105,28 +104,13 @@ def send_result_email_with_pdf(recipient_email, result, user, share_url, attach_
     pdf_attachment = None
     if attach_pdf:
         try:
-            print(f"[EMAIL] PDF attachment requested for form {result['form_name']} (self-eval: {is_self_evaluation})")
-            
-            # Use simple URL-based PDF generation (like Cmd+P)
+            # Use simple URL-based PDF generation (like Cmd+P); it logs its own failures
             short_id = result.get('short_id')
-            if not short_id:
-                print("[EMAIL] ERROR: No short_id found in result")
-                pdf_attachment = None
-            else:
-                # Generate PDF attachment (self-evaluation is handled internally via URL)
+            if short_id:
                 pdf_attachment = generate_pdf_attachment_from_url(short_id, patient_name, form_display_name)
-            
-            if pdf_attachment:
-                print(f"[EMAIL] PDF successfully generated and attached to email")
-            else:
-                print(f"[EMAIL] PDF attachment generation failed")
-            
         except Exception as e:
-            print(f"[EMAIL] Error generating and attaching PDF: {str(e)}")
-            import traceback
-            print(f"[EMAIL] Traceback: {traceback.format_exc()}")
             # Continue sending email without attachment
-            pdf_attachment = None
+            logger.error('PDF attachment failed: %s', describe_error(e))
     
     # Send email using the existing email functionality
     subject = 'Resultado - 360BMH'

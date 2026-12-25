@@ -2,7 +2,7 @@ from flask import render_template, request, redirect, url_for, flash, session, j
 from app.logging_config import UNEXPECTED_ERROR
 from app.models import FormResult
 from app.blueprints.shared_results import bp
-from app.blueprints.shared_results.utils import send_otp_email, generate_otp_code, create_otp_record, validate_otp, claim_otp
+from app.blueprints.shared_results.utils import send_otp_email, generate_otp_code, create_otp_record, validate_otp, claim_otp, share_recipient
 from app.services.time_service import TimeService
 from app import limiter
 from datetime import datetime, timedelta, timezone
@@ -50,14 +50,15 @@ def verify_share(share_id):
             return redirect(url_for('shared_results.verify_share', share_id=share_id))
             
         # Validate that the email matches the intended recipient
-        if form_result.recipient_email and email.lower() != form_result.recipient_email.lower():
+        recipient = share_recipient(form_result)
+        if email.lower() != recipient.lower():
             if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
                 return jsonify({'success': False, 'error': 'Email não autorizado para acessar este resultado.'}), 403
             flash('Email não autorizado para acessar este resultado.', 'error')
             return redirect(url_for('shared_results.verify_share', share_id=share_id))
         
         # Validate OTP using utils
-        is_valid, result = validate_otp(share_id, email, otp)
+        is_valid, result = validate_otp(share_id, recipient, otp)
         if is_valid and not claim_otp(result):
             # Another request consumed the same code between the check and the claim.
             is_valid, result = False, 'Código inválido ou expirado.'
@@ -106,15 +107,16 @@ def request_otp(share_id):
         return answer('Email é obrigatório.', 'error', 400)
 
     # Validate that the email matches the intended recipient
-    if form_result.recipient_email and email.lower() != form_result.recipient_email.lower():
+    recipient = share_recipient(form_result)
+    if email.lower() != recipient.lower():
         return answer('Email não autorizado para acessar este resultado.', 'error', 403)
 
     # Generate new OTP code and create record
     otp = generate_otp_code()
-    create_otp_record(share_id, email, otp)
+    create_otp_record(share_id, recipient, otp)
 
     # Send OTP email using utils (will automatically get patient name)
-    if send_otp_email(email, otp):
+    if send_otp_email(recipient, otp, form_result.patient_id):
         return answer('Código enviado com sucesso!', 'success', 200)
     return answer('Erro ao enviar código.', 'error', 500)
 
