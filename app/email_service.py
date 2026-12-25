@@ -5,6 +5,8 @@ from email.mime.multipart import MIMEMultipart
 from email.utils import formataddr
 import logging
 from flask import current_app
+from app.extensions import db
+from app.logging_config import describe_error
 from app.models import Patient
 
 SMTP_TIMEOUT_SECONDS = 15
@@ -46,7 +48,7 @@ def send_email(subject, recipients, html_body, custom_settings=None, attachments
         logging.info(f"MAIL_USERNAME exists: {bool(settings['MAIL_USERNAME'])}")
         logging.info(f"MAIL_DEFAULT_SENDER: {settings['MAIL_DEFAULT_SENDER']}")
         if reply_to:
-            logging.info(f"Reply-To: {reply_to}")
+            logging.info(f"Reply-To: {_masked([reply_to])}")
         
         # Create the email content with properly formatted From header
         msg = MIMEMultipart()
@@ -93,7 +95,7 @@ def send_email(subject, recipients, html_body, custom_settings=None, attachments
         return True
         
     except Exception as e:
-        logging.error(f"Error sending email: {str(e)}")
+        logging.error("Error sending email: %s", describe_error(e))  # a refusal quotes the recipient
         return False
     finally:
         if server is not None:
@@ -103,13 +105,11 @@ def send_email(subject, recipients, html_body, custom_settings=None, attachments
                 logging.warning("Could not close the SMTP connection cleanly")
 
 
-def get_patient_first_name(email_or_identifier):
-    """Get patient's first name from email or identifier"""
+def get_patient_first_name(patient_id):
+    """The patient's first name, or '' for a result without a patient."""
     try:
-        patient = Patient.query.filter_by(email=email_or_identifier).first()
-        if patient and patient.name:
-            return patient.name.split()[0]
-        return ''
+        patient = db.session.get(Patient, patient_id) if patient_id else None
+        return patient.name.split()[0] if patient and patient.name else ''
     except Exception as e:
-        logging.error(f"Error getting patient first name: {str(e)}")
-        return '' 
+        logging.error("Error getting patient first name: %s", describe_error(e))
+        return ''

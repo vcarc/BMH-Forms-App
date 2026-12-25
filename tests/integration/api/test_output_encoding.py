@@ -76,3 +76,24 @@ def test_email_bodies_encode_names_and_links(app, sample_patient, confirmed_user
     assert len(bodies) == 2, 'both emails should have been rendered'
     for body in bodies:
         assert_encoded(body, hostile=False)
+
+
+def test_result_emails_name_the_patient_of_the_result_not_another_one_with_the_same_email(app, confirmed_user, sample_user):
+    from unittest.mock import patch
+    from app.blueprints.results.utils import send_result_email_with_pdf
+    from app.blueprints.shared_results.utils import send_otp_email
+    from app.models import Patient
+    other = Patient(name='Outra Pessoa', email='shared@example.test', professional_id=sample_user.id)
+    own = Patient(name='Maria Santos', email='shared@example.test', professional_id=confirmed_user.id)
+    db.session.add_all([other, own])
+    db.session.commit()
+    bodies = []
+    capture = lambda **kwargs: bodies.append(kwargs['html_body']) or True
+    with app.test_request_context('/'), patch('app.blueprints.results.utils.send_email', side_effect=capture), \
+            patch('app.blueprints.shared_results.utils.send_email', side_effect=capture):
+        send_result_email_with_pdf(own.email, {'form_name': 'form1', 'patient_id': own.id, 'user_identifier': own.email},
+                                   confirmed_user, 'https://forms.example.test/s')
+        send_otp_email(own.email, '123456', own.id)
+    assert len(bodies) == 2
+    for body in bodies:
+        assert 'Maria' in body and 'Outra' not in body

@@ -47,7 +47,7 @@ def test_request_verify_view_and_single_use_journey(client, app_context, shared_
         assert response.json == {'success': True}
         first = OTPCode.query.filter_by(share_id=share).one()
         first_id = first.id
-        assert send.call_args.args == (sample_patient.email, first.code)
+        assert send.call_args.args == (sample_patient.email, first.code, sample_patient.id)
         assert len(first.code) == 6 and first.code.isdigit()
         response = client.post(url, data={'email': sample_patient.email})
         assert response.status_code == 302
@@ -58,7 +58,7 @@ def test_request_verify_view_and_single_use_journey(client, app_context, shared_
     current = OTPCode.query.filter_by(share_id=share, is_used=False).one()
     assert current.id != first_id
     assert current.expires_at == (TimeService.get_current_utc() + timedelta(minutes=10)).replace(tzinfo=None)
-    assert send.call_args.args == (sample_patient.email, current.code)
+    assert send.call_args.args == (sample_patient.email, current.code, sample_patient.id)
 
     response = client.post(f'/verify-share/{share}', data={'email': sample_patient.email, 'otp': current.code})
     assert response.status_code == 302
@@ -316,3 +316,27 @@ def test_a_code_request_without_the_page_script_still_reports_by_flash(client, s
     assert response.status_code == 302
     with client.session_transaction() as session:
         assert [tuple(item) for item in session.get('_flashes', [])] == [('success', 'Código enviado com sucesso!')]
+
+
+def test_a_result_not_sent_yet_opens_only_for_the_email_of_the_assessment(client, shared_result, sample_patient):
+    shared_result.recipient_email = None  # as when the professional has only looked at the result
+    db.session.commit()
+    url = f'/request-otp/{shared_result.share_id}'
+    with patch('app.blueprints.shared_results.routes.send_otp_email', return_value=True) as send:
+        assert client.post(url, data={'email': 'stranger@example.test'}, headers=AJAX).status_code == 403
+        send.assert_not_called()
+        assert OTPCode.query.count() == 0
+        assert client.post(url, data={'email': sample_patient.email}, headers=AJAX).status_code == 200
+    code = OTPCode.query.one().code
+    verify = f'/verify-share/{shared_result.share_id}'
+    assert client.post(verify, data={'email': 'stranger@example.test', 'otp': code}, headers=AJAX).status_code == 403
+    assert client.post(verify, data={'email': sample_patient.email, 'otp': code}).location.startswith('/view-shared-result/')
+
+
+def test_the_code_goes_to_the_stored_address_not_to_the_typed_one(client, shared_result):
+    shared_result.recipient_email = 'kate@example.test'
+    db.session.commit()
+    with patch('app.blueprints.shared_results.routes.send_otp_email', return_value=True) as send:
+        # The Kelvin sign becomes a plain "k" in lower case, but it is another mailbox.
+        client.post(f'/request-otp/{shared_result.share_id}', data={'email': '\u212aate@example.test'}, headers=AJAX)
+    assert send.call_args.args[0] == 'kate@example.test'
