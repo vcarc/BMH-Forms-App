@@ -250,3 +250,16 @@ def test_no_link_opens_a_result_or_its_pdf_without_the_code(client, completed_re
     assert response.status_code == 404 if address.startswith('/shared-result') else response.location == '/login'
     assert sample_patient.name not in response.get_data(as_text=True)
     generate.assert_not_called()
+
+
+def test_a_failed_pdf_brings_the_patient_back_to_the_shared_result(client, completed_result, sample_patient):
+    share = completed_result.generate_share_id()
+    completed_result.recipient_email = sample_patient.email
+    db.session.commit()
+    with client.session_transaction() as session:
+        session['verified_shares'] = {share: '2999-01-01T00:00:00'}
+    with patch('app.blueprints.results.pdf_utils.run_playwright_in_process', side_effect=RuntimeError('Synthetic PDF failure')):
+        response = client.get(f'/resultados/{completed_result.short_id}/pdf?share_id={share}', follow_redirects=True)
+    assert response.status_code == 200
+    page = response.get_data(as_text=True)
+    assert sample_patient.name in page and 'Erro ao gerar PDF' in page

@@ -8,7 +8,8 @@ from log_redaction import redact_path, redact_referer, redact_target
 
 bind = '0.0.0.0:5000'
 workers = int(os.environ.get('GUNICORN_WORKERS') or 2)
-threads = int(os.environ.get('GUNICORN_THREADS') or 2)
+threads = int(os.environ.get('GUNICORN_THREADS') or 8)
+raw_env = [f'GUNICORN_THREADS={threads}']  # pdf_utils.py keeps half of the threads free for other pages
 worker_class = os.environ.get('GUNICORN_WORKER_CLASS') or 'sync'
 timeout = int(os.environ.get('GUNICORN_TIMEOUT') or 120)
 keepalive = 2

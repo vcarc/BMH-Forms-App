@@ -155,7 +155,7 @@ def create_app():
         cls.temporary.cleanup()
 
     def test_no_request_is_lost_or_repeated_while_workers_recycle(self):
-        """Gunicorn replaces a worker after max_requests. The threaded worker that production runs (2 workers, 2 threads) must answer or hand on every
+        """Gunicorn replaces a worker after max_requests. The threaded worker that production runs (2 workers, 8 threads) must answer or hand on every
         connection while it stops: Gunicorn 23 closed one it had already accepted, and Nginx, with a single upstream server, showed the maintenance page.
         Recycling is forced to every 3 requests here only; production keeps its own max_requests."""
         web, nginx = self.web + '-recycle', self.nginx + '-recycle'
@@ -163,7 +163,7 @@ def create_app():
         (self.root / 'routing-recycle/web.conf').write_text('server web-recycle:5000;\n')
         docker('run', '--detach', '--init', '--name', web, '--network', self.network, '--network-alias', 'web-recycle',
                '--mount', f'type=bind,source={self.root}/synthetic_app.py,target=/app/app/__init__.py,readonly',
-               '--env', 'GUNICORN_WORKERS=2', '--env', 'GUNICORN_THREADS=2',
+               '--env', 'GUNICORN_WORKERS=2', '--env', 'GUNICORN_THREADS=8',
                '--env', 'GUNICORN_CMD_ARGS=--max-requests 3 --max-requests-jitter 0', self.web_image)
         eventually(lambda: docker('logs', web).count('Booting worker') >= 2)
         self.start_nginx(nginx, self.root / 'tls', routing='routing-recycle')

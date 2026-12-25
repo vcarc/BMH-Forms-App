@@ -21,7 +21,8 @@ class TestGunicornConfig(unittest.TestCase):
         expected = {
             "bind": "0.0.0.0:5000",
             "workers": 2,
-            "threads": 2,
+            "threads": 8,
+            "raw_env": ["GUNICORN_THREADS=8"],
             "worker_class": "sync",
             "timeout": 120,
             "keepalive": 2,
@@ -55,7 +56,7 @@ class TestGunicornConfig(unittest.TestCase):
         )
         self.assertEqual(
             (config["workers"], config["threads"], config["worker_class"], config["timeout"]),
-            (2, 2, "sync", 120),
+            (2, 8, "sync", 120),
         )
 
     def test_a_worker_that_has_just_forked_ends_on_sigterm_until_gunicorn_installs_its_own_handlers(self):
