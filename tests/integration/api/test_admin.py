@@ -340,3 +340,36 @@ def test_send_test_email_requires_recipient(admin_client):
     send.assert_not_called()
     with admin_client.session_transaction() as session:
         assert session['_flashes'][-1][0] == 'error'
+
+
+SAVED_MAIL = {'MAIL_SERVER': 'smtp.example.test', 'MAIL_PORT': 587, 'MAIL_USE_TLS': True, 'MAIL_USERNAME': 'saved-user',
+              'MAIL_PASSWORD': 'SAVED-SECRET', 'MAIL_DEFAULT_SENDER': 'saved@example.test'}
+
+
+@pytest.mark.parametrize('changed,password', [
+    ({}, 'SAVED-SECRET'),
+    ({'custom_mail_sender': 'other@example.test'}, 'SAVED-SECRET'),
+    ({'custom_mail_server': 'attacker.example.test'}, None),
+    ({'custom_mail_port': '2525'}, None),
+    ({'custom_mail_use_tls': 'False'}, None),
+    ({'custom_mail_username': 'another-user'}, None),
+    ({'custom_mail_server': 'other.example.test', 'custom_mail_password': 'typed'}, 'typed'),
+], ids=['saved', 'sender', 'server', 'port', 'no-tls', 'user', 'typed-password'])
+def test_the_saved_mail_password_goes_only_to_the_saved_account(app, admin_client, monkeypatch, changed, password):
+    for key, value in SAVED_MAIL.items():
+        monkeypatch.setitem(app.config, key, value)
+    form = {'email': 'recipient@example.test', 'use_custom': 'true', 'custom_mail_server': 'smtp.example.test',
+            'custom_mail_port': '587', 'custom_mail_use_tls': 'True', 'custom_mail_username': 'saved-user',
+            'custom_mail_password': '', 'custom_mail_sender': 'saved@example.test', **changed}
+    with patch('app.blueprints.admin.routes.send_test_email', return_value=True) as send:
+        assert admin_client.post('/admin/testar-email', data=form).status_code == 302
+    assert send.call_args.kwargs['custom_settings']['MAIL_PASSWORD'] == password
+
+
+def test_another_mail_server_without_a_password_is_never_contacted(app, admin_client, monkeypatch):
+    for key, value in SAVED_MAIL.items():
+        monkeypatch.setitem(app.config, key, value)
+    with patch('app.email_service.smtplib.SMTP') as smtp:
+        admin_client.post('/admin/testar-email', data={'email': 'recipient@example.test', 'use_custom': 'true',
+                                                       'custom_mail_server': 'attacker.example.test'})
+    smtp.assert_not_called()
