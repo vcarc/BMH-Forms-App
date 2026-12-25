@@ -7,7 +7,7 @@
     # change accounts) and query strings carry form tokens and search terms with patient names: the log keeps the shape of the request,
     # never those values. The Referer is reduced to its origin, since the browser sends the full previous page address.
     map $request_uri $log_uri {
-        ~^(?<token_route>/(?:shared-result|reset-password|redefinir-senha|confirmar-email))/ "$token_route/[redacted]";
+        ~^(?<token_route>/(?:shared-result|reset-password|redefinir-senha|confirmar-email|verify-share|request-otp|view-shared-result))/ "$token_route/[redacted]";
         ~^(?<plain_path>[^?]*)\?                                                              "$plain_path?[redacted]";
         default                                                                              $request_uri;
     }
