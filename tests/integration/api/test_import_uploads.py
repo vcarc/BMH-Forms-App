@@ -190,8 +190,6 @@ EXPANDING = {
 @pytest.mark.parametrize('upload', EXPANDING)
 @pytest.mark.parametrize('kind', IMPORTS)
 def test_a_small_file_that_would_fill_the_memory_is_refused_before_it_is_read(admin_client, import_directory, kind, upload):
-    if kind == 'results' and upload == 'wide-and-long-csv':
-        pytest.skip('the results import reads a CSV row by row and never widens its rows')
     prefix, field, _ = IMPORTS[kind]
     content, filename = EXPANDING[upload]()
     assert len(content) < 1024 * 1024  # what Nginx lets through
@@ -200,6 +198,8 @@ def test_a_small_file_that_would_fill_the_memory_is_refused_before_it_is_read(ad
         assert admin_client.post(f'{prefix}/validar', data={field: (io.BytesIO(content), filename)}).status_code == 302
     read_excel.assert_not_called()
     read_csv.assert_not_called()
+    with admin_client.session_transaction() as session:
+        assert [category for category, _ in session['_flashes']] in (['error'], ['warning'])  # the professionals import warns
     assert database_state() == before
 
 

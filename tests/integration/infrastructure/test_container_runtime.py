@@ -373,7 +373,7 @@ print(json.dumps(headers))
             self.assertEqual(headers['permissions-policy'], 'camera=(), microphone=(), geolocation=(), payment=()', path)
             self.assertEqual(headers['x-frame-options'], 'SAMEORIGIN', path)
             self.assertEqual(headers['x-content-type-options'], 'nosniff', path)
-            self.assertEqual(headers['referrer-policy'], 'strict-origin-when-cross-origin', path)
+            self.assertEqual(headers['referrer-policy'], 'strict-origin', path)
             self.assertEqual(headers['strict-transport-security'], 'max-age=31536000; includeSubDomains', path)
             self.assertIn("default-src 'self'", headers['content-security-policy'], path)
             self.assertIn('https://www.google.com', headers['content-security-policy'], path)  # reCAPTCHA keeps working
