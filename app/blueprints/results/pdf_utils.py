@@ -1,7 +1,9 @@
+from contextlib import contextmanager
 from io import BytesIO
 import os
 import re
 import secrets
+import threading
 
 from pypdf import PdfReader, PdfWriter
 from pypdf.constants import UserAccessPermissions
@@ -34,6 +36,29 @@ def restrict_pdf_editing(pdf_data):
     return output.getvalue()
 
 
+# Each worker runs one Chromium at a time and the other PDF requests wait for their turn. Chromium loads the result page from this same
+# server, so PDF requests take at most half of a worker's threads: about as many as finish within the wait. gunicorn.conf.py sets the variable.
+_pdf_requests = threading.BoundedSemaphore(max(1, int(os.environ.get('GUNICORN_THREADS') or 8) // 2))
+_chromium = threading.Lock()
+RENDER_WAIT_SECONDS = 15  # Nginx gives up on the whole request after 30
+
+
+@contextmanager
+def _render_turn():
+    if not _pdf_requests.acquire(blocking=False):
+        raise RuntimeError('Too many PDFs are being generated')
+    try:
+        if not _chromium.acquire(timeout=RENDER_WAIT_SECONDS):
+            raise RuntimeError('The PDFs being generated took too long')
+        try:
+            yield
+        finally:
+            _chromium.release()
+    finally:
+        _pdf_requests.release()
+
+
+@_render_turn()
 def run_playwright_in_process(url):
     """
     Run Playwright in a separate process to avoid threading issues.

@@ -73,7 +73,7 @@ def download_result_pdf(short_id):
         return redirect(url_for('dashboard.index'))
     
     # Check permissions using shared helper function
-    is_authorized, _, _ = check_result_access(form_result, allow_internal_request=False)
+    is_authorized, _, share_id = check_result_access(form_result, allow_internal_request=False)
     
     if not is_authorized:
         flash('Por favor, faça login para acessar este resultado.', 'error')
@@ -125,7 +125,7 @@ def download_result_pdf(short_id):
     except Exception as e:
         logger.error('PDF generation failed for %s: %s', short_id, describe_error(e))
         flash('Erro ao gerar PDF. Por favor, tente novamente.', 'error')
-        return redirect(url_for('results.view_result', short_id=short_id))
+        return redirect(url_for('results.view_result', short_id=short_id, share_id=share_id))
 
 
 @bp.route('/<short_id>/enviar-email', methods=['POST'])
