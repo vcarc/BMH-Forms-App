@@ -216,6 +216,9 @@ def verificar_email():
 
 @bp.route('/logout')
 def logout():
+    # A link or redirect on another site must not end the login. Browsers set this header themselves; without it nothing changes.
+    if request.headers.get('Sec-Fetch-Site') == 'cross-site':
+        return redirect(url_for('home.home'))
     session.clear()
     return redirect(url_for('auth.login'))
 
