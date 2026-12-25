@@ -492,9 +492,13 @@ def test_email():
                 'MAIL_PORT': int(request.form.get('custom_mail_port') or current_app.config['MAIL_PORT']),
                 'MAIL_USE_TLS': request.form.get('custom_mail_use_tls', 'True').lower() == 'true',
                 'MAIL_USERNAME': request.form.get('custom_mail_username') or current_app.config['MAIL_USERNAME'],
-                'MAIL_PASSWORD': request.form.get('custom_mail_password') or current_app.config['MAIL_PASSWORD'],
-                'MAIL_DEFAULT_SENDER': request.form.get('custom_mail_sender') or current_app.config['MAIL_DEFAULT_SENDER']
             }
+            # The saved password goes only where the application itself sends it: same server, port, TLS and user.
+            is_saved_account = all(value == current_app.config[key] for key, value in custom_settings.items())
+            custom_settings['MAIL_PASSWORD'] = (request.form.get('custom_mail_password')
+                                                or (current_app.config['MAIL_PASSWORD'] if is_saved_account else None))
+            custom_settings['MAIL_DEFAULT_SENDER'] = (request.form.get('custom_mail_sender')
+                                                      or current_app.config['MAIL_DEFAULT_SENDER'])
         
         # Get custom subject if provided
         custom_subject = request.form.get('teste_assunto')
