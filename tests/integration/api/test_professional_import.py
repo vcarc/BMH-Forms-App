@@ -43,7 +43,7 @@ def test_professional_import_preview_confirm_and_replay(admin_client, import_dir
     assert response.status_code == 302
     assert response.location == '/admin/importar#profissionais'
     member = CVSMember.query.one()
-    assert (member.full_name, member.cpf, member.id_dav) == (name, '12345678901', marker)
+    assert (member.full_name, member.cpf, member.id_dav) == (name, '123.456.789-01', marker)
     assert not temporary.exists()
     with admin_client.session_transaction() as session:
         assert 'professionals_import_temp_path' not in session

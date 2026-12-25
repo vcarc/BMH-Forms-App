@@ -53,7 +53,7 @@ class TestProfessionalsImportWithIdDav:
         assert r['rows_processed'] == 1
         assert 'adicionando status como membro CVS' in _log_text(r)
         assert 'G ' in _log_text(r)
-        m = CVSMember.query.filter_by(cpf='12345678901').first()
+        m = CVSMember.query.filter_by(cpf='123.456.789-01').first()
         assert m is not None
         assert m.id_dav == 'dav-1'
         assert m.full_name == 'New Member'
@@ -80,7 +80,7 @@ class TestProfessionalsImportWithIdDav:
         assert r['skipped'] == 1
         assert r['rows_processed'] == 1
         assert 'adicionando status como membro CVS' in _log_text(r)
-        m = CVSMember.query.filter_by(cpf='11122233344').first()
+        m = CVSMember.query.filter_by(cpf='111.222.333-44').first()
         assert m.id_dav == 'dav-new'
         assert m.full_name == 'Existing'  # name not updated
 
@@ -128,7 +128,7 @@ class TestProfessionalsImportWithoutIdDav:
         assert r['rows_processed'] == 1
         assert r['rows_skipped'] == 0
         assert 'importando profissional' in _log_text(r)
-        m = CVSMember.query.filter_by(cpf='12345678999').first()
+        m = CVSMember.query.filter_by(cpf='123.456.789-99').first()
         assert m is not None
         assert m.full_name == 'Unknown Person'
         assert m.id_dav is None

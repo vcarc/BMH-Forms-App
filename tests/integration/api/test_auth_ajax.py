@@ -1,11 +1,12 @@
 """Registration validation responses and their connection to final submission."""
 
+from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
 
 from app.extensions import db
-from app.models import User
+from app.models import CVSMember, User
 
 PASSWORD = 'SyntheticPassword123!'
 
@@ -300,3 +301,21 @@ class TestNamesWithApostropheAndAccents:
         page = response.get_data(as_text=True)
         assert 'value="D&#39;Ávila 2 &lt;i&gt;"' in page
         assert '&amp;#' not in page
+
+
+@pytest.mark.parametrize('has_account_row', [False, True], ids=['imported-member', 'imported-member-who-got-the-link'])
+def test_a_member_imported_with_the_digits_alone_can_register(client, app_context, has_account_row):
+    """Imports used to save the CPF without its dots and dash."""
+    db.session.add(CVSMember(cpf='52998224725', full_name='Synthetic Member', id_dav='DAV-1'))
+    if has_account_row:
+        db.session.add(User(cpf='52998224725', full_name='Synthetic Member', email='old@example.test', is_preregistered=True))
+    db.session.commit()
+    assert validate(client, '/verificar-cpf', cpf='529.982.247-25')['valid'] is True
+    with patch('app.services.auth_service.send_confirmation_email'):
+        response = client.post('/criar-conta', data={
+            'cpf': '529.982.247-25', 'email': 'chosen@example.test', 'full_name': 'Synthetic Member',
+            'password': PASSWORD, 'confirm_password': PASSWORD, 'terms': 'on'})
+    assert response.location == '/login'
+    user, member = User.query.one(), CVSMember.query.one()
+    assert (user.email, user.cpf, member.cpf, user.is_cvs_member) == ('chosen@example.test', '529.982.247-25', '529.982.247-25', True)
+    assert validate(client, '/verificar-cpf', cpf='52998224725')['user_exists'] is True
