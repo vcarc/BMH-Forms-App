@@ -91,7 +91,7 @@ def render_pages(output):
             scorer = importlib.import_module(f'app.blueprints.forms.{name}.scoring')
             db.session.add(FormResult(
                 form_name=name, short_id=f'result0{number}', form_token=f'completed-token-{number}',
-                share_id=f'00000000-0000-0000-0000-00000000000{number}',
+                share_id=f'00000000-0000-0000-0000-00000000000{number}', recipient_email=patient.email,
                 user_identifier=patient.email, patient_id=patient.id,
                 professional_id='1', submission_status='completed', created_at=created,
                 result_data=json.dumps(scorer.process_responses(answers)),
