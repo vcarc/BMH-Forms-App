@@ -3,10 +3,14 @@ import io
 import os
 import time
 import zipfile
+from types import SimpleNamespace
+from unittest.mock import patch
 
+import openpyxl
 import pytest
 
 from app.models import CVSMember, FormResult, Patient, User
+from app.services.import_file_check import ImportFileTooLarge, check_import_file
 
 PNG = b'\x89PNG\r\n\x1a\n' + b'\x00' * 64
 # A zip with the xlsx container name but no workbook inside
@@ -161,3 +165,53 @@ def test_a_legitimate_professionals_excel_file_is_previewed_then_imported(admin_
     member = CVSMember.query.one()
     assert (member.id_dav, member.cpf, member.full_name) == ('XLSX1', '123.456.789-03', "João D'Ávila & Filhos")
     assert list(import_directory.iterdir()) == []
+
+
+def workbook(sheet):
+    """A valid workbook whose only sheet has this XML."""
+    content = io.BytesIO()
+    openpyxl.Workbook().save(content)
+    result = io.BytesIO()
+    with zipfile.ZipFile(content) as source, zipfile.ZipFile(result, 'w', zipfile.ZIP_DEFLATED) as target:
+        for member in source.infolist():
+            target.writestr(member, sheet if member.filename == 'xl/worksheets/sheet1.xml' else source.read(member))
+    return result.getvalue()
+
+
+SHEET = '{}<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>{}</sheetData></worksheet>'
+EXPANDING = {
+    'cells-far-apart': lambda: (workbook(SHEET.format('', '<row r="1"><c r="XFD1"><v>1</v></c></row><row r="1048576"><c r="A1048576"><v>1</v></c></row>')), 'data.xlsx'),
+    'compressed-text': lambda: (workbook(SHEET.format('', ' ' * 51 * 1024 * 1024)), 'data.xlsx'),
+    'xml-entities': lambda: (workbook(SHEET.format('<!DOCTYPE w [<!ENTITY a "aaaa">]>', '<row r="1"><c r="A1" t="str"><v>&a;&a;</v></c></row>')), 'data.xlsx'),
+    'wide-and-long-csv': lambda: (b';' * 60_000 + b'\n' + b'1\n' * 100, 'data.csv'),
+}
+
+
+@pytest.mark.parametrize('upload', EXPANDING)
+@pytest.mark.parametrize('kind', IMPORTS)
+def test_a_small_file_that_would_fill_the_memory_is_refused_before_it_is_read(admin_client, import_directory, kind, upload):
+    if kind == 'results' and upload == 'wide-and-long-csv':
+        pytest.skip('the results import reads a CSV row by row and never widens its rows')
+    prefix, field, _ = IMPORTS[kind]
+    content, filename = EXPANDING[upload]()
+    assert len(content) < 1024 * 1024  # what Nginx lets through
+    before = database_state()
+    with patch('pandas.read_excel') as read_excel, patch('pandas.read_csv') as read_csv:
+        assert admin_client.post(f'{prefix}/validar', data={field: (io.BytesIO(content), filename)}).status_code == 302
+    read_excel.assert_not_called()
+    read_csv.assert_not_called()
+    assert database_state() == before
+
+
+def test_an_old_excel_file_with_too_many_cells_is_refused(tmp_path):
+    path = tmp_path / 'data.xls'
+    path.write_bytes(b'old format')
+    with patch('xlrd.open_workbook') as book, pytest.raises(ImportFileTooLarge):
+        book.return_value.sheet_by_index.return_value = SimpleNamespace(nrows=65536, ncols=256)
+        check_import_file(str(path))
+
+
+def test_empty_formatted_rows_do_not_count(tmp_path):
+    path = tmp_path / 'data.xlsx'
+    path.write_bytes(workbook(SHEET.format('', '<row r="1"><c r="EK1"><v>1</v></c></row><row r="1000000"><c r="A1000000" s="0"/></row>')))
+    check_import_file(str(path))

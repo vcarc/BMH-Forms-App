@@ -1,5 +1,6 @@
 from flask import render_template, request, redirect, url_for, flash, session, jsonify, Response, current_app, make_response
 from app.logging_config import describe_error
+from app.services.import_file_check import check_import_file
 from app.services.professionals_import_service import IMPORT_FAILED
 from app import db
 from app.services.cache_management_service import UnsupportedCacheTarget
@@ -367,6 +368,7 @@ def data_import():
 
 def _results_import_file_to_input(temp_path):
     """Return a fresh StringIO for run_form_results_import (CSV or Excel). Always in-memory to avoid 'I/O operation on closed file'."""
+    check_import_file(temp_path)
     path_lower = temp_path.lower()
     if path_lower.endswith('.xlsx') or path_lower.endswith('.xls'):
         df = pd.read_excel(temp_path)
