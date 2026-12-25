@@ -112,10 +112,6 @@ def download_result_pdf(short_id):
         return pdf_download_response(cached_pdf, short_id, patient_name, form_display_name)
     
     # Generate PDF using Playwright (expensive operation)
-    print(f"[PDF DEBUG] Starting PDF generation for form: {result['form_name']}")
-    print(f"[PDF DEBUG] Result data keys: {list(result.keys()) if result else 'None'}")
-    print(f"[PDF DEBUG] Is self-evaluation: {is_self_evaluation}")
-    
     try:
         from app.blueprints.results.pdf_utils import generate_pdf_response_from_url
         # Generate PDF - pass token/share_id if it's a shared view
@@ -135,10 +131,7 @@ def download_result_pdf(short_id):
         logger.info(f"Generated and cached PDF for {short_id} (self-eval: {is_self_evaluation})")
         return pdf_response
     except Exception as e:
-        print(f"[PDF DEBUG] ERROR in PDF generation: {str(e)}")
-        print(f"[PDF DEBUG] Error type: {type(e).__name__}")
-        import traceback
-        print(f"[PDF DEBUG] Route traceback: {traceback.format_exc()}")
+        logger.error('PDF generation failed for %s: %s', short_id, describe_error(e))
         flash('Erro ao gerar PDF. Por favor, tente novamente.', 'error')
         return redirect(url_for('results.view_result', short_id=short_id))
 

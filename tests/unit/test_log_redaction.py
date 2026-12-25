@@ -40,10 +40,10 @@ def test_a_referer_is_reduced_to_its_origin():
     assert redact_referer(None) == '-' and redact_referer('') == '-' and redact_referer('not an address') == '-'
 
 
-def test_every_route_nginx_redacts_is_redacted_here_too():
+def test_nginx_and_the_application_redact_the_same_routes():
     template = (ROOT / 'nginx/prod/templates/default.conf.template').read_text()
     nginx_routes = re.search(r'\(\?<token_route>/\(\?:([^)]*)\)\)', template).group(1).split('|')
-    assert nginx_routes and set(nginx_routes) <= set(CREDENTIAL_ROUTES)
+    assert set(nginx_routes) == set(CREDENTIAL_ROUTES)
 
 
 def test_gunicorns_access_log_hides_credentials_in_the_request_line_path_query_and_referer():

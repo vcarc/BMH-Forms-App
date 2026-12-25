@@ -816,7 +816,7 @@ class AdminService:
             # Invalidate patients data cache so Base de Dados de Pacientes count updates on reload
             cache.delete("get_cached_patients_data")
             
-            logger.info(f"Admin deleted patient {patient_name} (ID: {patient_id}) with {form_result_count} form results")
+            logger.info(f"Admin deleted patient {patient_id} with {form_result_count} form results")
             
             return True, f"Patient {patient_name} and {form_result_count} form results deleted successfully"
             
@@ -884,7 +884,7 @@ class AdminService:
             # Invalidate patients data cache so Base de Dados de Pacientes count updates on reload
             cache.delete("get_cached_patients_data")
             
-            logger.info(f"Admin deleted {patient_count} patients and {total_form_results} form results for professional {professional.full_name}")
+            logger.info(f"Admin deleted {patient_count} patients and {total_form_results} form results for professional {professional_id}")
             
             return True, patient_count, f"Deleted {patient_count} patients and {total_form_results} form results"
             
