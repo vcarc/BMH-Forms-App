@@ -46,7 +46,7 @@
                     <input type="hidden" name="email" value="{{ patient_email|default('') }}">
                     <input type="hidden" name="attach_pdf" value="false">
                 </form>
-                <a href="#" onclick="document.getElementById('send-patient-form').submit(); return false;" 
+                <a href="#" id="send-patient-link"
                    class="w-3/5 inline-flex items-center justify-center text-gray-700 bg-gray-100 hover:bg-gray-200 px-2 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap">
                     <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mr-1 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
@@ -90,5 +90,13 @@
     }
 </style>
 
+{% if not is_shared_view and share_url and not is_self_evaluation %}
+<script nonce="{{ csp_nonce() }}">
+    document.getElementById('send-patient-link').addEventListener('click', (event) => {
+        event.preventDefault();
+        document.getElementById('send-patient-form').submit();
+    });
+</script>
+{% endif %}
 {% block result_scripts %}{% endblock %}
 {% endblock %} 

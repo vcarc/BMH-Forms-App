@@ -64,6 +64,8 @@ def context_factory(browser, request):
             "page",
             lambda page: page.on("pageerror", lambda error: errors.append(str(error))),
         )
+        # A script or handler the page's own policy blocks leaves a page that looks right and does nothing.
+        context.on("console", lambda message: errors.append(message.text) if "Content Security Policy" in message.text else None)
         contexts.append(context)
         return context
 

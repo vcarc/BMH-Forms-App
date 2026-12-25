@@ -306,7 +306,7 @@
 
 <script src="{{ 'js/pages/criarConta.js'|static_versioned }}"></script>
 
-<script type="module">
+<script type="module" nonce="{{ csp_nonce() }}">
     import { FormSubmissionHandler } from '{{ 'js/utils/formSubmissionHandler.js'|static_versioned }}';
     
     // Initialize registration form with comprehensive handling

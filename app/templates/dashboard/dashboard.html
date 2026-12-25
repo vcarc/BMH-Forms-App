@@ -622,7 +622,7 @@
 <!-- Dynamic modals will be created by JavaScript -->
 
 <!-- Configuration for JavaScript -->
-<script>
+<script nonce="{{ csp_nonce() }}">
     // Set URLs for DashboardManager
     window.dashboardIndexUrl = "{{ url_for('dashboard.index') }}";
     window.deleteResultUrl = "{{ url_for('results.delete_result', short_id='SHORT_ID_PLACEHOLDER') }}";

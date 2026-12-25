@@ -201,6 +201,14 @@ class DatabaseManager {
                 const profName = target.getAttribute('data-professional-name');
                 this.showDeleteAllPatientsModal(profId, profName);
                 break;
+            case 'patients-page': {
+                const { professionalId: owner, page } = target.dataset;
+                this.loadPatientDataTable(owner, document.getElementById(`patients-${owner}`), page);
+                break;
+            }
+            case 'reload-page':
+                window.location.reload();
+                break;
         }
     }
 
@@ -567,7 +575,9 @@ class DatabaseManager {
                 const buttonId = button.id;
                 const action = button.getAttribute('data-action');
                 
-                if (buttonId === 'patient-modal-close-btn') {
+                if (action === 'reload-page') {
+                    window.location.reload();
+                } else if (buttonId === 'patient-modal-close-btn') {
                     e.preventDefault();
                     e.stopPropagation();
                     debug.log('DatabaseManager: Close button clicked');
@@ -1008,7 +1018,7 @@ class DatabaseManager {
             container.innerHTML = `
                 <div class="text-center py-8 text-red-600">
                     <p>Erro: ${escapeHtml(message)}</p>
-                    <button onclick="window.location.reload()" class="mt-2 text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] px-3 py-1 rounded text-sm">
+                    <button type="button" data-action="reload-page" class="mt-2 text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] px-3 py-1 rounded text-sm">
                         Tentar Novamente
                     </button>
                 </div>
@@ -1053,7 +1063,7 @@ class DatabaseManager {
             contentElement.innerHTML = `
                 <div class="p-4 text-center">
                     <p class="text-red-600">Não foi possível carregar os dados dos pacientes. Tente novamente.</p>
-                    <button onclick="window.location.reload()" class="mt-2 text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] px-3 py-1 rounded text-sm">
+                    <button type="button" data-action="reload-page" class="mt-2 text-[#333333] bg-[#eee651] hover:bg-[#e8da2d] px-3 py-1 rounded text-sm">
                         Tentar Novamente
                                 </button>
                 </div>
@@ -1147,13 +1157,13 @@ class DatabaseManager {
                     </div>
                     <div class="flex sibling-space-x-2">
                         ${pagination.has_prev 
-                            ? `<button onclick="window.databaseManager.loadPatientDataTable(${professional.id}, document.getElementById('patients-${professional.id}'), ${pagination.prev_num})" 
+                            ? `<button type="button" data-action="patients-page" data-professional-id="${professional.id}" data-page="${pagination.prev_num}"
                                  class="px-3 py-1 text-sm bg-gray-200 hover:bg-gray-300 rounded">Anterior</button>`
                             : ''
                         }
                         <span class="px-3 py-1 text-sm text-gray-700">Página ${pagination.current_page} de ${pagination.total_pages}</span>
                         ${pagination.has_next 
-                            ? `<button onclick="window.databaseManager.loadPatientDataTable(${professional.id}, document.getElementById('patients-${professional.id}'), ${pagination.next_num})" 
+                            ? `<button type="button" data-action="patients-page" data-professional-id="${professional.id}" data-page="${pagination.next_num}"
                                  class="px-3 py-1 text-sm bg-gray-200 hover:bg-gray-300 rounded">Próximo</button>`
                             : ''
                         }

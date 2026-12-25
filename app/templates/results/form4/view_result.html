@@ -35,7 +35,7 @@
 {% if result.form_name == 'form4' %}
 {% if score_data and score_data.subscales %}
 <!-- Form4 DASS-21 Gauge Charts -->
-<script type="module">
+<script type="module" nonce="{{ csp_nonce() }}">
     import GaugeChart from "{{ 'js/components/GaugeChart.js'|static_versioned }}";
     import { form4GaugeConfig, form4AnxietyGaugeConfig, form4StressGaugeConfig } from "{{ 'js/components/forms/form4/config.js'|static_versioned }}";
     
@@ -96,7 +96,7 @@
     });
 </script>
 {% else %}
-<script>
+<script nonce="{{ csp_nonce() }}">
     // Initialize TabToggle for accordion functionality
     document.addEventListener('DOMContentLoaded', function() {
         if (typeof TabToggle !== 'undefined') {

@@ -44,7 +44,7 @@
 {% if result.form_name == 'form3' %}
 {% if score_data %}
 <!-- Custom Gauge Chart and Segment Chart -->
-<script type="module">
+<script type="module" nonce="{{ csp_nonce() }}">
     import GaugeChart from "{{ 'js/components/GaugeChart.js'|static_versioned }}";
     import SegmentChart from "{{ 'js/components/forms/form3/SegmentChart.js'|static_versioned }}";
     import { form3GaugeConfig, form3SegmentConfig } from "{{ 'js/components/forms/form3/config.js'|static_versioned }}";
@@ -186,7 +186,7 @@
 </script>
 {% endif %}
 
-<script>
+<script nonce="{{ csp_nonce() }}">
     // Initialize TabToggle for accordion functionality
     document.addEventListener('DOMContentLoaded', function() {
         if (typeof TabToggle !== 'undefined') {

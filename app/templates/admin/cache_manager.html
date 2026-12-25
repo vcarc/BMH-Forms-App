@@ -208,7 +208,7 @@
 
 {% block scripts %}
 <script src="{{ 'js/components/Dropdown.js'|static_versioned }}"></script>
-<script type="module">
+<script type="module" nonce="{{ csp_nonce() }}">
 import { FlashDisplay } from '{{ 'js/utils/flashDisplay.js'|static_versioned }}';
 
 // Make FlashDisplay available globally for the cache manager

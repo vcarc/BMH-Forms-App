@@ -199,7 +199,7 @@
 </div>
 
 <!-- JavaScript for Form Switching -->
-<script>
+<script nonce="{{ csp_nonce() }}">
     document.addEventListener('DOMContentLoaded', function() {
         // Initialize TabToggle (using global instance from base.html)
         if (window.TabToggle) {
