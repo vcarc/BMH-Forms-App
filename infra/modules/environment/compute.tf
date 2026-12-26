@@ -49,7 +49,7 @@ resource "aws_route53_record" "app" {
   zone_id         = var.dns_record.zone_id
   name            = var.domain
   type            = "A"
-  ttl             = 300
+  ttl             = var.dns_record.ttl
   records         = [local.public_address]
   allow_overwrite = false
 }

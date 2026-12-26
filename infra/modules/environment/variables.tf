@@ -114,9 +114,10 @@ variable "force_destroy" {
 }
 
 variable "dns_record" {
-  description = "Optional A record for var.domain in an existing public Route 53 zone. Import an existing record before enabling it."
+  description = "Optional A record for var.domain in an existing public Route 53 zone, with its TTL in seconds. Import an existing record before enabling it."
   type = object({
     zone_id = string
+    ttl     = optional(number, 300)
   })
   default = null
   validation {
