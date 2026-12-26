@@ -108,7 +108,7 @@
     good=$(mktemp .good.XXXXXX)
     cat bundle.pem > "$good"
     mv -fT "$good" bundle.pem.good
-    # Root's file that the deployment user reads (the key is public): it cannot be changed without root.
+    # Root's file that the deployment user reads (the key is public). That user owns the folder, so it can replace the file but not edit it.
     marker=$(mktemp .marker.XXXXXX)
     printf 'sha256//%s\n' "$pin" > "$marker"
     chmod 0644 "$marker"

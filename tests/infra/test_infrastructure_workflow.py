@@ -1189,6 +1189,8 @@ class TestHostStep(unittest.TestCase):
         configuration = json.loads(written["configuration"])
         self.assertEqual(configuration["bmh_domain"], "staging.example.test")
         self.assertNotIn("bmh_account_id", configuration)
+        # Deploying an earlier release needs it: those playbooks refuse to run without it.
+        self.assertIs(configuration["bmh_dns_managed"], True)
 
     def test_an_active_server_without_an_address_fails_before_any_deploy(self):
         for address in ("", None):

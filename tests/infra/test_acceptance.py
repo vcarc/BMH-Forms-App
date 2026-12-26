@@ -13,7 +13,7 @@ acceptance = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(acceptance)
 
 REVISION = "a" * 40
-ARGS = ["--url", "https://forms.example.test", "--revision", REVISION, "--address", "203.0.113.20", "--trusted-https", "true"]
+ARGS = ["--url", "https://forms.example.test", "--revision", REVISION, "--address", "203.0.113.20"]
 
 
 def replace(arguments, name, value):
@@ -25,12 +25,10 @@ def replace(arguments, name, value):
 class TestAcceptanceArguments(unittest.TestCase):
     def test_every_option_is_read(self):
         args = acceptance.parse_args(ARGS)
-        self.assertEqual((args.url, args.revision, args.address, args.trusted_https), ("https://forms.example.test", REVISION, "203.0.113.20", True))
-        self.assertIs(acceptance.parse_args(replace(ARGS, "--trusted-https", "false")).trusted_https, False)
+        self.assertEqual((args.url, args.revision, args.address), ("https://forms.example.test", REVISION, "203.0.113.20"))
 
-    def test_the_address_and_the_trusted_flag_are_required_and_checked(self):
-        for arguments in (ARGS[:4] + ARGS[6:], ARGS[:6],
-                          replace(ARGS, "--trusted-https", "yes"), replace(ARGS, "--address", "forms.example.test"),
+    def test_the_address_is_required_and_checked(self):
+        for arguments in (ARGS[:4], replace(ARGS, "--address", "forms.example.test"),
                           replace(ARGS, "--address", "1.2.3.4,MAP x 5.6.7.8")):
             with self.subTest(arguments=arguments), mock.patch("sys.stderr"), self.assertRaises(SystemExit):
                 acceptance.parse_args(arguments)
@@ -68,7 +66,9 @@ class TestAcceptanceCleanup(unittest.TestCase):
                 "sys.modules", {"playwright": mock.MagicMock(sync_api=sync_api), "playwright.sync_api": sync_api}), \
                 mock.patch("sys.stderr"):
             with self.assertRaisesRegex(AssertionError, "Login did not return 200"):
-                acceptance.accept("https://forms.example.test", REVISION, "203.0.113.20", True, Path(output))
+                acceptance.accept("https://forms.example.test", REVISION, "203.0.113.20", Path(output))
+        # Chromium's own certificate check stays on: an untrusted certificate, the placeholder's included, fails the acceptance.
+        self.assertNotIn("ignore_https_errors", playwright.chromium.launch.return_value.new_context.call_args.kwargs)
         context.tracing.stop.assert_called_once()
         self.assertIn("trace.zip", str(context.tracing.stop.call_args))
         context.close.assert_called_once()

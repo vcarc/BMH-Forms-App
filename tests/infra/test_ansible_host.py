@@ -218,7 +218,7 @@ class TestHostConfiguration(unittest.TestCase):
         self.assertNotIn('  redis:', content)
         self.assertNotIn('volumes:', content)
 
-    def test_release_runs_in_deploy_order_with_certbot_only_when_dns_is_managed(self):
+    def test_release_runs_in_deploy_order_and_always_ends_with_a_real_certificate(self):
         user = getpass.getuser()
         commit = 'a' * 40
         image = 'ghcr.io/example/app@sha256:' + '1' * 64
@@ -236,6 +236,7 @@ class TestHostConfiguration(unittest.TestCase):
                                                        # A deferral, as deploy.sh reports it: the requirement on one line and exit 75.
                                                        'if [ "$BMH_ALLOW_DOWNTIME" = 0 ]; then echo \'BMH-MAINTENANCE: {"release": "r", "reason": "x"}\'; exit 75; fi\n')
             (release / 'scripts/renew-certificate.sh').write_text('#!/bin/bash\nset -eu\nprintf "certonly renew-certificate.sh\\n" >> "$CALL_LOG"\n'
+                                                                  'test ! -e "$(dirname "$0")/../../../no-certificate"\n'
                                                                   'rm -f "$(dirname "$0")/../../../nginx/tls/.placeholder"\n')
             (tools / 'docker').write_text('#!/bin/sh\nset -eu\nprintf "docker %s\\n" "$*" >> "$CALL_LOG"\n'
                                           'case "$*" in *"compose version"*) exit 0 ;; login*) cat > /dev/null ;; *) echo fixture-image ;; esac\n')
@@ -259,25 +260,35 @@ class TestHostConfiguration(unittest.TestCase):
             env = dict(os.environ, ANSIBLE_LOCAL_TEMP=str(folder / 'local'), ANSIBLE_REMOTE_TEMP=str(folder / 'remote'),
                        ANSIBLE_LIBRARY=str(library), RUNNER_TEMP=str(folder), GHCR_USERNAME='synthetic', GHCR_TOKEN='synthetic-token')
 
-            def run(**variables):
-                """Run the release once; return what it called (deploy.sh, docker, systemctl) and its output."""
+            def run(succeeds=True, **variables):
+                """Run the release once; return what it called (deploy.sh, docker, systemctl)."""
                 calls.unlink(missing_ok=True)
                 result = subprocess.run(['ansible-playbook', '-i', 'localhost,', '-c', 'local', str(play), '-e', json.dumps(variables)],
                                         env=env, capture_output=True, text=True, timeout=90)
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                return calls.read_text().splitlines(), result.stdout
+                self.assertEqual(result.returncode == 0, succeeds, result.stdout + result.stderr)
+                return calls.read_text().splitlines()
 
             placeholder = target / 'nginx/tls/.placeholder'
-            timers = ['systemctl daemon-reload', 'systemctl enable --now bmh-backup@' + user + '.timer',
+            timers = ['systemctl daemon-reload', 'systemctl enable --now bmh-backup@' + user + '.timer', 'systemctl enable --now bmh-certificate@' + user + '.timer',
                       'systemctl enable --now bmh-maintenance-update@' + user + '.timer', 'systemctl enable bmh-maintenance-check@' + user + '.service']
 
-            # An environment that does not manage its DNS record keeps the placeholder certificate; the rest of the release still runs.
-            lines, output = run(bmh_dns_managed=False)
-            self.assertIn('deploy.sh ' + commit + ' ' + image, lines)
-            self.assertFalse(any('certonly' in line for line in lines))
+            # A placeholder is only what Nginx starts with: when no real certificate can be issued, the deploy fails.
+            (target / 'no-certificate').touch()
+            lines = run(succeeds=False)
+            self.assertTrue(any('certonly' in line for line in lines))
             self.assertTrue(placeholder.is_file())
-            self.assertIn('Keeping the placeholder certificate', output)
-            # Every shipped unit is installed and only enabled: no backup runs at install, the first is the next 06:00 UTC; no certificate timer without DNS.
+            (target / 'no-certificate').unlink()
+
+            # The next run issues it: the certificate script runs after deploy.sh starts Nginx, then the timers are set up.
+            lines = run()
+            self.assertIn('deploy.sh ' + commit + ' ' + image, lines)
+            first = lambda text: next(i for i, line in enumerate(lines) if text in line)
+            self.assertLess(first('deploy.sh '), first('certonly'))
+            self.assertLess(first('certonly'), first('systemctl'))
+            self.assertFalse(placeholder.exists())
+            self.assertIn('allow-downtime 1', lines)  # a run without the CD setting, as an operator's, allows downtime
+            self.assertFalse((folder / 'maintenance.json').exists())
+            # Every shipped unit is installed and only enabled: no backup runs at install, the first is the next 06:00 UTC.
             self.assertEqual([line for line in lines if line.startswith('systemctl')], timers)
             self.assertEqual(sorted(p.name for p in units.iterdir()), sorted(p.name for p in (ROOT / 'deploy/systemd').iterdir()))
             # The one script root runs comes from the runner, root-owned in a protected path, with its settings.
@@ -289,18 +300,8 @@ class TestHostConfiguration(unittest.TestCase):
             self.assertEqual(list((folder / 'login').iterdir()), [])
             self.assertFalse((Path.home() / '.docker/config.json').exists() and 'synthetic-token' in (Path.home() / '.docker/config.json').read_text())
 
-            # When Terraform says DNS is managed, the certificate script runs after deploy.sh starts Nginx, then the timers are set up (with the certificate timer).
-            lines, _ = run(bmh_dns_managed=True)
-            first = lambda text: next(i for i, line in enumerate(lines) if text in line)
-            self.assertLess(first('deploy.sh '), first('certonly'))
-            self.assertLess(first('certonly'), first('systemctl'))
-            self.assertIn('systemctl enable --now bmh-certificate@' + user + '.timer', lines)
-            self.assertFalse(placeholder.exists())
-            self.assertIn('allow-downtime 1', lines)  # a run without the CD setting, as an operator's, allows downtime
-            self.assertFalse((folder / 'maintenance.json').exists())
-
             # Deferred (CD did not allow downtime): the run succeeds, the requirement is written on the runner, and the certificate step does not run.
-            lines, _ = run(bmh_dns_managed=True, bmh_allow_planned_downtime=False)
+            lines = run(bmh_allow_planned_downtime=False)
             self.assertIn('allow-downtime 0', lines)
             self.assertFalse(any('certonly' in line for line in lines))
             self.assertEqual(json.loads((folder / 'maintenance.json').read_text()), {'release': 'r', 'reason': 'x'})
@@ -335,7 +336,7 @@ class TestHostConfiguration(unittest.TestCase):
                 name='Registry login failure', hosts='localhost', gather_facts=False,
                 vars=dict(bmh_root=str(folder / 'app'), bmh_user=user, bmh_environment='staging', bmh_commit=commit,
                           bmh_docker_login_dir=str(folder / 'login'), bmh_image='ghcr.io/example/app@sha256:' + '1' * 64,
-                          bmh_nginx_image='ghcr.io/example/app-nginx@sha256:' + '2' * 64, bmh_dns_managed=False),
+                          bmh_nginx_image='ghcr.io/example/app-nginx@sha256:' + '2' * 64),
                 environment=dict(PATH=str(tools) + ':' + os.environ['PATH'], CALL_LOG=str(calls)),
                 tasks=list(deploy_steps('tasks', skip=['tasks/source.yml'])))]))
             for expected, error, echo in failures:
