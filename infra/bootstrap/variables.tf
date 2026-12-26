@@ -86,7 +86,7 @@ variable "operator_environments" {
 }
 # Bootstrap is operator-owned. Environment roles cannot edit these permissions.
 variable "environments" {
-  description = "Environments allowed to provision infrastructure, by name. Resource names come from the bmh-<env>-<purpose> convention. static_ip_name is an existing Lightsail static IP that bootstrap owns; dns_record is the one A record the apply role may change. Write the same DNS record in the environment's own root."
+  description = "Environments allowed to provision infrastructure, by name. Resource names come from the bmh-<env>-<purpose> convention. static_ip_name names the Lightsail static IP that bootstrap allocates and owns (import one that already exists before applying); dns_record is the one A record the apply role may change. Write the same DNS record in the environment's own root."
   type = map(object({
     static_ip_name = optional(string)
     # Numeric GitHub IDs allowed to start a run that assumes this environment's apply and deploy roles. Empty means any actor.

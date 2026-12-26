@@ -3,16 +3,7 @@ mock_provider "aws" {
   override_during = plan
   mock_resource "aws_iam_policy" { defaults = { arn = "arn:aws:iam::000000000000:policy/synthetic-boundary" } }
   mock_resource "aws_s3_bucket" { defaults = { arn = "arn:aws:s3:::synthetic-state" } }
-  mock_resource "aws_lightsail_static_ip" { defaults = { arn = "arn:aws:lightsail:us-east-1:000000000000:StaticIp/synthetic-staging-id" } }
-}
-# Mock providers cannot import, so the adopted addresses stand in as an existing resource.
-override_resource {
-  target = aws_lightsail_static_ip.environment["staging"]
-  values = { arn = "arn:aws:lightsail:us-east-1:000000000000:StaticIp/synthetic-staging", ip_address = "203.0.113.20" }
-}
-override_resource {
-  target = aws_lightsail_static_ip.environment["prod"]
-  values = { arn = "arn:aws:lightsail:us-east-1:000000000000:StaticIp/synthetic-prod", ip_address = "203.0.113.30" }
+  mock_resource "aws_lightsail_static_ip" { defaults = { arn = "arn:aws:lightsail:us-east-1:000000000000:StaticIp/synthetic-id" } }
 }
 variables {
   # Test defaults override ignored operator inputs in local checkouts.
@@ -213,14 +204,14 @@ run "reject_provisioning_without_a_repository" {
   }
   expect_failures = [var.environments]
 }
-run "the_existing_static_ip_is_adopted_not_allocated" {
+run "a_named_static_ip_is_allocated_by_bootstrap" {
   command = plan
   variables {
     environments = { prod = { static_ip_name = "synthetic-prod" } }
   }
   assert {
-    condition     = aws_lightsail_static_ip.environment["prod"].name == "synthetic-prod"
-    error_message = "The production static IP must be the named, existing one."
+    condition     = keys(aws_lightsail_static_ip.environment) == ["prod"] && aws_lightsail_static_ip.environment["prod"].name == "synthetic-prod"
+    error_message = "Bootstrap must allocate the one static IP an environment names, under that name."
   }
 }
 

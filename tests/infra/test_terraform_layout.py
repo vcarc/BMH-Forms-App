@@ -117,6 +117,13 @@ class TestStagingCanBeDestroyedAndProdCannot(unittest.TestCase):
             with self.subTest(path=path.name):
                 self.assertNotRegex(path.read_text(), r"(?m)^(moved|import|removed)\s*\{")
 
+    def test_the_bootstrap_allocates_a_static_ip_normally_and_never_destroys_it(self):
+        """An import block would need the address to exist already, so a new environment could not get one; an existing one is imported by hand."""
+        for path in BOOTSTRAP.glob("*.tf"):
+            with self.subTest(path=path.name):
+                self.assertNotRegex(path.read_text(), r"(?m)^import\s*\{")
+        self.assertRegex(read(BOOTSTRAP, "provisioning.tf"), r'resource "aws_lightsail_static_ip" "environment" \{[^}]*prevent_destroy = true')
+
     def test_the_bootstrap_gives_only_staging_a_destroy_policy_and_names_every_resource(self):
         text = read(BOOTSTRAP, "provisioning.tf")
         self.assertIn('setintersection(local.infrastructure_roles, toset(["staging"]))', text)
