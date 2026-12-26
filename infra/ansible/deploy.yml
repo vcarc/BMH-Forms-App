@@ -118,12 +118,7 @@
 
         - name: Configure application HTTPS
           ansible.builtin.import_tasks: tasks/https.yml
-          when: bmh_dns_managed and bmh_deployment.rc == 0
-
-        - name: Say that the placeholder certificate stays
-          ansible.builtin.debug:
-            msg: Keeping the placeholder certificate until this environment manages its DNS record.
-          when: not bmh_dns_managed
+          when: bmh_deployment.rc == 0
       always:
         - name: Remove the registry credentials
           ansible.builtin.file:

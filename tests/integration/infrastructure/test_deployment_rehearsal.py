@@ -24,8 +24,8 @@ What the fixture still replaces, and what that leaves for staging (each is neede
   a real failure of that command would (nginx -t, a reload, a public release check). Nothing else is simulated: Nginx, Docker's DNS and the HTTP answers are real.
 - The rollback test runs the steps of .github/workflows/deploy-environment.yml. GitHub is replaced by a small loop that reads each step's `if`, `env` and script from
   that file; ssh runs its command on this machine, and the docker wrapper stands for the registry: it maps the ghcr.io digests to images built here. Not
-  validated: GitHub's own runner, the SSH connection, the registry, the Configure step, the browser acceptance check (a test can only make it fail) and the
-  systemd units.
+  validated: GitHub's own runner, the SSH connection, the registry, the Configure step, the browser acceptance check (a test can only make it fail), the
+  certificate step (its script has its own test here, above) and the systemd units.
 - `.env` and `.deploy/environment` are written by the test with synthetic values; the rest of what Configure writes is not run here.
 Everything else is the production configuration: capabilities, users, read-only filesystems, mounts, health checks and file ownership are not overridden.
 """
@@ -1235,7 +1235,7 @@ rule = parse('100/hour')
 
     def cd_repository(self, releases):
         """A repository with one commit per release, as CD checks it out, and the two changes a test machine needs: the inventory names this machine, and the tasks that
-        need the real server's address, path and systemd do nothing. Returns (folder, commits)."""
+        need the real server's address, path and systemd, or a public certificate from Let's Encrypt, do nothing. Returns (folder, commits)."""
         import yaml
         repository = self.work / 'repository'
         for folder in ('scripts', 'deploy', 'infra/ansible'):
@@ -1243,7 +1243,7 @@ rule = parse('100/hour')
         for name in ('docker-compose.prod.yml', 'versions.env'):
             shutil.copy(ROOT / name, repository)
         nothing = yaml.safe_dump([{'name': 'Left out of the rehearsal', 'ansible.builtin.debug': {'msg': 'not on this machine'}}])
-        for name in ('validate.yml', 'timers.yml'):
+        for name in ('validate.yml', 'https.yml', 'timers.yml'):
             (repository / 'infra/ansible/tasks' / name).write_text(nothing)
         (self.work / 'login').mkdir()
         (repository / 'infra/ansible/inventory.yml').write_text(yaml.safe_dump({'all': {'hosts': {'bmh': dict(
@@ -1285,7 +1285,7 @@ os.execv({shutil.which('sudo')!r}, ['sudo', *args])
         job = workflow['jobs']['deploy']
         temp = self.work / ('runner-' + revision[:12])
         temp.mkdir()
-        host = dict(bmh_environment='staging', bmh_domain=self.DOMAIN, bmh_region='us-east-1', bmh_dns_managed=False)
+        host = dict(bmh_environment='staging', bmh_domain=self.DOMAIN, bmh_region='us-east-1')
         context = {'github': {'actor': 'synthetic', 'token': 'synthetic-token', 'run_id': 1, 'run_attempt': 1}, 'runner': {'temp': str(temp)},
                    'inputs': {'environment': 'staging', 'revision': revision, 'image': image, 'nginx_image': nginx_image,
                               'allow_planned_downtime': allow_downtime},

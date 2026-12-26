@@ -9,6 +9,7 @@ output "host_configuration" {
     bmh_region      = var.aws_region
     bmh_ssm_region  = var.ssm_region
     bmh_server      = var.metric_server
+    # CD links the environment by its domain only when this is true. The playbooks of earlier releases refuse to run without it, so a rollback needs it.
     bmh_dns_managed = var.dns_record != null
     bmh_address     = local.public_address
   }

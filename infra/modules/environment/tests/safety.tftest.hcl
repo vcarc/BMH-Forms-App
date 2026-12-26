@@ -252,6 +252,6 @@ run "without_a_dns_record_the_host_is_told_dns_is_not_managed" {
   command = plan
   assert {
     condition     = !output.host_configuration.bmh_dns_managed
-    error_message = "With no dns_record the host must keep the placeholder certificate."
+    error_message = "Without a dns_record Terraform does not manage the environment's DNS, and must say so."
   }
 }

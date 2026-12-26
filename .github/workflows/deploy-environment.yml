@@ -152,8 +152,8 @@ jobs:
     runs-on: ubuntu-24.04
     # Must be at least the sum of the step timeouts below, or a rollback that times out can skip closing the firewall.
     timeout-minutes: 130
-    # The link is the live site. An environment that does not own its domain yet (dns_managed is not true) is linked by its server address,
-    # because the real domain still points elsewhere; the browser shows a certificate warning for that address.
+    # The link is the live site. An environment whose DNS record Terraform does not manage (dns_managed is not true) is linked by its server address,
+    # because its domain may still point elsewhere; the browser shows a certificate warning for that address.
     environment:
       name: ${{ inputs.environment }}
       url: ${{ needs.host.outputs.dns_managed == 'true' && format('https://{0}', fromJSON(needs.host.outputs.configuration).bmh_domain) || format('https://{0}', needs.host.outputs.address) }}
@@ -257,10 +257,9 @@ jobs:
       timeout-minutes: 5
       env:
         ADDRESS: ${{ needs.host.outputs.address }}
-        DNS_MANAGED: ${{ needs.host.outputs.dns_managed }}
       run: |
         python scripts/ci/acceptance.py --url "https://$(jq -r .bmh_domain "$RUNNER_TEMP/release.json")" --revision "$REVISION" \
-          --address "$ADDRESS" --trusted-https "$DNS_MANAGED"
+          --address "$ADDRESS"
 
     # Read-only server facts in the job log when the deploy or the acceptance check failed; needs no registry token.
     - name: Collect server diagnostics

@@ -51,8 +51,7 @@
     name: "{{ item }}@{{ bmh_user }}.timer"
     enabled: true
     state: started
-  # No certificate timer where this environment does not manage its DNS record: there is nothing to issue.
-  loop: "{{ ['bmh-backup', 'bmh-maintenance-update'] + (['bmh-certificate'] if bmh_dns_managed else []) }}"
+  loop: [bmh-backup, bmh-certificate, bmh-maintenance-update]
 
 # Enabled, not started: it runs after the next boot, and a deploy does not wait for it.
 - name: Enable the health check after boot
