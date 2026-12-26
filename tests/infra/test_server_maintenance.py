@@ -40,7 +40,8 @@ class MaintenanceCase(unittest.TestCase):
                       'case "$*" in *health=unhealthy*) [ -z "${UNHEALTHY:-}" ] || echo abc ;; *) [ -n "${STOPPED:-}" ] || echo abc ;; esac\n'
                       'case "$*" in *label=com.docker.compose.project=bmh-forms-app*) ;; *) [ -z "${OTHER_PROJECT:-}" ] || echo other ;; esac',
             'curl': 'exit "${CURL_RC:-0}"',
-            'openssl': 'case "$1" in s_client) ;; x509) exit "${CERT_RC:-0}" ;; esac',
+            # The served certificate has CERT_DAYS left; the check asks for its own minimum in seconds: x509 -noout -checkend SECONDS.
+            'openssl': 'case "$1" in s_client) ;; x509) [ "$((${CERT_DAYS:-60} * 86400))" -gt "$4" ] ;; esac',
             'sleep': 'echo "sleep $*" >> "$CALLS"',
             'apt-get': 'echo "apt-get $*" >> "$CALLS"; exit "${APT_RC:-0}"',
             'unattended-upgrade': 'echo unattended-upgrade >> "$CALLS"',
@@ -72,9 +73,15 @@ class TestHealthCheck(MaintenanceCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.alerts(), [])
 
+    def test_a_certificate_whose_renewal_has_just_become_due_is_not_a_problem(self):
+        # The shortest lifetime Let's Encrypt has announced is 45 days, renewed when a third of it (15 days) is left.
+        result = self.run_script('check', CERT_DAYS='14')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.alerts(), [])
+
     def test_each_problem_sends_exactly_one_alert_and_fails_the_unit(self):
         # A Docker that cannot list the unhealthy containers is a problem, never "none unhealthy".
-        for problem in ({'UNHEALTHY': '1'}, {'DOCKER_FAILS_ON': 'health=unhealthy'}, {'CURL_RC': '22'}, {'CERT_RC': '1'}):
+        for problem in ({'UNHEALTHY': '1'}, {'DOCKER_FAILS_ON': 'health=unhealthy'}, {'CURL_RC': '22'}, {'CERT_DAYS': '9'}):
             with self.subTest(problem=problem):
                 self.calls.write_text('')
                 result = self.run_script('check', **problem)

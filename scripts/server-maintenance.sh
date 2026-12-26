@@ -18,8 +18,9 @@ export AWS_PROFILE="bmh-server-$BMH_ENVIRONMENT" AWS_PAGER=
 
 mode=${1:-}
 case "$mode" in check | alert) ;; *) echo "Usage: $0 check | alert SUBJECT MESSAGE" >&2; exit 2 ;; esac
-# Renewal starts 30 days before expiry, so under 21 days left means several attempts have already failed.
-minimum_certificate_days=21
+# Renewal starts when a third of the certificate's life is left: 30 days for one of 90 days, 15 for one of 45 (Let's Encrypt from 2028). It is tried twice a day
+# and has its own alert when it fails, so under 10 days left means it kept failing, or did not run at all.
+minimum_certificate_days=10
 
 alerted=0
 # $1 is what went wrong, $2 the email subject. The email also says which server it is and where to look.
