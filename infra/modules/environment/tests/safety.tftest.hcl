@@ -163,6 +163,21 @@ run "staging_dns_record" {
     condition     = aws_route53_record.app[0].type == "A" && aws_route53_record.app[0].name == "staging.example.test" && !aws_route53_record.app[0].allow_overwrite
     error_message = "DNS must create only the chosen A record and refuse to overwrite existing records."
   }
+  assert {
+    condition     = aws_route53_record.app[0].ttl == 300
+    error_message = "A record without its own TTL keeps the default of 300 seconds."
+  }
+}
+run "a_dns_record_can_keep_its_own_ttl" {
+  command = plan
+  variables {
+    domain     = "prod.example.test"
+    dns_record = { zone_id = "ZSYNTHETIC", ttl = 60 }
+  }
+  assert {
+    condition     = aws_route53_record.app[0].ttl == 60
+    error_message = "The TTL an environment names must be the record's."
+  }
 }
 run "reject_a_dns_record_without_a_domain" {
   command = plan
