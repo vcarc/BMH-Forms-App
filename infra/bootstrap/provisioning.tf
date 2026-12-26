@@ -29,12 +29,6 @@ locals {
 locals {
   static_ips = { for environment, config in var.environments : environment => config.static_ip_name if config.static_ip_name != null }
 }
-# A configured static IP already exists: import it, never allocate a replacement.
-import {
-  for_each = local.static_ips
-  to       = aws_lightsail_static_ip.environment[each.key]
-  id       = each.value
-}
 resource "aws_lightsail_static_ip" "environment" {
   for_each = local.static_ips
   name     = each.value
